@@ -750,8 +750,6 @@ test("t folds and shows tool calls, a title with newlines is one line, and ctrl+
   t.mockInput.pressKey("t");
   await settle(t);
   expect(t.captureCharFrame()).toContain("1 tool call · t to show");
-  t.mockInput.pressKey("d", { ctrl: true });
-  await settle(t);
   expect(t.model.state.thread).toBe("T3");
   t.mockInput.pressKey("j");
   await settle(t);
@@ -820,4 +818,32 @@ test("pressing a opens the next waiting task's thread", async () => {
   t.mockInput.pressKey("a");
   await settle(t);
   expect(t.model.state.thread).toBe(others[0]!);
+});
+
+test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
+  const t = await setup(130);
+  for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
+  await toTasks(t);
+  const bottom = t.captureCharFrame();
+  expect(bottom).toContain("line 59");
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const up = t.captureCharFrame();
+  expect(up).not.toBe(bottom);
+  expect(up).not.toContain("line 59");
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const up2 = t.captureCharFrame();
+  expect(up2).not.toBe(up);
+  t.mockInput.pressKey("d", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).toBe(up);
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("a wide-character tool title is cut with … inside the row", async () => {
+  const { clip } = await import("../src/tui/app.tsx");
+  const c = clip("日本語のとても長いタイトル", 9);
+  expect(c.endsWith("…")).toBe(true);
+  expect(Bun.stringWidth(c)).toBeLessThanOrEqual(9);
 });
