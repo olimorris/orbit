@@ -1,0 +1,149 @@
+import { afterEach, expect, test } from "bun:test";
+import { $ } from "bun";
+import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { reason } from "../src/tasks/git.ts";
+import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
+
+// Every test works in a repo made under the temp dir, never in Ratchet's own.
+const dirs: string[] = [];
+async function repo(commit = true) {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  dirs.push(dir);
+  await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(dir).quiet();
+  if (commit) await $`echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
+  return dir;
+}
+const path = process.env.PATH;
+afterEach(() => { process.env.PATH = path; });
+
+test("slugs and conventional commit messages", () => {
+  expect(slug("  Add a --json flag!! ")).toBe("add-a-json-flag");
+  expect(slug("x".repeat(60))).toHaveLength(40);
+  expect(commitMessage("Add truncate(s, n)")).toBe("feat: add truncate(s, n)");
+  expect(commitMessage("Fix the crash")).toBe("fix: fix the crash");
+  expect(commitMessage("Rename a to b")).toBe("refactor: rename a to b");
+  expect(commitMessage("Test the parser")).toBe("test: test the parser");
+  expect(commitMessage("Document the CLI")).toBe("docs: document the CLI");
+  expect(commitMessage("fix(core)!: stop it")).toBe("fix(core)!: stop it");
+});
+
+test("a task whose branch name is taken, here or on origin, gets the next free one", async () => {
+  const origin = await repo();
+  await $`git branch ratchet/t1-task-a`.cwd(origin).quiet();
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  dirs.push(dir);
+  await $`git clone -q ${origin} ${dir} && git -C ${dir} config user.email t@t && git -C ${dir} config user.name t`.quiet();
+  // An old run's branch: on origin only.
+  expect((await addWorktree(dir, "T1", "Task A")).branch).toBe("ratchet/t1-task-a-2");
+  // A name nobody has is used as it is.
+  expect((await addWorktree(dir, "T2", "Task A")).branch).toBe("ratchet/t2-task-a");
+});
+
+test("a failed git command's error names the command and git's reason, not the hints", () => {
+  const out = "To https://github.com/o/r.git\n ! [rejected]        a -> a (non-fast-forward)\nerror: failed to push some refs\nhint: use git pull\n";
+  expect(reason(out)).toBe("! [rejected]        a -> a (non-fast-forward)");
+  expect(reason("fatal: no remote\n")).toBe("fatal: no remote");
+  expect(reason("")).toBe("no output");
+});
+
+test("a repo with no commits has no head and can't get a worktree", async () => {
+  const dir = await repo(false);
+  expect(await headSha(dir)).toBeUndefined();
+  await expect(addWorktree(dir, "T1", "A")).rejects.toThrow("no commits yet");
+});
+
+test("a worktree starts from HEAD, or from the first branch with the others merged in", async () => {
+  const dir = await repo();
+  const a = await addWorktree(dir, "T1", "Task A");
+  expect(a.branch).toBe("ratchet/t1-task-a");
+  expect(a.base).toBe(await headSha(dir) as string);
+  // State stays out of git, and asking twice doesn't repeat the exclude line.
+  expect((await $`git status --porcelain`.cwd(dir).text()).trim()).toBe("");
+  await writeFile(join(a.path, "a.txt"), "a");
+  await commitFiles(a.path, ["a.txt"], "feat: a");
+  const b = await addWorktree(dir, "T2", "Task B");
+  await writeFile(join(b.path, "b.txt"), "b");
+  await commitFiles(b.path, ["b.txt"], "feat: b");
+  const c = await addWorktree(dir, "T3", "Task C", [a.branch, b.branch]);
+  expect(await Bun.file(join(c.path, "a.txt")).exists()).toBe(true);
+  expect(await Bun.file(join(c.path, "b.txt")).exists()).toBe(true);
+  expect(c.base).toBe(await headSha(c.path) as string);
+  expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.ratchet\/state\//g)).toHaveLength(1);
+});
+
+test("branches that conflict stop the worktree, and the merge is aborted", async () => {
+  const dir = await repo();
+  const a = await addWorktree(dir, "T1", "A");
+  const b = await addWorktree(dir, "T2", "B");
+  await writeFile(join(a.path, "README.md"), "from a");
+  await commitFiles(a.path, ["README.md"], "feat: a");
+  await writeFile(join(b.path, "README.md"), "from b");
+  await commitFiles(b.path, ["README.md"], "feat: b");
+  await expect(addWorktree(dir, "T3", "C", [a.branch, b.branch])).rejects.toThrow(`conflict: ${a.branch} and ${b.branch}`);
+  expect((await $`git status --porcelain`.cwd(join(dir, ".ratchet/state/worktrees/T3")).text()).trim()).toBe("");
+});
+
+test("a git command that fails is logged and still throws", async () => {
+  const dir = await repo();
+  await addWorktree(dir, "T1", "A");
+  await expect(addWorktree(dir, "T1", "A")).rejects.toBeDefined();
+});
+
+test("changed and dirty files, commits and diffs", async () => {
+  const dir = await repo();
+  const w = await addWorktree(dir, "T1", "A");
+  expect(await commitFiles(w.path, [], "feat: none")).toBe(false);
+  await writeFile(join(w.path, "a.txt"), "a");
+  await $`mkdir -p sub`.cwd(w.path);
+  await writeFile(join(w.path, "sub/b.txt"), "b");
+  expect((await dirtyFiles(w.path)).sort()).toEqual(["a.txt", "sub/b.txt"]);
+  expect(await commitFiles(w.path, ["a.txt"], "feat: a")).toBe(true);
+  // Naming a file with nothing to commit makes no commit.
+  expect(await commitFiles(w.path, ["a.txt"], "feat: again")).toBe(false);
+  expect((await changedFiles(w.path, w.base)).sort()).toEqual(["a.txt", "sub/"]);
+  expect(await diff(w.path, w.base)).toContain("+a");
+});
+
+test("runCheck reports success and failure with the output's tail", async () => {
+  const dir = await repo();
+  expect(await runCheck(dir, "echo fine")).toEqual({ ok: true, output: "fine\n" });
+  const bad = await runCheck(dir, "echo nope >&2; exit 3");
+  expect(bad.ok).toBe(false);
+  expect(bad.output).toContain("nope");
+  expect((await runCheck(dir, "yes x | head -c 9000")).output).toHaveLength(4000);
+});
+
+test("removeWorktree leaves one with uncommitted changes, and removes a clean one", async () => {
+  const dir = await repo();
+  const w = await addWorktree(dir, "T1", "A");
+  await writeFile(join(w.path, "tracked.txt"), "x");
+  await $`git add tracked.txt`.cwd(w.path).quiet();
+  expect(await removeWorktree(dir, w.path)).toBe(false);
+  await $`git reset -q`.cwd(w.path).quiet();
+  await $`rm tracked.txt`.cwd(w.path).quiet();
+  expect(await removeWorktree(dir, w.path)).toBe(true);
+});
+
+test("openPr pushes the branch and returns the PR url gh prints", async () => {
+  const dir = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  dirs.push(remote);
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  expect(await hasRemote(dir)).toBe(false);
+  await $`git remote add origin ${remote}`.cwd(dir).quiet();
+  expect(await hasRemote(dir)).toBe(true);
+  const w = await addWorktree(dir, "T1", "A");
+  // A stand-in gh that records its arguments and prints a PR url.
+  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  dirs.push(bin);
+  await writeFile(join(bin, "gh"), '#!/bin/sh\necho "$@" > "$0.args"\necho https://example.test/pr/1\n');
+  await chmod(join(bin, "gh"), 0o755);
+  process.env.PATH = bin + ":" + path;
+  expect(await openPr(w.path, w.branch, "Title", "Body", "other")).toBe("https://example.test/pr/1");
+  expect((await $`git branch --list ${w.branch}`.cwd(remote).text()).trim()).toContain(w.branch);
+  expect(await Bun.file(join(bin, "gh.args")).text()).toContain("--base other");
+  expect(await openPr(w.path, w.branch, "Title", "Body")).toBe("https://example.test/pr/1");
+  expect(await Bun.file(join(bin, "gh.args")).text()).not.toContain("--base");
+});

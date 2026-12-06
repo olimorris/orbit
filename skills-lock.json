@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "opentui": {
+      "commit": "7a04471bebac0fb6be29cad2243a88d6d28690e3",
+      "computedHash": "e7ad2914f1653019585691f128c6c884e4275551b7b76e54dcb79712985ced03",
+      "installMode": "copy",
+      "skillPath": "packages/web/src/content/SKILL.md",
+      "source": "anomalyco/opentui",
+      "sourceType": "github"
+    },
+    "typescript-magician": {
+      "commit": "c75d70dbfbe991d8cec42aeda0b64ff14fbb9ac7",
+      "computedHash": "61c5ae79e5591227fa87a34e7866d3ba9080414ca0f518054e7803b5914790b9",
+      "installMode": "copy",
+      "skillPath": "skills/typescript-magician/SKILL.md",
+      "source": "mcollina/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

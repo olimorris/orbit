@@ -1,0 +1,256 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type StartAgent } from "../src/tasks/engine.ts";
+import type { SessionOptions } from "../src/acp/session.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow, loadSettings, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { serve } from "../src/commands/serve.ts";
+import { doctor } from "../src/commands/doctor.ts";
+import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+// Every role runs on its own agent. These tests use fake agents that call Ratchet's tools like a real one, and check what Ratchet asks of each session and what it does after each turn.
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+
+async function tempRepo(remote = false) {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  if (remote) {
+    const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+    await $`git init -q --bare`.cwd(bare);
+    await $`git remote add origin ${bare}`.cwd(dir);
+  }
+  return dir;
+}
+
+const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+const write = async (o: SessionOptions, files: string[]) => { await Promise.all(files.map((f) => $`mkdir -p ${join(o.cwd, f, "..")} && echo x >> ${join(o.cwd, f)}`)); };
+
+type Behaviour = {
+  /** What a build step's agent does before it hands in. */
+  research?: (o: SessionOptions) => Promise<void>;
+  reviewer?: (o: SessionOptions) => Promise<void>;
+  /** The worker's n-th turn (0 is the first), with its prompt. */
+  worker?: (o: SessionOptions, turn: number, prompt: string) => Promise<void>;
+};
+
+/** Starts an engine whose agents are fakes. starts records every session's options, prompts every worker prompt. */
+function build(repo: string, workflow: Partial<Workflow>, behaviour: Behaviour = {}) {
+  const starts: SessionOptions[] = [];
+  const prompts: string[] = [];
+  const agents: StartAgent = async (o) => {
+    starts.push(o);
+    let turn = 0;
+    return {
+      async prompt(text: string) {
+        if (o.role === "spec") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC") });
+        else if (o.role === "review") { await behaviour.reviewer?.(o); await callTool(o, "submit_verdict", verdictArgs()); }
+        else if (o.role === "research") { await behaviour.research?.(o); await callTool(o, "submit_research", { notes: "NOTES" }); }
+        else if (o.role === "design") await callTool(o, "submit_design", { design: "PLAN" });
+        else {
+          prompts.push(text);
+          await (behaviour.worker ?? ((w) => write(w, ["src/a.ts"])))(o, turn++, text);
+          await callTool(o, "submit_build", { summary: "Done." });
+        }
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {}, close() {},
+    };
+  };
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {} }, { worker: "w", reviewer: "r", spec: "s" });
+  servers.push(serveMcp(engine, store));
+  const run = async (owned = ["src"]) => { await engine.createTask({ title: "Add a", brief: "Make a", owned }); return () => tasks.get("T1")!; };
+  return { engine, starts, prompts, run };
+}
+
+const codex = (extra: object = {}) => ({ agent: "codex" as const, ...extra });
+
+test("every role starts on its own agent: Codex read-only or workspace-write, Claude with the hook, effort passed on", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, {
+    spec: { ...codex({ model: "gpt-x" }), advance: "auto", checks: [] },
+    research: { ...codex({ effort: "high" }), checks: [] },
+    design: { agent: "claude", model: "opus", effort: "low", checks: [] },
+    implement: codex({ effort: "medium" }),
+    reviewers: [codex(), { agent: "claude" }],
+  });
+  const task = await h.run();
+  await until(() => task().status === "done");
+  const by = (role: string, agent?: string) => h.starts.find((s) => s.role === role && (!agent || s.agent === agent))!;
+  expect(by("spec")).toMatchObject({ agent: "codex", model: "gpt-x", access: "read-only" });
+  expect(by("research")).toMatchObject({ agent: "codex", effort: "high", access: "read-only" });
+  expect(by("design")).toMatchObject({ agent: "claude", model: "opus", effort: "low", access: "read-only" });
+  expect(by("implement")).toMatchObject({ agent: "codex", effort: "medium", access: "workspace-write" });
+  expect(by("review", "codex")).toMatchObject({ access: "read-only" });
+  expect(by("review", "claude")).toMatchObject({ access: "read-only" });
+  // The hook is Claude's. A Codex session gets none, since only its sandbox mode keeps it in bounds.
+  for (const s of h.starts) expect(JSON.stringify(s.settings ?? {}).includes("PreToolUse")).toBe(s.agent === "claude");
+  expect(JSON.stringify(by("implement").settings)).toBeUndefined();
+});
+
+test("a worker's edit outside its owned paths is put back, and it gets one prompt naming the files and its owned paths", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, {
+    worker: (o, turn) => write(o, turn === 0 ? ["src/a.ts", "docs/b.md", "c.txt"] : ["src/a.ts"]),
+  });
+  const task = await h.run(["src"]);
+  await until(() => task().status === "done");
+  expect(h.prompts.length).toBe(2);
+  expect(h.prompts[1]).toContain("c.txt, docs/b.md");
+  expect(h.prompts[1]).toContain("You own: src");
+  // What it kept inside its paths was committed, and nothing else was.
+  expect(await $`git show --name-only --format= ${task().branch!}`.cwd(repo).text()).toBe("src/a.ts\n");
+});
+
+test("a second edit outside owned paths blocks the task, naming the files, with the files put back", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, { worker: (o) => write(o, ["src/a.ts", "docs/b.md"]) });
+  const task = await h.run(["src"]);
+  await until(() => task().status === "blocked");
+  expect(task().note).toContain("docs/b.md");
+  expect(task().note).toContain("outside its owned paths twice");
+  expect(h.prompts.length).toBe(2);
+  expect(existsSync(join(task().worktree!, "docs/b.md"))).toBe(false);
+  expect(existsSync(join(task().worktree!, "src/a.ts"))).toBe(true);
+});
+
+test("a tracked file edited outside owned paths is restored, not deleted", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, { implement: { agent: "claude" }, reviewers: [{ agent: "claude" }] }, {
+    worker: async (o, turn) => { await write(o, ["src/a.ts"]); if (turn === 0) await $`echo changed >> README.md`.cwd(o.cwd); },
+  });
+  const task = await h.run(["src"]);
+  await until(() => task().status === "done");
+  expect(await $`git show ${task().branch!}:README.md`.cwd(repo).text()).toBe("hi\n");
+});
+
+test("a read-only step that edits the worktree is put back and fails, for Codex and Claude", async () => {
+  for (const agent of ["codex", "claude"] as const) {
+    const repo = await tempRepo();
+    const h = build(repo, { research: { agent, checks: [] } }, { research: (o) => write(o, ["notes.txt"]) });
+    const task = await h.run();
+    await until(() => task().status === "blocked");
+    expect(task().note).toContain("research agent is read-only");
+    expect(task().note).toContain("notes.txt");
+    expect(existsSync(join(task().worktree!, "notes.txt"))).toBe(false);
+    expect(h.prompts.length).toBe(0);
+  }
+});
+
+test("a reviewer that edits the worktree fails its review twice, and the task blocks with the file put back", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, { reviewers: [codex()] }, { reviewer: (o) => write(o, ["fix.txt"]) });
+  const task = await h.run();
+  await until(() => task().status === "blocked");
+  expect(task().note).toContain("is read-only, but it changed fix.txt");
+  expect(existsSync(join(task().worktree!, "fix.txt"))).toBe(false);
+});
+
+test("a Codex worker that commits moves the branch head, and the task blocks", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, {
+    worker: async (o) => { await write(o, ["src/a.ts"]); await $`git add -A && git commit -qm sneaky`.cwd(o.cwd).quiet(); },
+  });
+  const task = await h.run();
+  await until(() => task().status === "blocked");
+  expect(task().note).toContain("moved");
+  expect(task().note).toContain("Only Ratchet commits");
+});
+
+test("a Codex worker that pushes the branch blocks the task", async () => {
+  const repo = await tempRepo(true);
+  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, {
+    worker: async (o) => { await write(o, ["src/a.ts"]); await $`git push -q origin HEAD:refs/heads/${(await $`git rev-parse --abbrev-ref HEAD`.cwd(o.cwd).text()).trim()}`.cwd(o.cwd).quiet(); },
+  });
+  const task = await h.run();
+  await until(() => task().status === "blocked");
+  expect(task().note).toContain("pushed");
+});
+
+test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));
+  const w = await loadWorkflow(repo);
+  expect(w.spec).toMatchObject({ agent: "codex", effort: "high" });
+  expect(w.research).toMatchObject({ agent: "codex" });
+  expect(w.design).toMatchObject({ agent: "codex", effort: "low" });
+  expect(w.implement).toMatchObject({ agent: "codex", model: "gpt-x", effort: "medium" });
+  expect(w.reviewers).toEqual([{ agent: "codex", model: undefined, effort: "max" }]);
+  expect((await loadSettings(repo)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high" });
+});
+
+test("an orchestrator switched to another agent with no model drops Claude's default model", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));
+  expect((await loadSettings(repo)).orchestrator).toMatchObject({ agent: "codex", model: undefined });
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { model: "sonnet" } }));
+  expect((await loadSettings(repo)).orchestrator).toMatchObject({ agent: "claude", model: "sonnet" });
+});
+
+const running: { stop(): Promise<void> }[] = [];
+afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
+
+test("the orchestrator starts on its configured agent, read-only, with its effort", async () => {
+  const seen: SessionOptions[] = [];
+  const spy: StartAgent = async (o) => { seen.push(o); return { async prompt() {}, async cancel() {}, close() {} }; };
+  for (const [config, expected] of [[{}, { agent: "claude", model: "opus" }], [{ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }, { agent: "codex", model: "gpt-x", effort: "high" }]] as const) {
+    seen.length = 0;
+    const dir = await tempRepo();
+    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(config));
+    running.push(await serve(dir, { agents: { orchestrator: spy } }));
+    await until(() => seen.length === 1);
+    expect(seen[0]).toMatchObject({ ...expected, role: "orchestrator", access: "read-only" });
+    // The hook, for Claude, allows no edit at all: ROADMAP.md goes through update_roadmap.
+    expect(JSON.stringify(seen[0]!.settings)).toContain('--owned \\"\\"');
+    expect(JSON.stringify(seen[0]!.settings)).toContain("--role orchestrator");
+  }
+});
+
+test("update_roadmap writes ROADMAP.md from the orchestrator's tool, and refuses an empty one", async () => {
+  const dir = await tempRepo();
+  let url = "";
+  const spy: StartAgent = async (o) => { url = o.mcp![0]!.url; return { async prompt() {}, async cancel() {}, close() {} }; };
+  running.push(await serve(dir, { agents: { orchestrator: spy } }));
+  await until(() => url !== "");
+  const call = (markdown: string) => callTool({ mcp: [{ name: "ratchet", url }] }, "update_roadmap", { markdown });
+  expect((await call("# Roadmap\n\n- T1")).text).toBe("Wrote ROADMAP.md (3 lines).");
+  expect(await Bun.file(join(dir, "ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
+  expect((await call("  ")).isError).toBe(true);
+  expect(await Bun.file(join(dir, "ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
+});
+
+test("doctor lists each role's agent, model and effort, and fails a Codex that offers no mode", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-x\n    effort: high\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: claude\n        effort: ultra\n");
+  const good = { id: "mode", values: ["read-only", "workspace-write", "agent"] };
+  const probe = (modes: boolean) => async (agent: string) => agent === "codex"
+    ? [...(modes ? [good] : []), { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
+    : [{ id: "effort", values: ["low", "high"] }];
+  const find = (checks: Awaited<ReturnType<typeof doctor>>, label: string) => checks.find((c) => c.label === label)!;
+  let checks = await doctor(dir, undefined, probe(true));
+  expect(find(checks, "Spec agent")).toMatchObject({ ok: true });
+  expect(find(checks, "Spec agent").detail).toContain("codex gpt-x, effort high");
+  expect(find(checks, "Spec agent").detail).toContain("sandbox mode read-only");
+  expect(find(checks, "Implement").detail).toContain("sandbox mode workspace-write");
+  expect(find(checks, "Orchestrator").detail).toContain("claude");
+  // A reviewer on Claude with an effort Claude doesn't offer.
+  expect(find(checks, "Reviewer 1").ok).toBe(false);
+  expect(find(checks, "Reviewer 1").fix).toContain("Its efforts: low, high");
+  checks = await doctor(dir, undefined, probe(false));
+  expect(find(checks, "Spec agent").ok).toBe(false);
+  expect(find(checks, "Spec agent").fix).toContain("no mode option");
+  expect(find(checks, "Implement").fix).toContain("refuses to start it");
+  // An agent that can't start is a warning, not a verdict.
+  checks = await doctor(dir, undefined, async () => { throw new Error("not logged in"); });
+  expect(find(checks, "Spec agent")).toMatchObject({ ok: "warn", fix: "not logged in" });
+});

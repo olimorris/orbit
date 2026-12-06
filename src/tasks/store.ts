@@ -1,0 +1,117 @@
+import { mkdir, readdir, appendFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Stage } from "../tui/theme.ts";
+import type { ThreadEvent } from "./thread.ts";
+
+export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
+/** Tokens a stage or build step used. Cache reads are kept apart and don't count against budgets. */
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite?: number };
+export type Task = {
+  id: string;
+  title: string;
+  stage: Stage;
+  status: TaskStatus;
+  owned: string[];
+  /** Tasks this one builds on. It starts once they're done, from their branches. */
+  after?: string[];
+  branch?: string;
+  /** The branch its PR targets, when it builds on exactly one other task. */
+  prBase?: string;
+  /** The commit the branch started from. */
+  base?: string;
+  worktree?: string;
+  pr?: string;
+  note?: string;
+  /** The build step or stage the task is in, so a retry after a block resumes there and keeps the earlier steps' results. */
+  step?: "research" | "design" | "implement" | "review";
+  /** The highest risk any reviewer gave, once review passed. The merge gate reads it. */
+  risk?: "low" | "medium" | "high";
+  /** Why a reviewer was overruled, or that you opened the PR past one. Holds the PR for you. */
+  overruled?: string;
+  /** Reviewers the orchestrator overruled, each with its reason. */
+  overruledReviewers?: Record<string, string>;
+  /** Times the orchestrator sent the task back from review, after the reviewers still wanted changes. Capped at MAX_ROUNDS. */
+  sentBack?: number;
+  /** Tokens used, by stage or build step: research, design, implement, review. Saved with the task, so they survive a restart. */
+  tokens?: Record<string, Tokens>;
+};
+
+/** What counts toward a budget: input, cache writes and output (thought tokens included). Never cache reads. */
+export function counted(x: Tokens): number {
+  return x.input + (x.cacheWrite ?? 0) + x.output;
+}
+
+export function spent(t: Pick<Task, "tokens">): number {
+  return Object.values(t.tokens ?? {}).reduce((n, x) => n + counted(x), 0);
+}
+
+/** A task's files live in .ratchet/state/tasks/<id>/. Plain files, no database. */
+export class TaskStore {
+  constructor(readonly repo: string) {}
+  dir(id: string) { return join(this.repo, ".ratchet/state/tasks", id); }
+
+  async save(task: Task) {
+    await mkdir(this.dir(task.id), { recursive: true });
+    await Bun.write(join(this.dir(task.id), "task.json"), JSON.stringify(task, null, 2) + "\n");
+  }
+  async load(id: string): Promise<Task | undefined> {
+    const f = Bun.file(join(this.dir(id), "task.json"));
+    if (!(await f.exists())) return undefined;
+    const t: Task = await f.json();
+    // Before "dropped" existed, a dropped task was saved as done with a note saying so.
+    if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
+    return t;
+  }
+  async list(): Promise<Task[]> {
+    const root = join(this.repo, ".ratchet/state/tasks");
+    const ids = await readdir(root).catch(() => [] as string[]);
+    const tasks = await Promise.all(ids.map((id) => this.load(id)));
+    return tasks.filter((t): t is Task => !!t).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }
+  async nextId(): Promise<string> {
+    const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);
+    return "T" + (Math.max(0, ...n) + 1);
+  }
+  async write(id: string, name: string, text: string) {
+    await mkdir(this.dir(id), { recursive: true });
+    await Bun.write(join(this.dir(id), name), text);
+  }
+  async read(id: string, name: string): Promise<string | undefined> {
+    const f = Bun.file(join(this.dir(id), name));
+    return (await f.exists()) ? f.text() : undefined;
+  }
+  /** Adds one event to a task's thread. The file is the task's audit trail. */
+  thread(id: string, e: ThreadEvent): Promise<void> {
+    // One write at a time, so events land in the order they happened.
+    const saved = this.saving.then(async () => {
+      await mkdir(this.dir(id), { recursive: true });
+      await appendFile(join(this.dir(id), "thread.jsonl"), JSON.stringify(e) + "\n");
+    });
+    this.saving = saved.catch(() => {});
+    return saved;
+  }
+  private saving: Promise<void> = Promise.resolve();
+  /** When you last had a task's thread open, in ms. */
+  async saveSeen(id: string, at: number) { await this.write(id, "seen", String(at)); }
+  /** Every task's last-seen time, read back on launch. */
+  async seen(): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const t of await this.list()) { const n = Number(await this.read(t.id, "seen")); if (n > 0) out[t.id] = n; }
+    return out;
+  }
+  /** Every task's thread, read back on launch. A line that won't parse is skipped. */
+  async threads(): Promise<Record<string, ThreadEvent[]>> {
+    const ids = await readdir(join(this.repo, ".ratchet/state/tasks")).catch(() => [] as string[]);
+    const out: Record<string, ThreadEvent[]> = {};
+    for (const id of ids) {
+      const text = await this.read(id, "thread.jsonl");
+      if (!text) continue;
+      out[id] = text.split("\n").flatMap((line) => { try { return line ? [JSON.parse(line) as ThreadEvent] : []; } catch { return []; } });
+    }
+    return out;
+  }
+  async event(id: string, e: Record<string, unknown>) {
+    await mkdir(this.dir(id), { recursive: true });
+    await appendFile(join(this.dir(id), "events.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...e }) + "\n");
+  }
+}

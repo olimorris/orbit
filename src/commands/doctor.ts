@@ -1,0 +1,158 @@
+import { $ } from "bun";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { ghForge, type Forge } from "../merge/forge.ts";
+import type { AgentKind, OfferedOption } from "../acp/session.ts";
+import { loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
+
+/** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
+export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
+
+async function run(cmd: string[], cwd: string) {
+  const r = await $`${cmd}`.cwd(cwd).quiet().nothrow();
+  return { ok: r.exitCode === 0, out: r.stdout.toString().trim() };
+}
+
+/** Starts an agent far enough to read the config options it offers. `ratchet doctor` passes the real one, tests pass a fake. */
+export type Probe = (agent: AgentKind) => Promise<OfferedOption[]>;
+
+type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write" };
+
+/** Every role a run starts an agent for, with what it may do to the files. */
+function rolesOf(w: Workflow, s: Settings): Role[] {
+  return [
+    { label: "Orchestrator", ref: s.orchestrator, access: "read-only" },
+    { label: "Spec agent", ref: w.spec, access: "read-only" },
+    ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const }] : []),
+    ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const }] : []),
+    { label: "Implement", ref: w.implement, access: "workspace-write" },
+    ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const })),
+  ];
+}
+
+/** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
+export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe): Promise<Check[]> {
+  const checks: Check[] = [];
+  let group: Check["group"] = "Repo";
+  const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
+
+  const inRepo = await run(["git", "rev-parse", "--is-inside-work-tree"], repo);
+  if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run ratchet inside a git repo."); return checks; }
+  const head = await run(["git", "rev-parse", "HEAD"], repo);
+  add(head.ok, "Git", head.ok ? "repo has commits" : "no commits yet", head.ok ? undefined : "Commit once, so tasks have something to branch from.");
+  const remote = (await run(["git", "remote"], repo)).out;
+  if (!remote) add("warn", "Remote", "none", "Tasks finish with their work on a branch. Add a remote to get PRs.");
+  else {
+    const gh = await run(["gh", "auth", "status"], repo);
+    add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
+  }
+
+  group = "Agents";
+  // A config that doesn't read is reported under Config below.
+  let roles: Role[] = [];
+  try { roles = rolesOf(await loadWorkflow(repo), await loadSettings(repo)); } catch {}
+  const claude = await run(["claude", "auth", "status"], repo);
+  let auth: { loggedIn?: boolean; authMethod?: string } = {};
+  try { auth = JSON.parse(claude.out); } catch {}
+  add(!!auth.loggedIn, "Claude", auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in", auth.loggedIn ? undefined : "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.");
+
+  const deps = (await Bun.file(new URL("../../package.json", import.meta.url)).json()).dependencies;
+  const adapter = Bun.file(new URL("../../node_modules/@agentclientprotocol/claude-agent-acp/package.json", import.meta.url));
+  if (await adapter.exists()) add(true, "ACP adapter", `claude-agent-acp ${(await adapter.json()).version} (wants ${deps["@agentclientprotocol/claude-agent-acp"]})`);
+  else add(false, "adapter", "claude-agent-acp isn't installed. Run `bun install` in Ratchet's folder.");
+
+  // Codex is optional, so a missing adapter or login only fails the check when the workflow uses it.
+  const usesCodex = roles.some((r) => r.ref.agent === "codex") || /agent:\s*["']?codex\b/.test((await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => "")));
+  const codexPin = deps["@agentclientprotocol/codex-acp"];
+  const codexAdapter = Bun.file(new URL("../../node_modules/@agentclientprotocol/codex-acp/package.json", import.meta.url));
+  const missing = usesCodex ? false : "warn";
+  if (!codexPin) add(missing, "Codex adapter", "codex-acp isn't pinned in Ratchet's package.json", "Run `bun add @agentclientprotocol/codex-acp` in Ratchet's folder.");
+  else if (!(await codexAdapter.exists())) add(missing, "Codex adapter", "codex-acp isn't installed", "Run `bun install` in Ratchet's folder.");
+  else {
+    const loggedIn = !!(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) || (await Bun.file(join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json")).exists());
+    add(loggedIn ? true : missing, "Codex", `codex-acp ${(await codexAdapter.json()).version} (wants ${codexPin}) · ${loggedIn ? "login found" : "no login found"}`,
+      loggedIn ? undefined : "Run `codex login` or set CODEX_API_KEY. Ratchet never signs in for you.");
+  }
+
+  // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for Codex, the model and the effort.
+  if (roles.length) {
+    const found = new Map<AgentKind, OfferedOption[] | Error>();
+    if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) found.set(kind, await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e)))));
+    for (const { label, ref, access } of roles) {
+      const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
+      const offered = found.get(ref.agent);
+      if (!probe) { add(true, label, `${shown} · not probed`); continue; }
+      if (offered instanceof Error) { add("warn", label, `${shown} · couldn't start ${ref.agent} to check it`, offered.message.split("\n")[0]); continue; }
+      const values = (id: string) => offered?.find((o) => o.id === id)?.values;
+      const problems: string[] = [];
+      const modes = values("mode");
+      // Claude is kept in bounds by Ratchet's hook. Codex has only its sandbox mode, so a Codex without the mode can't run the role at all.
+      if (ref.agent === "codex") {
+        if (!modes) problems.push("It offers no mode option, so Ratchet can't make it read-only or keep it in its worktree, and refuses to start it.");
+        else if (!modes.includes(access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${access}.`);
+      }
+      const models = values("model");
+      if (ref.model && models && !models.includes(ref.model)) problems.push(`It doesn't offer the model ${ref.model}. Its models: ${models.join(", ")}.`);
+      if (ref.effort) {
+        const efforts = values(ref.agent === "codex" ? "reasoning_effort" : "effort");
+        if (!efforts) problems.push("It offers no effort option.");
+        else if (!efforts.includes(ref.effort)) problems.push(`It doesn't offer the effort ${ref.effort}. Its efforts: ${efforts.join(", ")}.`);
+      }
+      const kept = ref.agent === "codex" ? `sandbox mode ${access}` : "Ratchet's hook";
+      add(!problems.length, label, `${shown} · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
+    }
+  }
+
+  group = "Config";
+  const merge = parse(await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => ""))?.merge ?? {};
+  // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
+  if (remote && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
+    const base = (await run(["git", "rev-parse", "--abbrev-ref", "HEAD"], repo)).out || "main";
+    const required = await forge.required(repo, base);
+    if (!required) add("warn", "Required checks", `can't read GitHub's required checks for ${base} (no permission, no branch protection, or gh isn't logged in)`,
+      "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
+    else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
+  }
+  const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
+  if (!(await wf.exists())) add("warn", "workflow", "No .ratchet/workflow.yaml, so Ratchet uses its defaults. Run `ratchet init` to write one.");
+  else {
+    try {
+      const y = parse(await wf.text()) ?? {};
+      const named = [y.stages?.spec, y.stages?.build?.research, y.stages?.build?.design, y.stages?.build?.implement, ...(y.stages?.review?.reviewers ?? [])].map((s: any) => s?.agent).filter(Boolean);
+      const other = [...new Set(named.filter((a: string) => a !== "claude" && a !== "codex"))];
+      add(!other.length, "Workflow", other.length ? `uses ${other.join(", ")}` : ".ratchet/workflow.yaml", other.length ? `Claude and Codex can do any job. Not ${other.join(", ")}.` : undefined);
+    } catch (e) { add(false, "Workflow", "isn't valid YAML", String(e instanceof Error ? e.message : e).split("\n")[0]); }
+  }
+  const cfg = Bun.file(join(repo, ".ratchet/config.json"));
+  if (await cfg.exists()) {
+    try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }
+    catch (e) { add(false, "Settings", ".ratchet/config.json isn't valid JSON", String(e instanceof Error ? e.message : e)); }
+  }
+  return checks;
+}
+
+/** Prints like other CLIs' doctors: grouped checks, coloured marks, a fix under anything wrong, then a summary. */
+export function formatChecks(checks: Check[], opts: { colour: boolean; repo: string }): string {
+  const c = (code: number, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
+  const green = (s: string) => c(32, s), yellow = (s: string) => c(33, s), red = (s: string) => c(31, s), dim = (s: string) => c(2, s), bold = (s: string) => c(1, s);
+  const mark = (k: Check) => (k.ok === true ? green("✓") : k.ok === "warn" ? yellow("!") : red("✗"));
+  const width = Math.max(...checks.map((k) => k.label.length)) + 2;
+  const lines = [`${bold("Ratchet doctor")} ${dim(opts.repo)}`];
+  for (const group of ["Repo", "Agents", "Config"] as const) {
+    const inGroup = checks.filter((k) => k.group === group);
+    if (!inGroup.length) continue;
+    lines.push("", bold(group));
+    for (const k of inGroup) {
+      lines.push(`  ${mark(k)} ${k.label.padEnd(width)}${dim(k.detail)}`);
+      if (k.fix) lines.push(`    ${" ".repeat(width)}${k.ok === "warn" ? yellow("→") : red("→")} ${k.fix}`);
+    }
+  }
+  const problems = checks.filter((k) => k.ok === false).length;
+  const warnings = checks.filter((k) => k.ok === "warn").length;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  lines.push("", problems ? red(`✗ ${plural(problems, "problem")}${warnings ? ", " + plural(warnings, "warning") : ""}. Fix the problems before running Ratchet.`)
+    : warnings ? yellow(`! No problems, ${plural(warnings, "warning")}. Ratchet will run.`)
+    : green("✓ No problems. Ratchet is ready."));
+  return lines.join("\n");
+}

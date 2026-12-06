@@ -1,0 +1,758 @@
+import { afterAll, expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore, spent, type Task } from "../src/tasks/store.ts";
+import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
+import { combine } from "../src/tasks/review.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+/** Stage agents hand in their work over Ratchet's MCP server, so every engine here serves one. */
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+const serve = (engine: Engine, store: TaskStore) => { const s = serveMcp(engine, store); servers.push(s); return s; };
+
+async function tempRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  return dir;
+}
+
+/** Workers write the given files and commit. Reviewers hand in the given verdict. Every stage agent hands in through its MCP tool. */
+type Fake = { write: string[] | ((prompt: string) => string[]); verdict?: "approve" | "changes"; limited?: boolean; slow?: number; tokens?: number; peak?: { now: number; max: number } };
+function fakeAgents(opts: Fake): StartAgent {
+  return async (o) => {
+    let owned: string[] | undefined;
+    return {
+      async prompt(text: string) {
+        if (o.instructions?.includes("You are a spec agent")) {
+          owned ??= ownedFrom(text);
+          await callTool(o, "submit_spec", { markdown: specMarkdown(owned, "SPEC DRAFT\n" + briefOf(text)) });
+          o.onEvent({ kind: "done", stopReason: "end_turn" });
+          return;
+        }
+        if (opts.tokens) o.onEvent({ kind: "tokens", input: opts.tokens, output: 10, cacheRead: 5000, cacheWrite: 1000 });
+        if (o.instructions?.includes("You are a reviewer")) {
+          await callTool(o, "submit_verdict", verdictArgs(opts.verdict));
+        } else if (opts.limited) {
+          o.onEvent({ kind: "text", text: "You've hit your 5-hour limit · resets 12:40pm" });
+        } else {
+          if (opts.peak) { opts.peak.now++; opts.peak.max = Math.max(opts.peak.max, opts.peak.now); }
+          if (opts.slow) await Bun.sleep(opts.slow);
+          if (opts.peak) opts.peak.now--;
+          const files = typeof opts.write === "function" ? opts.write(text) : opts.write;
+          for (const f of files) await $`mkdir -p ${join(o.cwd, f, "..")} && echo x >> ${join(o.cwd, f)}`;
+          await $`git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
+          await callTool(o, "submit_build", { summary: "Done." });
+        }
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+}
+
+function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}) {
+  const cards: Card[] = [];
+  const notices: string[] = [];
+  const updates: string[] = [];
+  /** The news that woke the orchestrator, with the task it was about. */
+  const woke: { task?: string; text: string }[] = [];
+  const briefs: string[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec } }, store, agents,
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget });
+  /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
+  const specCard = async (taskId: string) => {
+    const find = () => cards.findLast((c) => c.taskId === taskId && c.id.includes("-spec-"))?.id;
+    for (let i = 0; i < 200 && !find(); i++) await Bun.sleep(25);
+    return find()!;
+  };
+  serve(engine, store);
+  return { engine, store, cards, notices, tasks, updates, woke, briefs, specCard };
+}
+
+function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[]) {
+  const agents: StartAgent = async (o) => ({
+    async prompt(text: string) {
+      if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+      prompts.push({ model: o.model, text });
+      if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
+      else if (o.instructions?.includes("researching")) await callTool(o, "submit_research", { notes: "RESEARCH NOTES" });
+      else if (o.instructions?.includes("designing")) await callTool(o, "submit_design", { design: "DESIGN PLAN" });
+      else { await $`echo x >> a.txt && git add -A && git commit -qm work`.cwd(o.cwd).nothrow(); await callTool(o, "submit_build", { summary: "Done." }); }
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+  serve(engine, store);
+  return { engine, store };
+}
+
+test("research and design run first, each with its own model, and hand their results on", async () => {
+  const repo = await tempRepo();
+  const prompts: { model?: string; text: string }[] = [];
+  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] }, design: { agent: "claude", model: "opus", checks: [] } }, prompts);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => prompts.some((p) => p.text.includes("DESIGN PLAN")));
+  expect(prompts.map((p) => p.model).slice(0, 3)).toEqual(["haiku", "opus", "sonnet"]);
+  expect(await h.store.read(t.id, "research.md")).toBe("RESEARCH NOTES");
+  expect(await h.store.read(t.id, "design.md")).toBe("DESIGN PLAN");
+  expect(prompts[1]!.text).toContain("RESEARCH NOTES");
+  expect(prompts[2]!.text).toContain("DESIGN PLAN");
+});
+
+test("the loader reads research and design, and leaves them off when absent", async () => {
+  const repo = await tempRepo();
+  expect((await loadWorkflow(repo)).research).toBeUndefined();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    research:\n      model: haiku\n      checks: ['true']\n    implement:\n      model: sonnet\n");
+  const w = await loadWorkflow(repo);
+  expect(w.research).toMatchObject({ model: "haiku", checks: ["true"] });
+  expect(w.design).toBeUndefined();
+});
+
+test("steps not in workflow.yaml are skipped", async () => {
+  const repo = await tempRepo();
+  const prompts: { model?: string; text: string }[] = [];
+  const h = stepHarness(repo, {}, prompts);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => prompts.length > 0);
+  expect(prompts[0]!.model).toBe("sonnet");
+  expect(await h.store.read(t.id, "research.md")).toBeUndefined();
+});
+
+test("a failing step check gives the step another round, then blocks the task", async () => {
+  const repo = await tempRepo();
+  const prompts: { model?: string; text: string }[] = [];
+  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: ["false"] } }, prompts);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await Bun.sleep(1500);
+  expect((await h.store.load(t.id))?.status).toBe("blocked");
+  expect(prompts.filter((p) => p.model === "haiku").length).toBe(3);
+});
+
+const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+
+/** Like fakeAgents, but the spec agent submits the given spec. */
+const specSays = (spec: string, opts: Fake): StartAgent => async (o) => {
+  const real = await fakeAgents(opts)(o);
+  return { ...real, async prompt(text: string) {
+    if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: spec }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+    return real.prompt(text);
+  } };
+};
+
+test("a new task's brief is the first thing in its thread", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  expect(h.briefs).toEqual([t.id + ": Make a"]);
+  await h.specCard(t.id);
+});
+
+test("the approved spec's owned paths replace the brief's, and show in the message", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, specSays(specMarkdown(["src/a.ts", "test/"]), { write: ["src/a.ts"] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.specCard("T1");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src/a.ts", "test"]);
+  expect((await h.store.load("T1"))?.owned).toEqual(["src/a.ts", "test"]);
+  expect(h.cards.at(-1)?.summary).toContain("src/a.ts, test");
+  expect(h.notices.some((n) => n.includes("no \"Owned paths\""))).toBe(false);
+});
+
+test("a spec with no owned paths is refused with the reason, and the agent's retry becomes the draft", async () => {
+  const repo = await tempRepo();
+  const answers: string[] = [];
+  const agents: StartAgent = async (o) => ({
+    async prompt() {
+      answers.push((await callTool(o, "submit_spec", { markdown: "# Add a\n\nNo section." })).text);
+      answers.push((await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "Second try") })).text);
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const h = harness(repo, agents);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.specCard("T1");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  expect(answers[0]).toContain('"Owned paths" needs at least one path in backticks');
+  expect(answers[0]).toContain('"What to build"');
+  expect(answers[1]).toContain("Received");
+  expect(await h.store.read("T1", "spec.md")).toContain("Second try");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src/a.ts"]);
+});
+
+test("a task waits for spec approval, builds, passes review and tries to open a PR", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"] }));
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make src/a.ts", owned: ["src"] });
+  expect(t.id).toBe("T1");
+  expect(h.tasks.get("T1")?.status).toBe("working");
+  const first = await h.specCard("T1");
+  expect(first).toMatch(/^T1-spec-/);
+  expect(h.cards[0]?.from).toBe("Spec agent");
+  expect(h.cards[0]?.summary).toContain("SPEC DRAFT");
+  expect(await h.store.read("T1", "spec.md")).toContain("Make src/a.ts");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+
+  await h.engine.decide(first, "approve");
+  await until(() => h.tasks.get("T1")?.stage === "merge" && h.tasks.get("T1")?.status === "done");
+  expect(h.tasks.get("T1")?.note).toContain("No remote, so no PR");
+  expect(h.notices).toContain("Approved T1's spec. A worker is starting.");
+  await until(() => h.tasks.get("T1")?.worktree === undefined);
+  expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
+  expect(h.updates.join()).toContain("the work is on branch ratchet/t1-add-a");
+  expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("work");
+  expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".ratchet/state/");
+});
+
+test("an edit outside owned paths goes back to the worker, then to you", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.status).toBe("needs-you");
+  expect(h.cards[1]!.summary).toContain("docs/b.md");
+});
+
+test("reviewers that want changes send the task back, then it comes to you", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.cards[1]!.stage).toBe("review");
+});
+
+test("a task's note goes when it moves, so \"open PR anyway\" leaves no review note behind", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.note).toBeTruthy();
+  const seen: (string | undefined)[] = [];
+  const stop = setInterval(() => { const t = h.tasks.get("T1"); if (t?.stage === "merge") seen.push(t.note); }, 1);
+  await h.engine.decide(h.cards[1]!.id, "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  clearInterval(stop);
+  expect(h.tasks.get("T1")?.note).not.toMatch(/review/i);
+  expect(seen.every((n) => !n || !/review|changes/i.test(n))).toBe(true);
+});
+
+test("a task passes when every reviewer approves, at the highest risk any gave", () => {
+  const ok = { reviewer: "r", verdict: "approve" as const, risk: "medium" as const, summary: "s", findings: [] };
+  expect(combine([ok, { ...ok, risk: "low" }])).toEqual({ pass: true, risk: "medium" });
+  expect(combine([ok, { ...ok, verdict: "changes" }]).pass).toBe(false);
+  expect(combine([]).pass).toBe(false);
+});
+
+test("a repo with no commits refuses the task, so the orchestrator can tell you", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q`.cwd(dir);
+  const h = harness(dir, fakeAgents({ write: [] }));
+  expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");
+});
+
+test("dropping a blocked task says so and wakes the orchestrator", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  await h.engine.decide(h.cards[1]!.id, "reject");
+  expect(h.notices).toContain("Stopped T1.");
+  expect(h.updates.at(-1)).toBe("[wake] The user stopped T1 at review.");
+  // Each stop wakes the orchestrator once, and says which task it was about: first the review stopped, then you did.
+  expect(h.woke.map((w) => w.task)).toEqual(["T1", "T1"]);
+  expect(h.woke.at(-1)!.text).toBe("The user stopped T1 at review.");
+});
+
+test("sweep removes worktrees of tasks that finished earlier, and keeps their branches", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await $`git worktree add -b ratchet/t9 .ratchet/state/worktrees/T9`.cwd(repo).quiet();
+  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree: join(repo, ".ratchet/state/worktrees/T9"), branch: "ratchet/t9" });
+  await h.engine.sweep();
+  expect(await $`git worktree list`.cwd(repo).text()).not.toContain("T9");
+  expect(await $`git branch --list ratchet/t9`.cwd(repo).text()).toContain("ratchet/t9");
+});
+
+test("a worker that hits the usage limit blocks the task and says why", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [], limited: true }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  expect(h.cards.at(-1)?.title).toContain("blocked");
+});
+
+test("resume turns an interrupted task into a card, and brings back waiting cards", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "working", owned: ["src"] });
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"], note: "No commits." });
+  await h.store.save({ id: "T3", title: "c", stage: "spec", status: "needs-you", owned: ["src"] });
+  await h.store.write("T3", "spec.md", "Build c");
+  await h.store.save({ id: "T4", title: "d", stage: "merge", status: "done", owned: [] });
+  await h.engine.resume();
+  expect(h.tasks.get("T1")?.status).toBe("blocked");
+  expect(h.tasks.get("T1")?.note).toContain("Ratchet closed while this was at build");
+  expect(h.cards.map((c) => c.taskId).sort()).toEqual(["T1", "T2", "T3"]);
+  expect(h.cards.find((c) => c.taskId === "T3")?.id).toMatch(/^T3-spec-/);
+  expect(h.updates.every((u) => !u.startsWith("[wake]"))).toBe(true);
+});
+
+/** Each worker writes src/<its task id>.ts, and nothing on later rounds. */
+const ownFile = (text: string) => { const id = text.match(/# Task (T\d+)/)?.[1]; return id ? [`src/${id}.ts`] : []; };
+const done = (h: ReturnType<typeof harness>, id: string) => h.tasks.get(id)?.status === "done";
+
+test("independent tasks run in parallel, up to the worker limit", async () => {
+  const repo = await tempRepo();
+  const peak = { now: 0, max: 0 };
+  const h = harness(repo, fakeAgents({ write: ownFile, slow: 150, peak }), 2);
+  for (const n of ["1", "2", "3"]) await h.engine.createTask({ title: n, brief: n, owned: [`src/T${n}.ts`] });
+  for (const id of ["T1", "T2", "T3"]) await h.engine.decide(await h.specCard(id), "approve");
+  expect(h.tasks.get("T3")?.status).toBe("queued");
+  expect(h.tasks.get("T3")?.note).toBe("Waiting for a free worker. 2 are busy.");
+  await until(() => ["T1", "T2", "T3"].every((id) => done(h, id)));
+  expect(peak.max).toBe(2);
+});
+
+test("tasks that own the same paths run one after the other", async () => {
+  const repo = await tempRepo();
+  const peak = { now: 0, max: 0 };
+  const h = harness(repo, fakeAgents({ write: ownFile, slow: 100, peak }));
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src"] });
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["src/T2.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.engine.decide(await h.specCard("T2"), "approve");
+  expect(h.tasks.get("T2")?.note).toBe("Waiting for T1, which owns some of the same paths.");
+  await until(() => done(h, "T1") && done(h, "T2"));
+  expect(peak.max).toBe(1);
+});
+
+test("a task that builds on another waits for it, then starts from its branch", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile, slow: 50 }));
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["src/T2.ts"], after: ["T1"] });
+  await h.engine.decide(await h.specCard("T2"), "approve");
+  expect(h.tasks.get("T2")?.note).toBe("Waiting for T1 to finish.");
+  expect(h.notices.at(-1)).toBe("Approved T2's spec. It's queued: waiting for T1 to finish.");
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => done(h, "T2"));
+  const t2 = h.tasks.get("T2")!;
+  expect(t2.prBase).toBe(h.tasks.get("T1")!.branch);
+  expect(await $`git show ${t2.branch}:src/T1.ts`.cwd(repo).nothrow().text()).toContain("x");
+});
+
+test("a task whose dependency is dropped comes to you", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }));
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["src/T2.ts"], after: ["T1"] });
+  await h.engine.decide(await h.specCard("T2"), "approve");
+  await h.engine.decide(await h.specCard("T1"), "reject");
+  await until(() => h.tasks.get("T2")?.status === "blocked");
+  expect(h.tasks.get("T2")?.note).toContain("T1 was dropped");
+});
+
+test("create_task refuses a dependency that doesn't exist", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  expect(h.engine.createTask({ title: "b", brief: "b", owned: ["src"], after: ["T9"] })).rejects.toThrow("There's no task T9");
+});
+
+test("owned paths overlap when one contains the other", async () => {
+  const { overlaps } = await import("../src/tasks/engine.ts");
+  expect(overlaps(["src"], ["src/a.ts"])).toBe(true);
+  expect(overlaps(["src/a.ts"], ["./src/a.ts"])).toBe(true);
+  expect(overlaps(["src/a"], ["src/ab"])).toBe(false);
+  expect(overlaps(["docs/"], ["src"])).toBe(false);
+});
+
+test("send_back gives a blocked task to its worker again with the note", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  const base = fakeAgents({ write: ownFile });
+  let fail = true;
+  const agents: StartAgent = async (o) => {
+    const s = await base(o);
+    return { ...s, async prompt(text: string) { prompts.push(text); if (fail && !o.instructions?.includes("reviewer") && !o.instructions?.includes("spec agent")) { fail = false; throw new Error("boom"); } return s.prompt(text); } };
+  };
+  const answered: string[] = [];
+  const h = harness(repo, agents);
+  (h.engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  await h.engine.sendBack("T1", "Use tabs");
+  await until(() => done(h, "T1"));
+  expect(answered).toEqual(["T1 sent back: Use tabs"]);
+  expect(prompts.some((p) => p.includes("Use tabs"))).toBe(true);
+});
+
+test("drop_task stops a task for good, even mid-build", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile, slow: 200 }));
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "working");
+  await h.engine.dropTask("T1", "Not needed");
+  await Bun.sleep(400);
+  expect((await h.store.load("T1"))?.status).toBe("dropped");
+  expect(h.cards.filter((c) => c.title.includes("blocked"))).toEqual([]);
+});
+
+test("a reply about a spec goes to its spec agent, and the revised draft is a new message with its own ID", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }));
+  await h.engine.createTask({ title: "a", brief: "old brief", owned: ["src/T1.ts"] });
+  const first = await h.specCard("T1");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  expect(await h.engine.replySpec("T1", "Make it smaller")).toBe(true);
+  await until(() => h.cards.filter((c) => c.taskId === "T1").length === 2);
+  const [one, two] = h.cards;
+  expect(two!.id).not.toBe(one!.id);
+  expect(two!.title).toBe("T1 a - approve the revised spec");
+  expect(two!.summary).toContain("Make it smaller");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  await h.engine.decide(two!.id, "approve");
+  expect(first).toBe(one!.id);
+  // Past its spec, a reply isn't for the spec agent any more.
+  expect(await h.engine.replySpec("T1", "x")).toBe(false);
+});
+
+test("a failing spec check gives the spec agent another round, then blocks the task, and retry drafts again", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, { checks: ["false"] });
+  await h.engine.createTask({ title: "a", brief: "b", owned: ["src/T1.ts"] });
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.stage).toBe("spec");
+  expect(h.tasks.get("T1")?.note).toContain("spec's checks still fail");
+  const blocked = h.cards.at(-1)!;
+  expect(blocked.id).toMatch(/^T1-blocked-/);
+  await h.engine.decide(blocked.id, "approve");
+  await until(() => h.cards.filter((c) => c.id.startsWith("T1-blocked-")).length === 2);
+  expect(h.tasks.get("T1")?.stage).toBe("spec");
+});
+
+test("every card gets its own ID", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }));
+  await h.engine.createTask({ title: "a", brief: "b", owned: ["src/T1.ts"] });
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  await h.engine.replySpec("T1", "again");
+  await h.engine.replySpec("T1", "and again").catch(() => {});
+  await until(() => h.cards.length >= 2);
+  expect(new Set(h.cards.map((c) => c.id)).size).toBe(h.cards.length);
+});
+
+test("the spec template: the project's wins over the user's, else the built-in one", async () => {
+  const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  expect(await loadSpecTemplate(repo, home)).toBe(defaultSpecTemplate);
+  expect(defaultSpecTemplate).toContain("Acceptance criteria");
+  await Bun.write(join(home, ".config/ratchet/spec.md"), "USER TEMPLATE");
+  expect(await loadSpecTemplate(repo, home)).toBe("USER TEMPLATE");
+  await Bun.write(join(repo, ".ratchet/spec.md"), "PROJECT TEMPLATE");
+  expect(await loadSpecTemplate(repo, home)).toBe("PROJECT TEMPLATE");
+});
+
+test("the loader reads the spec stage, defaulting to claude opus", async () => {
+  const repo = await tempRepo();
+  expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "claude", model: "opus", checks: [] });
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n");
+  expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "codex", model: "gpt-6.2", checks: ["true"], advance: "approve", instructions: "Use these skills: grill." });
+});
+
+test("the spec agent gets the brief and the template, its model and instructions, and is read-only", async () => {
+  const repo = await tempRepo();
+  const seen: { model?: string; instructions?: string; text: string; settings?: unknown }[] = [];
+  const agents: StartAgent = async (o) => ({
+    async prompt(text: string) { seen.push({ model: o.model, instructions: o.instructions, text, settings: o.settings }); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"]) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); },
+    async cancel() {}, close() {},
+  });
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, spec: { agent: "claude", model: "haiku", advance: "approve", instructions: "Be brief.", checks: [] } }, store, agents,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "Because b", owned: ["src/a.ts"] });
+  await until(() => seen.length > 0);
+  expect(seen[0]!.model).toBe("haiku");
+  expect(seen[0]!.instructions).toBe("You are a spec agent\n\nBe brief.");
+  expect(seen[0]!.text).toContain("Because b");
+  expect(seen[0]!.text).toContain("Acceptance criteria");
+  expect(seen[0]!.text).toContain("submit_spec");
+  expect(seen[0]!.text).not.toContain("Reply with the spec only");
+  expect(JSON.stringify(seen[0]!.settings)).toContain("PreToolUse");
+});
+
+test("tokens are recorded per step: input, cache writes and output count, cache reads are kept apart", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 100 }), 3, {});
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => h.tasks.get(t.id)?.status === "done");
+  const saved = await h.store.load(t.id);
+  expect(saved?.tokens?.implement).toEqual({ input: 100, output: 10, cacheRead: 5000, cacheWrite: 1000 });
+  expect(saved?.tokens?.review).toEqual({ input: 200, output: 20, cacheRead: 10000, cacheWrite: 2000 });
+  expect(spent(saved!)).toBe(3330);
+});
+
+test("a task that hits its token budget is blocked, with a message in the Inbox", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { task: 500 });
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  expect(h.tasks.get(t.id)?.note).toContain("budget");
+  expect(h.cards.at(-1)?.title).toContain("blocked");
+  // Retrying without raising the budget blocks it again, before any new work. Nothing changed, so it isn't announced twice.
+  const n = h.cards.length;
+  const told = h.updates.length;
+  await h.engine.decide(h.cards.at(-1)!.id, "approve");
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  await Bun.sleep(100);
+  expect(h.cards.length).toBe(n);
+  expect(h.updates.length).toBe(told);
+  expect(h.tasks.get(t.id)?.status).toBe("blocked");
+});
+
+test("a retry after a budget block in review resumes at review without re-running implement", async () => {
+  const repo = await tempRepo();
+  const budget: { task?: number } = { task: 2500 };
+  const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
+  const started: string[] = [];
+  const agents: StartAgent = async (o) => { started.push(o.role ?? "?"); return inner(o); };
+  const h = harness(repo, agents, 3, budget);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  expect(h.tasks.get(t.id)).toMatchObject({ stage: "review", step: "review" });
+  expect(started.filter((r) => r === "implement")).toHaveLength(1);
+  budget.task = 100_000;
+  await h.engine.decide(h.cards.at(-1)!.id, "approve");
+  await until(() => h.tasks.get(t.id)?.status === "done");
+  expect(started.filter((r) => r === "implement")).toHaveLength(1);
+});
+
+test("a config that fails to parse keeps the last good budgets and posts one notice naming the file", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }));
+  const config = join(repo, ".ratchet/config.json");
+  await Bun.write(config, JSON.stringify({ budget: { run: 777 } }));
+  expect((await h.engine.usage()).budget).toBe(777);
+  await Bun.write(config, "{ budget: ");
+  expect((await h.engine.usage()).budget).toBe(777);
+  expect((await h.engine.usage()).budget).toBe(777);
+  const posted = h.notices.filter((n) => n.includes(".ratchet/config.json"));
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toContain("JSON");
+  // Once it parses again, the file is picked up.
+  await Bun.write(config, JSON.stringify({ budget: { run: 888 } }));
+  expect((await h.engine.usage()).budget).toBe(888);
+});
+
+test("a run that hits its token budget starts no new work", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { run: 500 });
+  const a = await h.engine.createTask({ title: "A", brief: "a", owned: ["a"] });
+  const b = await h.engine.createTask({ title: "B", brief: "b", owned: ["b"] });
+  await h.engine.decide(await h.specCard(a.id), "approve");
+  await until(() => (h.tasks.get(a.id)?.tokens?.implement?.input ?? 0) > 0);
+  await h.engine.decide(await h.specCard(b.id), "approve");
+  await Bun.sleep(300);
+  expect(h.tasks.get(b.id)?.status).toBe("queued");
+  expect(h.tasks.get(b.id)?.note).toContain("budget");
+  expect(h.notices.some((n) => n.includes("token budget"))).toBe(true);
+});
+
+test("a spec prompt that fails while Ratchet quits makes no draft and leaves the task working at spec", async () => {
+  const repo = await tempRepo();
+  let release!: () => void;
+  const hold = new Promise<void>((r) => (release = r));
+  let started = 0;
+  const agents: StartAgent = async (o) => ({
+    async prompt() { started++; o.onEvent({ kind: "text", text: "partial" }); await hold; throw new Error("ACP connection closed"); },
+    async cancel() {}, close() {},
+  });
+  const h = harness(repo, agents);
+  const t = await h.engine.createTask({ title: "Add a", brief: "b", owned: ["src/a.ts"] });
+  await until(() => started > 0);
+  h.engine.closeAll();
+  release();
+  await Bun.sleep(150);
+  expect(h.cards.filter((c) => c.taskId === t.id)).toEqual([]);
+  expect(h.notices.filter((n) => n.includes("owned"))).toEqual([]);
+  expect(await Bun.file(join(repo, ".ratchet/state/tasks", t.id, "spec.md")).exists()).toBe(false);
+  const saved = await h.store.load(t.id);
+  expect([saved?.stage, saved?.status]).toEqual(["spec", "working"]);
+});
+
+test("a spec prompt that errors without a shutdown blocks the task, with no draft", async () => {
+  const repo = await tempRepo();
+  const agents: StartAgent = async () => ({ async prompt() { throw new Error("boom"); }, async cancel() {}, close() {} });
+  const h = harness(repo, agents);
+  const t = await h.engine.createTask({ title: "Add a", brief: "b", owned: ["src/a.ts"] });
+  await until(() => h.cards.some((c) => c.taskId === t.id));
+  expect(h.cards.some((c) => c.id.includes("-spec-"))).toBe(false);
+  expect((await h.store.load(t.id))?.status).toBe("blocked");
+});
+
+/**
+ * Workers leave files uncommitted, like a worker whose git commit was denied. The reviewer named "codex" does what the
+ * given function says each time it's prompted: throw, reply in text without handing in anything, or submit a verdict.
+ */
+type CodexSays = Error | string | ReturnType<typeof verdictArgs>;
+function noCommitAgents(files: string[], reviewer: (attempt: number) => CodexSays, seen?: { attempts: number }): StartAgent {
+  return async (o) => ({
+    async prompt(text: string) {
+      if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+      if (o.instructions?.includes("You are a reviewer")) {
+        if (o.agent === "claude") await callTool(o, "submit_verdict", verdictArgs("approve", { summary: "fine" }));
+        else {
+          const r = reviewer(seen ? seen.attempts++ : 0);
+          if (r instanceof Error) throw r;
+          if (typeof r === "string") o.onEvent({ kind: "text", text: r });
+          else await callTool(o, "submit_verdict", r);
+        }
+      } else {
+        for (const f of files) await $`mkdir -p ${join(o.cwd, f, "..")} && echo x >> ${join(o.cwd, f)}`;
+        await callTool(o, "submit_build", { summary: "Done." });
+      }
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
+  });
+}
+const twoReviewers = { ...defaultWorkflow, reviewers: [{ agent: "claude" as const }, { agent: "codex" as const, model: "gpt-6.2" }] };
+async function approved(repo: string, agents: StartAgent, workflow = twoReviewers) {
+  const h = harness(repo, agents);
+  (h.engine as any).workflow = workflow;
+  await h.engine.createTask({ title: "Add truncate(s, n)", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  return h;
+}
+
+test("Ratchet commits the worker's changes with a message from the task title", async () => {
+  const repo = await tempRepo();
+  const h = await approved(repo, noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: ["src/a.ts:1 nit"] })));
+  await until(() => h.tasks.get("T1")?.status === "done");
+  const branch = h.tasks.get("T1")!.branch!;
+  expect((await $`git log --format=%s ${branch}`.cwd(repo).text()).split("\n")[0]).toBe("feat: add truncate(s, n)");
+  expect(await $`git show --name-only --format= ${branch}`.cwd(repo).text()).toContain("src/a.ts");
+  // What the reviewers flagged reaches the orchestrator.
+  expect(h.updates.join("\n")).toContain("codex/gpt-6.2: approve, low risk. fine\n  - src/a.ts:1 nit");
+});
+
+test("changes outside owned paths are put back and never committed: the worker gets one prompt, then the task blocks", async () => {
+  const repo = await tempRepo();
+  const h = await approved(repo, noCommitAgents(["src/a.ts", "docs/b.md"], () => new Error("unused")));
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.note).toContain("docs/b.md");
+  expect(await Bun.file(join(h.tasks.get("T1")!.worktree!, "docs/b.md")).exists()).toBe(false);
+  expect(await $`git log --format=%s ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).not.toContain("feat:");
+});
+
+test("a reviewer that never hands in a verdict, even after a reminder, is retried once, then blocks the task and is quoted", async () => {
+  const repo = await tempRepo();
+  const seen = { attempts: 0 };
+  const h = await approved(repo, noCommitAgents(["src/a.ts"], () => "The model `gpt-6.2` does not exist or you do not have access to it.", seen));
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  // Two tries, each a prompt and a reminder.
+  expect(seen.attempts).toBe(4);
+  const note = h.tasks.get("T1")!.note!;
+  expect(note).toContain("codex/gpt-6.2");
+  expect(note).toContain("does not exist");
+  expect(h.cards.at(-1)?.actions).toEqual(["retry", "drop"]);
+  expect(h.updates.join()).toContain("blocked at review");
+});
+
+test("a reviewer that errors once is retried and the review goes on", async () => {
+  const repo = await tempRepo();
+  const h = await approved(repo, noCommitAgents(["src/a.ts"], (n) => n === 0 ? new Error("boom") : verdictArgs(), { attempts: 0 }));
+  await until(() => h.tasks.get("T1")?.status === "done");
+});
+
+test("a reviewer's model is optional", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n  build:\n    implement: {}\n");
+  const w = await loadWorkflow(repo);
+  expect(w.reviewers).toEqual([{ agent: "codex", model: undefined }]);
+  expect(w.implement.model).toBeUndefined();
+  expect(w.spec.model).toBeUndefined();
+});
+
+test("the merge block is read under stages, as SPEC shows it, and at the top level", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n    maxLines: 200\n");
+  expect((await loadWorkflow(repo)).merge).toMatchObject({ maxRisk: "low", maxLines: 200 });
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "merge:\n  maxRisk: medium\n");
+  expect((await loadWorkflow(repo)).merge.maxRisk).toBe("medium");
+});
+
+async function atReview(repo: string, extra: Partial<Task> = {}) {
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const verdicts = [
+    { reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] },
+    { reviewer: "codex/gpt", verdict: "approve", risk: "low", summary: "ok", findings: [] },
+  ];
+  await h.store.save({ id: "T1", title: "a", stage: "review", status: "needs-you", owned: ["src"], ...extra });
+  await h.store.write("T1", "review.json", JSON.stringify(verdicts));
+  return h;
+}
+
+test("overrule records the reason on the task, in its events and in the thread, and holds the PR", async () => {
+  const h = await atReview(await tempRepo());
+  const answered: string[] = [];
+  (h.engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
+  const t = (await h.store.load("T1"))!;
+  expect(t.overruled).toBe("claude/opus overruled: Tabs are not in the spec");
+  expect(t.risk).toBe("medium");
+  expect(answered).toEqual(["T1 overruled claude/opus: Tabs are not in the spec"]);
+  const events = (await h.store.read("T1", "events.jsonl"))!;
+  expect(events).toContain('"move":"overrule"');
+  expect(events).toContain("Tabs are not in the spec");
+});
+
+test("overrule refuses a reviewer who approved, an unknown one, no reason and a task not at review", async () => {
+  const repo = await tempRepo();
+  const h = await atReview(repo);
+  await expect(h.engine.overrule("T1", "codex/gpt", "x")).rejects.toThrow("approved T1");
+  await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow("no reviewer called nobody");
+  await expect(h.engine.overrule("T1", "claude/opus", " ")).rejects.toThrow("written reason");
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
+  await expect(h.engine.overrule("T2", "claude/opus", "x")).rejects.toThrow("only a task whose reviewers still want changes");
+});
+
+test("the round limit stops the orchestrator sending a task back from review again and again", async () => {
+  const h = await atReview(await tempRepo(), { sentBack: 2 });
+  await expect(h.engine.sendBack("T1", "again")).rejects.toThrow("Overrule a reviewer with a reason, ask the user, or drop it");
+});
+
+test("ask_user posts the question to the task's thread, and every choice is recorded", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Tabs or spaces?");
+  expect(h.cards.at(-1)!.summary).toContain("Tabs or spaces?");
+  expect(h.cards.at(-1)!.actions).toEqual(["open PR anyway", "stop"]);
+  await h.engine.dropTask("T1", "not worth it");
+  const events = (await h.store.read("T1", "events.jsonl"))!;
+  expect(events).toContain('"move":"ask_user"');
+  expect(events).toContain('"move":"drop"');
+});

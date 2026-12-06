@@ -1,0 +1,622 @@
+import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type Accessor } from "solid-js";
+import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type KeyBinding } from "@opentui/core";
+import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
+import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
+import { TextAttributes } from "@opentui/core";
+import { runShell } from "./shell.ts";
+import { log } from "../log.ts";
+import { fonts } from "@opentui/core";
+import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
+import { type ChatItem, type Message, type Model } from "./model.ts";
+import type { Task } from "./model.ts";
+import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
+import { AnswerKeys, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
+
+export const PANEL_WIDTH = 40;
+/** Below this width the task panel collapses so the chat keeps its room. */
+export const PANEL_MIN_COLUMNS = 120;
+
+export type AppProps = {
+  model: Model;
+  onSubmit: (text: string) => void;
+  onQuit: () => void;
+  /** A decision you made on a message with a or r. The handler records it (recordDecision) before it returns, then acts on it. */
+  onDecide?: (messageId: string, choice: "approve" | "reject") => void;
+  /** A written reply in a task's thread. The handler records it (recordReply) before it returns. It goes to the spec agent in spec, and to the orchestrator otherwise. */
+  onReply?: (taskId: string, text: string) => void;
+  /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
+  agentFor?: (task: Task) => string | undefined;
+  /** Runs a command for !, in the repo root. Without it, Ratchet runs it in the current directory. */
+  onShell?: (command: string) => Promise<{ output: string; code: number }>;
+  /** The orchestrator's adapter and model, like "claude (opus)", shown beside the tokens. */
+  agent?: string;
+  /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
+  onCopy?: (text: string) => void;
+};
+
+
+/** Key hints: the key in the terminal's text colour, its label dimmed. With `dim`, both are dim, so they never read as text above them. */
+export function Keys(props: { keys: [string, string][]; dim?: boolean }) {
+  return (
+    <text fg={props.dim ? colour.dim : colour.text} wrapMode="none">
+      <For each={props.keys}>
+        {([k, label], i) => (
+          <>
+            <span style={{ fg: props.dim ? colour.dim : colour.text, attributes: TextAttributes.BOLD }}>{k}</span>
+            <span style={{ fg: colour.dim }}>{" " + label + (i() < props.keys.length - 1 ? "   " : "")}</span>
+          </>
+        )}
+      </For>
+    </text>
+  );
+}
+
+/** The app's one Markdown style, shared by every message. */
+const MarkdownStyle = createContext<Accessor<SyntaxStyle>>();
+
+/**
+ * Markdown styles drawn from the theme, so headings, code and emphasis follow your terminal's colours. The style is
+ * native and Ratchet owns it, so it's made again whenever the colours change (the palette arrives, or the terminal
+ * switches light or dark). The old one is destroyed once the markdown has moved to the new one, the last with the app.
+ */
+function createMarkdownStyle() {
+  const renderer = useRenderer();
+  const made: SyntaxStyle[] = [];
+  onCleanup(() => { for (const s of made.splice(0)) s.destroy(); });
+  return createMemo(() => {
+    const old = made.splice(0);
+    if (old.length) renderer.requestAnimationFrame(() => { for (const o of old) o.destroy(); });
+    const s = SyntaxStyle.fromStyles({
+    default: { fg: colour.text },
+    "markup.heading": { fg: stageColour.plan, bold: true },
+    "markup.strong": { fg: colour.text, bold: true },
+    "markup.italic": { fg: colour.text, italic: true },
+    "markup.raw": { fg: stageColour.build },
+    "markup.list": { fg: colour.dim },
+    "markup.quote": { fg: colour.dim, italic: true },
+    "markup.link": { fg: stageColour.spec, underline: true },
+    "markup.link.url": { fg: colour.dim, underline: true },
+    "markup.strikethrough": { fg: colour.dim, strikethrough: true },
+    conceal: { fg: colour.dim },
+  }, renderer.nativeScene); made.push(s); return s; });
+}
+
+export function Md(props: { text: string; streaming?: boolean; marginTop?: number }) {
+  const style = useContext(MarkdownStyle);
+  if (!style) throw new Error("Md needs the App's MarkdownStyle");
+  return <markdown content={props.text} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={props.marginTop} />;
+}
+
+
+/** Enter sends. Shift+Enter, Alt+Enter or Ctrl+J starts a new line. */
+const inputKeys: KeyBinding[] = [
+  { name: "return", action: "submit" },
+  { name: "kpenter", action: "submit" },
+  { name: "return", shift: true, action: "newline" },
+  { name: "return", meta: true, action: "newline" },
+  { name: "linefeed", action: "newline" },
+  { name: "j", ctrl: true, action: "newline" },
+];
+/** The input's own keys, for the key list. */
+const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
+/** The message box grows with what you type, up to this many lines. */
+const MAX_INPUT_LINES = 8;
+
+const spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+function Spinner(props: { label: string; marginTop?: number }) {
+  const [i, setI] = createSignal(0);
+  const timer = setInterval(() => setI((n) => (n + 1) % spinnerFrames.length), 80);
+  onCleanup(() => clearInterval(timer));
+  return <text fg={stageColour.plan} marginTop={props.marginTop ?? 1}>{spinnerFrames[i()] + " "}<span style={{ fg: colour.dim }}>{props.label}</span></text>;
+}
+
+/** Blends between colours: t from 0 to 1 runs from the first to the last. */
+export function blend(colours: string[], t: number): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const at = Math.min(colours.length - 1.0001, Math.max(0, t * (colours.length - 1)));
+  const i = Math.floor(at), f = at - i;
+  const a = rgb(colours[i]!), b = rgb(colours[i + 1]!);
+  return "#" + a.map((v, k) => Math.round(v + (b[k]! - v) * f).toString(16).padStart(2, "0")).join("");
+}
+
+/** A glyph's cells, with the font's shadow cells marked. Glyphs carry <c1> for the letter and <c2> for its shadow. */
+type Cell = { ch: string; shadow: boolean };
+
+/** The rows of a word in an ASCII font as cells, so the logo can colour each one. */
+export function logoRows(word: string, font: "tiny" | "block"): Cell[][] {
+  const f = fonts[font] as { lines: number; chars: Record<string, string[]>; letterspace_size: number };
+  const rows: Cell[][] = Array.from({ length: f.lines }, () => []);
+  for (const letter of word.toUpperCase()) {
+    (f.chars[letter] ?? []).forEach((line, y) => {
+      let shadow = false;
+      for (const part of line.split(/(<\/?c\d>)/)) {
+        if (/^<c\d>$/.test(part)) shadow = part === "<c2>";
+        else if (!part.startsWith("</")) for (const ch of part) rows[y]!.push({ ch, shadow });
+      }
+    });
+    for (const row of rows) for (let i = 0; i < f.letterspace_size; i++) row.push({ ch: " ", shadow: false });
+  }
+  return rows;
+}
+
+/**
+ * The logo when Ratchet opens: RATCHET in a diagonal gradient, like lolcat, through the terminal's own red, yellow,
+ * green, cyan, blue and magenta, with no shadow. A cell is about twice as tall as wide, so a row counts double.
+ * It goes once the conversation starts.
+ */
+function Welcome(props: { width: number }) {
+  const rows = () => logoRows("ratchet", props.width >= 66 ? "block" : "tiny");
+  const reach = () => Math.max(1, Math.max(...rows().map((r) => r.length)) + 2 * rows().length);
+  return (
+    <box flexDirection="column" alignItems="center" marginTop={2}>
+      <box flexDirection="column">
+        <For each={rows()}>
+          {(row, y) => (
+            <text selectable={false}>
+              <For each={row}>
+                {(c, x) => <span style={{ fg: blend(rainbow, (x() + 2 * y()) / reach()) }}>{c.shadow ? " " : c.ch}</span>}
+              </For>
+            </text>
+          )}
+        </For>
+      </box>
+      <text fg={colour.dim} marginTop={1}>Plan with the orchestrator. Ratchet builds, reviews and opens the PRs.</text>
+    </box>
+  );
+}
+
+/** Tokens, short: 950, 45k, 1.2M. */
+export const shortTokens = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(1) + "M");
+
+/** Shortens s to n columns with an ellipsis. */
+export const clip = (s: string, n: number) => (n <= 0 ? "" : s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+/**
+ * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens. When the rule is short,
+ * "working" goes first, then the adapter and model. Tokens stay.
+ */
+export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋"): string {
+  const parts = (withW: boolean, withAgent: boolean) =>
+    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens"].filter(Boolean).join(" · ");
+  const fits = [parts(true, true), parts(false, true), parts(false, false)].find((p) => p.length + 2 <= room);
+  return fits ?? parts(false, false);
+}
+
+/** Ratchet's and the orchestrator's background steps: tool calls, notices and records of your answers. */
+const background = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "shell";
+
+/**
+ * Splits the chat into what you read and what went on in the background. Consecutive background steps share one
+ * quiet block on a rail, so the orchestrator's words and yours stand apart from them.
+ */
+export function groupItems(kinds: string[]): { activity: boolean; items: number[] }[] {
+  const groups: { activity: boolean; items: number[] }[] = [];
+  kinds.forEach((k, i) => {
+    const last = groups[groups.length - 1];
+    if (background(k) && last?.activity) last.items.push(i);
+    else groups.push({ activity: background(k), items: [i] });
+  });
+  return groups;
+}
+
+/** The last lines of a command's output, which is all the chat shows. */
+export const shellTail = (output: string, n = 20) => output.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
+
+/** One background step. With a width, it stays on one line and is cut with …, like a list row. */
+export function ActivityLine(props: { item: ChatItem; width?: number }) {
+  const fit = (s: string) => (props.width ? clip(s, props.width) : s);
+  const wrap = () => (props.width ? "none" : "word");
+  return (
+    <Switch>
+      <Match when={props.item.kind === "record" && props.item}>
+        {(it) => (
+          <text fg={colour.dim} wrapMode={wrap()}>
+            <span style={{ fg: answerColour(it().answer) }}>{answerMark[it().answer] + " "}</span>
+            {fit(it().text)}
+          </text>
+        )}
+      </Match>
+      <Match when={props.item.kind === "tool" && props.item}>
+        {(it) => <text fg={colour.faint} wrapMode={wrap()}>{fit((it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title)}</text>}
+      </Match>
+      <Match when={props.item.kind === "notice" && props.item}>
+        {(it) => <text fg={colour.dim} wrapMode={wrap()}>{fit("· " + it().text)}</text>}
+      </Match>
+      <Match when={props.item.kind === "shell" && props.item}>
+        {(it) => (
+          <box flexDirection="column">
+            <text fg={colour.needsYou}>{"! " + it().command}</text>
+            <Show when={it().output}><text fg={colour.dim}>{shellTail(it().output)}</text></Show>
+          </box>
+        )}
+      </Match>
+    </Switch>
+  );
+}
+
+export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Task panel";
+/** A key binding. One with a desc shows in the key list, under its group. */
+export type Bind = { key: string; cmd: () => void | false; desc?: string; group?: KeyGroupTitle };
+/** A keymap layer: its bindings work while enabled says so. */
+export type KeyLayer = { enabled: () => boolean; bindings: Bind[] };
+type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
+
+/**
+ * The key list, built from the same bindings the keymap runs, so it can't drift from them. Bindings that share a
+ * group and a desc share a row, like j/k.
+ */
+export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}): HelpGroup[] {
+  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Task panel"];
+  return titles.map((title) => {
+    const rows = new Map<string, string[]>();
+    for (const [k, desc] of extra[title] ?? []) rows.set(desc, [k]);
+    for (const b of layers.flatMap((l) => l.bindings)) {
+      if (b.group !== title || !b.desc) continue;
+      const keys = rows.get(b.desc) ?? [];
+      const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
+      const shown = names[b.key] ?? b.key;
+      if (!keys.includes(shown)) keys.push(shown);
+      rows.set(b.desc, keys);
+    }
+    return { title, keys: [...rows].map(([desc, keys]) => [keys.join("/"), desc] as [string, string]) };
+  });
+}
+
+const HELP_WIDTH = 84;
+
+function KeyGroup(props: { group: HelpGroup; current: boolean; first: boolean }) {
+  return (
+    <box flexDirection="column" marginTop={props.first ? 0 : 1}>
+      <text fg={props.current ? colour.text : colour.dim} attributes={TextAttributes.BOLD}>{props.group.title}</text>
+      <For each={props.group.keys}>
+        {([k, label]) => <text fg={colour.dim}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + k.padEnd(13)}</span>{label}</text>}
+      </For>
+    </box>
+  );
+}
+
+/** The key list: two columns, centred over the screen. */
+function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; width: number }) {
+  const groups = () => props.groups.filter((g) => props.panel || g.title !== "Task panel");
+  const half = () => Math.ceil(groups().length / 2);
+  const col = (gs: HelpGroup[]) => (
+    <box flexDirection="column" width={(HELP_WIDTH - 4) / 2}>
+      <For each={gs}>{(g, i) => <KeyGroup group={g} current={g.title.toLowerCase() === props.screen} first={i() === 0} />}</For>
+    </box>
+  );
+  return (
+    <box position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={Math.min(HELP_WIDTH, props.width)}
+      border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
+      <box flexDirection="row">
+        {col(groups().slice(0, half()))}
+        {col(groups().slice(half()))}
+      </box>
+      <text fg={colour.faint} marginTop={1}>any key closes this</text>
+    </box>
+  );
+}
+
+export function Item(props: { item: ChatItem; model: Model; youBg?: string; last: boolean }) {
+  return (
+    <Switch>
+      <Match when={props.item.kind === "you" && props.item}>
+        {(it) => (
+          <box marginTop={1} backgroundColor={props.youBg} paddingLeft={1} paddingRight={1}>
+            <text fg={colour.text} attributes={TextAttributes.BOLD}>{"› " + it().text}</text>
+          </box>
+        )}
+      </Match>
+      <Match when={props.item.kind === "orchestrator" && props.item}>
+        {(it) => <Md text={it().text} marginTop={1} streaming={props.last && props.model.state.busy} />}
+      </Match>
+      <Match when={props.item.kind === "tool" && props.item}>
+        {(it) => <text fg={colour.dim}>{"  " + (it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title}</text>}
+      </Match>
+      <Match when={props.item.kind === "warning" && props.item}>
+        {(it) => <text fg={colour.needsYou} marginTop={1}>{"⚠ " + it().text}</text>}
+      </Match>
+      <Match when={props.item.kind === "notice" && props.item}>
+        {(it) => <text fg={colour.dim} marginTop={1}>{it().text}</text>}
+      </Match>
+      <Match when={props.item.kind === "record" && props.item}>
+        {(it) => (
+          <text fg={colour.dim} marginTop={1}>
+            <span style={{ fg: answerColour(it().answer) }}>{answerMark[it().answer] + " "}</span>
+            {it().text}
+          </text>
+        )}
+      </Match>
+    </Switch>
+  );
+}
+
+export function App(props: AppProps) {
+  const m = props.model;
+  const s = m.state;
+  const dims = useTerminalDimensions();
+  let input: TextareaRenderable | undefined;
+  const [inputLines, setInputLines] = createSignal(1);
+  /** The line starts with !, so it's a shell command and the rule says so. */
+  const [bang, setBang] = createSignal(false);
+  const send = () => {
+    const text = input?.plainText.trim() ?? "";
+    if (!text) return;
+    if (s.screen === "chat" && text.startsWith("!")) {
+      const command = text.slice(1).trim();
+      if (!command) return;
+      input?.setText("");
+      setInputLines(1);
+      setBang(false);
+      log("tui", "shell", { command });
+      void (props.onShell ?? runShell)(command).then((r) => { log("tui", "shell_result", { command, code: r.code, tail: shellTail(r.output) }); m.shell(command, r.output, r.code); });
+      return;
+    }
+    if (s.screen === "tasks") {
+      // A reply answers the thread's latest waiting message, if any, and goes on to the spec agent or the orchestrator.
+      // onReply records it in the thread before it returns, so the thread is up to date when the view moves on.
+      const id = s.thread;
+      if (!id) return;
+      const msg = m.current();
+      const before = m.waitingTasks();
+      props.onReply?.(id, text);
+      m.setReplying(false);
+      if (msg) m.advance(id, before);
+      threadScroll?.scrollTo(Infinity);
+    } else { log("tui", "send", { text }); props.onSubmit(text); }
+    input?.setText("");
+    setInputLines(1);
+  };
+  // Wrapped lines count too, so a long line grows the box instead of scrolling out of sight.
+  // The wrapped count is known only after layout, so measure again once the frame has drawn.
+  const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
+  let threadScroll: ScrollBoxRenderable | undefined;
+  const measureInput = () => {
+    setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
+    setInputLines(lines());
+    renderer.requestAnimationFrame(() => setInputLines(lines()));
+  };
+  const [copied, setCopied] = createSignal(false);
+  const [help, setHelp] = createSignal(false);
+  const renderer = useRenderer();
+  // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
+  onMount(() => {
+    // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
+    const read = (reason: string, mode?: "light" | "dark" | null) => {
+      const fallback = () => { const m = mode ?? renderer.themeMode; if (m) useMode(m); log("tui", "theme", { reason, mode: m, palette: false, band: colour.band }); };
+      renderer.clearPaletteCache();
+      renderer.getPalette({ timeout: 300 })
+        .then((p) => {
+          usePalette(p.palette, p.defaultForeground, p.defaultBackground);
+          if (!p.defaultBackground) fallback();
+          else log("tui", "theme", { reason, mode: mode ?? renderer.themeMode, palette: true, background: p.defaultBackground, foreground: p.defaultForeground, band: colour.band });
+        })
+        .catch(fallback);
+    };
+    read("launch");
+    const onMode = (mode: "light" | "dark") => read("theme_mode", mode);
+    renderer.on(CliRenderEvents.THEME_MODE, onMode);
+    onCleanup(() => renderer.off(CliRenderEvents.THEME_MODE, onMode));
+  });
+
+  // Ratchet takes the mouse, so the terminal can't select. Drag to select and it copies when you let go.
+  useSelectionHandler((sel) => {
+    if (sel.isDragging) return;
+    const text = sel.getSelectedText();
+    if (!text) return;
+    if (props.onCopy) props.onCopy(text);
+    else renderer.copyToClipboardOSC52(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  });
+  // Only the kinds decide the grouping, so streamed text doesn't rebuild it.
+  const groups = createMemo(() => groupItems(s.items.map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const showPanel = () => dims().width >= PANEL_MIN_COLUMNS;
+  const chatWidth = () => dims().width - (showPanel() ? PANEL_WIDTH : 0) - 2;
+  const panelFocused = () => s.screen === "chat" && s.focus === "panel" && showPanel();
+  const grid = () => panelGrid(s.tasks, s.view, PANEL_WIDTH - 2);
+  /** The selected task, shown only while the panel has focus. It starts on the first chip you can see. */
+  const current = () => (s.selectedTask && grid().flat().includes(s.selectedTask) ? s.selectedTask : grid().flat()[0]);
+  const selectedTask = () => (panelFocused() ? current() : undefined);
+  /** A click on a task opens it, and the panel takes focus. */
+  const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
+  const openedTask = () => s.tasks.find((t) => t.id === s.thread);
+  const position = () => { const order = m.taskOrder(); return order.length > 1 ? `${order.findIndex((t) => t.id === s.thread) + 1}/${order.length}` : undefined; };
+  const tint = () => (s.planning ? stageColour.plan : colour.faint);
+
+  // Ratchet owns shutdown: onQuit stops its agents and server, then closes the renderer.
+  const quit = () => { log("tui", "quit"); props.onQuit(); };
+  // Ctrl+C twice within two seconds quits, so one stray press doesn't.
+  const [armed, setArmed] = createSignal(false);
+  let disarm: ReturnType<typeof setTimeout> | undefined;
+  const ctrlC = () => {
+    if (armed()) return quit();
+    setArmed(true);
+    clearTimeout(disarm);
+    disarm = setTimeout(() => setArmed(false), 2000);
+  };
+
+  // The chat follows new messages while you're at the bottom (sticky scroll). Scroll up and it stays where you put
+  // it, until you send something.
+  let chat: ScrollBoxRenderable | undefined;
+  createEffect(on(() => s.items.filter((x) => x.kind === "you").length, () => chat?.scrollTo(Infinity), { defer: true }));
+
+  createEffect(on(() => s.thread, () => threadScroll?.scrollTo(Infinity), { defer: true }));
+
+  // Every key but typing goes through the keymap. Layers turn on by where you are.
+  const reading = () => s.screen === "tasks" && !s.replying;
+  const inPanel = panelFocused;
+  const decide = (choice: "approve" | "reject") => {
+    const msg = m.current();
+    if (!msg || msg.answer) return;
+    const before = m.waitingTasks();
+    // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
+    props.onDecide?.(msg.id, choice);
+    m.advance(msg.taskId, before);
+  };
+  const reply = () => { if (!s.thread) return false; m.setReplying(true); };
+  const openCurrent = () => { const id = current(); if (id) openTask(id); };
+  const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
+  const moveTask = (dir: "left" | "right" | "up" | "down") => { const id = moveOnGrid(grid(), current(), dir); if (id) m.selectTask(id); };
+  /** A click anywhere in the panel takes you into it. Esc takes you back to typing. */
+  const enterPanel = () => { if (s.screen === "chat") m.setFocus("panel"); };
+  const layers: KeyLayer[] = [
+    { enabled: () => true, bindings: [
+      { key: "tab", cmd: () => { m.toggleScreen(); log("tui", "tab", { screen: s.screen }); }, desc: "chat ⇄ tasks", group: "Anywhere" },
+      { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
+    ] },
+    // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
+    { enabled: () => s.screen === "chat" && s.focus === "input", bindings: [
+      { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list (empty input)", group: "Anywhere" },
+    ] },
+    { enabled: () => !m.typing(), bindings: [
+      { key: "?", cmd: () => setHelp(true) },
+    ] },
+    { enabled: inPanel, bindings: [
+      { key: "left", cmd: () => moveTask("left"), desc: "move between tasks", group: "Task panel" },
+      { key: "right", cmd: () => moveTask("right"), desc: "move between tasks", group: "Task panel" },
+      { key: "up", cmd: () => moveTask("up"), desc: "move between tasks", group: "Task panel" },
+      { key: "down", cmd: () => moveTask("down"), desc: "move between tasks", group: "Task panel" },
+      { key: "h", cmd: () => moveTask("left") },
+      { key: "l", cmd: () => moveTask("right") },
+      { key: "k", cmd: () => moveTask("up") },
+      { key: "j", cmd: () => moveTask("down") },
+      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Task panel" },
+      { key: "space", cmd: openCurrent },
+      { key: "v", cmd: () => m.toggleView(), desc: "factory ⇄ dashboard", group: "Task panel" },
+      { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Task panel" },
+      { key: "q", cmd: () => quit(), desc: "quit", group: "Task panel" },
+    ] },
+    { enabled: reading, bindings: [
+      { key: "j", cmd: () => moveThread(1), desc: "next or previous task", group: "Tasks" },
+      { key: "k", cmd: () => moveThread(-1), desc: "next or previous task", group: "Tasks" },
+      { key: "down", cmd: () => moveThread(1) },
+      { key: "up", cmd: () => moveThread(-1) },
+      { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
+      { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
+      { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
+      { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
+      { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
+      { key: "escape", cmd: () => m.toggleScreen(), desc: "back to the chat", group: "Tasks" },
+    ] },
+    { enabled: () => s.screen === "tasks" && s.replying, bindings: [
+      { key: "escape", cmd: () => m.setReplying(false) },
+    ] },
+  ];
+  const helpGroups = keyList(layers, { Chat: INPUT_HELP, "Task panel": [["click", "go in, or open a task"]] });
+  const keymap = createDefaultOpenTuiKeymap(renderer);
+  const disposers = [
+    // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
+    keymap.intercept("key", (ctx) => {
+      if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
+      setHelp(false);
+      ctx.consume();
+    }, { priority: 100 }),
+    ...layers.map((l) => keymap.registerLayer({ enabled: l.enabled, bindings: l.bindings.map(({ key, cmd, desc, group }) => (desc && group ? { key, cmd, desc, group } : { key, cmd })) })),
+  ];
+  onCleanup(() => { for (const d of disposers) d(); });
+
+  const mdStyle = createMarkdownStyle();
+  // Working tasks show in the header only when the Factory panel, which already shows them, is hidden.
+  const working = () => (showPanel() ? 0 : s.tasks.filter(beingWorked).length);
+  // One timer turns the spinner on the rule while tasks are working.
+  const [spin, setSpin] = createSignal(0);
+  const spinTimer = setInterval(() => { if (working()) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  onCleanup(() => clearInterval(spinTimer));
+  const status = () => ruleStatus(chatWidth() - 4, working(), s.tokens, props.agent, spinnerFrames[spin()]);
+  // Short notices about what you just did sit on the input's rule, where you're looking.
+  // A notice about what you just did takes the rule's place for a moment.
+  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : undefined);
+
+  return (
+    <MarkdownStyle.Provider value={mdStyle}>
+    <box flexDirection="column" width="100%" height="100%">
+      <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1}>
+        <text fg={colour.text}>ratchet</text>
+        <text fg={tint()}>{s.planning ? "  planning" : ""}</text>
+        <text fg={colour.blocked}>{s.halted ? "  halted" : ""}</text>
+        <text fg={colour.faint}>{"   │   "}</text>
+        <text fg={s.screen === "chat" ? colour.text : colour.dim} attributes={s.screen === "chat" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0}>Chat</text>
+        <text>{"  "}</text>
+        <text fg={s.screen === "tasks" ? colour.text : colour.dim} attributes={s.screen === "tasks" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0}>Tasks</text>
+        {/* Everything waiting needs a decision from you, so the count is red. */}
+        <Show when={m.waitingTasks().length}>{(n) => <text fg={colour.blocked}>{" (" + n() + ")"}</text>}</Show>
+        <box flexGrow={1} />
+        <Keys keys={[["?", "keys"]]} />
+      </box>
+
+      <box flexDirection="row" flexGrow={1}>
+        <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
+          <Show when={s.screen === "chat"} fallback={
+            <>
+              <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
+                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
+                  {(t) => (
+                    <>
+                      <ThreadHeader task={t()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
+                      <scrollbox ref={(el: ScrollBoxRenderable) => (threadScroll = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
+                        <ThreadBody model={m} taskId={t().id} width={chatWidth()} />
+                      </scrollbox>
+                    </>
+                  )}
+                </Show>
+              </box>
+              <AnswerKeys message={m.current()} task={openedTask()} />
+            </>
+          }>
+            <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
+              <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
+              <Index each={groups()}>
+                {(g) => (
+                  <Show when={g().activity} fallback={<Item item={s.items[g().items[0]!]!} model={m} youBg={colour.you} last={g().items[0] === s.items.length - 1} />}>
+                    <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
+                      <Index each={g().items}>{(i) => <ActivityLine item={s.items[i()]!} />}</Index>
+                    </box>
+                  </Show>
+                )}
+              </Index>
+              <Show when={s.busy}><Spinner label="thinking" /></Show>
+            </scrollbox>
+          </Show>
+          <box border={["top"]} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} borderColor={!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint()} height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexShrink={0}
+            onMouseDown={() => { if (s.screen === "chat") m.setFocus("input"); else void reply(); }}>
+            <textarea
+              ref={(el: TextareaRenderable) => (input = el)}
+              focused={m.typing()}
+              textColor={colour.text}
+              focusedTextColor={colour.text}
+              placeholderColor={colour.dim}
+              keyBindings={inputKeys}
+              placeholder={s.screen === "tasks"
+                ? ""
+                : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
+              onContentChange={measureInput}
+              onSizeChange={measureInput}
+              onSubmit={send}
+            />
+          </box>
+        </box>
+
+        <Show when={showPanel()}>
+          <box width={PANEL_WIDTH} flexDirection="column" onMouseDown={enterPanel} border={["left"]} borderColor={panelFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
+            <Show when={s.screen === "chat"} fallback={<TaskList groups={m.taskGroups()} selected={s.thread} width={PANEL_WIDTH - 3} onOpen={openTask} />}>
+              <>
+                <text fg={colour.dim} wrapMode="none">
+                  <span style={{ fg: s.view === "factory" ? colour.text : colour.dim }}>Factory</span>
+                  {"  "}
+                  <span style={{ fg: s.view === "dashboard" ? colour.text : colour.dim }}>Dashboard</span>
+                </text>
+                <Show when={s.view === "factory"} fallback={<Dashboard tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />}>
+                  <Factory tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />
+                </Show>
+              </>
+            </Show>
+          </box>
+        </Show>
+      </box>
+
+      <Show when={help()}><Help groups={helpGroups} screen={s.screen} panel={showPanel()} width={dims().width} /></Show>
+    </box>
+    </MarkdownStyle.Provider>
+  );
+}

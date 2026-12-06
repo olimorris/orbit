@@ -1,0 +1,213 @@
+/** How risky reviewers rated a task. */
+export type Risk = "low" | "medium" | "high";
+export type MaxRisk = Risk | "none";
+const RISKS: Risk[] = ["low", "medium", "high"];
+
+/** The `merge:` block of .ratchet/workflow.yaml. */
+export type MergeConfig = {
+  /** The highest risk Ratchet merges by itself. "none" means you merge every PR. */
+  maxRisk: MaxRisk;
+  protect: string[];
+  maxLines?: number;
+  maxFiles?: number;
+  /** Most merges Ratchet makes in one run. */
+  perRun: number;
+  /** Minutes Ratchet waits after a merge before the next one. */
+  cooldown: number;
+  /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
+  required?: string[];
+  /** A repo with no required checks and no CI merges on the reviewers' word alone. */
+  withoutChecks: boolean;
+  /** Set when the block couldn't be read. Merging is off until it's fixed. */
+  problem?: string;
+};
+
+export const DEFAULT_PER_RUN = 3;
+export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun: DEFAULT_PER_RUN, cooldown: 0, withoutChecks: false };
+
+/** Reads the `merge:` block. A bad value turns merging off, so a typo never lets Ratchet merge. */
+export function parseMerge(raw: unknown): MergeConfig {
+  if (raw === undefined || raw === null) return defaultMerge;
+  const bad = (problem: string): MergeConfig => ({ ...defaultMerge, maxRisk: "none", problem });
+  if (typeof raw !== "object" || Array.isArray(raw)) return bad("merge: must be a block of settings");
+  const m = raw as Record<string, unknown>;
+  const maxRisk = m.maxRisk ?? "none";
+  if (maxRisk !== "none" && !RISKS.includes(maxRisk as Risk)) return bad(`merge.maxRisk must be none, low, medium or high, not ${JSON.stringify(maxRisk)}`);
+  const count = (key: string, min: number): number | undefined | Error => {
+    const v = m[key];
+    if (v === undefined) return undefined;
+    return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
+  };
+  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), perRun = count("perRun", 1);
+  const cooldown = m.cooldown === undefined ? 0 : m.cooldown;
+  for (const v of [maxLines, maxFiles, perRun]) if (v instanceof Error) return bad(v.message);
+  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
+  const list = (key: string): string[] | undefined | Error => {
+    const v = m[key];
+    if (v === undefined) return undefined;
+    return Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : new Error(`merge.${key} must be a list of text`);
+  };
+  const protect = list("protect"), required = list("required");
+  for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
+  return {
+    maxRisk: maxRisk as MaxRisk,
+    protect: (protect as string[] | undefined) ?? [],
+    ...(maxLines !== undefined ? { maxLines: maxLines as number } : {}),
+    ...(maxFiles !== undefined ? { maxFiles: maxFiles as number } : {}),
+    perRun: (perRun as number | undefined) ?? DEFAULT_PER_RUN,
+    cooldown,
+    ...(required ? { required: required as string[] } : {}),
+    withoutChecks: m.withoutChecks === true,
+  };
+}
+
+export type Check = { name: string; state: "pass" | "fail" | "pending" };
+/** A file a PR changes. lines is missing for a file git can't count, such as an image. */
+export type Change = { file: string; lines?: number };
+
+export type Reason =
+  | { why: "halted"; since: string }
+  | { why: "bad-config"; problem: string }
+  | { why: "user-merges" }
+  | { why: "overruled"; note: string }
+  | { why: "max-risk"; risk: Risk; max: Risk }
+  | { why: "required-unreadable" }
+  | { why: "no-required-checks" }
+  | { why: "missing-checks"; checks: string[] }
+  | { why: "pending-checks"; checks: string[] }
+  | { why: "failed-checks"; checks: string[] }
+  | { why: "changes-unreadable" }
+  | { why: "protect"; files: string[] }
+  | { why: "max-lines"; lines: number; max: number }
+  | { why: "lines-uncounted"; files: string[]; max: number }
+  | { why: "max-files"; files: number; max: number }
+  | { why: "merges-unreadable" }
+  | { why: "quota-reached"; merged: number; max: number }
+  | { why: "cooldown"; minutes: number; waitMs: number };
+
+export type Gate = { verdict: "allow" } | { verdict: "hold"; reasons: Reason[] };
+
+export type GateInput = {
+  merge: MergeConfig;
+  /** The highest risk any reviewer gave. Missing counts as medium. */
+  risk?: Risk;
+  /** Why the orchestrator overruled a reviewer, or that you opened the PR past one. Holds the PR for you. */
+  overruled?: string;
+  /** When ratchet halt turned merging off. */
+  halted?: string;
+  /** Undefined when GitHub's answer couldn't be read. */
+  required?: string[];
+  /** Whether the PR has any checks at all. */
+  checks: Check[];
+  /** Undefined when the PR's changes couldn't be listed. */
+  changes?: Change[];
+  /** Times of Ratchet's own merges in this run. Undefined when the record couldn't be read. */
+  merges?: number[];
+  now: number;
+};
+
+const above = (risk: Risk | undefined, max: Risk) => RISKS.indexOf(risk ?? "medium") > RISKS.indexOf(max);
+
+/** Whether a changed file matches a protect glob. */
+export const isProtected = (file: string, globs: string[]) => globs.some((g) => new Bun.Glob(g).match(file) || new Bun.Glob(g.replace(/\/+$/, "") + "/**").match(file));
+
+/** Every rule a PR breaks, so the hold names each one. Anything Ratchet can't tell holds the PR. */
+export function mergeGate(i: GateInput): Gate {
+  // With the user merging everything, or a config that doesn't read, the other rules don't matter.
+  const early = configReasons(i);
+  if (i.merge.maxRisk === "none" || i.merge.problem) return { verdict: "hold", reasons: early };
+  const reasons = [...early, ...checkReasons(i), ...changeReasons(i), ...paceReasons(i)];
+  return reasons.length ? { verdict: "hold", reasons } : { verdict: "allow" };
+}
+
+function configReasons({ merge, risk, overruled, halted }: GateInput): Reason[] {
+  return [
+    ...(halted ? [{ why: "halted" as const, since: halted }] : []),
+    ...(merge.problem ? [{ why: "bad-config" as const, problem: merge.problem }] : []),
+    ...(merge.maxRisk === "none" ? [{ why: "user-merges" as const }] : []),
+    ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
+    ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk) ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }] : []),
+  ];
+}
+
+function checkReasons({ merge, required, checks }: GateInput): Reason[] {
+  const need = merge.required ?? required;
+  const named = (state: Check["state"]) => [...new Set(checks.filter((c) => c.state === state).map((c) => c.name))];
+  const failed = named("fail"), pending = named("pending");
+  const missing = (need ?? []).filter((n) => !checks.some((c) => c.name === n));
+  const none = need && !need.length && !(merge.withoutChecks && !checks.length);
+  return [
+    ...(!need ? [{ why: "required-unreadable" as const }] : none ? [{ why: "no-required-checks" as const }] : []),
+    ...(missing.length ? [{ why: "missing-checks" as const, checks: missing }] : []),
+    ...(pending.length ? [{ why: "pending-checks" as const, checks: pending }] : []),
+    ...(failed.length ? [{ why: "failed-checks" as const, checks: failed }] : []),
+  ];
+}
+
+function changeReasons({ merge, changes }: GateInput): Reason[] {
+  const { protect, maxLines, maxFiles } = merge;
+  if (!protect.length && maxLines === undefined && maxFiles === undefined) return [];
+  if (!changes) return [{ why: "changes-unreadable" }];
+  const hits = changes.map((c) => c.file).filter((f) => isProtected(f, protect));
+  const lines = changes.reduce((n, c) => n + (c.lines ?? 0), 0);
+  const uncounted = changes.filter((c) => c.lines === undefined).map((c) => c.file);
+  return [
+    ...(hits.length ? [{ why: "protect" as const, files: hits }] : []),
+    ...(maxLines !== undefined && lines > maxLines ? [{ why: "max-lines" as const, lines, max: maxLines }] : []),
+    ...(maxLines !== undefined && uncounted.length ? [{ why: "lines-uncounted" as const, files: uncounted, max: maxLines }] : []),
+    ...(maxFiles !== undefined && changes.length > maxFiles ? [{ why: "max-files" as const, files: changes.length, max: maxFiles }] : []),
+  ];
+}
+
+function paceReasons({ merge, merges, now }: GateInput): Reason[] {
+  if (!merges) return [{ why: "merges-unreadable" }];
+  const waitMs = Math.max(0, ...merges) + merge.cooldown * 60_000 - now;
+  return [
+    ...(merges.length >= merge.perRun ? [{ why: "quota-reached" as const, merged: merges.length, max: merge.perRun }] : []),
+    ...(merge.cooldown > 0 && merges.length && waitMs > 0 ? [{ why: "cooldown" as const, minutes: merge.cooldown, waitMs }] : []),
+  ];
+}
+
+const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs[0] ?? "");
+const some = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more` : andList(xs));
+const checkList = (names: string[], one: string, many: string) => `${names.length > 1 ? "checks" : "check"} ${andList(names)} ${names.length > 1 ? many : one}`;
+
+/** One rule that held a PR, in words. */
+export function reasonText(r: Reason): string {
+  switch (r.why) {
+    case "halted": return `ratchet halt turned merging off (${r.since}), and only ratchet halt --lift turns it back on`;
+    case "bad-config": return `${r.problem}, so merging is off until it's fixed`;
+    case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
+    case "overruled": return `a reviewer was overruled: ${r.note}`;
+    case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
+    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (check that gh auth status works)";
+    case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.required, or require one in the repo's rules)";
+    case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
+    case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
+    case "failed-checks": return checkList(r.checks, "failed", "failed");
+    case "changes-unreadable": return "its changes couldn't be listed to check them against the merge limits";
+    case "protect": return `it touches protected ${r.files.length > 1 ? "paths" : "path"} ${some(r.files)} (merge.protect)`;
+    case "max-lines": return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
+    case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
+    case "max-files": return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
+    case "merges-unreadable": return "the record of Ratchet's merges (.ratchet/state/merges.jsonl) couldn't be read";
+    case "quota-reached": return `quota reached: Ratchet already merged ${r.merged} in this run (merge.perRun is ${r.max})`;
+    case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldown is ${r.minutes})`;
+  }
+}
+
+/** The message in the task's thread when the gate holds a PR. */
+export function holdText(reasons: Reason[]): string {
+  return reasons.length === 1 ? `Held for you: ${reasonText(reasons[0]!)}.` : `Held for you:\n${reasons.map((r) => "- " + reasonText(r)).join("\n")}`;
+}
+
+/** Parses git's numstat -z output into changes. */
+export function parseNumstat(out: string): Change[] | undefined {
+  const changes: Change[] = [];
+  for (const entry of out.split("\0").filter(Boolean)) {
+    const [, added, removed, file] = entry.replace(/^\n/, "").match(/^(\d+|-)\t(\d+|-)\t([^]+)$/) ?? [];
+    if (file === undefined) return undefined;
+    changes.push({ file, ...(added === "-" ? {} : { lines: Number(added) + Number(removed) }) });
+  }
+  return changes;
+}

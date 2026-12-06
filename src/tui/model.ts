@@ -1,0 +1,348 @@
+import { createStore, produce } from "solid-js/store";
+import { log } from "../log.ts";
+import type { Stage } from "./theme.ts";
+import type { Task } from "../tasks/store.ts";
+import type { FeedItem } from "../tasks/engine.ts";
+import type { Answer, Message, NewThreadEvent, ThreadEvent } from "../tasks/thread.ts";
+export type { Task, TaskStatus } from "../tasks/store.ts";
+export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
+
+export type ChatItem =
+  | { kind: "you"; text: string }
+  | { kind: "orchestrator"; text: string }
+  | { kind: "tool"; id: string; title: string; status?: string }
+  /** A one-line record of an answer in a thread, so the chat stays the record. */
+  | { kind: "record"; answer: Answer["kind"]; text: string }
+  /** A shell command you ran with !, and what it printed. */
+  | { kind: "shell"; command: string; output: string; code: number }
+  | { kind: "notice"; text: string }
+  | { kind: "warning"; text: string };
+
+/** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
+export type Screen = "chat" | "tasks";
+/** Where keys go on the chat screen: the input, or the task panel beside it. */
+export type Focus = "input" | "panel";
+export type PanelView = "factory" | "dashboard";
+
+export type State = {
+  view: PanelView;
+  planning: boolean;
+  busy: boolean;
+  tokens: number;
+  /** ratchet halt is on: nothing starts or merges. */
+  halted: boolean;
+  items: ChatItem[];
+  messages: Message[];
+  screen: Screen;
+  /** The task whose thread is open in the Tasks tab, by ID. */
+  thread: string | null;
+  /** Every task's thread, oldest first. */
+  threads: Record<string, ThreadEvent[]>;
+  tasks: Task[];
+  focus: Focus;
+  /** Writing a reply in a thread. Otherwise Tasks reads, and single keys answer. */
+  replying: boolean;
+  /** The task selected in the task panel, by ID. */
+  selectedTask: string | null;
+  /** What each task's current agent is doing now: its tool calls. Not saved. */
+  feeds: Record<string, FeedItem[]>;
+  /** When you last had each task's thread open, in ms. Saved, so it survives a restart. */
+  seen: Record<string, number>;
+  /** Where "new" starts in the thread you have open: what `seen` was when you opened it. Unset when there's nothing new to mark. */
+  since: Record<string, number>;
+};
+
+/** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
+export const past: Record<string, string> = { approve: "approved", reject: "rejected", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
+
+/** What the chat's one-line record says about an answer. */
+const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
+
+export function createModel(init: Partial<State> = {}) {
+  const [state, set] = createStore<State>({
+    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, seen: {}, since: {}, ...init,
+  });
+
+  /** Waiting on you, oldest first. */
+  const waiting = () => state.messages.filter((x) => !x.answer).sort((a, b) => a.at - b.at);
+  /** The tasks waiting on you: the count in the header. */
+  const waitingTasks = () => [...new Set(waiting().map((x) => x.taskId))];
+  /**
+   * The Tasks tab's list: tasks waiting on you first (the one waiting longest on top), then running ones, queued
+   * ones, and done or dropped ones. Each task shows once, however often it's retried.
+   */
+  const taskGroups = () => {
+    const ids = waitingTasks();
+    const finished = (t: Task) => t.status === "done" || t.status === "dropped";
+    return {
+      waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
+      running: state.tasks.filter((t) => !ids.includes(t.id) && !finished(t) && t.status !== "queued"),
+      queued: state.tasks.filter((t) => !ids.includes(t.id) && t.status === "queued"),
+      finished: state.tasks.filter((t) => !ids.includes(t.id) && finished(t)),
+    };
+  };
+  const taskOrder = () => { const g = taskGroups(); return [...g.waiting, ...g.running, ...g.queued, ...g.finished]; };
+  /** Saves when you last had a task's thread open. Set by the app that owns the files. */
+  let persistSeen: ((taskId: string, at: number) => void) | undefined;
+  /** The thread you have open now, if the Tasks tab is up. */
+  const opened = () => (state.screen === "tasks" ? state.thread : null);
+  const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
+  /** Call before the open thread changes: what's in it now counts as seen. */
+  const leave = () => { const id = opened(); if (id) markSeen(id); };
+  /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
+  const enter = () => {
+    const id = opened();
+    if (!id) return;
+    set("since", id, state.seen[id] as number);
+    markSeen(id);
+  };
+  /** Saves each thread event, so a task's record survives a restart. Set by the app that owns the files. */
+  let persist: ((taskId: string, e: ThreadEvent) => void) | undefined;
+  /** The orchestrator's reply being streamed into a thread: the index of its event. */
+  const streaming = new Map<string, number>();
+  const addThread = (taskId: string, e: NewThreadEvent) => {
+    const event = { ...e, at: e.at ?? Date.now() } as ThreadEvent;
+    set("threads", taskId, (xs = []) => [...xs, event]);
+    persist?.(taskId, event);
+  };
+  const latest = (taskId: string) => waiting().filter((x) => x.taskId === taskId).at(-1);
+  /** Commands you ran with !, for the orchestrator's next turn. */
+  const ran: { command: string; output: string }[] = [];
+  /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
+  const itemAt: number[] = [];
+  const touched = () => { const last = state.items.length - 1; while (itemAt.length < last) itemAt.push(Date.now()); if (last >= 0) itemAt[last] = Date.now(); };
+  const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text }]); touched(); };
+
+  return {
+    state,
+    waiting,
+    waitingTasks,
+    taskGroups,
+    taskOrder,
+    addThread,
+    onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
+    /** Puts back when each thread was last open, as saved. */
+    loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
+    onThread(fn: (taskId: string, e: ThreadEvent) => void) { persist = fn; },
+    /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
+    typing() { return state.screen === "chat" ? state.focus === "input" : state.replying; },
+    setReplying(b: boolean) { set("replying", b); },
+    toggleView() { set("view", (v) => (v === "factory" ? "dashboard" : "factory")); },
+    setBusy(b: boolean) { set("busy", b); },
+    setTokens(n: number) { set("tokens", n); },
+    setHalted(h: boolean) { set("halted", h); },
+    say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
+    notice(text: string) { set("items", (xs) => [...xs, { kind: "notice", text }]); touched(); },
+    warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text }]); touched(); },
+    /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
+    chatSince(since?: number): ChatItem[] { return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since); },
+    /** A command you ran with !. The orchestrator hears of it with your next message. */
+    shell(command: string, output: string, code: number) {
+      const lines = output.replace(/\n+$/, "").split("\n");
+      const kept = lines.slice(-100).join("\n");
+      ran.push({ command, output: kept });
+      set("items", (xs) => [...xs, { kind: "shell", command, output: kept, code }]);
+      touched();
+    },
+    /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
+    withShell(text: string): string {
+      if (!ran.length) return text;
+      const head = ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n");
+      return "[The user ran these shell commands in the repo root]\n" + head + "\n\n" + text;
+    },
+    /** Appends streamed orchestrator text, starting a new message after anything else. */
+    stream(text: string) {
+      set(produce((s) => {
+        const last = s.items[s.items.length - 1];
+        if (last?.kind === "orchestrator") last.text += text;
+        else s.items.push({ kind: "orchestrator", text });
+      }));
+      touched();
+    },
+    tool(id: string, title: string, status?: string) {
+      set(produce((s) => {
+        const t = s.items.find((x) => x.kind === "tool" && x.id === id);
+        if (t && t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
+        else s.items.push({ kind: "tool", id, title, status });
+      }));
+      touched();
+    },
+    /** A new message, in its task's thread. It replaces an older unanswered one about the same task, which it brings up to date. */
+    message(msg: Omit<Message, "at" | "answer"> & { at?: number }) {
+      const full = { at: Date.now(), ...msg };
+      set("messages", (xs) => [...xs.filter((x) => x.answer || x.taskId !== msg.taskId), full]);
+      addThread(msg.taskId, { kind: "message", at: full.at, message: full });
+    },
+    /** The message you can answer: the latest one waiting in the open thread. */
+    current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
+    /** Opens a task's thread in the Tasks tab, reading. */
+    openThread(id: string) {
+      const same = state.screen === "tasks" && state.thread === id;
+      if (!same) leave();
+      set("thread", id);
+      set("screen", "tasks");
+      set("replying", false);
+      set("focus", "input");
+      if (!same) enter();
+    },
+    /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
+    toggleScreen() {
+      if (state.screen === "chat") {
+        const order = taskOrder();
+        const first = taskGroups().waiting[0]?.id ?? (order.some((t) => t.id === state.thread) ? state.thread : order[0]?.id);
+        set("thread", first ?? null);
+        set("screen", "tasks");
+        set("replying", false);
+        enter();
+      } else { leave(); set("screen", "chat"); set("focus", "input"); }
+    },
+    /** j and k: to the next or previous task in the list. */
+    moveTask(dir: 1 | -1) {
+      const order = taskOrder();
+      if (!order.length) return;
+      const at = order.findIndex((t) => t.id === state.thread);
+      const next = order[Math.max(0, Math.min(order.length - 1, (at === -1 ? 0 : at + dir)))]!.id;
+      if (next === state.thread) return;
+      leave();
+      set("thread", next);
+      set("replying", false);
+      enter();
+    },
+    /**
+     * Answers a message. The chat gets a one-line record of it, and the thread the answer. Without an ID it answers
+     * the open thread's latest waiting message.
+     */
+    answer(kind: Answer["kind"], text: string, id?: string, quiet = false, at?: number) {
+      const msg = id ? state.messages.find((x) => x.id === id && !x.answer) : this.current();
+      if (!msg || msg.answer) return;
+      const i = state.messages.findIndex((x) => x.id === msg.id && !x.answer);
+      set("messages", i, "answer", { kind, text });
+      if (kind !== "reply") set("tasks", (t) => t.id === msg.taskId, "status", "working");
+      addThread(msg.taskId, { kind: "answer", id: msg.id, answer: { kind, text }, at });
+      if (!quiet) record(kind, kind === "reply" ? `You replied about ${msg.taskId}` : `You ${text} ${msg.taskId}${/^(approved|rejected)$/.test(text) ? "'s " + (noun(msg.id) ?? "message") : ""}`);
+      return msg;
+    },
+    /**
+     * After you answer a task's message: opens the next task that still needs you (the one after it in the Needs you
+     * group, wrapping to the first). `before` is the waiting tasks from just before the answer. If none still need
+     * you, stays on the answered task.
+     */
+    advance(taskId: string, before: string[]) {
+      const left = waitingTasks();
+      if (!left.length) return;
+      const at = before.indexOf(taskId);
+      const after = before.slice(at + 1).find((id) => left.includes(id));
+      const next = after ?? left[0]!;
+      if (next !== taskId) this.openThread(next);
+    },
+    /** Words in a thread that answer no message: yours, or the orchestrator's. */
+    threadSay(taskId: string, from: "you" | "orchestrator", text: string) { addThread(taskId, { kind: "say", from, text }); },
+    /** Appends the orchestrator's streamed reply to a thread. It's saved when threadEnd closes it. */
+    threadStream(taskId: string, text: string) {
+      set(produce((s) => {
+        const events = (s.threads[taskId] ??= []);
+        const at = streaming.get(taskId);
+        const last = events[events.length - 1];
+        if (at === events.length - 1 && last?.kind === "say") last.text += text;
+        else { events.push({ kind: "say", from: "orchestrator", text, at: Date.now() }); streaming.set(taskId, events.length - 1); }
+      }));
+    },
+    /** The orchestrator's turn ended, so its reply in the thread is saved. */
+    threadEnd(taskId: string) {
+      const at = streaming.get(taskId);
+      streaming.delete(taskId);
+      const e = at === undefined ? undefined : state.threads[taskId]?.[at];
+      if (e) persist?.(taskId, { ...e } as ThreadEvent);
+    },
+    /** The thread's recent history as plain text, for the orchestrator to read with your reply. */
+    history(taskId: string, n = 12): string {
+      const when = (e: ThreadEvent) => e.kind === "message" ? `From ${e.message.from}: ${e.message.title}\n${e.message.summary.slice(0, 1500)}` : "";
+      const lines = (state.threads[taskId] ?? []).flatMap((e) => {
+        if (e.kind === "brief") return ["Brief: " + e.text];
+        if (e.kind === "message") return state.messages.some((x) => x.id === e.message.id) ? [when(e)] : [];
+        if (e.kind === "answer") return [e.answer.kind === "reply" ? "You replied: " + e.answer.text : e.answer.kind === "handled" ? e.answer.text.replace(/^./, (c) => c.toUpperCase()) : "You " + e.answer.text];
+        if (e.kind === "say") return [(e.from === "you" ? "You" : "The orchestrator") + ": " + e.text];
+        return [e.text];
+      });
+      return lines.slice(-n).join("\n\n");
+    },
+    /** Puts the threads saved on disk back, with the messages that were answered. Waiting ones come back from the engine. */
+    loadThreads(all: Record<string, ThreadEvent[]>) {
+      const answered: Message[] = [];
+      for (const events of Object.values(all)) {
+        const byId = new Map<string, Message>();
+        for (const e of events) {
+          if (e.kind === "message") byId.set(e.message.id, { ...e.message });
+          else if (e.kind === "answer") { const x = byId.get(e.id); if (x) x.answer = e.answer; }
+        }
+        answered.push(...[...byId.values()].filter((x) => x.answer));
+      }
+      set("threads", all);
+      set("messages", (xs) => [...answered.sort((a, b) => a.at - b.at), ...xs]);
+    },
+    /** The orchestrator dealt with a task, so anything still waiting about it is answered. */
+    handled(taskId: string, text: string) {
+      state.messages.forEach((x, i) => {
+        if (x.taskId !== taskId || x.answer) return;
+        set("messages", i, "answer", { kind: "handled", text });
+        addThread(taskId, { kind: "answer", id: x.id, answer: { kind: "handled", text } });
+        record("handled", `${x.title} - ${text}`);
+      });
+    },
+    setTasks(tasks: Task[]) { set("tasks", tasks); },
+    /** Adds or updates a task. A move to another stage, or to done or dropped, is a line in its thread. */
+    upsertTask(t: Task) {
+      const i = state.tasks.findIndex((x) => x.id === t.id);
+      if (i === -1) set("tasks", (xs) => [...xs, t]);
+      else {
+        const was = { stage: state.tasks[i]!.stage, status: state.tasks[i]!.status };
+        if (was.stage !== t.stage) addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+        else if (was.status !== t.status && (t.status === "done" || t.status === "dropped")) addThread(t.id, { kind: "move", stage: t.stage, text: (t.status === "done" ? "Done" : "Dropped") + (t.note ? ": " + t.note : "") });
+        set("tasks", i, t);
+      }
+      if (t.stage !== "plan") set("planning", false);
+    },
+    /** Appends to a task's live feed. Text chunks join the last text item. */
+    feed(taskId: string, item: FeedItem) {
+      set(produce((s) => {
+        const f = (s.feeds[taskId] ??= []);
+        const last = f[f.length - 1];
+        if (item.kind === "text" && last?.kind === "text") last.text += item.text;
+        else if (item.kind === "tool") {
+          const t = f.find((x) => x.kind === "tool" && x.id === item.id);
+          if (t && t.kind === "tool") { if (item.title) t.title = item.title; if (item.status) t.status = item.status; }
+          else f.push({ ...item });
+        } else f.push({ ...item });
+        if (f.length > 500) f.splice(0, f.length - 500);
+      }));
+    },
+    setFocus(focus: Focus) { set("focus", focus); },
+    /** Picks a task in the panel by its ID, as a click does. */
+    selectTask(id: string) { set("selectedTask", id); },
+  };
+}
+export type Model = ReturnType<typeof createModel>;
+
+/**
+ * Records your decision on a waiting message, as the a and r keys and `ratchet decide` both make it: the thread
+ * and the chat say what you answered. It doesn't act on it. Returns the message, or undefined when nothing by that ID is waiting.
+ */
+export function recordDecision(m: Model, id: string, choice: "approve" | "reject"): Message | undefined {
+  const msg = m.state.messages.find((x) => x.id === id && !x.answer);
+  if (!msg) return undefined;
+  const label = msg.actions?.[choice === "approve" ? 0 : 1] ?? choice;
+  log("tui", choice, { message: msg.id, label }, msg.taskId);
+  m.answer(choice === "approve" ? "yes" : "no", past[label] ?? label, msg.id);
+  return msg;
+}
+
+/**
+ * Records your reply in a task's thread, as typing in it and `ratchet reply` both make it. It answers the thread's
+ * latest waiting message if there is one, and is otherwise just words in the thread. Returns the message it answered.
+ */
+export function recordReply(m: Model, taskId: string, text: string): Message | undefined {
+  const msg = m.waiting().filter((x) => x.taskId === taskId).at(-1);
+  log("tui", "reply", { message: msg?.id, text }, taskId);
+  if (msg) m.answer("reply", text, msg.id); else m.threadSay(taskId, "you", text);
+  return msg;
+}

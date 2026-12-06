@@ -1,0 +1,234 @@
+import { createModel, recordDecision, recordReply } from "./tui/model.ts";
+import { loadDemo } from "./tui/demo.ts";
+import { usageLimit } from "./acp/limits.ts";
+import { killAgents, startAgent, type AgentSession } from "./acp/session.ts";
+import { loadSettings, loadWorkflow } from "./config/workflow.ts";
+import { Engine } from "./tasks/engine.ts";
+import { guardSettings } from "./guard/owned.ts";
+import { haltRefusal } from "./halt/state.ts";
+import type { AgentRef } from "./config/workflow.ts";
+import type { Message, Task } from "./tui/model.ts";
+import { TaskStore, counted } from "./tasks/store.ts";
+import type { StartAgent } from "./tasks/engine.ts";
+import { serveMcp } from "./mcp/server.ts";
+import { flushLog, initLog, log, logError } from "./log.ts";
+import pkg from "../package.json";
+
+const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
+
+/** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent. */
+export type Routed = { to: "spec agent" | "orchestrator"; sent: boolean; text: string };
+
+/**
+ * Everything Ratchet does that isn't drawing: config, log, model, engine, MCP server, halt watcher and the
+ * orchestrator. The TUI draws it, and `ratchet serve` lets an agent drive it with no screen.
+ */
+export async function startRuntime(opts: {
+  cwd: string;
+  demo: boolean;
+  /** Replaces the agent processes. Tests pass fakes. `start` runs workers, reviewers and spec agents, `orchestrator` the orchestrator. */
+  agents?: { start?: StartAgent; orchestrator?: StartAgent };
+}) {
+  const model = createModel();
+  if (opts.demo) loadDemo(model);
+
+  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
+    loadWorkflow(opts.cwd), loadSettings(opts.cwd), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
+  ]);
+  const onCrash = [
+    ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
+    ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
+  ] as const;
+  // The demo runs nothing, so it leaves no log.
+  if (!opts.demo) {
+    initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: settings, workflow });
+    for (const [event, fn] of onCrash) process.on(event, fn);
+  }
+  const store = new TaskStore(opts.cwd);
+  if (!opts.demo) {
+    model.setTasks(await store.list());
+    // Every thread event is saved as it happens, and read back here, so a task's record survives a restart.
+    model.loadThreads(await store.threads());
+    model.loadSeen(await store.seen());
+    model.onSeen((id, at) => void store.saveSeen(id, at).catch((err) => logError("engine", "save_seen", err, id)));
+    model.onThread((id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)));
+  }
+
+  let orchestrator: AgentSession | undefined;
+  let orchestratorTurn = "";
+  // True while a turn is running. Every turn is Ratchet's: your messages, thread replies, and wake-ups when a task stops.
+  let inTurn = false;
+  // The task whose thread the running turn answers in. Undefined for a turn about the chat.
+  let routed: string | undefined;
+  // Things the orchestrator should know, told to it at the start of its next turn. task is the task the news is about.
+  const updates: { text: string; task?: string }[] = [];
+  // Turns waiting or running, so idle() knows when the orchestrator has nothing left to do.
+  let pending = 0;
+  // One orchestrator turn at a time: your messages and wake-ups queue behind each other. Each resolves to what the orchestrator said.
+  let queue: Promise<string> = Promise.resolve("");
+  const turn = (userText?: string, thread?: string) => {
+    pending++;
+    return (queue = queue.then(async () => {
+      try {
+        const news = updates.splice(0);
+        if (!userText && news.length === 0) return "";
+        await ready;
+        if (!orchestrator) { model.setBusy(false); return ""; }
+        model.setBusy(true);
+        inTurn = true;
+        // A wake-up about one task answers in that task's thread. Your messages, and news about several tasks, answer in the chat.
+        const about = new Set(news.map((n) => n.task));
+        routed = thread ?? (!userText && about.size === 1 ? news[0]!.task : undefined);
+        orchestratorTurn = "";
+        const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
+        const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
+        // A failed prompt is already in the debug log. The turn just ends.
+        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it.")).catch(() => {});
+        inTurn = false;
+        const said = orchestratorTurn;
+        if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
+        routed = undefined;
+        model.setBusy(false);
+        const limit = usageLimit(orchestratorTurn);
+        if (limit) model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
+        return said;
+      } finally { pending--; }
+    }));
+  };
+  // The rule's token count is the counted total (input, cache writes, output): the tasks' plus the orchestrator's.
+  let orchestratorTokens = 0;
+  const showTokens = () => void engine.usage().then((u) => model.setTokens(orchestratorTokens + u.tokens)).catch(() => {});
+  // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
+  let knowledgeUrl: string | undefined;
+  const launch = opts.agents?.start ?? startAgent;
+  const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "ratchet") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "ratchet", url: knowledgeUrl }] : [])] });
+  const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
+    task: (t) => { model.upsertTask(t); showTokens(); },
+    card: (c) => model.message(c),
+    brief: (id, text) => model.addThread(id, { kind: "brief", text }),
+    answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
+    feed: (id, item) => model.feed(id, item),
+    notice: (text) => model.notice(text),
+    update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); },
+  }, { worker, reviewer, spec }, { workers: settings.workers.max });
+  // The demo is look-only: no tools, so its sample tasks never mix with real ones.
+  const mcp = opts.demo ? undefined : serveMcp(engine, store);
+  knowledgeUrl = mcp?.agentUrl;
+  if (!opts.demo) void engine.resume();
+  // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
+  let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
+  model.setHalted(halted);
+  const watcher = opts.demo ? undefined : setInterval(() => {
+    const now = haltRefusal(opts.cwd) !== undefined;
+    if (now === halted) return;
+    halted = now;
+    model.setHalted(now);
+    log("tui", now ? "halted" : "halt_lifted");
+    if (now) { engine.halt(); model.notice("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
+    else { model.notice("Halt lifted. Retry the tasks it stopped in their threads."); void engine.pump(); }
+  }, 2000);
+
+  const ready = (opts.agents?.orchestrator ?? startAgent)({
+    cwd: opts.cwd,
+    agent: settings.orchestrator.agent,
+    model: settings.orchestrator.model,
+    effort: settings.orchestrator.effort,
+    role: "orchestrator",
+    instructions: orchestratorPrompt,
+    // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes ROADMAP.md through update_roadmap, and never merges, pushes, pulls or commits.
+    access: "read-only",
+    settings: guardSettings([], "orchestrator"),
+    // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.
+    headless: true,
+    mcp: mcp ? [{ name: "ratchet", url: mcp.url }] : [],
+    onEvent(e) {
+      // A turn about a task answers in its thread. Anything else goes to the chat.
+      if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
+      else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
+      else if (e.kind === "tokens") { orchestratorTokens += counted(e); showTokens(); }
+      else if (e.kind === "done") model.setBusy(false);
+      else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message); model.setBusy(false); }
+    },
+  }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e)); });
+
+  /** The agent and model on a task now, for its thread's header. */
+  const name = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
+  const orchestratorName = name(settings.orchestrator);
+  const agentFor = (t: Task) => {
+    return t.stage === "plan" ? name(settings.orchestrator)
+      : t.stage === "spec" ? name(workflow.spec)
+      : t.stage === "build" ? name(workflow.implement)
+      : t.stage === "review" ? workflow.reviewers.map(name).join(", ")
+      : undefined;
+  };
+
+  /** True when the orchestrator has nothing running, queued or streaming. */
+  const isIdle = () => pending === 0 && !inTurn && !model.state.busy;
+
+  /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
+  const say = (text: string) => {
+    model.say(text);
+    model.setBusy(true);
+    return turn(model.withShell(text));
+  };
+
+  /** Sends a reply in a task's thread on its way. `msg` is the message it answers, if any. */
+  const reply = async (taskId: string, text: string, msg?: Message): Promise<Routed> => {
+    // In the spec stage a reply goes to the task's spec agent, which revises the spec.
+    if (model.state.tasks.find((t) => t.id === taskId)?.stage === "spec") {
+      log("tui", "thread_route", { to: "spec agent", message: msg?.id }, taskId);
+      if (opts.demo) return { to: "spec agent", sent: false, text: "" };
+      const sent = await engine.replySpec(taskId, text);
+      if (!sent) model.notice(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
+      return { to: "spec agent", sent, text: "" };
+    }
+    // You never talk to a worker. Any other reply goes to the orchestrator with the thread's recent history, and its answer lands in the thread.
+    log("tui", "thread_route", { to: "orchestrator", message: msg?.id }, taskId);
+    model.setBusy(true);
+    const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId);
+    return { to: "orchestrator", sent: true, text: said };
+  };
+
+  /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
+  const decide = async (id: string, choice: "approve" | "reject") => { if (!opts.demo) await engine.decide(id, choice); };
+
+  return {
+    model,
+    engine,
+    orchestratorName,
+    agentFor,
+    say,
+    /** Resolves once the orchestrator has no turn running or queued, and isn't busy. */
+    async idle() { while (!isIdle()) await Bun.sleep(50); },
+    isIdle,
+    /** Resolves when the orchestrator session has started, or failed to. */
+    ready,
+    /**
+     * Answers a waiting message, for the a and r keys and for `ratchet decide` alike: the thread and the chat record it,
+     * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
+     * Returns the message, or undefined when nothing by that ID is waiting.
+     */
+    async userDecide(id: string, choice: "approve" | "reject"): Promise<Message | undefined> {
+      const msg = recordDecision(model, id, choice);
+      if (!msg) return undefined;
+      await decide(msg.id, choice);
+      return msg;
+    },
+    /**
+     * Replies in a task's thread, for typing in it and for `ratchet reply` alike: it answers the latest waiting message
+     * if there is one, then goes on to the spec agent or the orchestrator. The recording happens before the first await.
+     */
+    async userReply(taskId: string, text: string): Promise<Routed> {
+      return reply(taskId, text, recordReply(model, taskId, text));
+    },
+    /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
+    stop() {
+      clearInterval(watcher);
+      for (const [event, fn] of onCrash) process.off(event, fn);
+      engine.closeAll(); orchestrator?.close(); killAgents(); mcp?.stop();
+      log("engine", "exit");
+      flushLog();
+    },
+  };
+}
+export type Runtime = Awaited<ReturnType<typeof startRuntime>>;

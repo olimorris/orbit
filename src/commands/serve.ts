@@ -1,0 +1,175 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startRuntime, type Runtime } from "../runtime.ts";
+import type { StartAgent } from "../tasks/engine.ts";
+import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
+
+/** Where a running ratchet serve in this repo says how to reach it. */
+export const serveFiles = (repo: string) => ({ socket: join(repo, ".ratchet/state/ratchet.sock"), info: join(repo, ".ratchet/state/serve.json") });
+/** A unix socket path can't be longer than this on macOS (104 with the terminator). */
+const MAX_SOCKET = 100;
+/** Most seconds a call waits for a turn before it answers "not yet". */
+export const MAX_WAIT = 8;
+
+/** The ID of a running ratchet serve in this repo, if its process is alive. */
+export function runningServe(repo: string): number | undefined {
+  try {
+    const { pid } = JSON.parse(readFileSync(serveFiles(repo).info, "utf8")) as { pid?: number };
+    if (typeof pid !== "number") return undefined;
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    // EPERM means the process exists but isn't ours to signal.
+    return (e as { code?: string }).code === "EPERM" ? -1 : undefined;
+  }
+}
+
+export type TaskView = { id: string; title: string; stage: string; status: string; step?: string; note?: string; pr?: string; waiting: boolean };
+export type WaitingView = { id: string; task: string; kind: string; stage: string; from: string; title: string; body: string; choices: string[]; at: number };
+export type Status = {
+  tasks: TaskView[];
+  waiting: WaitingView[];
+  orchestrator: "idle" | "busy";
+  halted: boolean;
+  /** Something is waiting on the user. */
+  needsYou: boolean;
+  /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
+  settled: boolean;
+};
+
+/** What a waiting message offers: the labels the a and r keys show in the TUI. */
+export const choicesOf = (m: Pick<Message, "actions">): [string, string] => m.actions ?? ["approve", "reject"];
+
+export function status(rt: Runtime): Status {
+  const { model } = rt;
+  const waiting = model.waiting();
+  const waitingTasks = new Set(waiting.map((m) => m.taskId));
+  const tasks = model.state.tasks.map((t): TaskView => ({ id: t.id, title: t.title, stage: t.stage, status: t.status, step: t.step, note: t.note, pr: t.pr, waiting: waitingTasks.has(t.id) }));
+  const idle = rt.isIdle();
+  return {
+    tasks,
+    waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
+    orchestrator: idle ? "idle" : "busy",
+    halted: model.state.halted,
+    needsYou: waiting.length > 0,
+    settled: waiting.length === 0 && idle && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
+  };
+}
+
+/** Which key a typed choice means: the key's label, approve or reject, or a or r. */
+export function pickChoice(m: Pick<Message, "actions">, typed: string): "approve" | "reject" | undefined {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/[-_\s]+/g, " ");
+  const [yes, no] = choicesOf(m).map(norm);
+  const t = norm(typed);
+  if (t === yes || t === "approve" || t === "a") return "approve";
+  if (t === no || t === "reject" || t === "r") return "reject";
+  return undefined;
+}
+
+const fail = (error: string, code = 400) => Response.json({ error }, { status: code });
+
+/**
+ * Runs Ratchet with no screen, for an agent to drive over a unix socket (ratchet say, status, decide and the rest).
+ * Throws when another serve is running in the repo.
+ */
+export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent } } = {}) {
+  const { socket, info } = serveFiles(repo);
+  const other = runningServe(repo);
+  if (other !== undefined && other !== process.pid) throw new Error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`);
+  if (socket.length > MAX_SOCKET) throw new Error(`The socket path is too long for a unix socket (${socket.length} characters, most is ${MAX_SOCKET}): ${socket}`);
+  mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+  // A socket left by a serve that died would make the new one fail to bind.
+  rmSync(socket, { force: true });
+
+  const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents });
+  const { model } = rt;
+  // Each orchestrator turn a command started, by ID, so the client can come back for its answer.
+  const turns = new Map<string, Promise<string>>();
+  let next = 0;
+  const startTurn = (p: Promise<string>) => { const id = String(++next); turns.set(id, p); return id; };
+  const since = (url: URL) => { const s = url.searchParams.get("since"); return s ? Date.parse(s) : undefined; };
+
+  let stopping = false;
+  let done!: () => void;
+  const stopped = new Promise<void>((r) => (done = r));
+  const cleanup = () => { rmSync(socket, { force: true }); rmSync(info, { force: true }); };
+  const stop = () => {
+    if (stopping) return stopped;
+    stopping = true;
+    process.off("exit", cleanup);
+    server.stop(true);
+    rt.stop();
+    cleanup();
+    done();
+    return stopped;
+  };
+
+  const server = Bun.serve({
+    unix: socket,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = req.method === "POST" ? ((await req.json().catch(() => ({}))) as Record<string, unknown>) : {};
+      const route = `${req.method} ${url.pathname}`;
+      try {
+        if (route === "GET /status") return Response.json(status(rt));
+        if (route === "POST /say") {
+          const text = String(body.text ?? "").trim();
+          if (!text) return fail("Say something.");
+          return Response.json({ turn: startTurn(rt.say(text)) });
+        }
+        if (url.pathname.startsWith("/turn/")) {
+          const turn = turns.get(url.pathname.slice(6));
+          if (!turn) return fail("No such turn.", 404);
+          // Bun closes a unix-socket request that's idle for 10 seconds (and its types won't take idleTimeout there), so answer sooner.
+          const wait = Math.min(Number(url.searchParams.get("wait") ?? MAX_WAIT), MAX_WAIT) * 1000;
+          const text = await Promise.race([turn, Bun.sleep(wait).then(() => undefined)]);
+          return Response.json(text === undefined ? { done: false } : { done: true, text });
+        }
+        if (url.pathname.startsWith("/thread/")) {
+          const id = decodeURIComponent(url.pathname.slice(8));
+          if (!model.state.tasks.some((t) => t.id === id)) return fail(`There's no task ${id}.`, 404);
+          const at = since(url);
+          if (Number.isNaN(at)) return fail("--since needs a time like 2026-01-31T09:00:00Z.");
+          const events: ThreadEvent[] = (model.state.threads[id] ?? []).filter((e) => at === undefined || e.at > at);
+          return Response.json({ task: id, events });
+        }
+        if (route === "GET /chat") {
+          const at = since(url);
+          if (Number.isNaN(at)) return fail("--since needs a time like 2026-01-31T09:00:00Z.");
+          const items: ChatItem[] = model.chatSince(at);
+          return Response.json({ items });
+        }
+        if (route === "POST /decide") {
+          const id = String(body.id ?? "");
+          const msg = model.state.messages.find((x) => x.id === id && !x.answer);
+          if (!msg) return fail(`No message ${id} is waiting. Run ratchet status to see what is.`, 404);
+          const choice = pickChoice(msg, String(body.choice ?? ""));
+          if (!choice) return fail(`${id} offers: ${choicesOf(msg).join(", ")}. Pick one of those.`);
+          const label = choicesOf(msg)[choice === "approve" ? 0 : 1];
+          await rt.userDecide(id, choice);
+          const task: Task | undefined = model.state.tasks.find((t) => t.id === msg.taskId);
+          return Response.json({ message: id, task: msg.taskId, choice: label, now: task ? { stage: task.stage, status: task.status, note: task.note } : undefined });
+        }
+        if (route === "POST /reply") {
+          const taskId = String(body.task ?? "");
+          const text = String(body.text ?? "").trim();
+          const task = model.state.tasks.find((t) => t.id === taskId);
+          if (!task) return fail(`There's no task ${taskId}.`, 404);
+          if (!text) return fail("Reply with something.");
+          const routed = rt.userReply(taskId, text);
+          // The spec agent takes it at once. The orchestrator answers when its turn ends.
+          if (task.stage === "spec") { const r = await routed; return Response.json({ to: r.to, sent: r.sent }); }
+          return Response.json({ to: "orchestrator", sent: true, turn: startTurn(routed.then((r) => r.text)) });
+        }
+        if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
+      } catch (e) {
+        return fail(String(e instanceof Error ? e.message : e), 500);
+      }
+      return fail(`No such command: ${route}`, 404);
+    },
+  });
+  writeFileSync(info, JSON.stringify({ pid: process.pid, socket }));
+  // A signal that exits at once (the agent sessions' SIGTERM handler does) still leaves no socket behind.
+  process.on("exit", cleanup);
+  return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket) };
+}

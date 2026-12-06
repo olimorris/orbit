@@ -1,0 +1,240 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attemptMerge, type AttemptInput } from "../src/merge/deliver.ts";
+import type { Forge, PrView } from "../src/merge/forge.ts";
+import { checksOf } from "../src/merge/forge.ts";
+import { defaultMerge } from "../src/merge/gate.ts";
+import { halt } from "../src/halt/state.ts";
+import { mergesFile, recordMerge, runMerges } from "../src/merge/record.ts";
+import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+
+const dirs: string[] = [];
+afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "ratchet-merge-")); dirs.push(d); return d; };
+
+/** A forge that records what Ratchet asks of it. */
+function fakeForge(view: Partial<PrView> = {}, o: { mergeError?: string; views?: PrView[] } = {}) {
+  const calls: string[] = [];
+  const base: PrView = { state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }], ...view };
+  let n = 0;
+  const forge: Forge = {
+    async open(_c, branch, title) { calls.push("open " + branch + " " + title); return "https://example.test/pr/1"; },
+    async view() { calls.push("view"); return o.views ? o.views[Math.min(n++, o.views.length - 1)] : base; },
+    async required() { calls.push("required"); return ["ci"]; },
+    async merge(_c, pr, sha) { calls.push(`merge ${pr} ${sha}`); return o.mergeError; },
+  };
+  return { forge, calls };
+}
+
+const input = (repo: string, forge: Forge, over: Partial<AttemptInput> = {}): AttemptInput => ({
+  repo, task: "T1", pr: "https://example.test/pr/1", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low",
+  changes: async () => [{ file: "a.ts", lines: 5 }], runStart: 0, wait: { total: 0, every: 1 }, ...over,
+});
+
+test("the gate merges a passing PR with the head it checked, and records it", async () => {
+  const repo = await tmp();
+  const f = fakeForge();
+  expect(await attemptMerge(input(repo, f.forge))).toEqual({ merged: true, sha: "abc123" });
+  expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
+  const lines = (await Bun.file(mergesFile(repo)).text()).trim().split("\n").map((l) => JSON.parse(l));
+  expect(lines).toMatchObject([{ task: "T1", pr: "https://example.test/pr/1", sha: "abc123", by: "gate" }]);
+});
+
+test("maxRisk none holds without asking GitHub for anything but the PR", async () => {
+  const repo = await tmp();
+  const f = fakeForge();
+  const r = await attemptMerge(input(repo, f.forge, { merge: defaultMerge }));
+  expect(r).toMatchObject({ merged: false, reasons: [{ why: "user-merges" }] });
+  expect(f.calls).toEqual(["view"]);
+});
+
+test("a PR above maxRisk, or with a failing check, is held and never merged", async () => {
+  const repo = await tmp();
+  const high = fakeForge();
+  expect(await attemptMerge(input(repo, high.forge, { risk: "high" }))).toMatchObject({ merged: false, reasons: [{ why: "max-risk" }] });
+  const red = fakeForge({ checks: [{ name: "ci", state: "fail" }] });
+  expect(await attemptMerge(input(repo, red.forge))).toMatchObject({ merged: false, reasons: [{ why: "failed-checks" }] });
+  expect([...high.calls, ...red.calls].some((c) => c.startsWith("merge"))).toBe(false);
+});
+
+test("pending checks get waited for, then the PR merges", async () => {
+  const repo = await tmp();
+  const pending: PrView = { state: "OPEN", sha: "s1", checks: [{ name: "ci", state: "pending" }] };
+  const done: PrView = { ...pending, checks: [{ name: "ci", state: "pass" }] };
+  const f = fakeForge({}, { views: [pending, pending, done] });
+  let slept = 0;
+  expect(await attemptMerge(input(repo, f.forge, { wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ merged: true, sha: "s1" });
+  expect(slept).toBe(2);
+});
+
+test("checks that never finish hold the PR once the wait is up", async () => {
+  const repo = await tmp();
+  const f = fakeForge({ checks: [{ name: "ci", state: "pending" }] });
+  expect(await attemptMerge(input(repo, f.forge, { wait: { total: 2000, every: 1000 }, sleep: async () => {} }))).toMatchObject({ merged: false, reasons: [{ why: "pending-checks" }] });
+});
+
+test("perRun counts the gate's own merges, not yours, and only since the run began", async () => {
+  const repo = await tmp();
+  recordMerge(repo, { task: "T0", pr: "p0", sha: "s", by: "gate" }, 1000);
+  recordMerge(repo, { task: "T9", pr: "p9", sha: "s", by: "user" }, 3000);
+  expect(runMerges(repo, 0)).toEqual([1000]);
+  expect(runMerges(repo, 2000)).toEqual([]);
+  const f = fakeForge();
+  const m = { ...defaultMerge, maxRisk: "high" as const, perRun: 1 };
+  expect(await attemptMerge(input(repo, f.forge, { merge: m }))).toMatchObject({ merged: false, reasons: [{ why: "quota-reached" }] });
+  expect(await attemptMerge(input(repo, f.forge, { merge: m, runStart: 5000 }))).toMatchObject({ merged: true });
+});
+
+test("a damaged merges.jsonl holds the PR", async () => {
+  const repo = await tmp();
+  await Bun.write(mergesFile(repo), "not json\n");
+  expect(runMerges(repo, 0)).toBeUndefined();
+  expect(await attemptMerge(input(repo, fakeForge().forge))).toMatchObject({ merged: false, reasons: [{ why: "merges-unreadable" }] });
+});
+
+test("a halt stops every merge, even one you approved", async () => {
+  const repo = await tmp();
+  halt(repo);
+  const f = fakeForge();
+  expect(await attemptMerge(input(repo, f.forge))).toMatchObject({ merged: false, reasons: [{ why: "halted" }] });
+  expect(await attemptMerge(input(repo, f.forge, { byUser: true }))).toMatchObject({ merged: false, reasons: [{ why: "halted" }] });
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+});
+
+test("approving a held PR merges it without the gate, and records who", async () => {
+  const repo = await tmp();
+  const f = fakeForge();
+  expect(await attemptMerge(input(repo, f.forge, { merge: defaultMerge, byUser: true }))).toEqual({ merged: true, sha: "abc123" });
+  expect(JSON.parse((await Bun.file(mergesFile(repo)).text()).trim()).by).toBe("user");
+});
+
+test("a merge GitHub refuses, a closed PR and an unreadable PR come back as errors", async () => {
+  const repo = await tmp();
+  expect(await attemptMerge(input(repo, fakeForge({}, { mergeError: "head moved" }).forge))).toEqual({ error: "head moved" });
+  expect(await attemptMerge(input(repo, fakeForge({ state: "MERGED" }).forge))).toHaveProperty("error");
+  const none: Forge = { ...fakeForge().forge, async view() { return undefined; } };
+  expect(await attemptMerge(input(repo, none))).toHaveProperty("error");
+});
+
+test("gh's check rollup reads as pass, fail and pending", () => {
+  expect(checksOf([
+    { name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { name: "b", status: "COMPLETED", conclusion: "FAILURE" }, { name: "c", status: "IN_PROGRESS" },
+    { __typename: "StatusContext", context: "d", state: "SUCCESS" }, { __typename: "StatusContext", context: "e", state: "PENDING" }, { name: "f", status: "COMPLETED", conclusion: "SKIPPED" },
+  ])).toEqual([
+    { name: "a", state: "pass" }, { name: "b", state: "fail" }, { name: "c", state: "pending" }, { name: "d", state: "pass" }, { name: "e", state: "pending" }, { name: "f", state: "pass" },
+  ]);
+});
+
+// The engine, with a remote so a PR is opened, and a fake forge so nothing reaches GitHub.
+async function remoteRepo() {
+  const dir = await tmp();
+  const remote = await tmp();
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init && git remote add origin ${remote}`.cwd(dir).quiet();
+  return dir;
+}
+
+const agents: StartAgent = async (o) => ({
+  async prompt(text: string) {
+    if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(["src.txt"], "SPEC DRAFT") });
+    else if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
+    else {
+      await $`echo x >> src.txt && git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
+      await callTool(o, "submit_build", { summary: "Done." });
+    }
+    o.onEvent({ kind: "done", stopReason: "end_turn" });
+  },
+  async cancel() {}, close() {},
+});
+
+function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Forge) {
+  const cards: Card[] = [], notices: string[] = [], updates: string[] = [], tasks = new Map<string, Task>();
+  const wf = { ...defaultWorkflow, merge: { ...defaultMerge, ...merge } };
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, wf, store, agents, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u) => updates.push(u) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  servers.push(serveMcp(engine, store));
+  return { engine, store, cards, notices, tasks, updates };
+}
+const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+
+async function approvedTask(h: ReturnType<typeof engineWith>) {
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] });
+  await until(() => h.cards.some((c) => c.id.includes("-spec-")));
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+}
+
+test("a task PR opens as a draft and Ratchet's code merges it when the gate passes", async () => {
+  const repo = await remoteRepo();
+  const f = fakeForge();
+  const h = engineWith(repo, { maxRisk: "low" }, f.forge);
+  await approvedTask(h);
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", pr: "https://example.test/pr/1", risk: "low" });
+  expect(h.tasks.get("T1")?.note).toContain("merge gate passed");
+  expect(f.calls.filter((c) => c.startsWith("open")).length).toBe(1);
+  expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
+  expect(h.cards.some((c) => c.id.includes("-merge-"))).toBe(false);
+  expect(h.updates.join("\n")).toContain("Ratchet merged its PR");
+});
+
+test("with maxRisk none the PR waits on you with the rule in its thread, and a merges it", async () => {
+  const repo = await remoteRepo();
+  const f = fakeForge();
+  const h = engineWith(repo, {}, f.forge);
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  const card = h.cards.find((c) => c.id.includes("-merge-"))!;
+  expect(card.summary).toContain('merge.maxRisk is "none"');
+  expect(card.summary).toContain("https://example.test/pr/1");
+  expect(card.actions).toEqual(["merge", "leave it"]);
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  await h.engine.decide(card.id, "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
+  expect(h.tasks.get("T1")?.note).toContain("as you approved");
+  expect(JSON.parse((await Bun.file(mergesFile(repo)).text()).trim()).by).toBe("user");
+});
+
+test("leaving a held PR open finishes the task without merging", async () => {
+  const repo = await remoteRepo();
+  const f = fakeForge();
+  const h = engineWith(repo, {}, f.forge);
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-merge-"))!.id, "reject");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(h.tasks.get("T1")?.note).toContain("PR left open");
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+});
+
+test("a PR over the line limit is held and the message says which rule", async () => {
+  const repo = await remoteRepo();
+  const h = engineWith(repo, { maxRisk: "high", maxLines: 0 }, fakeForge().forge);
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  expect(h.cards.find((c) => c.id.includes("-merge-"))!.summary).toMatch(/changes \d+ lines|lines/);
+});
+
+test("while halted no queued task starts, and it says why", async () => {
+  const repo = await remoteRepo();
+  const h = engineWith(repo, { maxRisk: "high" }, fakeForge().forge);
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] });
+  await until(() => h.cards.some((c) => c.id.includes("-spec-")));
+  halt(repo);
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await Bun.sleep(300);
+  expect(h.tasks.get("T1")?.status).toBe("queued");
+  expect(h.tasks.get("T1")?.note).toContain("ratchet halt");
+});

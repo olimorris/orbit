@@ -1,0 +1,175 @@
+import { afterEach, expect, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
+import { remote } from "../src/commands/remote.ts";
+import type { StartAgent } from "../src/tasks/engine.ts";
+import { callTool, specMarkdown } from "./fixtures/stage.ts";
+
+// A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
+const drafts: StartAgent = async (o) => ({ async prompt() { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
+const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+
+async function tempRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  return dir;
+}
+
+const running: { stop(): Promise<void> }[] = [];
+afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
+async function start(start: StartAgent = drafts) {
+  const dir = await tempRepo();
+  const s = await serve(dir, { agents: { start, orchestrator: echoes } });
+  running.push(s);
+  return { dir, s };
+}
+const task = (s: Awaited<ReturnType<typeof start>>["s"]) => s.runtime.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src/a.ts"] });
+const idOf = (out: string) => out.match(/T1-spec-\w+/)![0];
+
+test("status, wait, decide and stop work over the socket", async () => {
+  const { dir, s } = await start();
+  expect((await remote(dir, "status", [])).out).toContain("No tasks yet.");
+  await task(s);
+
+  // wait returns as soon as the spec needs you, and says what it offers
+  const waited = await remote(dir, "wait", ["--timeout", "20"]);
+  expect(waited.code).toBe(0);
+  expect(waited.out).toContain("Needs you: 1 waiting.");
+  expect(waited.out).toContain("T1 [waiting on you] Add a - stage spec");
+  expect(waited.out).toContain("choices: approve | reject");
+  expect(waited.out).toContain("  | SPEC");
+
+  const json = JSON.parse((await remote(dir, "status", ["--json"])).out);
+  expect(json.needsYou).toBe(true);
+  expect(json.waiting[0]).toMatchObject({ task: "T1", kind: "spec", choices: ["approve", "reject"], body: expect.stringContaining("SPEC") });
+  const id = idOf(waited.out);
+
+  // a wrong choice says what the message offers, and changes nothing
+  const wrong = await remote(dir, "decide", [id, "merge"]);
+  expect(wrong.code).toBe(1);
+  expect(wrong.out).toContain("offers: approve, reject");
+
+  const decided = await remote(dir, "decide", [id, "reject"]);
+  expect(decided.code).toBe(0);
+  expect(decided.out).toContain(`Answered ${id} with "reject". T1 is now at spec, dropped`);
+  expect((await remote(dir, "decide", [id, "reject"])).out).toContain("No message " + id + " is waiting");
+
+  // the task is dropped and the orchestrator has answered the news, so everything has settled
+  const settled = await remote(dir, "wait", ["--timeout", "20"]);
+  expect(settled.code).toBe(0);
+  expect(settled.out).toContain("Settled");
+  expect(settled.out).not.toContain("[waiting on you]");
+
+  // the thread and the chat show what happened
+  expect((await remote(dir, "thread", ["T1"])).out).toContain(`answer to ${id}: no - rejected`);
+  expect((await remote(dir, "thread", ["T9"])).out).toBe("There's no task T9.");
+  expect((await remote(dir, "thread", ["T1", "--since", "2999-01-01T00:00:00Z"])).out).toBe("Nothing in T1's thread.");
+
+  const { socket, info } = serveFiles(dir);
+  expect(existsSync(socket) && existsSync(info)).toBe(true);
+  expect((await remote(dir, "stop", [])).out).toBe("Stopped ratchet serve.");
+  expect(existsSync(socket) || existsSync(info)).toBe(false);
+  expect(await remote(dir, "status", [])).toEqual({ out: "No ratchet serve running in this repo. Start one with: ratchet serve", code: 1 });
+});
+
+test("a wake-up about a task is answered in that task's thread, and the chat stays empty", async () => {
+  const { dir, s } = await start();
+  await task(s);
+  const waited = await remote(dir, "wait", ["--timeout", "20"]);
+  await remote(dir, "decide", [idOf(waited.out), "reject"]);
+  await remote(dir, "wait", ["--timeout", "20"]);
+  const thread = (await remote(dir, "thread", ["T1"])).out;
+  expect(thread).toContain("orchestrator: echo:[Ratchet updates]\n- The user rejected T1's spec");
+  expect((await remote(dir, "chat", [])).out).not.toContain("orchestrator:");
+  // Chat messages still answer in the chat.
+  await remote(dir, "say", ["hello"]);
+  expect((await remote(dir, "chat", [])).out).toContain("you: hello\norchestrator: echo:hello");
+});
+
+test("wait gives up at the timeout with exit 2 while work is still going", async () => {
+  const { dir, s } = await start(hangs);
+  await task(s);
+  const r = await remote(dir, "wait", ["--timeout", "1"]);
+  expect(r.code).toBe(2);
+  expect(r.out).toContain("Timed out after 1 seconds");
+  expect(r.out).toContain("T1 Add a - stage spec, status working");
+  expect(JSON.parse((await remote(dir, "wait", ["--timeout", "1", "--json"])).out).reason).toBe("timeout");
+});
+
+test("say prints the orchestrator's reply, and the chat keeps it", async () => {
+  const { dir } = await start();
+  const before = new Date().toISOString();
+  await Bun.sleep(5);
+  const r = await remote(dir, "say", ["hello", "there"]);
+  expect(r).toEqual({ out: "echo:hello there", code: 0 });
+  const chat = (await remote(dir, "chat", [])).out;
+  expect(chat).toBe("you: hello there\norchestrator: echo:hello there");
+  expect((await remote(dir, "chat", ["--since", before])).out).toBe(chat);
+  expect((await remote(dir, "chat", ["--since", "2999-01-01T00:00:00Z"])).out).toBe("Nothing in the chat.");
+  expect((await remote(dir, "chat", ["--since", "soon"])).out).toContain("--since needs a time");
+  expect(JSON.parse((await remote(dir, "say", ["again", "--json"])).out)).toEqual({ reply: "echo:again" });
+  expect((await remote(dir, "say", [])).code).toBe(1);
+});
+
+test("a reply in the spec stage goes to the spec agent and answers the message", async () => {
+  const { dir, s } = await start();
+  await task(s);
+  await remote(dir, "wait", ["--timeout", "20"]);
+  const r = await remote(dir, "reply", ["T1", "also", "cover", "b"]);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("Sent to T1's spec agent");
+  expect((await remote(dir, "thread", ["T1"])).out).toContain("reply - also cover b");
+  expect((await remote(dir, "reply", ["T9", "hi"])).out).toBe("There's no task T9.");
+  // the revised draft is a new message waiting on you
+  const again = await remote(dir, "wait", ["--timeout", "20"]);
+  expect(again.out).toContain("Needs you: 1 waiting.");
+});
+
+test("a reply outside the spec stage waits for the orchestrator's answer", async () => {
+  const { dir, s } = await start();
+  await task(s);
+  await remote(dir, "wait", ["--timeout", "20"]);
+  await s.runtime.engine.decide(idOf((await remote(dir, "status", [])).out), "reject");
+  s.runtime.model.upsertTask({ ...s.runtime.model.state.tasks[0]!, stage: "build", status: "blocked" });
+  const r = await remote(dir, "reply", ["T1", "why?"]);
+  expect(r.out).toContain("echo:[The user replied in T1's thread]");
+  expect((await remote(dir, "thread", ["T1"])).out).toContain("orchestrator: echo:");
+});
+
+test("serve clears a stale socket, and refuses while another serve is alive", async () => {
+  const dir = await tempRepo();
+  const { socket, info } = serveFiles(dir);
+  await Bun.write(socket, "stale");
+  await Bun.write(info, JSON.stringify({ pid: 2 ** 22 + 12345, socket }));
+  const s = await serve(dir, { agents: { start: drafts, orchestrator: echoes } });
+  running.push(s);
+  expect((await remote(dir, "status", [])).code).toBe(0);
+  expect(JSON.parse(await Bun.file(info).text())).toEqual({ pid: process.pid, socket });
+  await s.stop();
+
+  // the parent process is alive, so a serve that says it's running there blocks a new one
+  await Bun.write(info, JSON.stringify({ pid: process.ppid, socket }));
+  await expect(serve(dir, { agents: { start: drafts, orchestrator: echoes } })).rejects.toThrow(`already running in this repo (pid ${process.ppid})`);
+  // a pid that is alive with nothing listening is still "no server" to the client
+  expect(await remote(dir, "status", [])).toMatchObject({ code: 1 });
+});
+
+test("with no serve, every client command says how to start one", async () => {
+  const dir = await tempRepo();
+  for (const cmd of ["status", "say", "thread", "chat", "decide", "reply", "wait", "stop"]) {
+    const r = await remote(dir, cmd, cmd === "say" ? ["hi"] : cmd === "decide" ? ["T1-spec-a", "approve"] : cmd === "reply" ? ["T1", "hi"] : cmd === "thread" ? ["T1"] : []);
+    expect(r).toEqual({ out: "No ratchet serve running in this repo. Start one with: ratchet serve", code: 1 });
+  }
+});
+
+test("a typed choice is the key's label, approve or reject, or a or r", () => {
+  const retry = { actions: ["retry", "drop"] as [string, string] };
+  expect(["retry", "Drop", "a", "reject", "merge"].map((c) => pickChoice(retry, c))).toEqual(["approve", "reject", "approve", "reject", undefined]);
+  expect(pickChoice({ actions: ["open PR anyway", "stop"] }, "open-pr-anyway")).toBe("approve");
+  expect(pickChoice({}, "approve")).toBe("approve");
+});

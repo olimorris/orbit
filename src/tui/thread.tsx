@@ -1,0 +1,225 @@
+import { For, Index, Match, Show, Switch, createMemo } from "solid-js";
+import { TextAttributes } from "@opentui/core";
+import type { FeedItem } from "../tasks/engine.ts";
+import { ActivityLine, Item, Keys, Md, clip, groupItems } from "./app.tsx";
+import { mark, markColour } from "./panel.tsx";
+import { colour, stageColour } from "./theme.ts";
+import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
+import type { Stage } from "./theme.ts";
+
+/** How long ago, short: now, 4m, 2h, 3d. */
+export function ago(at: number, now = Date.now()): string {
+  const m = Math.floor((now - at) / 60_000);
+  return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
+}
+
+export const answerMark: Record<Answer["kind"], string> = { yes: "✓", no: "✗", reply: "↩", handled: "·" };
+export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim);
+
+/** The time of day, 24 hours: 15:42. */
+export const clock = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * What a thread shows: the chat's items, plus the brief, a divider where each stage round starts, a line for each
+ * answered message, the "new" marker, and last the message that needs you.
+ */
+export type ThreadItem =
+  | ChatItem
+  | { kind: "brief"; text: string }
+  | { kind: "divider"; stage: Stage; label: string; at: number }
+  | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
+  | { kind: "new" }
+  | { kind: "message"; id: string };
+
+/**
+ * A thread's events as items, in time order. A stage move is a divider, and the round's replies and the current
+ * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
+ * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`.
+ */
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number): ThreadItem[] {
+  const out: ThreadItem[] = [];
+  let waiting: { id: string; at: number } | undefined;
+  let marked = since === undefined;
+  const add = (at: number, ...items: ThreadItem[]) => {
+    if (!marked && at > since!) { marked = true; out.push({ kind: "new" }); }
+    out.push(...items);
+  };
+  for (const e of events) {
+    if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text });
+    else if (e.kind === "message") { const m = messages.find((x) => x.id === e.message.id); if (m && !m.answer) waiting = { id: m.id, at: e.at }; }
+    else if (e.kind === "answer") {
+      const a = e.answer;
+      if (a.kind === "reply") add(e.at, { kind: "you", text: a.text });
+      else add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + a.text + (/^(approved|rejected)$/.test(a.text) ? " the " + (messageNoun(e.id) ?? "message") : "") });
+    }
+    else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
+    else add(e.at, { kind: "divider", stage: e.stage, at: e.at, label: /^Moved to /.test(e.text) ? e.stage : e.text });
+  }
+  for (const f of feed.filter((x) => x.kind === "tool").slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status });
+  if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
+  return out;
+}
+
+/** What an answered message was, from its ID: T3-spec-a is a spec. */
+const messageNoun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
+
+/** A stage divider, dim, with the stage in its colour: "── build · 15:42 ──". It never wraps. */
+export function Divider(props: { stage: Stage; label: string; at: number; width: number }) {
+  const rest = () => " · " + clock(props.at) + " ──";
+  const label = () => clip(props.label, Math.max(1, props.width - 3 - rest().length));
+  return (
+    <text fg={colour.dim} wrapMode="none" marginTop={1}>
+      {"── "}
+      <span style={{ fg: stageColour[props.stage] }}>{label()}</span>
+      {rest()}
+    </text>
+  );
+}
+
+/**
+ * The thread's header line: ID, title, stage, and the agent and model on the task now. It never wraps. A short line
+ * cuts the title first, and drops the position and then the agent before it cuts the stage.
+ */
+export function threadHeader(task: Task, agent: string | undefined, width: number, position?: string): { title: string; tail: string } {
+  const tails = [[task.stage, agent, position], [task.stage, agent], [task.stage, position], [task.stage]].map((p) => "  " + p.filter(Boolean).join(" · "));
+  const tail = tails.find((t) => task.id.length + 1 + Math.min(task.title.length, 12) + t.length <= width) ?? tails[3]!;
+  return { title: clip(task.title, width - task.id.length - 1 - tail.length), tail };
+}
+
+export function ThreadHeader(props: { task: Task; agent?: string; width: number; position?: string }) {
+  const h = () => threadHeader(props.task, props.agent, props.width, props.position);
+  return (
+    <text fg={colour.dim} wrapMode="none">
+      <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{props.task.id + " " + h().title}</span>
+      <span style={{ fg: stageColour[props.task.stage] }}>{h().tail.slice(0, 2 + props.task.stage.length)}</span>
+      {h().tail.slice(2 + props.task.stage.length)}
+    </text>
+  );
+}
+
+/** The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. */
+function MessageCard(props: { message?: Message; width: number }) {
+  return (
+    <Show when={props.message}>
+      {(m) => {
+        const stage = () => " · " + m().stage;
+        const label = "Needs you";
+        return (
+          <box flexDirection="column" marginTop={1} border={["left"]} borderColor={colour.needsYou} paddingLeft={1}>
+            <text fg={colour.dim} wrapMode="none">
+              <span style={{ fg: colour.needsYou, attributes: TextAttributes.BOLD }}>{label}</span>
+              {clip(" · From " + m().from + " · " + clock(m().at), props.width - 2 - label.length - stage().length)}
+              <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
+            </text>
+            <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(m().title, props.width - 2)}</text>
+            <Md text={m().summary} marginTop={1} />
+          </box>
+        );
+      }}
+    </Show>
+  );
+}
+
+function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: number }) {
+  const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
+  return (
+    <Switch fallback={<Item item={props.item as ChatItem} model={props.model} youBg={colour.you} last={props.last} />}>
+      <Match when={props.item.kind === "brief" && props.item}>
+        {(it) => (
+          <box flexDirection="column" marginTop={1}>
+            <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
+            <Md text={(it() as { text: string }).text} />
+          </box>
+        )}
+      </Match>
+      <Match when={props.item.kind === "divider" && props.item}>
+        {(it) => <Divider {...(it() as { stage: Stage; label: string; at: number })} width={props.width} />}
+      </Match>
+      <Match when={props.item.kind === "answered" && props.item}>
+        {(it) => {
+          const a = () => it() as { answer: Answer["kind"]; text: string; at: number };
+          return (
+            <text fg={colour.dim} wrapMode="none">
+              <span style={{ fg: answerColour(a().answer) }}>{answerMark[a().answer] + " "}</span>
+              {clip(a().text, props.width - 2 - 8) + " · " + clock(a().at)}
+            </text>
+          );
+        }}
+      </Match>
+      <Match when={props.item.kind === "new" && props.item}>
+        <text fg={colour.needsYou} wrapMode="none" marginTop={1}>── new ──</text>
+      </Match>
+      <Match when={props.item.kind === "message" && props.item}>
+        {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} />}
+      </Match>
+    </Switch>
+  );
+}
+
+/** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
+export function ThreadBody(props: { model: Model; taskId: string; width: number }) {
+  const s = props.model.state;
+  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId]));
+  const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  return (
+    <>
+      <Show when={items().length === 0}><text fg={colour.dim} marginTop={1}>Nothing in this thread yet.</text></Show>
+      <Index each={groups()}>
+        {(g) => (
+          <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={props.width} />}>
+            <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
+              <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={props.width - 2} />}</Index>
+            </box>
+          </Show>
+        )}
+      </Index>
+    </>
+  );
+}
+
+/** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped. */
+export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] }; selected: string | null; width: number; onOpen: (id: string) => void }) {
+  const Row = (p: { t: Task }) => {
+    const on = () => p.t.id === props.selected;
+    const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
+    const idColour = () => (p.t.status === "needs-you" ? colour.needsYou : p.t.status === "blocked" ? colour.blocked : p.t.status === "queued" || p.t.status === "dropped" ? colour.dim : colour.text);
+    return (
+      <text wrapMode="none" onMouseDown={() => props.onOpen(p.t.id)}>
+        <span style={{ fg: markColour(p.t), bg: bg() }}>{mark[p.t.status] + " "}</span>
+        <span style={{ fg: on() ? colour.text : idColour(), bg: bg(), attributes: on() ? TextAttributes.BOLD : 0 }}>{p.t.id.padEnd(5)}</span>
+        <span style={{ fg: on() ? colour.text : colour.dim, bg: bg() }}>{clip(p.t.title, props.width - 7).padEnd(props.width - 7)}</span>
+      </text>
+    );
+  };
+  const Group = (p: { title: string; tasks: Task[]; colour: string; first?: boolean }) => (
+    <Show when={p.tasks.length > 0}>
+      <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}>{clip(p.title + "  " + p.tasks.length, props.width)}</text>
+      <For each={p.tasks}>{(t) => <Row t={t} />}</For>
+    </Show>
+  );
+  const g = () => props.groups;
+  const none = () => g().waiting.length + g().running.length + g().queued.length + g().finished.length === 0;
+  return (
+    <box flexDirection="column">
+      <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
+      <Group title="◆ Needs you" tasks={g().waiting} colour={colour.needsYou} first />
+      <Group title="Running" tasks={g().running} colour={colour.dim} first={g().waiting.length === 0} />
+      <Group title="Queued" tasks={g().queued} colour={colour.dim} first={g().waiting.length + g().running.length === 0} />
+      <Group title="Done" tasks={g().finished} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
+    </box>
+  );
+}
+
+/** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
+export function AnswerKeys(props: { message?: Message; task?: Task }) {
+  const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
+  return (
+    <Show when={props.task}>
+      <box flexShrink={0} marginTop={1}>
+        <Keys dim keys={props.message
+          ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
+          : [["i", "reply to " + to()]]} />
+      </box>
+    </Show>
+  );
+}

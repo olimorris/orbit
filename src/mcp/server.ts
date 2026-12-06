@@ -1,0 +1,320 @@
+import { join } from "node:path";
+import { isKind, Knowledge, KINDS } from "../knowledge.ts";
+import { log, logError } from "../log.ts";
+import type { Engine } from "../tasks/engine.ts";
+import { STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
+import type { TaskStore } from "../tasks/store.ts";
+
+/**
+ * Ratchet's MCP server for the orchestrator, over HTTP on localhost. It speaks JSON-RPC by hand, like Foreman's.
+ * Every tool answers at once. The server never holds a call open to wait for a task: when a task stops, Ratchet
+ * wakes the orchestrator with a prompt, so this works the same for any agent.
+ */
+
+// 2026-07-28 drops initialize for server/discover, and an agent may speak either.
+const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+
+type Args = Record<string, unknown>;
+type Params = Record<string, any>;
+type Prop = { type: "string" | "array"; description: string; enum?: string[] };
+type Tool = {
+  name: string;
+  description: string;
+  properties: Record<string, Prop>;
+  required?: string[];
+  /** A stage agent's hand-in. A bad call tells the agent what to fix in its result, instead of failing at the protocol. */
+  stage?: boolean;
+  /** Answers in the caller's turn. */
+  run: (args: Args) => Promise<string>;
+};
+
+export class RpcError extends Error {
+  constructor(readonly code: number, message: string) { super(message); }
+}
+
+const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
+
+function tools(engine: Engine, store: TaskStore): Tool[] {
+  return [
+    {
+      name: "create_task",
+      description: "Hand a task to Ratchet with a short brief. Ratchet's spec agent writes the spec, and the user approves it. Ratchet's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. It returns at once with the task's ID, and the task runs in the background. Ratchet tells you when it stops: done, dropped, blocked or waiting on the user.",
+      properties: {
+        title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
+        brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
+        owned: { type: "array", description: "Rough paths the worker will edit, relative to the repo root, like 'src/status.ts' or 'docs/'. The spec agent firms these up." },
+        after: { type: "array", description: "IDs of tasks this one builds on, like ['T1']. It starts once they're done, from their branches. Leave out for independent tasks, so they run in parallel." },
+      },
+      required: ["title", "brief", "owned"],
+      async run(args) {
+        const owned = args.owned as string[];
+        if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined });
+        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. Ratchet tells you when it stops.`;
+      },
+    },
+    {
+      name: "send_back",
+      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec. The worker carries on in its own session. Returns at once, and Ratchet tells you when the task next stops.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        note: { type: "string", description: "What the worker should change, in plain words. Include the user's own words when they replied." },
+      },
+      required: ["id", "note"],
+      async run(args) {
+        const t = await engine.sendBack(args.id as string, args.note as string);
+        return `Sent ${t.id} back. Ratchet tells you when it stops.`;
+      },
+    },
+    {
+      name: "overrule",
+      description: "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Ratchet opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Ratchet tells you when the task next stops.",
+      properties: {
+        task: { type: "string", description: "The task's ID, like 'T3'" },
+        reviewer: { type: "string", description: "The reviewer to overrule, as named in the findings, like 'claude-opus'" },
+        reason: { type: "string", description: "Why the reviewer is wrong, in plain words. The user reads it." },
+      },
+      required: ["task", "reviewer", "reason"],
+      async run(args) {
+        const t = await engine.overrule(args.task as string, args.reviewer as string, args.reason as string);
+        return `Overruled ${args.reviewer} on ${t.id}. Its PR opens and waits for the user. Ratchet tells you when it stops.`;
+      },
+    },
+    {
+      name: "ask_user",
+      description: "When reviewers disagree and the call is the user's, put it to them in the task's thread, with the reviewers' findings. Works on a task waiting at review because reviewers still want changes. They answer there with a or r.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
+      },
+      required: ["id", "question"],
+      async run(args) { const t = await engine.askUser(args.id as string, args.question as string); return `Asked the user about ${t.id}.`; },
+    },
+    {
+      name: "drop_task",
+      description: "Stop a task for good, such as when the user says so in a reply. Its branch stays.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        reason: { type: "string", description: "Why, in a short sentence the user will see" },
+      },
+      required: ["id", "reason"],
+      async run(args) { const t = await engine.dropTask(args.id as string, args.reason as string); return `Dropped ${t.id}.`; },
+    },
+    {
+      name: "update_roadmap",
+      description: "Write ROADMAP.md in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. It's the only way you change a file. Call it when the plan changes, after the user agrees.",
+      properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
+      required: ["markdown"],
+      async run(args) {
+        const markdown = (args.markdown as string).trim();
+        if (!markdown) throw new RpcError(-32602, "markdown can't be empty.");
+        await Bun.write(join(store.repo, "ROADMAP.md"), markdown + "\n");
+        return `Wrote ROADMAP.md (${markdown.split("\n").length} lines).`;
+      },
+    },
+    {
+      name: "list_tasks",
+      description: "List every task with its stage, status, dependencies, branch, PR and any note on why it's waiting.",
+      properties: {},
+      async run() {
+        const tasks = await store.list();
+        return tasks.length
+          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}`).join("\n")
+          : "No tasks yet.";
+      },
+    },
+  ];
+}
+
+/** What every agent gets: read and search what's known about the repo, and add to it. */
+function knowledgeTools(repo: string): Tool[] {
+  const knowledge = new Knowledge(repo);
+  const kinds = KINDS.join(", ");
+  return [
+    {
+      name: "knowledge_search",
+      description: "Search what's known about this repo: research notes, findings, decisions and flaky tests from earlier tasks. Every word of the query must appear. Check it before you read a lot of code, since someone may already have written it down. Returns note names with a matching line; read one with knowledge_read.",
+      properties: {
+        query: { type: "string", description: "Words to look for, like 'auth middleware' or 'flaky'" },
+        kind: { type: "string", description: `Only this kind: ${kinds}` },
+      },
+      required: ["query"],
+      async run(args) {
+        const kind = args.kind === undefined ? undefined : args.kind;
+        if (kind !== undefined && !isKind(kind)) throw new RpcError(-32602, `kind must be one of: ${kinds}`);
+        const hits = await knowledge.search(args.query as string, kind);
+        return hits.length ? hits.map((h) => `${h.name} (${h.kind}): ${h.title} - ${h.snippet}`).join("\n") : "Nothing found.";
+      },
+    },
+    {
+      name: "knowledge_read",
+      description: "Read one note from the repo's knowledge by its name, as knowledge_search returns it. Call it with no name to list every note.",
+      properties: { name: { type: "string", description: "The note's name, like 'research-add-a-json-flag.md'. Leave empty to list all." } },
+      async run(args) {
+        if (!args.name) {
+          const all = await knowledge.list();
+          return all.length ? all.map((e) => `${e.name} (${e.kind}): ${e.title}`).join("\n") : "No notes yet.";
+        }
+        return (await knowledge.read(args.name as string)) ?? `There's no note ${args.name}. Call knowledge_search or knowledge_read with no name to see what exists.`;
+      },
+    },
+    {
+      name: "knowledge_add",
+      description: `Write down something the next agent would otherwise have to find out again: a finding about how the repo works, a decision and why, a flaky test and how it fails, or research notes. Keep it short and specific, with file paths. Kinds: ${kinds}. Don't add what the spec or the code already says.`,
+      properties: {
+        kind: { type: "string", description: kinds },
+        title: { type: "string", description: "A short title, like 'Tests need the dev server running'" },
+        body: { type: "string", description: "The note, in markdown" },
+        task: { type: "string", description: "Your task's ID, like 'T3', if you have one" },
+      },
+      required: ["kind", "title", "body"],
+      async run(args) {
+        if (!isKind(args.kind)) throw new RpcError(-32602, `kind must be one of: ${kinds}`);
+        if (!(args.title as string).trim() || !(args.body as string).trim()) throw new RpcError(-32602, "title and body can't be empty");
+        const name = await knowledge.add({ kind: args.kind, title: args.title as string, body: args.body as string, by: args.task as string | undefined });
+        return `Saved as ${name}.`;
+      },
+    },
+  ];
+}
+
+/** What a stage session sees: its own submit tool, report_blocked, and the knowledge tools. */
+function stageTools(grant: Grant): Tool[] {
+  return grant.tools.map((name) => {
+    const def = STAGE_TOOLS[name as keyof typeof STAGE_TOOLS];
+    return {
+      name,
+      description: def.description,
+      properties: def.properties,
+      required: def.required,
+      stage: true,
+      async run(args: Args) {
+        const r = grant.submit(name, args);
+        if (!r.ok) throw new Error(r.error);
+        return r.text;
+      },
+    };
+  });
+}
+
+function checkArgs(tool: Tool, args: unknown): Args {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new RpcError(-32602, "arguments must be an object");
+  const a = args as Args;
+  for (const key of tool.required ?? []) if (a[key] === undefined) throw new RpcError(-32602, `missing argument: ${key}`);
+  for (const [key, value] of Object.entries(a)) {
+    const prop = tool.properties[key];
+    if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
+    const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : typeof value === "string";
+    if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : `${key} must be a string`);
+  }
+  return a;
+}
+
+/**
+ * "all" is the orchestrator's: task tools and knowledge tools. "knowledge" is knowledge tools alone. A stage agent's
+ * Grant gives its own submit tool, report_blocked and the knowledge tools, and ties every call to its task and role.
+ */
+export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all") {
+  const grant = typeof scope === "object" ? scope : undefined;
+  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store), ...knowledgeTools(store.repo)] : knowledgeTools(store.repo);
+  const info = { name: "ratchet", version: "0.0.0" };
+  const capabilities = { tools: {} };
+
+  async function call(method: string, params: Params): Promise<unknown> {
+    switch (method) {
+      case "initialize":
+        return { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1], capabilities, serverInfo: info };
+      case "server/discover":
+        return { resultType: "complete", supportedVersions: VERSIONS, capabilities, _meta: { "io.modelcontextprotocol/serverInfo": info }, ttlMs: 0, cacheScope: "private" };
+      case "ping":
+        return {};
+      case "tools/list":
+        // Claude Code defers MCP tool schemas behind tool search. The orchestrator always needs Ratchet's, so load them up front.
+        return { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(t.properties).map(([k, p]) => [k, p.type === "array" ? { type: "array", items: { type: "string" }, description: p.description } : p])), required: t.required ?? [] }, _meta: { "anthropic/alwaysLoad": true } })) };
+      case "tools/call": {
+        const tool = list.find((t) => t.name === params.name);
+        // A stage agent calling another stage's tool is told which one is its own.
+        if (!tool && grant && params.name in STAGE_TOOLS) {
+          const r = grant.submit(params.name, params.arguments);
+          return text(r.ok ? "" : r.error, true);
+        }
+        if (!tool) throw new RpcError(-32602, `unknown tool: ${params.name}`);
+        let args: Args;
+        try { args = checkArgs(tool, params.arguments ?? {}); }
+        catch (e) {
+          if (!(tool.stage && e instanceof RpcError)) throw e;
+          log("mcp", "stage_rejected", { tool: tool.name, role: grant?.role, session: grant?.session, error: e.message }, grant?.task);
+          return text(`${tool.name} was refused: ${e.message}. Fix it and call \`${tool.name}\` again.`, true);
+        }
+        if (tool.stage) {
+          // Submissions log their sizes, not their text: the text is saved in the task's files.
+          try { return text(await tool.run(args)); }
+          catch (e) { return text(e instanceof Error ? e.message : String(e), true); }
+        }
+        const id = typeof args.id === "string" ? args.id : undefined;
+        log("mcp", "tool_call", { tool: tool.name, args }, id);
+        // A tool that fails tells the agent why in its result, since a protocol error reads as Ratchet being broken.
+        try {
+          const out = await tool.run(args);
+          log("mcp", "tool_result", { tool: tool.name, result: out }, id);
+          return text(out);
+        } catch (e) {
+          logError("mcp", "tool_call_failed", e, id);
+          if (e instanceof RpcError) throw e;
+          return text(e instanceof Error ? e.message : String(e), true);
+        }
+      }
+    }
+    throw new RpcError(-32601, `method not found: ${method}`);
+  }
+
+  /** Answers one JSON-RPC message. A notification gets no reply. */
+  async function respond(message: { id?: string | number | null; method?: string; params?: Params }): Promise<object | undefined> {
+    if (message.id === undefined || message.id === null) return undefined;
+    try {
+      return { jsonrpc: "2.0", id: message.id, result: await call(message.method ?? "", message.params ?? {}) };
+    } catch (e) {
+      return { jsonrpc: "2.0", id: message.id, error: { code: e instanceof RpcError ? e.code : -32603, message: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+
+  return { respond };
+}
+
+/**
+ * Serves Ratchet's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
+ * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
+ * session's tools and ties each call to its task and role. A token that isn't open (wrong, or its session is over) gets a 404.
+ */
+export function serveMcp(engine: Engine, store: TaskStore): { url: string; agentUrl: string; stop(): void } {
+  const server = createServer(engine, store);
+  const agents = createServer(engine, store, "knowledge");
+  const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
+  const http = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0, // a tool such as create_task can take longer than Bun's 10-second default
+    async fetch(req) {
+      if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+      let message: any;
+      try { message = await req.json(); }
+      catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, { status: 400 }); }
+      const path = new URL(req.url).pathname;
+      let target = path === "/knowledge" ? agents : server;
+      if (path.startsWith("/stage/")) {
+        const grant = engine.stages.find(path.slice("/stage/".length));
+        if (!grant) {
+          log("mcp", "stage_denied", { error: "unknown or expired token", method: message?.method, tool: message?.params?.name });
+          return Response.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } }, { status: 404 });
+        }
+        let s = staged.get(grant);
+        if (!s) staged.set(grant, (s = createServer(engine, store, grant)));
+        target = s;
+      }
+      const reply = await target.respond(message);
+      return reply ? Response.json(reply) : new Response(null, { status: 202 });
+    },
+  });
+  engine.stages.base = `http://127.0.0.1:${http.port}`;
+  return { url: `http://127.0.0.1:${http.port}/mcp`, agentUrl: `http://127.0.0.1:${http.port}/knowledge`, stop: () => http.stop(true) };
+}

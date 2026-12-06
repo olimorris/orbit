@@ -1,0 +1,750 @@
+import { afterEach, expect, test } from "bun:test";
+import { testRender as render } from "@opentui/solid";
+import { KeyCodes } from "@opentui/core/testing";
+
+// Every test renderer is closed after its test, so they don't pile up listeners.
+const open: { renderer: { destroy(): void } }[] = [];
+const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
+afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+import { App } from "../src/tui/app.tsx";
+import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
+import { loadDemo } from "../src/tui/demo.ts";
+import { chipRows } from "../src/tui/panel.tsx";
+import type { Task } from "../src/tui/model.ts";
+
+async function setup(width: number, height = 30) {
+  const model = createModel();
+  loadDemo(model);
+  const sent: string[] = [];
+  const decided: string[] = [];
+  const replies: string[] = [];
+  const t = await testRender(() => (
+    <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}}
+      onDecide={(id, choice) => { decided.push(id + " " + choice); recordDecision(model, id, choice); }} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />
+  ), { width, height });
+  await t.renderOnce();
+  return { model, sent, decided, replies, ...t };
+}
+type Setup = Awaited<ReturnType<typeof setup>>;
+const toTasks = async (t: Setup) => { t.mockInput.pressTab(); await settle(t); };
+/** The task panel is reached by a click. This clicks its Factory / Dashboard line. */
+const intoPanel = async (t: Setup) => {
+  const rows = t.captureCharFrame().split("\n");
+  const row = rows.findIndex((l) => l.includes("Factory  Dashboard"));
+  await t.mockMouse.click(rows[row]!.indexOf("Factory") + 2, row);
+  await settle(t);
+};
+const settle = async (t: { renderOnce(): Promise<void> }) => { await Bun.sleep(10); await t.renderOnce(); };
+
+test("wide terminal shows chat, factory and the key hint", async () => {
+  const { captureCharFrame } = await setup(130);
+  const f = captureCharFrame();
+  expect(f).toContain("Factory");
+  expect(f.split("\n")[0]).toContain("? keys");
+  expect(f).toContain("Chat  Tasks (2)");
+  expect(f.split("\n")[0]).toContain("Tasks (2)");
+});
+
+test("the logo shows until the conversation starts", async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 24 });
+  await t.renderOnce();
+  expect(t.captureCharFrame()).toContain("██████");
+  model.say("hi");
+  await t.renderOnce();
+  expect(t.captureCharFrame()).not.toContain("██████");
+});
+
+test("the logo blends across the lifecycle", async () => {
+  const { blend } = await import("../src/tui/app.tsx");
+  expect(blend(["#000000", "#ffffff"], 0)).toBe("#000000");
+  expect(blend(["#000000", "#ffffff"], 0.5)).toBe("#808080");
+  expect(blend(["#000000", "#ff0000", "#ffffff"], 1)).toBe("#ffffff");
+});
+
+test("the logo is a diagonal gradient through the ANSI rainbow, with no shadow", async () => {
+  const { logoRows } = await import("../src/tui/app.tsx");
+  const rows = logoRows("ratchet", "block");
+  expect(rows.length).toBe(6);
+  expect(rows[0]!.some((c) => c.ch === "█" && !c.shadow)).toBe(true);
+  expect(rows[0]!.some((c) => c.ch === "╗" && c.shadow)).toBe(true);
+  expect(new Set(rows.map((r) => r.length)).size).toBe(1);
+  const { rainbowIndexes, rainbow } = await import("../src/tui/theme.ts");
+  expect(rainbowIndexes).toEqual([1, 3, 2, 6, 4, 5]);
+  expect(rainbow.length).toBe(6);
+});
+
+test("panel collapses below 120 columns", async () => {
+  const { captureCharFrame } = await setup(100);
+  expect(captureCharFrame()).not.toContain("Factory");
+});
+
+test("tab opens the Tasks tab: the thread on the left, the list on the right", async () => {
+  const t = await setup(130, 60);
+  await toTasks(t);
+  const f = t.captureCharFrame();
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.model.state.thread).toBe("T3");
+  expect(t.model.typing()).toBe(false);
+  // The header line: ID, title, stage.
+  expect(f).toContain("T3 ACP session wrapper  review");
+  // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
+  expect(f).toContain("Brief from the orchestrator");
+  expect(f).toContain("› Also cover the case where initialize fails.");
+  // Answered messages are one dim line with the answer and time. A stage move is a divider with its time.
+  expect(f).toMatch(/✓ You approved the spec · \d\d:\d\d/);
+  expect(f).not.toContain("approve the revised spec");
+  expect(f).toMatch(/── build · \d\d:\d\d ──/);
+  expect(f).not.toContain("Moved to");
+  // The message waiting on you is last, set apart as "Needs you", with the time.
+  expect(f).toMatch(/Needs you · From Reviewers · \d\d:\d\d · review/);
+  expect(f).toContain("Both reviewers pass.");
+  // You last had T3 open half an hour ago: the review round is new.
+  expect(f).toContain("── new ──");
+  expect(f.indexOf("── new ──")).toBeLessThan(f.indexOf("── review"));
+  expect(f.indexOf("── review")).toBeLessThan(f.indexOf("Needs you ·"));
+  // The keys have a blank row above them and their own row.
+  const lines = f.split("\n").map((l) => l.slice(0, 90));
+  const keys = lines.findIndex((l) => l.includes("a approve"));
+  expect(lines[keys]).toMatch(/^ a approve   r reject   i reply to the orchestrator\s*$/);
+  expect(lines[keys - 1]!.trim()).toBe("");
+  expect(f).toContain("a approve");
+  expect(f).toContain("i reply to the orchestrator");
+  // The list sits where the task panel was, waiting first, then running, then finished.
+  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("Running  4");
+  expect(f).toContain("Done  1");
+  const row = f.split("\n").find((l) => l.includes("From Reviewers"))!;
+  expect(row.indexOf("From Reviewers")).toBeLessThan(row.indexOf("◆ Needs you") === -1 ? 999 : row.indexOf("◆ Needs you"));
+});
+
+test("j and k move between tasks, and the thread follows", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.thread).toBe("T6");
+  expect(t.captureCharFrame()).toContain("T6 Key bar and modes");
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.thread).toBe("T2");
+  t.mockInput.pressKey("k");
+  t.mockInput.pressKey("k");
+  t.mockInput.pressKey("k");
+  await settle(t);
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("a answers the latest waiting message in the thread, and moves on to the next waiting task", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("a");
+  await settle(t);
+  expect(t.decided).toEqual(["T3-review approve"]);
+  expect(t.model.waitingTasks()).toEqual(["T6"]);
+  expect(t.model.state.thread).toBe("T6");
+  expect(t.model.state.tasks.find((x) => x.id === "T3")?.status).toBe("working");
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("✓ You approved");
+  t.mockInput.pressTab();
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("✓ You approved T3's review");
+});
+
+test("rejections show a cross in the chat", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("r");
+  await settle(t);
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("✗ You rejected T3's review");
+});
+
+test("i writes a reply, which goes to the orchestrator, and the chat gets one line", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.model.typing()).toBe(true);
+  expect(t.model.state.items.length).toBeGreaterThan(0);
+  await t.mockInput.typeText("fix the leak first");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T3: fix the leak first"]);
+  expect(t.sent).toEqual([]);
+  expect(t.model.typing()).toBe(false);
+  expect(t.model.state.items.at(-1)).toEqual({ kind: "record", answer: "reply", text: "You replied about T3" });
+  expect(t.model.state.thread).toBe("T6");
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("› fix the leak first");
+});
+
+test("a reply with nothing waiting is still said in the thread", async () => {
+  const t = await setup(130);
+  t.model.openThread("T4");
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  await t.mockInput.typeText("how is it going?");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T4: how is it going?"]);
+  expect(t.model.state.threads["T4"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "how is it going?" });
+});
+
+test("esc stops replying, and then goes back to the chat", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await t.renderOnce();
+  expect(t.model.state.replying).toBe(false);
+  expect(t.model.state.screen).toBe("tasks");
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await t.renderOnce();
+  expect(t.model.state.screen).toBe("chat");
+});
+
+test("tab switches between the chat and the Tasks tab, and types nothing", async () => {
+  const t = await setup(130);
+  await t.mockInput.typeText("hi");
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  t.mockInput.pressTab();
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.screen).toBe("chat");
+  expect(t.sent).toEqual(["hi"]);
+});
+
+test("a newer message about a task replaces the one waiting", async () => {
+  const model = createModel();
+  model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 a - blocked", summary: "x" });
+  model.message({ id: "T1-blocked-2", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 a - still blocked", summary: "y" });
+  expect(model.waiting().map((x) => x.title)).toEqual(["T1 a - still blocked"]);
+  model.handled("T1", "the orchestrator sent back: try again");
+  expect(model.waiting()).toEqual([]);
+  expect(model.state.items.at(-1)).toEqual({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
+});
+
+test("a click into the panel, then enter, opens the task's thread in the Tasks tab", async () => {
+  const t = await setup(130);
+  const { model, mockInput, renderOnce, captureCharFrame } = t;
+  await intoPanel(t);
+  expect(model.state.focus).toBe("panel");
+  mockInput.pressEnter();
+  await settle(t);
+  const f = captureCharFrame();
+  expect(model.state.screen).toBe("tasks");
+  expect(model.state.thread).toBe("T7");
+  expect(f).toContain("T7 Task drawer");
+  expect(f).toContain("Remove the task drawer.");
+  mockInput.pressEscape();
+  await Bun.sleep(50);
+  await renderOnce();
+  expect(model.state.screen).toBe("chat");
+  expect(model.typing()).toBe(true);
+});
+
+test("the chat follows new messages", async () => {
+  const { model, renderOnce, captureCharFrame } = await setup(130, 20);
+  for (let i = 0; i < 30; i++) model.notice("line " + i);
+  await renderOnce();
+  await renderOnce();
+  expect(captureCharFrame()).toContain("line 29");
+  model.stream("streamed reply");
+  await renderOnce();
+  await renderOnce();
+  expect(captureCharFrame()).toContain("streamed reply");
+});
+
+test("a full chat still shows the Tasks count, and your message brings you back to the bottom", async () => {
+  const { model, renderOnce, captureCharFrame, mockMouse } = await setup(130, 20);
+  for (let i = 0; i < 30; i++) model.notice("line " + i);
+  await renderOnce();
+  await renderOnce();
+  expect(captureCharFrame().split("\n")[0]).toContain("Tasks (2)");
+  for (let i = 0; i < 3; i++) { await mockMouse.scroll(20, 5, "up"); await renderOnce(); }
+  model.say("my question");
+  await renderOnce();
+  await renderOnce();
+  expect(captureCharFrame()).toContain("my question");
+});
+
+test("background steps share one block, apart from what you read", async () => {
+  const { groupItems } = await import("../src/tui/app.tsx");
+  expect(groupItems(["you", "tool", "notice", "record", "orchestrator", "notice", "warning"]))
+    .toEqual([{ activity: false, items: [0] }, { activity: true, items: [1, 2, 3] }, { activity: false, items: [4] }, { activity: true, items: [5] }, { activity: false, items: [6] }]);
+});
+
+test("? in an empty input lists every key, and any key closes it", async () => {
+  const t = await setup(130);
+  await t.renderOnce();
+  expect(t.captureCharFrame().split("\n")[0]).toContain("? keys");
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("reply in the thread");
+  t.mockInput.pressKey("q");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("any key closes this");
+});
+
+/** The input's rule: the row just above the input. */
+const ruleOf = (f: string) => { const rows = f.trimEnd().split("\n"); return rows[rows.length - 2]!; };
+
+test("tokens sit on the input's rule, the keys hint in the header, and tasks working only when the Factory is hidden", async () => {
+  const wide = (await setup(130)).captureCharFrame();
+  expect(wide.split("\n")[0]).toContain("? keys");
+  expect(wide.split("\n")[0]).not.toContain("tokens");
+  expect(ruleOf(wide)).toContain("0 tokens");
+  expect(ruleOf(wide)).not.toContain("working");
+  const narrow = (await setup(110)).captureCharFrame();
+  expect(ruleOf(narrow)).toMatch(/3 working · 0 tokens/);
+});
+
+test("there's no status line: the input is the last thing on screen", async () => {
+  const t = await setup(130);
+  const rows = t.captureCharFrame().trimEnd().split("\n");
+  expect(rows.at(-1)).toContain("Tell the orchestrator what to build");
+});
+
+test("a short rule drops working first, then the model, and keeps tokens", async () => {
+  const { ruleStatus, shortTokens } = await import("../src/tui/app.tsx");
+  expect(shortTokens(950)).toBe("950");
+  expect(shortTokens(45_200)).toBe("45k");
+  expect(shortTokens(1_234_567)).toBe("1.2M");
+  const a = "claude (opus)";
+  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M tokens");
+  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
+  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
+});
+
+test("markdown renders", async () => {
+  const { model, renderOnce, captureCharFrame } = await setup(130);
+  model.stream("\n\n**Bold** and `code`");
+  await renderOnce();
+  const f = captureCharFrame();
+  expect(f).toContain("Bold and code");
+  expect(f).not.toContain("**Bold**");
+});
+
+test("ctrl+c twice quits", async () => {
+  const model = createModel();
+  let quit = false;
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => (quit = true)} />, { width: 100, height: 20, exitOnCtrlC: false });
+  t.mockInput.pressKey("c", { ctrl: true });
+  await t.renderOnce();
+  expect(quit).toBe(false);
+  expect(t.captureCharFrame()).toContain("ctrl+c again to quit");
+  t.mockInput.pressKey("c", { ctrl: true });
+  expect(quit).toBe(true);
+});
+
+test("ctrl+j adds a line and enter sends both", async () => {
+  const { sent, mockInput, renderOnce } = await setup(130);
+  await mockInput.typeText("one");
+  mockInput.pressKey("j", { ctrl: true });
+  await mockInput.typeText("two");
+  mockInput.pressEnter();
+  await renderOnce();
+  expect(sent).toEqual(["one\ntwo"]);
+});
+
+test("typing sends to the orchestrator", async () => {
+  const { sent, mockInput, renderOnce } = await setup(130);
+  await mockInput.typeText("ship it");
+  mockInput.pressEnter();
+  await renderOnce();
+  expect(sent).toEqual(["ship it"]);
+});
+
+test("bands step from the terminal's background toward its text, on light and dark themes", async () => {
+  const { useBase, mix, colour } = await import("../src/tui/theme.ts");
+  const lum = (h: string) => parseInt(h.slice(1, 3), 16);
+  // One Dark Pro Light: a light background with dark text. The bands go darker than the background, not lighter.
+  useBase("#fafafa", "#383a42");
+  expect(colour.background).toBe("#fafafa");
+  expect(lum(colour.you!)).toBeLessThan(lum("#fafafa"));
+  expect(lum(colour.band!)).toBeLessThan(lum(colour.you!));
+  expect(lum(colour.band!)).toBeGreaterThan(lum("#383a42"));
+  useBase("#22252f", "#abb2bf");
+  expect(lum(colour.you!)).toBeGreaterThan(lum("#22252f"));
+  expect(lum(colour.band!)).toBeGreaterThan(lum(colour.you!));
+  expect(mix("#000000", "#ffffff", 0.5)).toBe("#808080");
+});
+
+test("a light palette sets the key list's background and the bands from the terminal, not dark fallbacks", async () => {
+  const { usePalette, useMode, colour } = await import("../src/tui/theme.ts");
+  usePalette(Array.from({ length: 16 }, () => null), "#383a42", "#fafafa");
+  expect(colour.background).toBe("#fafafa");
+  expect(colour.text).toBe("#383a42");
+  expect(colour.you).not.toBe("#fafafa");
+  useMode("light");
+  expect(colour.background).toBe("#fafafa");
+  expect(parseInt(colour.you!.slice(1, 3), 16)).toBeLessThan(250);
+});
+
+test("the reply box has no placeholder", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("Reply about");
+  expect(t.captureCharFrame()).not.toContain("The orchestrator acts on it");
+});
+
+test("a revised spec can be approved, and has its own ID", () => {
+  const m = createModel();
+  m.openThread("T9");
+  const card = { id: "T9-spec", taskId: "T9", stage: "spec" as const, from: "Orchestrator", title: "T9 x - approve the spec", summary: "" };
+  m.message(card);
+  m.handled("T9", "the orchestrator sent back: change it");
+  m.message({ ...card, id: "T9-spec-2", title: "T9 x - approve the revised spec" });
+  expect(m.waiting().length).toBe(1);
+  expect(m.current()!.title).toContain("revised");
+  m.answer("yes", "approved");
+  expect(m.waiting().length).toBe(0);
+  expect(m.state.messages.every((x) => x.answer)).toBe(true);
+});
+
+test("the task list shows each task once: waiting first, then running, queued, then done", () => {
+  const m = createModel();
+  const T = (id: string, status: Task["status"]): Task => ({ id, title: id, stage: "build", status, owned: [] });
+  m.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "blocked"), T("T4", "dropped"), T("T5", "needs-you"), T("T6", "queued")]);
+  const base = { stage: "build" as const, from: "Ratchet", summary: "" };
+  // T3 was retried: it still shows once, and T5 has waited longest.
+  m.message({ ...base, id: "T5-review-1", taskId: "T5", title: "x", at: 1 });
+  m.message({ ...base, id: "T3-blocked-1", taskId: "T3", title: "y", at: 5 });
+  m.handled("T3", "the orchestrator retried");
+  m.message({ ...base, id: "T3-blocked-2", taskId: "T3", title: "y", at: 6 });
+  const g = m.taskGroups();
+  expect(g.waiting.map((x) => x.id)).toEqual(["T5", "T3"]);
+  expect(g.running.map((x) => x.id)).toEqual(["T2"]);
+  expect(g.queued.map((x) => x.id)).toEqual(["T6"]);
+  expect(g.finished.map((x) => x.id)).toEqual(["T1", "T4"]);
+  expect(m.waitingTasks()).toEqual(["T5", "T3"]);
+});
+
+test("a task's thread keeps the brief, messages, answers and moves in order, and saves each one", () => {
+  const m = createModel();
+  const saved: string[] = [];
+  m.onThread((id, e) => saved.push(id + " " + e.kind));
+  m.setTasks([{ id: "T1", title: "a", stage: "spec", status: "working", owned: [] }]);
+  m.addThread("T1", { kind: "brief", text: "Do a." });
+  m.message({ id: "T1-spec-1", taskId: "T1", stage: "spec", from: "Spec agent", title: "T1 a - approve the spec", summary: "spec" });
+  m.openThread("T1");
+  m.answer("yes", "approved");
+  m.upsertTask({ id: "T1", title: "a", stage: "build", status: "queued", owned: [] });
+  m.upsertTask({ id: "T1", title: "a", stage: "build", status: "working", owned: [] });
+  expect(m.state.threads["T1"]!.map((e) => e.kind)).toEqual(["brief", "message", "answer", "move"]);
+  expect(saved).toEqual(["T1 brief", "T1 message", "T1 answer", "T1 move"]);
+  expect(m.history("T1")).toContain("Brief: Do a.");
+  expect(m.history("T1")).toContain("You approved");
+});
+
+test("the orchestrator's answer streams into the thread, and is saved when the turn ends", () => {
+  const m = createModel();
+  const saved: unknown[] = [];
+  m.onThread((_, e) => saved.push(e));
+  m.threadStream("T2", "It's ");
+  m.threadStream("T2", "fine.");
+  expect(saved).toEqual([]);
+  m.threadEnd("T2");
+  expect(m.state.threads["T2"]).toHaveLength(1);
+  expect(saved).toMatchObject([{ kind: "say", from: "orchestrator", text: "It's fine." }]);
+  // The chat heard nothing.
+  expect(m.state.items).toEqual([]);
+  m.threadStream("T2", "Next.");
+  expect(m.state.threads["T2"]).toHaveLength(2);
+});
+
+test("threads saved on disk come back, with the messages that were answered but not the ones still waiting", () => {
+  const m = createModel();
+  const msg = { taskId: "T1", stage: "spec" as const, from: "Spec agent", summary: "s" };
+  m.loadThreads({ T1: [
+    { kind: "brief", at: 1, text: "b" },
+    { kind: "message", at: 2, message: { ...msg, id: "T1-spec-a", title: "first", at: 2 } },
+    { kind: "answer", at: 3, id: "T1-spec-a", answer: { kind: "reply", text: "change it" } },
+    { kind: "message", at: 4, message: { ...msg, id: "T1-spec-b", title: "second", at: 4 } },
+  ] });
+  expect(m.state.threads["T1"]).toHaveLength(4);
+  expect(m.state.messages.map((x) => x.id)).toEqual(["T1-spec-a"]);
+  expect(m.waiting()).toEqual([]);
+});
+
+test("the thread's header never wraps: it cuts the title, then drops the agent", async () => {
+  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [] };
+  for (const width of [30, 50, 80, 120]) {
+    const h = threadHeader(task, "claude (opus)", width, "2/12");
+    expect(("T12 " + h.title + h.tail).length).toBeLessThanOrEqual(width);
+  }
+  expect(threadHeader(task, "claude (opus)", 120).tail).toBe("  review · claude (opus)");
+  expect(threadHeader(task, "claude (opus)", 36).tail).toBe("  review");
+});
+
+test("! runs a shell command and shows it in the chat's dimmed block, and the orchestrator hears of it with your next message", async () => {
+  const model = createModel();
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, { width: 130, height: 24 });
+  await t.renderOnce();
+  await t.mockInput.typeText("!echo ratchet-shell");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await Bun.sleep(150);
+  await t.renderOnce();
+  expect(sent).toEqual([]);
+  const f = t.captureCharFrame();
+  expect(f).toContain("! echo ratchet-shell");
+  expect(f).toContain("ratchet-shell");
+  const msg = model.withShell("what next?");
+  expect(msg).toContain("$ echo ratchet-shell\nratchet-shell");
+  expect(msg.endsWith("what next?")).toBe(true);
+  expect(model.withShell("again")).toBe("again");
+});
+
+test("a command's output shows its last 20 lines", async () => {
+  const { shellTail } = await import("../src/tui/app.tsx");
+  const out = Array.from({ length: 30 }, (_, i) => "line " + (i + 1)).join("\n") + "\n";
+  const lines = shellTail(out).split("\n");
+  expect(lines.length).toBe(20);
+  expect(lines[0]).toBe("line 11");
+  expect(lines[19]).toBe("line 30");
+});
+
+test("! shows in the key list", async () => {
+  const t = await setup(130);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("run a shell command");
+});
+
+test("colours follow the terminal palette", async () => {
+  const { usePalette, stageColour, colour } = await import("../src/tui/theme.ts");
+  const p = Array.from({ length: 16 }, (_, i) => "#0000" + i.toString(16).padStart(2, "0"));
+  usePalette(p);
+  expect(stageColour.plan).toBe(p[5]!);
+  expect(stageColour.review).toBe(p[13]!);
+  expect(colour.needsYou).toBe(p[3]!);
+});
+
+test("colours follow the terminal when it switches light or dark", async () => {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const t = await setup(100);
+  const palette = (c: string) => Array.from({ length: 16 }, () => c);
+  const switchTo = async (mode: "light" | "dark", bg: string, fg: string, c: string) => {
+    (t.renderer as any).getPalette = async () => ({ palette: palette(c), defaultForeground: fg, defaultBackground: bg });
+    t.renderer.emit("theme_mode", mode);
+    await settle(t);
+  };
+  await switchTo("dark", "#1e1e1e", "#abb2bf", "#112233");
+  const dark = { band: colour.band, you: colour.you, plan: stageColour.plan };
+  await switchTo("light", "#fafafa", "#383a42", "#445566");
+  expect(colour.band).not.toBe(dark.band);
+  expect(colour.you).not.toBe(dark.you);
+  expect(stageColour.plan).toBe("#445566");
+  expect(colour.background).toBe("#fafafa");
+  // A terminal that won't give its palette falls back on the mode.
+  (t.renderer as any).getPalette = async () => { throw new Error("no palette"); };
+  t.renderer.emit("theme_mode", "dark");
+  await settle(t);
+  expect(colour.background).toBe("#1e1e1e");
+});
+
+test("finished and dropped tasks leave the line for the footer", async () => {
+  const { Factory } = await import("../src/tui/panel.tsx");
+  const T = (id: string, stage: any, status: any): Task => ({ id, title: id, stage, status, owned: [] });
+  const t = await testRender(() => <Factory tasks={[T("T1", "build", "working"), T("T2", "merge", "done"), T("T4", "spec", "dropped")]} width={38} />, { width: 40, height: 16 });
+  await t.renderOnce();
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/● build   [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T1/);
+  expect(f).toContain("○ merge");
+  expect(f).toContain("✓ done    T2");
+  expect(f).toContain("✗ dropped T4");
+});
+
+test("chips: waiting first, two rows, then +N", () => {
+  const tasks: Task[] = Array.from({ length: 9 }, (_, i) => ({ id: "T" + i, title: "", stage: "build", status: i === 7 ? "needs-you" : "working", owned: [] }));
+  const { rows, more } = chipRows(tasks, 3);
+  expect(rows[0]![0]!.id).toBe("T7");
+  expect(rows.length).toBe(2);
+  expect(rows.flat().length + more).toBe(9);
+});
+
+test("a notice takes the rule's place for a moment", async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
+  await t.renderOnce();
+  expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 tokens");
+  t.mockInput.pressKey("c", { ctrl: true });
+  await t.renderOnce();
+  expect(ruleOf(t.captureCharFrame())).toContain("ctrl+c again to quit");
+  expect(ruleOf(t.captureCharFrame())).not.toContain("tokens");
+});
+
+test("the key list comes from the keymap's own bindings", async () => {
+  const { keyList } = await import("../src/tui/app.tsx");
+  const groups = keyList([{ enabled: () => true, bindings: [
+    { key: "j", cmd: () => {}, desc: "next or previous", group: "Tasks" },
+    { key: "k", cmd: () => {}, desc: "next or previous", group: "Tasks" },
+    { key: "down", cmd: () => {} },
+  ] }], { Chat: [["enter", "send"]] });
+  expect(groups.find((g) => g.title === "Tasks")!.keys).toEqual([["j/k", "next or previous"]]);
+  expect(groups.find((g) => g.title === "Chat")!.keys).toEqual([["enter", "send"]]);
+});
+
+test("a long line grows the input instead of scrolling out of sight", async () => {
+  const t = await setup(100);
+  await t.mockInput.typeText("word ".repeat(40));
+  await settle(t);
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("word word");
+  expect(f.split("\n").filter((l) => l.includes("word")).length).toBeGreaterThan(1);
+});
+
+test("? types once the input has text", async () => {
+  const { sent, mockInput, renderOnce } = await setup(130);
+  await mockInput.typeText("why?");
+  mockInput.pressEnter();
+  await renderOnce();
+  expect(sent).toEqual(["why?"]);
+});
+
+test("clicking a task opens it", async () => {
+  const t = await setup(130);
+  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("● build"));
+  const col = t.captureCharFrame().split("\n")[row]!.indexOf("T4");
+  await t.mockMouse.click(col, row);
+  await settle(t);
+  expect(t.model.state.thread).toBe("T4");
+  expect(t.model.state.screen).toBe("tasks");
+});
+
+test("the selected chip sits on a band, and a blocked task's ID is red", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const t = await setup(130);
+  await intoPanel(t);
+  const spans = t.captureSpans();
+  const at = (id: string) => spans.lines.flatMap((l) => l.spans).find((s) => s.text.includes(" " + id));
+  // The first chip you can see is selected: T7, the only task in spec.
+  const selected = "T7";
+  expect(at(selected)!.bg.toInts()).toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
+  expect(at("T6")!.fg.toInts()).toEqual(RGBA.fromHex(colour.blocked).toInts());
+});
+
+test("arrows move through the chips as you see them: along the rows, and between stations", async () => {
+  const t = await setup(130);
+  await intoPanel(t);
+  const walk = async (key: string, n: number) => {
+    const seen: string[] = [];
+    for (let i = 0; i < n; i++) { t.mockInput.pressKey(key); await settle(t); seen.push(t.model.state.selectedTask!); }
+    return seen;
+  };
+  expect(await walk(KeyCodes.ARROW_RIGHT, 4)).toEqual(["T6", "T4", "T5", "T3"]);
+  expect(await walk(KeyCodes.ARROW_UP, 2)).toEqual(["T6", "T7"]);
+  expect(await walk(KeyCodes.ARROW_DOWN, 3)).toEqual(["T6", "T3", "T3"]);
+  expect(await walk(KeyCodes.ARROW_LEFT, 1)).toEqual(["T5"]);
+});
+
+test("a thread is dividers by stage round, answered messages as one line, and the message waiting on you last", async () => {
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  const msg = (id: string, at: number) => ({ id, taskId: "T1", stage: "spec" as const, from: "Spec agent", title: id, summary: "s", at });
+  const a = msg("T1-spec-a", 2), b = msg("T1-review-a", 6);
+  const events = [
+    { kind: "brief", at: 1, text: "b" },
+    { kind: "message", at: 2, message: a },
+    { kind: "answer", at: 3, id: a.id, answer: { kind: "yes", text: "approved" } },
+    { kind: "move", at: 4, stage: "build", text: "Moved to build" },
+    { kind: "move", at: 5, stage: "review", text: "Moved to review" },
+    { kind: "message", at: 6, message: b },
+    { kind: "say", at: 7, from: "orchestrator", text: "hi" },
+  ] as const;
+  const messages = [{ ...a, answer: { kind: "yes" as const, text: "approved" } }, b];
+  const feed = [{ kind: "tool" as const, id: "x", title: "Read a.ts", status: "completed" }];
+  const items = threadItems([...events], messages, feed);
+  expect(items.map((i) => i.kind)).toEqual(["brief", "answered", "divider", "divider", "orchestrator", "tool", "message"]);
+  expect(items[1]).toMatchObject({ text: "You approved the spec", at: 3 });
+  expect(items[2]).toMatchObject({ stage: "build", label: "build", at: 4 });
+  expect(items.at(-1)).toEqual({ kind: "message", id: "T1-review-a" });
+  // "new" goes above the first event after the last time you had the thread open, and only once.
+  const marked = threadItems([...events], messages, feed, 4).map((i) => i.kind);
+  expect(marked.filter((k) => k === "new")).toHaveLength(1);
+  expect(marked.indexOf("new")).toBe(3);
+  expect(threadItems([...events], messages, feed, 99).some((i) => i.kind === "new")).toBe(false);
+  expect(threadItems([...events], messages, feed).some((i) => i.kind === "new")).toBe(false);
+});
+
+test("opening a thread marks where it was last left, and saves when you were last in it", () => {
+  const m = createModel();
+  const saved: [string, number][] = [];
+  m.onSeen((id, at) => saved.push([id, at]));
+  m.setTasks([{ id: "T1", title: "a", stage: "build", status: "working", owned: [] }, { id: "T2", title: "b", stage: "build", status: "working", owned: [] }]);
+  m.loadSeen({ T1: 1000 });
+  m.openThread("T1");
+  expect(m.state.since["T1"]).toBe(1000);
+  expect(m.state.seen["T1"]).toBeGreaterThan(1000);
+  expect(saved.map((x) => x[0])).toEqual(["T1"]);
+  // Opening it again, while it's open, keeps the marker.
+  m.openThread("T1");
+  expect(m.state.since["T1"]).toBe(1000);
+  // A thread you never opened has no marker.
+  m.moveTask(1);
+  expect(m.state.since["T2"]).toBeUndefined();
+  m.toggleScreen();
+  expect(saved.map((x) => x[0])).toEqual(["T1", "T1", "T2", "T2"]);
+});
+
+test("the task list groups waiting, running, queued and done under their own titles", async () => {
+  const model = createModel();
+  const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
+  model.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "queued"), T("T4", "dropped")]);
+  model.toggleScreen();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  const f = t.captureCharFrame();
+  for (const g of ["Running  1", "Queued  1", "Done  2"]) expect(f).toContain(g);
+  expect(f.indexOf("Running")).toBeLessThan(f.indexOf("Queued"));
+  expect(f.indexOf("Queued")).toBeLessThan(f.indexOf("Done"));
+  expect(f.indexOf("T3")).toBeGreaterThan(f.indexOf("Queued"));
+  expect(f.indexOf("T3")).toBeLessThan(f.indexOf("Done"));
+});
+
+test("answering a message moves on to the next task that needs you, wrapping, and stays when none do", () => {
+  const m = createModel();
+  const T = (id: string): Task => ({ id, title: id, stage: "build", status: "needs-you", owned: [] });
+  m.setTasks([T("T1"), T("T2"), T("T3")]);
+  const base = { stage: "build" as const, from: "Ratchet", summary: "" };
+  m.message({ ...base, id: "T1-m", taskId: "T1", title: "a", at: 1 });
+  m.message({ ...base, id: "T2-m", taskId: "T2", title: "b", at: 2 });
+  m.message({ ...base, id: "T3-m", taskId: "T3", title: "c", at: 3 });
+  const answer = () => { const id = m.state.thread!; const before = m.waitingTasks(); m.answer("yes", "approved"); m.advance(id, before); };
+  m.openThread("T2");
+  answer();
+  expect(m.state.thread).toBe("T3");
+  answer();
+  expect(m.state.thread).toBe("T1");
+  answer();
+  expect(m.state.thread).toBe("T1");
+});
+
+test("pressing a opens the next waiting task's thread", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  const first = t.model.state.thread!;
+  const others = t.model.waitingTasks().filter((x) => x !== first);
+  expect(others.length).toBeGreaterThan(0);
+  t.mockInput.pressKey("a");
+  await settle(t);
+  expect(t.model.state.thread).toBe(others[0]!);
+});

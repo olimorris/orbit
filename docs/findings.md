@@ -1,0 +1,162 @@
+# Findings
+
+What we've learned about the agents and tools Ratchet drives. Add to it when something surprises you.
+
+## claude-agent-acp
+
+- Hooks can't be passed as `_meta.claudeCode.options.hooks`: the SDK wants callbacks, and ACP only carries JSON. Pass `_meta.claudeCode.options.settings` instead. It's a Claude Code settings object, so command hooks in it run. That's how the owned-paths hook gets in.
+- Every session loads the user's own settings too, including their hooks. A SessionStart hook that acts on "this terminal tab" (like Rex's session naming) would act on Ratchet's tab, so workers and reviewers run without terminal identity env vars (`headlessEnv` in `src/acp/session.ts`).
+- The package exports only its library. Run `node_modules/.bin/claude-agent-acp`, not a path inside `dist/`.
+- Sessions start in `auto` permission mode.
+- `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Ratchet reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Ratchet counts input + cache write + output (thought as output) and keeps cache reads apart.
+- A usage limit doesn't come back as an error. The turn ends normally and the agent's reply is the limit message, such as "You've hit your 5-hour limit · resets 12:40pm".
+
+## ACP v2 (both adapters, 6 Dec 2026)
+
+Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK's `experimental/v2/unstable` entry point.
+
+- `initialize` with `protocolVersion: 2` works on both. The request has `info` (not `clientInfo`) and `capabilities`. The response has `info` and `capabilities.session`.
+- `session/prompt` returns at once with `{ messageId }`. The turn's progress is `session/update` `state_update`: `running`, then `idle` with `stopReason` and `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Codex's idle had no `stopReason`, so Ratchet reads it as `end_turn`. User messages echo as `user_message` (Claude) or `user_message_chunk` (Codex).
+- Idle's `usage` is an unstable field. With the stable `experimental/v2` import the SDK drops it without a word, and no tokens arrive. Use `experimental/v2/unstable`.
+- An idle snapshot can repeat, and Codex sends `running` when the session starts, before any prompt. Ratchet ends a turn at an idle only when something happened since the last one (a state change, a user message echo, text or a tool update), so a repeated snapshot doesn't end the next turn early or count tokens twice.
+- A prompt sent while a turn runs is inserted into it. Claude answered both. Codex steered and answered only the newer one. So Ratchet never relies on it: one turn at a time per session, queued by the caller.
+- `session/new` returns `configOptions`. Both have a `model` select (`configId: "model"`, `category: "model"`). Claude's values include aliases (`opus`, `sonnet`, `haiku`, `default`) and full IDs. Codex's are like `gpt-6.2-sol`, so a name like `gpt-6.2` isn't one. Set it with `session/set_config_option { sessionId, configId, type: "id", value }`. An unknown value is an `Invalid params` error. Ratchet checks the list first, so the error can name the models on offer.
+- Both advertise `capabilities.session.systemPrompt`. Claude lists only `mode.override`, which per the spec means append is supported too, and a `session/new` with append is accepted. Ratchet still uses Claude's `_meta.systemPrompt` (`{ append }`) and `_meta.claudeCode.options` (settings, hooks), which keep Claude Code's own system prompt. Codex took `systemPrompt: { mode: "append", content: [text] }` and followed it.
+- A permission request has `title`, `subject` and `options`: no `toolCall`. `subject` is `{ type: "tool_call", toolCall }` or `{ type: "command", command, cwd }`. A tool call arrives only as `tool_call_update` upserts (the first for an ID has the title, later ones may have none), not `tool_call`. Both adapters ran an `echo` without a permission request, in their default modes.
+- Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Ratchet leaves them alone.
+
+## codex-acp
+
+- Run `node_modules/.bin/codex-acp`. The package ships no docs, so the README is all there is. Login is Codex's own (`codex login`) or `CODEX_API_KEY` / `OPENAI_API_KEY`.
+- It takes no Claude Code `_meta`, so Ratchet sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. (On v1 it had none, and Ratchet put them in front of the first prompt. That's now the fallback.)
+- The model is its `model` config option, as for every agent. The `CODEX_CONFIG` env var is no longer used. Ratchet denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
+
+## Build steps
+
+- `research` and `design` can't edit, so Ratchet runs them with the same no-edit guard as reviewers (`guardSettings([])`) and writes their reply to `research.md` or `design.md` itself. The agent never has to be trusted to save a file.
+- A retry skips a step whose file already exists, so a blocked implement doesn't pay for research again.
+
+## Claude Code and MCP
+
+- History: Ratchet used MCP tasks to wake the orchestrator, which only worked through claude-agent-acp with `CLAUDE_AUTO_BACKGROUND_TASKS=1`, and made the adapter start turns with no `session/prompt` open (no stop reason). Both are gone: Ratchet wakes the orchestrator itself ([0012](adr/0012-wake-the-orchestrator-from-ratchet.md)), and every turn is one Ratchet started.
+
+- Claude Code defers MCP tool schemas behind tool search. A model that calls a deferred tool before searching sends no arguments and gets a validation error, then retries. Sonnet does this, Opus searches first. Ratchet marks its tools with `_meta: { "anthropic/alwaysLoad": true }` so their schemas are always loaded.
+
+## OpenTUI
+
+- `@opentui/solid` needs `solid-js` 1.9, not 2.x.
+- `bunfig.toml`'s preload only applies when Bun runs from the repo, so `src/cli.ts` imports `@opentui/solid/preload` itself before loading the TUI.
+- A full scrollbox won't shrink below its content unless it has `minHeight={0}`. Without it, it pushes siblings like the input out of view.
+- The renderer handles Ctrl+C itself unless `exitOnCtrlC: false`, in the test renderer too.
+- Text defaults to white, not the terminal's foreground. Read the terminal's colours with `renderer.getPalette()`.
+- `captureCharFrame()` can't show a wrap, since a wrapped or clipped line looks like any other. To catch one, walk `renderer.root` and compare each text renderable's `virtualLineCount` and `width` to its `plainText`. Class names carry a suffix, like `TextRenderable2`.
+- A `wrapMode="none"` line that's too wide clips with no `…`, so a one-line element needs its own truncation.
+- `renderer.getPalette()` gives the terminal's own background and text colour. Don't hard-code a darker band for dark themes: a light theme needs it darker too, so step the background toward the text colour instead.
+- A revised spec's card reuses the first card's ID (`T1-spec`). Anything that finds a message by ID must skip answered ones, or it answers the old card and the new one stays waiting.
+
+## Threads
+
+- Every orchestrator turn is one Ratchet starts (your messages, thread replies and wake-ups), so Ratchet knows which thread a turn answers in. A wake-up carrying news about exactly one task answers in that task's thread. News about several tasks, which queues up behind a running turn, answers in the chat. Text that arrives with no turn running goes to the chat.
+- Thread events are saved from the TUI's model, not the engine, since answers and your replies happen there. Saves are chained on one promise: unawaited appends to the same file landed out of order in the test.
+- The live tool feed isn't saved to `thread.jsonl`. Tool calls are already in `events.jsonl`, and a long build would swamp the thread.
+- A message waiting on you isn't restored from `thread.jsonl` on launch: `engine.resume()` sends its card again with a new ID. The old event stays in the file but the thread hides it, since its message isn't in the model.
+
+## Workers and git
+
+- User settings load into every Claude Code session, headless workers included, so a user's permission rules can deny `git commit` ("Permission denied: [Destructive or Unwanted Actions]"). A worker can't be relied on to commit. Ratchet's code stages and commits instead, within owned paths.
+
+## Reviewers
+
+- Codex answers a model it can't use with a normal text reply ("The model `gpt-6.2` does not exist or you do not have access to it."), not a thrown error, so the turn looks finished. Ratchet now sets the model through the session config option, which fails the start with the list of models, and a reviewer that never calls `submit_verdict` counts as a failed review.
+- Leaving `model` unset is safest: the adapter then uses the agent's own default.
+
+## Spec agent
+
+- A card's ID is the only key the engine and the TUI share, so a revised draft needs a new one. IDs are now `<task>-<kind>-<unique>`, and `decide` reads the kind from the middle.
+- The spec agent runs in the repo root, not a worktree, since the task has none yet. It's read-only the same way research is: `guardSettings([])` for Claude, denied permission requests for Codex. Its checks run in the repo root against `spec.md`, written before they run.
+- Its session stays open while the spec waits, so replies reach the same agent. After a restart the session is gone, so the next reply starts a new one with the brief and the spec so far.
+
+## Debug log
+
+- When the user quits, the ACP connection closes and a pending `session/prompt` rejects with "ACP connection closed". It used to be swallowed, so the engine took the empty or partial reply as a finished turn. A prompt error now rejects, and the engine ignores anything that ends after `closeAll`.
+
+- Agent text arrives as many small chunks. The log joins them into one `agent_text` line, written when a tool call, stop or prompt follows. A turn that dies mid-text still logs what arrived, but only at the next event.
+- The log is not checked against a live agent: which session updates the adapters really send (beyond text, tool calls and usage) shows up as `update` lines with their `sessionUpdate` name.
+
+## Theme changes
+
+- OpenTUI emits `theme_mode` (`CliRenderEvents.THEME_MODE`) when the terminal reports a light or dark switch (mode 2031 reports), and clears its own palette cache first. The event carries only the mode, not colours, so Ratchet queries `getPalette` again. It still calls `clearPaletteCache()` before, which is harmless. Terminals that don't send the report never switch live. Not checked in a live terminal.
+- Colours were already Solid stores, so a re-read repaints everything. Only the Markdown `SyntaxStyle` is native and needed rebuilding. The old one is destroyed a frame later, because markdown still points at it during the update.
+
+## Owned paths
+
+- A spec agent won't reliably keep a free-form "Owned paths" list parseable, so the template asks for one backticked path or glob per bullet.
+- The edit guard used to match prefixes only. Globs now go through `Bun.Glob`.
+
+## Terminal status
+
+- OpenTUI already speaks OSC 7501: renderer.setProgramStatus({ state, app, kind, message }) encodes it (base64 message) and writes it in order with the frame, so Ratchet writes no raw escapes. programStatusSequence in src/tui/status.ts builds the same bytes for tests only.
+- Not verified in a live Rex tab: whether it shows the msg text, or reads the process name for the icon.
+- Bun ignores `process.title` on macOS: `ps` still shows `bun`. A symlink to bun shows `bun` too. Only a hard link or copy named `ratchet` changes the name, so `bin/ratchet` execs one (6 Dec 2026).
+
+## Stage hand-in
+
+- Reading a reply as the result was fragile: a verdict was the last json block in the text, a spec was "the whole reply", and a reviewer on a model that doesn't exist answered in plain prose that looked like a finished turn. Stage agents now submit through tools (ADR 0013). Text is read only to spot a usage limit and to quote in a block note.
+- Ratchet opens a session's window with `expect()` before a prompt and closes it with `take()` after, so a late call from an earlier turn can't pass for the next one.
+- A refused call comes back as a tool result with `isError: true`, not a JSON-RPC error. Bad argument shapes become the same kind of result.
+- `parseOwnedPaths` reads only the first "Owned paths" heading, and the template's placeholder bullet starts with `<`, so a spec that echoes its prompt hides its own paths.
+- Not verified live: whether a read-only session may call the tools without a permission prompt. `decidePermission` allows a read-only session to call a tool whose title names Ratchet's server and one of its tools (`mcp__ratchet__submit_spec`, `ratchet/submit_spec`). The title shape is a guess. Check the `permission` lines in the log.
+
+## Codex permission requests
+
+- Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and its subject carries only the tool call's ID. The tool's name ("ratchet: submit_design") is in the `tool_call_update` that comes just before. Ratchet remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0.
+- Ratchet's tools pass only when the whole title is the tool's name, so a command that mentions one never does.
+
+## Knowledge tools
+
+- Every agent session gets Ratchet's knowledge tools over a second MCP URL (`/knowledge`) on the same server, so only the orchestrator sees the task tools. Tested through the JSON-RPC layer only, not in a live Claude or Codex session.
+- Not verified: whether a read-only Claude session lets MCP tool calls through without a permission prompt, and whether the Codex read-only denial blocks `knowledge_add` (it denies anything that isn't a read, so it likely does).
+
+## Retries and budgets
+
+- A live test showed a human can press retry on two stale messages for the same block, seconds apart. Ratchet now treats a block with an unchanged note as already announced until the task works again.
+- A tiny task (spec, research, design, implement, two reviewers) counts about 270k tokens, because every step starts a fresh session that reads the repo. Budget accordingly.
+
+## The merge guard
+
+- In a live test the orchestrator ran `gh pr merge` and `git pull` in the user's checkout after the user said "1" in chat. Its prompt never said it couldn't. It runs with the user's own permissions, so only a hook stops it (ADR 0011).
+- Claude Code's PreToolUse hook gets `tool_name` and `tool_input.command` for Bash, so one hook can guard edits and commands. The hook can't see what a script file or an alias runs.
+- A permission request's `toolCall.rawInput.command` carries the command for an execute call, which lets the same check run for agents that ask before running one. Not seen against a real adapter.
+
+## Branches
+
+- Task IDs start again at T1 in a fresh state folder, so a new task can get an old run's branch name. The branch is still on GitHub with other commits, the push is rejected as non-fast-forward, and the task blocks. Ratchet now checks local, remote-tracking and `git ls-remote` branches and adds -2, -3 and so on.
+- A failed git or gh command used to surface only as "Failed with exit code 1". The error now names the command and git's own reason line, without its hints.
+
+## codex-acp
+
+- Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Ratchet sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
+- Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Ratchet maps one `effort` setting to whichever the agent has.
+- Codex has no hooks, so nothing stops it before it edits outside the owned paths. Ratchet reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
+- Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Ratchet doesn't revert there.
+
+## Testing sessions
+
+- A fake ACP agent is a few dozen lines of newline-delimited JSON-RPC on stdio. `SessionOptions.command` swaps it in for the adapter's bin, so session tests need no live Claude or Codex. It covers Ratchet's side of the protocol only, not what the real adapters send.
+- `git commit -q` with nothing to commit still prints "On branch ... nothing to commit" to stdout. Bun's `$` shows that unless the call has `.quiet()`.
+
+## GitHub
+
+- `gh api` fails the same way for a branch with no protection and for a user without admin access, so "can't read required checks" and "none required" look alike from outside.
+
+## Reviewers
+
+- A reviewer's name is `agent/model`, or just `agent` when it uses the agent's default model, like `codex`. The orchestrator has to quote it exactly to `overrule`.
+
+## Headless
+
+- `Bun.serve({ unix })` closes a request that sits idle for 10 seconds, with the same default as over TCP, and the types won't take `idleTimeout` for a unix socket. So `say` and `reply` don't hold one request open: they start the turn and ask for its answer in calls of at most 8 seconds.
+- A unix socket path can't pass about 104 characters on macOS. `ratchet serve` refuses a repo whose `.ratchet/state/ratchet.sock` is longer than 100.
+- The agent sessions' SIGTERM handler calls `process.exit(0)` first, so `ratchet serve` also removes its socket and `serve.json` in an `exit` handler.
+- `fetch(url, { unix: path })` needs a URL with a host (any name works, Ratchet uses `http://ratchet`). A dead socket throws a connection error, which the client reports as "no serve running".
+- `solid-js` loads its server build when Bun runs without the OpenTUI preload (as `ratchet serve` does). The model's store works there, since nothing in the headless run needs a reactive effect.

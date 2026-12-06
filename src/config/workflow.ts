@@ -1,0 +1,130 @@
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { parse } from "yaml";
+import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
+
+/**
+ * Which agent runs a role. model and effort are optional: unset, the agent's own default runs and Ratchet passes none.
+ * effort is low, medium, high or whatever else the agent offers (Claude's effort, Codex's reasoning_effort).
+ */
+export type AgentRef = { agent: "claude" | "codex"; model?: string; effort?: string };
+/** A build step that runs before implement. Read-only: it hands the next step a written result. */
+export type Step = AgentRef & { instructions?: string; checks: string[] };
+export type Workflow = {
+  done: { checks: string[]; criteria: string[] };
+  /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
+  spec: AgentRef & { advance: "auto" | "approve"; instructions?: string; checks: string[] };
+  /** Build steps not set in workflow.yaml are skipped. */
+  research?: Step;
+  design?: Step;
+  implement: AgentRef & { instructions?: string };
+  reviewers: AgentRef[];
+  /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
+  merge: MergeConfig;
+};
+export type Settings = {
+  orchestrator: AgentRef;
+  workers: { max: number };
+  /** Token budgets, per task and per run. Unset means no limit. */
+  budget: { task?: number; run?: number };
+};
+
+/** Defaults: everything is Claude. Any role can be Codex instead, in workflow.yaml and config.json. */
+export const defaultWorkflow: Workflow = {
+  done: { checks: [], criteria: [] },
+  spec: { agent: "claude", model: "opus", advance: "approve", checks: [] },
+  implement: { agent: "claude", model: "sonnet" },
+  reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
+  merge: defaultMerge,
+};
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {} };
+
+async function readIf(path: string): Promise<string | undefined> {
+  const f = Bun.file(path);
+  return (await f.exists()) ? f.text() : undefined;
+}
+
+function instructionsText(raw: any): string | undefined {
+  if (!raw) return undefined;
+  if (typeof raw === "string") return raw;
+  const lines: string[] = [];
+  if (raw.skills?.length) lines.push("Use these skills: " + raw.skills.join(", ") + ".");
+  for (const [kind, rules] of Object.entries(raw.rules ?? {})) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
+  if (raw.prompt) lines.push(raw.prompt);
+  return lines.join("\n") || undefined;
+}
+
+/** Every role may name claude or codex. Anything else, or nothing, is claude. `ratchet doctor` flags a name it doesn't know. */
+const agentOf = (raw: unknown): "claude" | "codex" => (raw === "codex" ? "codex" : "claude");
+const effortOf = (raw: unknown): string | undefined => (typeof raw === "string" && raw ? raw : undefined);
+const refOf = (raw: any): AgentRef => ({ agent: agentOf(raw?.agent), model: raw?.model, effort: effortOf(raw?.effort) });
+
+function loadStep(raw: any): Step | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  return { ...refOf(raw), instructions: instructionsText(raw.instructions), checks: raw.checks ?? [] };
+}
+
+/** The shape every spec follows, when neither the project nor the user has their own. */
+export const defaultSpecTemplate = `# <Task title>
+
+## What to build
+<What changes for the user, in a few lines.>
+
+## Acceptance criteria
+1. <Something a reviewer can check, one per line.>
+2. <...>
+
+## Owned paths
+- \`<path or glob>\` - one per bullet, as narrow as the work allows. Ratchet reads the backticked path.
+
+## Out of scope
+- <What this task leaves alone.>
+`;
+
+/** The spec template: the project's .ratchet/spec.md, else the user's ~/.config/ratchet/spec.md, else the built-in one. */
+export async function loadSpecTemplate(repo: string, home = homedir()): Promise<string> {
+  return (await readIf(join(repo, ".ratchet/spec.md"))) ?? (await readIf(join(home, ".config/ratchet/spec.md"))) ?? defaultSpecTemplate;
+}
+
+export async function loadWorkflow(repo: string): Promise<Workflow> {
+  const text = await readIf(join(repo, ".ratchet/workflow.yaml"));
+  if (!text) return defaultWorkflow;
+  const y = parse(text) ?? {};
+  const implement = y.stages?.build?.implement ?? {};
+  return {
+    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [] },
+    spec: {
+      ...refOf(y.stages?.spec),
+      advance: y.stages?.spec?.advance ?? defaultWorkflow.spec.advance,
+      instructions: instructionsText(y.stages?.spec?.instructions),
+      checks: y.stages?.spec?.checks ?? [],
+    },
+    research: loadStep(y.stages?.build?.research),
+    design: loadStep(y.stages?.build?.design),
+    implement: { ...refOf(implement), instructions: instructionsText(implement.instructions) },
+    reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
+    // SPEC puts merge under stages. A top-level merge: block is read too.
+    merge: parseMerge(y.stages?.merge ?? y.merge),
+  };
+}
+
+export async function loadSettings(repo: string): Promise<Settings> {
+  // A file that doesn't parse throws an error that names it, so the engine can tell the user which one to fix.
+  const read = async (p: string, shown: string) => {
+    const t = await readIf(p);
+    try { return t ? JSON.parse(t) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
+  };
+  const team = await read(join(repo, ".ratchet/config.json"), ".ratchet/config.json");
+  const mine = await read(join(homedir(), ".config/ratchet/config.json"), "~/.config/ratchet/config.json");
+  // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
+  const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
+    if (!layer || typeof layer !== "object") return acc;
+    const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
+    return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
+  }, { ...defaultSettings.orchestrator } as Record<string, any>);
+  return {
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort) },
+    workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
+    budget: { ...team.budget, ...mine.budget },
+  };
+}

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs Ratchet under a copy of bun named "ratchet", so terminals show Ratchet, not bun.
+# process.title can't do this: Bun doesn't change the process name on macOS.
+set -e
+root=$(dirname "$(dirname "$(realpath "$0")")")
+bun=$(realpath "$(command -v bun)")
+named="$root/node_modules/.cache/ratchet/ratchet"
+# A hard link costs nothing. A copy is the fallback across disks, refreshed when bun is upgraded.
+if ! [ "$named" -ef "$bun" ] && ! [ "$named" -nt "$bun" ]; then
+  mkdir -p "$(dirname "$named")"
+  ln -f "$bun" "$named" 2>/dev/null || cp "$bun" "$named"
+fi
+exec "$named" "$root/src/cli.ts" "$@"

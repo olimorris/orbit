@@ -1,0 +1,161 @@
+import { afterAll, expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore } from "../src/tasks/store.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
+import { createServer, serveMcp } from "../src/mcp/server.ts";
+import { callTool, specMarkdown } from "./fixtures/stage.ts";
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+
+async function setup() {
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  const store = new TaskStore(repo);
+  const updates: string[] = [];
+  const cards: string[] = [];
+  const specCard = async (id: string) => { for (let i = 0; i < 200 && !cards.some((c) => c.startsWith(id + "-spec-")); i++) await Bun.sleep(25); return cards.findLast((c) => c.startsWith(id + "-spec-"))!; };
+  const noAgents: StartAgent = async (o) => ({ async prompt(_t: string) { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+  const engine = new Engine(repo, defaultWorkflow, store, noAgents,
+    { task: () => {}, card: (c) => cards.push(c.id), feed: () => {}, notice: () => {}, update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`) },
+    { worker: "", reviewer: "" });
+  const server = createServer(engine, store);
+  servers.push(serveMcp(engine, store));
+  let id = 0;
+  const rpc = async (method: string, params: object = {}) => (await server.respond({ id: ++id, method, params })) as any;
+  return { engine, server, rpc, updates, specCard, store };
+}
+const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"] };
+
+test("create_task answers at once with the task's ID, and Ratchet wakes the orchestrator once when the task stops", async () => {
+  const { engine, rpc, updates, specCard } = await setup();
+  const r = await rpc("tools/call", { name: "create_task", arguments: args });
+  expect(r.result.resultType).toBeUndefined();
+  expect(r.result.content[0].text).toBe("Created T1. It's at spec, working. Ratchet tells you when it stops.");
+  expect(updates).toEqual([]);
+  await engine.decide(await specCard("T1"), "reject");
+  expect(updates).toEqual(["[wake] T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
+});
+
+test("server/discover offers no tasks extension, and tools load up front", async () => {
+  const { rpc } = await setup();
+  expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
+  const tools = (await rpc("tools/list")).result.tools;
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "overrule", "ask_user", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
+});
+
+test("bad arguments say what's wrong, and a failing tool says why in its result", async () => {
+  const { rpc } = await setup();
+  expect((await rpc("tools/call", { name: "create_task", arguments: { title: "x" } })).error.message).toBe("missing argument: brief");
+  const r = await rpc("tools/call", { name: "send_back", arguments: { id: "T9", note: "n" } });
+  expect(r.result.isError).toBe(true);
+  expect(r.result.content[0].text).toContain("There's no task T9");
+  const bad = await rpc("tools/call", { name: "create_task", arguments: { ...args, after: ["T9"] } });
+  expect(bad.result.isError).toBe(true);
+  expect(bad.result.content[0].text).toContain("There's no task T9");
+});
+
+const task = (id: string, o: object = {}) => ({ id, title: "Task " + id, stage: "build", status: "working", owned: ["src/" + id + ".ts"], ...o }) as any;
+const call = async (rpc: any, name: string, a: object = {}, meta: object = {}) => (await rpc("tools/call", { name, arguments: a, ...meta }));
+
+test("list_tasks says when there are none, then lists each task with its dependencies, PR and note", async () => {
+  const { rpc, store } = await setup();
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No tasks yet.");
+  await store.save(task("T1", { status: "done", pr: "http://pr/1" }));
+  await store.save(task("T2", { status: "blocked", after: ["T1"], note: "Review failed" }));
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\nT2 Task T2: build, blocked, after T1 - Review failed");
+});
+
+test("drop_task drops a task, and says why it can't when it is gone or already over", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked" }));
+  await store.save(task("T2", { status: "done" }));
+  expect((await call(rpc, "drop_task", { id: "T1", reason: "user said so" })).result.content[0].text).toBe("Dropped T1.");
+  expect((await store.load("T1"))!.status).toBe("dropped");
+  const again = (await call(rpc, "drop_task", { id: "T2", reason: "x" })).result;
+  expect(again.isError).toBe(true);
+  expect(again.content[0].text).toBe("T2 is already done.");
+  expect((await call(rpc, "drop_task", { id: "T9", reason: "x" })).result.content[0].text).toContain("There's no task T9");
+});
+
+test("send_back refuses a task that can't go back, and sends a stopped one back with its note", async () => {
+  const { rpc, store, engine } = await setup();
+  await store.save(task("T1", { stage: "spec", status: "needs-you" }));
+  await store.save(task("T2", { status: "working" }));
+  await store.save(task("T3", { status: "blocked" }));
+  await store.save(task("T4", { status: "working", owned: ["src/T3.ts"] }));
+  const err = async (id: string) => (await call(rpc, "send_back", { id, note: "n" })).result.content[0].text;
+  expect(await err("T9")).toContain("There's no task T9");
+  expect(await err("T1")).toContain("hasn't started yet");
+  expect(await err("T2")).toContain("is working, so there's nothing to send back");
+  const ok = await call(rpc, "send_back", { id: "T3", note: "Fix the tests" });
+  expect(ok.result.content[0].text).toBe("Sent T3 back. Ratchet tells you when it stops.");
+  expect((engine as any).feedback.get("T3")).toBe("Fix the tests");
+  expect((await store.load("T3"))!.status).not.toBe("blocked");
+  // Once it has gone back it is moving, so a second send_back is refused.
+  const followed = await call(rpc, "send_back", { id: "T3", note: "again" });
+  expect(followed.result.content[0].text).toContain("so there's nothing to send back");
+});
+
+test("overrule records a reviewer's overrule, and refuses a task that isn't waiting at review", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { stage: "review", status: "needs-you" }));
+  await store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: [] }]));
+  await store.save(task("T2", { status: "working" }));
+  expect((await call(rpc, "overrule", { task: "T2", reviewer: "claude", reason: "x" })).result.content[0].text).toContain("only a task whose reviewers still want changes");
+  const ok = await call(rpc, "overrule", { task: "T1", reviewer: "claude", reason: "Wrong about tabs" });
+  expect(ok.result.content[0].text).toContain("Overruled claude on T1");
+  expect((await store.load("T1"))!.overruled).toBe("claude overruled: Wrong about tabs");
+});
+
+test("create_task needs at least one owned path", async () => {
+  const { rpc } = await setup();
+  expect((await call(rpc, "create_task", { ...args, owned: [] })).error).toEqual({ code: -32602, message: "owned needs at least one path." });
+});
+
+test("the server checks arguments, and names the protocol and methods it knows", async () => {
+  const { rpc, server } = await setup();
+  expect((await call(rpc, "nope")).error.message).toBe("unknown tool: nope");
+  expect((await call(rpc, "list_tasks", { extra: "x" })).error.message).toBe("unknown argument: extra");
+  expect((await call(rpc, "create_task", { ...args, owned: "src/a.ts" })).error.message).toBe("owned must be an array of strings");
+  expect((await call(rpc, "create_task", { ...args, owned: [1] })).error.message).toBe("owned must be an array of strings");
+  expect((await call(rpc, "create_task", { ...args, title: 5 })).error.message).toBe("title must be a string");
+  expect((await rpc("tools/call", { name: "list_tasks", arguments: [] })).error.message).toBe("arguments must be an object");
+  expect((await rpc("tools/call", { name: "list_tasks", arguments: "x" })).error.message).toBe("arguments must be an object");
+  expect((await rpc("tools/call", { name: "list_tasks" })).result.content[0].text).toBe("No tasks yet.");
+  expect((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion).toBe("2025-06-18");
+  expect((await rpc("initialize", { protocolVersion: "1999-01-01" })).result.protocolVersion).toBe("2025-11-25");
+  expect((await rpc("ping")).result).toEqual({});
+  expect((await rpc("bogus")).error).toEqual({ code: -32601, message: "method not found: bogus" });
+  expect(await server.respond({ method: "notifications/initialized" })).toBeUndefined();
+  expect(await server.respond({ id: null, method: "ping" })).toBeUndefined();
+  expect((await server.respond({ id: 1 })) as any).toMatchObject({ error: { code: -32601 } });
+});
+
+test("MCP tasks are gone: tasks/get and follow_task are unknown", async () => {
+  const { rpc } = await setup();
+  expect((await rpc("tasks/get", { taskId: "x" })).error).toEqual({ code: -32601, message: "method not found: tasks/get" });
+  expect((await call(rpc, "follow_task", { id: "T1" })).error.message).toBe("unknown tool: follow_task");
+});
+
+test("serveMcp answers POSTs over HTTP, and refuses other methods and bad JSON", async () => {
+  const { engine, store } = await setup();
+  const { url, stop } = serveMcp(engine, store);
+  try {
+    const post = (body: string) => fetch(url, { method: "POST", body });
+    const ok = await post(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+    expect(await ok.json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect((await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
+    const bad = await post("{nope");
+    expect(bad.status).toBe(400);
+    expect((await bad.json() as any).error.code).toBe(-32700);
+    const get = await fetch(url);
+    expect(get.status).toBe(405);
+    expect(get.headers.get("Allow")).toBe("POST");
+  } finally { stop(); }
+});

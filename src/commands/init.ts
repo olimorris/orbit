@@ -1,0 +1,91 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+
+/** The package manager's run command, from the lockfile. */
+async function runner(repo: string): Promise<string> {
+  const has = (f: string) => Bun.file(join(repo, f)).exists();
+  if (await has("bun.lock") || await has("bun.lockb")) return "bun run";
+  if (await has("pnpm-lock.yaml")) return "pnpm run";
+  if (await has("yarn.lock")) return "yarn";
+  return "npm run";
+}
+
+/** Done checks from package.json scripts that look like tests, types or lint. */
+async function detectChecks(repo: string): Promise<string[]> {
+  const pkg = Bun.file(join(repo, "package.json"));
+  if (!(await pkg.exists())) return [];
+  const scripts = Object.keys((await pkg.json()).scripts ?? {});
+  const run = await runner(repo);
+  return ["test", "typecheck", "lint"].filter((s) => scripts.includes(s)).map((s) => `${run} ${s}`);
+}
+
+export function workflowYaml(checks: string[]): string {
+  const list = checks.length ? checks.map((c) => `    - ${c}`).join("\n") : "    # - npm test";
+  return `# Ratchet's lifecycle for this repo. Commit it, so everyone shares one setup.
+# Stages run in order: plan -> spec -> build -> review -> merge.
+
+# What "done" means for every task.
+done:
+  # Commands that must pass in the task's worktree before review.
+  checks:
+${list}
+  # Written criteria the reviewers judge, on top of each task's own spec.
+  criteria: []
+
+stages:
+  spec:
+    # approve: each spec waits for you on its card. auto: it goes straight to build.
+    advance: approve
+    # The spec agent drafts each spec from the orchestrator's brief. Defaults to claude opus.
+    # agent: claude
+    # model: opus
+    # instructions:
+    #   skills: [grilling]
+    # checks: []
+    # The spec template is .ratchet/spec.md here, else ~/.config/ratchet/spec.md, else a built-in one.
+  build:
+    implement:
+      agent: claude
+      model: sonnet
+      # instructions:
+      #   skills: [pull-request]
+      #   rules:
+      #     never: [Weaken a test to make it pass]
+  review:
+    # A task passes when every reviewer approves. Different models give a second opinion.
+    reviewers:
+      - agent: claude
+        model: opus
+      - agent: claude
+        model: sonnet
+
+# When Ratchet's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+# merge:
+#   maxRisk: none        # none, low, medium or high: the highest reviewer risk Ratchet merges by itself
+#   protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
+#   maxLines: 400
+#   maxFiles: 15
+#   perRun: 3            # most merges in one run
+#   cooldown: 0          # minutes to wait between merges
+#   required: [ci]       # checks that must pass. Unset, Ratchet reads GitHub's required checks
+`;
+}
+
+export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
+
+/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. Returns lines to print. */
+export async function init(repo: string, force = false): Promise<{ ok: boolean; lines: string[] }> {
+  const files = { "workflow.yaml": workflowYaml(await detectChecks(repo)), "config.json": configJson };
+  const existing: string[] = [];
+  for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".ratchet", name)).exists()) existing.push(".ratchet/" + name);
+  if (existing.length && !force) {
+    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`ratchet init --force\` to overwrite.`] };
+  }
+  await mkdir(join(repo, ".ratchet"), { recursive: true });
+  for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".ratchet", name), text);
+  return { ok: true, lines: [
+    "Wrote .ratchet/workflow.yaml: the lifecycle and its gates.",
+    "Wrote .ratchet/config.json: the orchestrator's model and how many workers run at once.",
+    "Commit both, then run `ratchet doctor`.",
+  ] };
+}

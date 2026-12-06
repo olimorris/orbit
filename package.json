@@ -1,0 +1,32 @@
+{
+  "name": "ratchet",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "type": "module",
+  "bin": {
+    "ratchet": "bin/ratchet"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "dev": "bun src/cli.ts",
+    "scaffold": "bun scripts/scaffold.ts"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.114.0",
+    "@agentclientprotocol/codex-acp": "^2.13.0",
+    "@agentclientprotocol/sdk": "^2.12.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentui/core": "^0.9.13",
+    "@opentui/keymap": "^0.9.13",
+    "@opentui/solid": "^0.9.13",
+    "solid-js": "^1.9.12",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

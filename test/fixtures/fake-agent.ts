@@ -1,0 +1,128 @@
+export {};
+// A tiny ACP v2 agent for session tests. It speaks newline-delimited JSON-RPC on stdio the way the real adapters do:
+// session/prompt answers at once with a messageId, and the turn's progress comes as state_update (running, then idle
+// with the stop reason and usage). The prompt text picks what it does.
+const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
+const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
+const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
+const refuseSystemPrompt = process.env.FAKE_REFUSE_SYSTEM_PROMPT === "1";
+let nextId = 1000;
+let nextMessage = 1;
+let sessionParams: unknown;
+// FAKE_MODES lists the values of the "mode" option (none at all when empty), FAKE_EFFORT_ID names an effort option and FAKE_EFFORTS its values.
+const modes = (process.env.FAKE_MODES ?? "auto").split(",").filter(Boolean);
+const effortId = process.env.FAKE_EFFORT_ID;
+const efforts = (process.env.FAKE_EFFORTS ?? "low,medium,high").split(",").filter(Boolean);
+const current: Record<string, string> = { model: "fake-small", mode: modes[0] ?? "", ...(effortId ? { [effortId]: efforts[0]! } : {}) };
+/** Every session/set_config_option that was accepted, in order. The "config" prompt says them. */
+const setCalls: { configId: string; value: string }[] = [];
+const select = (configId: string, name: string, category: string | undefined, values: string[]) => ({ configId, name, ...(category ? { category } : {}), type: "select", currentValue: current[configId], options: values.map((value) => ({ value, name: value })) });
+const configOptions = () => [
+  select("model", "Model", "model", ["fake-small", "fake-large"]),
+  ...(modes.length ? [select("mode", "Mode", "mode", modes)] : []),
+  ...(effortId ? [select(effortId, "Effort", undefined, efforts)] : []),
+];
+const valid: Record<string, string[]> = { model: ["fake-small", "fake-large"], mode: modes, ...(effortId ? { [effortId]: efforts } : {}) };
+
+const running = (id: string) => update(id, { sessionUpdate: "state_update", state: "running", background: [] });
+const idle = (id: string, extra: object = { stopReason: "end_turn", usage }) => update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...extra });
+const say = (id: string, text: string) => update(id, { sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text } });
+
+/** What a prompt does after the agent has accepted it: the echo, the response, then the turn. */
+async function prompt(rpcId: number, sessionId: string, text: string) {
+  const messageId = "m" + nextMessage++;
+  if (text === "fail") return send({ id: rpcId, error: { code: -32000, message: "boom" } });
+  update(sessionId, { sessionUpdate: "user_message", messageId, content: [{ type: "text", text }] });
+  // An idle that arrives before the response to the prompt that started the turn.
+  if (text === "early") { running(sessionId); say(sessionId, "early"); idle(sessionId); return send({ id: rpcId, result: { messageId } }); }
+  send({ id: rpcId, result: { messageId } });
+  running(sessionId);
+  if (text.startsWith("perm:")) {
+    const kind = text.slice(5);
+    const pid = nextId++;
+    permissions.set(pid, sessionId);
+    update(sessionId, { sessionUpdate: "state_update", state: "requires_action", background: [] });
+    return send({ id: pid, method: "session/request_permission", params: { sessionId, title: "Do " + kind, subject: kind === "command" ? { type: "command", command: "git merge x", cwd: process.cwd() } : { type: "tool_call", toolCall: { toolCallId: "p1", title: "Do " + kind, kind } }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
+  }
+  // "call:<tool>:<json arguments>" calls a tool on the first MCP server the session was given, over HTTP, and says the result. "tools" says the names it lists.
+  if (text.startsWith("call:") || text === "tools") {
+    const url = (sessionParams as { mcpServers?: { url: string }[] } | undefined)?.mcpServers?.[0]?.url;
+    const rpc = async (method: string, params: object) => (await (await fetch(url!, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as any;
+    if (text === "tools") { const r = await rpc("tools/list", {}); say(sessionId, r.error ? "error:" + r.error.message : "tools:" + r.result.tools.map((t: any) => t.name).join(",")); }
+    else {
+      const [, name, json] = /^call:(\w+):(.*)$/s.exec(text)!;
+      const r = await rpc("tools/call", { name, arguments: JSON.parse(json!) });
+      say(sessionId, "result:" + JSON.stringify(r.result ?? r.error));
+    }
+    return idle(sessionId);
+  }
+  if (text === "hang") return;
+  if (text === "fail-idle") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "model overloaded" } });
+  if (text === "ok" || text === "no-usage" || text === "no-reason") {
+    say(sessionId, "hello ");
+    say(sessionId, "world");
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t1", title: "Read a.ts", kind: "read", status: "pending" });
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t2", title: "Edit b.ts", status: "failed", rawOutput: { error: "denied" } });
+    update(sessionId, { sessionUpdate: "usage_update", used: 1234, size: 200000 });
+    update(sessionId, { sessionUpdate: "plan_update", plan: { type: "items", planId: "p", entries: [] } });
+    return idle(sessionId, text === "ok" ? { stopReason: "end_turn", usage } : text === "no-reason" ? { usage } : { stopReason: "end_turn" });
+  }
+  if (text === "sparse") return idle(sessionId, { stopReason: "end_turn", usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } });
+  // A turn that ends, then a second idle that only repeats the snapshot.
+  if (text === "repeat") { say(sessionId, "first"); idle(sessionId); return setTimeout(() => idle(sessionId), 20); }
+  if (text === "slow") { say(sessionId, "slow "); return setTimeout(() => { say(sessionId, "done"); idle(sessionId); }, 300); }
+  if (text === "config") say(sessionId, JSON.stringify(setCalls));
+  else if (text === "params") say(sessionId, JSON.stringify({ session: sessionParams, model: current.model, env: { rex: process.env.REX_BLOCK, extra: process.env.EXTRA } }));
+  else say(sessionId, "echo:" + text);
+  idle(sessionId);
+}
+
+const permissions = new Map<number, string>();
+const prompts = new Map<string, number>();
+
+async function handle(m: any) {
+  if (m.method === undefined) {
+    // A reply to one of our requests: the permission outcome. Report it as text, then end the turn.
+    const sessionId = permissions.get(m.id);
+    if (sessionId) {
+      permissions.delete(m.id);
+      say(sessionId, "outcome:" + JSON.stringify(m.result?.outcome));
+      idle(sessionId);
+    }
+    return;
+  }
+  if (m.method === "initialize") {
+    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { prompt: {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
+  }
+  if (m.method === "session/new") {
+    if (m.params.systemPrompt && refuseSystemPrompt) return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });
+    sessionParams = m.params;
+    return send({ id: m.id, result: { sessionId: "s1", configOptions: configOptions() } });
+  }
+  if (m.method === "session/set_config_option") {
+    const { configId, value } = m.params;
+    if (!valid[configId]?.includes(value)) return send({ id: m.id, error: { code: -32602, message: "Invalid params" } });
+    current[configId] = value;
+    setCalls.push({ configId, value });
+    return send({ id: m.id, result: { configOptions: configOptions() } });
+  }
+  if (m.method === "session/cancel") {
+    if (prompts.has(m.params.sessionId)) idle(m.params.sessionId, { stopReason: "cancelled" });
+    return;
+  }
+  if (m.method === "session/prompt") {
+    const text = m.params.prompt.map((p: any) => p.text ?? "").join("");
+    prompts.set(m.params.sessionId, m.id);
+    return prompt(m.id, m.params.sessionId, text);
+  }
+  if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: "no such method" } });
+}
+
+let buf = "";
+for await (const chunk of Bun.stdin.stream()) {
+  buf += new TextDecoder().decode(chunk);
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) void handle(JSON.parse(line)); }
+}

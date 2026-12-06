@@ -1,0 +1,25 @@
+import type { ProgramStatus } from "@opentui/core";
+
+/**
+ * What Ratchet reports to the terminal with OSC 7501 (the Program Status Protocol), so a terminal like Rex can show
+ * it in its tab. A task waiting on you wins over work in progress.
+ */
+export function programStatus(r: { busy: boolean; working: number; waiting: number }): ProgramStatus {
+  const app = "ratchet";
+  const plural = (n: number) => (n === 1 ? "task" : "tasks");
+  if (r.waiting > 0) return { state: "blocked", kind: "question", app, message: `${r.waiting} ${plural(r.waiting)} need${r.waiting === 1 ? "s" : ""} you` };
+  if (r.working > 0) return { state: "working", app, message: `${r.working} ${plural(r.working)} working` };
+  if (r.busy) return { state: "working", app, message: "thinking" };
+  return { state: "idle", app };
+}
+
+/** Sends a report only when it differs from the last one. */
+export function statusReporter(send: (s: ProgramStatus) => void) {
+  let last = "";
+  return (s: ProgramStatus) => {
+    const key = JSON.stringify(s);
+    if (key === last) return;
+    last = key;
+    send(s);
+  };
+}

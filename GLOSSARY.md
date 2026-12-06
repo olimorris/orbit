@@ -1,0 +1,186 @@
+# Ratchet
+
+Ratchet runs coding agents through a development lifecycle the user defines. Agents do the work inside each stage, and code decides whether a task moves on.
+
+## People and agents
+
+**User**:
+The person running Ratchet. They set the vision, approve what the config reserves for them, and talk only to the **Orchestrator**.
+_Avoid_: CEO (in docs, only as a metaphor), operator
+
+**Agent**:
+An existing coding agent, such as Claude Code, Codex or OpenCode, that Ratchet drives over ACP. Every **Orchestrator**, **Worker** and **Reviewer** is an agent session.
+_Avoid_: model, bot, LLM
+
+**Orchestrator**:
+The long-running **Agent** session the **User** plans with. It conducts: it turns the plan into **Tasks**, gives each a **Brief**, hands every **Stage** to that stage's agent and decides each next **Move**. It never does a stage's work itself.
+_Avoid_: chief of staff (outside the vision), coordinator, manager
+
+**Worker**:
+An **Agent** session that builds one **Task**, editing only its **Owned paths**. The **User** never talks to a worker.
+_Avoid_: builder, implementer, sub-agent
+
+**Spec agent**:
+The **Agent** session that writes a **Task**'s **Spec** from its **Brief**, with the **User**, in the task's **Thread**.
+_Avoid_: spec writer, planner
+
+**Reviewer**:
+An **Agent** session that judges one **Task** in the **Review** stage, giving a verdict, findings and a **Risk**. Reviewers run side by side.
+_Avoid_: checker, judge
+
+**Adapter**:
+The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
+
+## Work
+
+**Roadmap**:
+The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `ROADMAP.md`.
+_Avoid_: backlog, plan (the plan is a stage)
+
+**Task**:
+One unit of work that moves through the **Lifecycle**, with its own **Spec**, branch and **Owned paths**.
+_Avoid_: job, ticket, issue, MCP task
+
+**Wake-up**:
+A turn Ratchet starts on the **Orchestrator** when a **Task** stops (done, dropped, blocked or waiting on the **User**), with the news in "[Ratchet updates]". Its answer goes in that task's **Thread**.
+_Avoid_: notification, MCP task
+
+**Brief**:
+The short description of a **Task** the **Orchestrator** hands the **Spec agent**.
+_Avoid_: prompt, ticket
+
+**Spec**:
+A **Task**'s acceptance criteria and **Owned paths**, approved by the **User** before **Build**.
+_Avoid_: brief, requirements
+
+**Spec template**:
+The shape every **Spec** follows. A project's template wins over the **User**'s personal one.
+
+**Owned paths**:
+The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them before it happens.
+_Avoid_: scope, allowed files
+
+**Release**:
+Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
+
+**Access**:
+What a session may do to files: `read-only` (the **Orchestrator**, **Spec agent**, **Build steps** before implement and **Reviewers**) or `workspace-write` (a **Worker**, in its worktree). Claude's hook enforces it, Codex's sandbox mode does, and Ratchet checks the worktree after each turn.
+
+**Run**:
+Everything Ratchet does for one **Roadmap**, from the first **Task** to the last, across restarts.
+_Avoid_: session, job
+
+**Definition of done**:
+The commands that must pass and the written criteria every **Task** must meet, plus each **Spec**'s own criteria.
+_Avoid_: exit criteria, DoD
+
+## Lifecycle
+
+**Lifecycle**:
+The fixed sequence of **Stages** every **Task** goes through: plan, spec, build, review, merge.
+_Avoid_: workflow, pipeline
+
+**Stage**:
+One fixed step of the **Lifecycle**. What runs inside it is configurable, but it can't be removed.
+_Avoid_: phase
+
+**Build step**:
+One of the three parts of the **Build** stage: research, design, implement.
+_Avoid_: sub-stage
+
+**Check**:
+A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**.
+_Avoid_: gate, test (a test is one kind of check)
+
+**Hand-in**:
+How a stage agent gives Ratchet its result: it calls its stage's tool (`submit_spec`, `submit_research`, `submit_design`, `submit_build` or `submit_verdict`), and Ratchet checks it against a schema. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
+_Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
+
+**Move**:
+A **Task** going from one **Stage** to the next. A move is `auto` or `approve`.
+_Avoid_: transition, promotion
+
+**Send back**:
+A **Move** that returns a **Task** from **Review** to its **Worker**'s existing implement session, with findings.
+_Avoid_: reject (that's the **User**'s answer), retry
+
+**Drop**:
+Ending a **Task** without merging it.
+_Avoid_: cancel, abandon
+
+**Blocked**:
+A **Task** that can't continue without help, such as one that hit a usage limit or its **Budget**.
+_Avoid_: stuck, failed
+
+**Queued**:
+A **Task** that can't start yet, with a note saying why.
+_Avoid_: pending, waiting (waiting means waiting on the **User**)
+
+**Risk**:
+A **Reviewer**'s rating of how dangerous a **Task**'s change is. A task's risk is the highest any reviewer gave.
+
+**Merge policy**:
+The rules that decide whether a **Task**'s PR merges without the **User**.
+_Avoid_: merge gate (that's the code that applies the policy)
+
+**Halt**:
+Stopping the **Run** and turning merging off until the **User** lifts it.
+
+**Budget**:
+The most tokens a **Task** or **Run** may spend, counting input and output.
+_Avoid_: cost, spend limit
+
+## The TUI
+
+**Chat**:
+The **User**'s conversation with the **Orchestrator**, and the record of every decision.
+_Avoid_: console, log
+
+**Thread**:
+A small chat about one **Task**, and its record: the **Spec**, every **Message**, each **Answer** and the replies it got, and each **Move**. It passes from agent to agent as the task moves.
+_Avoid_: history, log, timeline
+
+**Tasks tab**:
+The screen that lists every **Task**, those that **Need you** first, beside the open task's **Thread**.
+_Avoid_: Inbox, queue, to-do list
+
+**Message**:
+An item in a **Thread** that needs the **User**, such as a review, a **Spec** to approve or a request for a **Release**. **Workers**, **Reviewers** and Ratchet send them.
+_Avoid_: notification, alert
+
+**Answer**:
+The **User**'s response to a **Message**: approve, reject or a written reply, which goes to the **Spec agent** during **Spec**, and otherwise to the **Orchestrator**.
+_Avoid_: response, decision (a decision is what the message asks for)
+
+**Needs you**:
+The status of a **Task** with a **Message** waiting on the **User**, and the colour that marks it.
+_Avoid_: waiting on you, attention
+
+**Task panel**:
+The area beside the **Chat** that shows the **Factory** or the **Dashboard**.
+_Avoid_: side panel, tasks panel, sidebar
+
+**Factory**:
+The **Task panel** view that draws the **Lifecycle** as a line of **Stations**, with each **Task** at its current one.
+_Avoid_: board, pipeline view
+
+**Station**:
+A **Stage** as drawn in the **Factory**.
+
+**Chip**:
+A **Task** in the **Factory**, shown as its status mark and ID.
+_Avoid_: card, badge
+
+**Dashboard**:
+The **Task panel** view that lists **Tasks** as a table.
+_Avoid_: table view, list
+
+**Rule**:
+The line above the input, tinted in the current **Stage**'s colour, that holds the working count, the **Orchestrator**'s **Adapter** and model, and tokens.
+_Avoid_: status line, divider
+
+## Headless
+
+**Headless run**:
+Ratchet with no **TUI**: `ratchet serve` runs it, and `ratchet say`, `status`, `decide`, `wait` and the rest drive it from a shell. It exists so an agent can test Ratchet end to end.
+_Avoid_: daemon, server mode

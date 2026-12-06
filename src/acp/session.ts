@@ -1,0 +1,330 @@
+import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { forbiddenCommand, type Role } from "../guard/commands.ts";
+import { log, logError } from "../log.ts";
+import pkg from "../../package.json";
+
+export type AgentEvent =
+  | { kind: "text"; text: string }
+  | { kind: "tool"; id: string; title: string; status?: string; detail?: string }
+  | { kind: "usage"; used: number }
+  /** Tokens one turn used, from the agent's reply to a prompt. Cache reads are kept apart: they don't count against budgets. */
+  | { kind: "tokens"; input: number; output: number; cacheRead: number; cacheWrite: number }
+  | { kind: "done"; stopReason: string }
+  /** The agent's own report of what it's doing: working, finished, or waiting on a permission or an answer. */
+  | { kind: "state"; state: "running" | "idle" | "requires_action" }
+  | { kind: "error"; message: string };
+
+export type AgentKind = "claude" | "codex";
+
+export type SessionOptions = {
+  cwd: string;
+  /** Which adapter runs the session. Defaults to claude. */
+  agent?: AgentKind;
+  /** The session can't edit: every permission request that would change a file or run a command is denied. A Codex session with access "read-only" is this too. */
+  readOnly?: boolean;
+  /**
+   * What the session may do to the filesystem. Codex has no hooks, so Ratchet sets its "mode" config option: its sandbox
+   * enforces it. Claude is kept in bounds by the PreToolUse hook in `settings` and ignores this. A Codex session that
+   * asks for an access its adapter doesn't offer never starts.
+   */
+  access?: "read-only" | "workspace-write";
+  model?: string;
+  /** How hard the agent thinks, set through its effort config option ("effort" for Claude, "reasoning_effort" for Codex). A value the agent doesn't offer fails the start. */
+  effort?: string;
+  /** What the session is for, such as orchestrator, implement or review. Only the debug log uses it. */
+  role?: string;
+  /** The task it works on, for the debug log. */
+  task?: string;
+  /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
+  instructions?: string;
+  /** Claude Code settings, such as hooks. Only Claude reads them. */
+  settings?: Record<string, unknown>;
+  /** MCP servers the agent can call, served over HTTP. */
+  mcp?: { name: string; url: string }[];
+  /** Run without the terminal's identity, so the agent can't act on the tab Ratchet runs in. Workers and reviewers are headless. */
+  headless?: boolean;
+  /** Extra environment for the agent process. */
+  env?: Record<string, string>;
+  /** The command to run instead of the adapter's bin. Tests point it at a fake agent. */
+  command?: string[];
+  onEvent: (e: AgentEvent) => void;
+};
+
+export type AgentSession = {
+  /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection. One turn at a time: callers queue. */
+  prompt(text: string): Promise<void>;
+  cancel(): Promise<void>;
+  close(): void;
+};
+
+/** The environment without terminal identity, such as Rex's REX_BLOCK, so hooks that act on "this tab" do nothing. */
+export function headlessEnv(env: Record<string, string | undefined> = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(REX_|TMUX|ZELLIJ|KITTY_WINDOW_ID|WEZTERM_PANE|ITERM_SESSION_ID|TERM_SESSION_ID)/.test(k)));
+}
+
+/** Every agent process Ratchet started, so quitting stops them all, even one still starting up. */
+const running = new Set<ReturnType<typeof Bun.spawn>>();
+export function killAgents() { for (const p of running) p.kill(); running.clear(); }
+process.on("exit", killAgents);
+// Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Ratchet.
+for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => { killAgents(); process.exit(0); });
+
+/** Tool kinds a read-only session may use. Everything else (edit, delete, move, execute, ...) could change files, so it's denied. */
+const harmless = new Set(["read", "search", "fetch", "think"]);
+
+/** What decidePermission reads of a v2 permission request. The subject is the tool call, or the command the agent will run. */
+type PermissionParams = {
+  title?: string;
+  subject?: { type: string; toolCall?: { kind?: string | null; rawInput?: unknown } | null; command?: string } | null;
+  options: { kind: string; optionId: string }[];
+};
+
+/** A call to one of Ratchet's own MCP tools (hand-in, report_blocked, knowledge). Agents name them differently, such as mcp__ratchet__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
+// The whole title must be the tool's name, so a shell command that merely mentions one ("echo ratchet: submit_spec") never passes.
+const ratchetTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__ratchet__|ratchet\s*[:/]\s*)(submit_\w+|report_blocked|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|list_tasks|update_roadmap)\s*$/i.test(title);
+
+/** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Ratchet's own tools. */
+export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
+  const subject = params.subject;
+  // A command subject is a command being run. A tool call carries the command in its raw input, when it has one.
+  const command = subject?.type === "command" ? subject.command : (subject?.toolCall?.rawInput as { command?: unknown } | null | undefined)?.command;
+  const kind = subject?.type === "command" ? "execute" : (subject?.toolCall?.kind ?? "");
+  // The command guard also holds here, for an agent that asks before it runs a command: no session merges, pushes or pulls.
+  const forbidden = guard && typeof command === "string" ? forbiddenCommand(command, guard.role, guard.cwd) : undefined;
+  if (forbidden || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (ratchetTool(params.title) || ratchetTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
+    const deny = params.options.find((o) => o.kind === "reject_once") ?? params.options.find((o) => o.kind === "reject_always");
+    return deny ? { outcome: { outcome: "selected" as const, optionId: deny.optionId } } : { outcome: { outcome: "cancelled" as const } };
+  }
+  const allow = params.options.find((o) => o.kind === "allow_once") ?? params.options[0]!;
+  return { outcome: { outcome: "selected" as const, optionId: allow.optionId } };
+}
+
+/** Starts a Claude session through claude-agent-acp. */
+export const startClaude = (opts: SessionOptions) => launch("claude", opts);
+/** Starts a session on the adapter for `opts.agent`. */
+export const startAgent = (opts: SessionOptions) => launch(opts.agent ?? "claude", opts);
+
+/** The values a select config option offers, flattened out of its groups. */
+function offered(option: object): string[] {
+  const all = ((option as { options?: unknown }).options ?? []) as { value?: string; options?: { value: string }[] }[];
+  return all.flatMap((o) => (o.options ? o.options.map((x) => x.value) : o.value !== undefined ? [o.value] : []));
+}
+
+type Choice = { id: string; category?: string; noun: string; plural: string };
+const MODEL: Choice = { id: "model", category: "model", noun: "model", plural: "models" };
+
+/** Sets one of the session's select config options. Throws, naming the options, when the agent doesn't offer the option or the value. */
+async function choose(session: acp.ActiveSession, what: Choice, value: string, missing = `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`) {
+  const option = session.configOptions?.find((o) => o.type === "select" && o.configId === what.id) ?? (what.category ? session.configOptions?.find((o) => o.type === "select" && o.category === what.category) : undefined);
+  const values = option ? offered(option) : [];
+  if (!option) throw new Error(missing);
+  if (!values.includes(value)) throw new Error(`The agent doesn't offer the ${what.noun} "${value}". Its ${what.plural}: ${values.join(", ")}.`);
+  if ((option as { currentValue?: string }).currentValue === value) return;
+  await session.setConfigOption({ configId: option.configId, type: "id", value });
+}
+
+/** Sets the session's model through its "model" config option, the same way for every agent. */
+const chooseModel = (session: acp.ActiveSession, model: string) => choose(session, MODEL, model);
+
+/** Sets a Codex session's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
+const chooseMode = (session: acp.ActiveSession, mode: string) =>
+  choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Ratchet can't make it "${mode}" and won't start it without that.`);
+
+/** The effort option's ID differs by agent: Claude's is "effort", Codex's is "reasoning_effort". */
+const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: string) =>
+  choose(session, { id: kind === "codex" ? "reasoning_effort" : "effort", noun: "effort", plural: "efforts" }, effort);
+
+async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
+  // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
+  const titles = new Map<string, string>();
+  // A Codex session that must not edit is also denied every permission request that would, behind its sandbox.
+  const readOnly = opts.readOnly || (kind === "codex" && opts.access === "read-only");
+  // The packages export only their library, so run the bin installed beside Ratchet, whatever the cwd.
+  const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
+  const env = { ...(opts.headless ? headlessEnv() : process.env), ...opts.env };
+  const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: opts.cwd, env });
+  running.add(proc);
+  void proc.exited.then(() => running.delete(proc));
+  const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
+  const conn = acp.client({ name: "ratchet" })
+    .onRequest("session/request_permission", async ({ params }) => {
+      const p = params as PermissionParams;
+      const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
+      const known = callId ? titles.get(callId) : undefined;
+      const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
+      const tc = (params as PermissionParams).subject;
+      log("acp", "permission", { role: opts.role, tool: (params as { title?: string }).title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
+      return decision;
+    })
+    .connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
+  const ctx = conn.agent;
+  const who = { role: opts.role, agent: kind, model: opts.model };
+  const stopProcess = () => { conn.close(); proc.kill(); };
+
+  let session: acp.ActiveSession;
+  // Instructions that didn't go in the system prompt go in front of the first prompt.
+  let preface = "";
+  try {
+    const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+    const mcpServers = (opts.mcp ?? []).map((s) => ({ type: "http" as const, name: s.name, url: s.url, headers: [] }));
+    const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
+    if (kind === "claude") {
+      // Claude's adapter reads its own system prompt and options from _meta, so Claude Code's prompt stays and the instructions are appended.
+      const options: Record<string, unknown> = {};
+      if (opts.settings) options.settings = opts.settings;
+      request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
+    } else if (opts.instructions) {
+      if (init.capabilities?.session?.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
+      else preface = opts.instructions + "\n\n";
+    }
+    const start = (r: acp.NewSessionRequest) => { let b = ctx.buildSession(r); return b.start(); };
+    try { session = await start(request); }
+    catch (e) {
+      // An agent that refuses the system prompt still gets the instructions, in front of the first prompt.
+      if (!request.systemPrompt) throw e;
+      log("acp", "system_prompt_refused", { ...who, error: String(e) }, opts.task);
+      preface = opts.instructions + "\n\n";
+      delete request.systemPrompt;
+      session = await start(request);
+    }
+    // The mode comes first: a session that can't be made safe never gets as far as its model.
+    if (kind === "codex" && opts.access) await chooseMode(session, opts.access);
+    if (opts.model) await chooseModel(session, opts.model);
+    if (opts.effort) await chooseEffort(session, kind, opts.effort);
+  } catch (e) { stopProcess(); throw e; }
+
+  log("acp", "session_start", { ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: kind === "claude" ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  // Agent text arrives in small chunks. Log it as one line when something else happens.
+  let said = "";
+  const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };
+  const note = (name: string, data: Record<string, unknown> = {}) => { flushText(); log("acp", name, { role: opts.role, ...data }, opts.task); };
+
+  // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
+  type Turn = { accepted: boolean; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
+  let turn: Turn | undefined;
+  let closed = false;
+  // The agent's last reported state, and whether anything happened since the last idle that counted. An idle with
+  // nothing before it repeats a snapshot, and doesn't end a turn or report usage twice.
+  let state = "idle";
+  let active = false;
+  const seen = new Set<string>();
+
+  const onIdle = (u: { stopReason?: string | null; usage?: { inputTokens?: number; outputTokens?: number; cachedReadTokens?: number | null; cachedWriteTokens?: number | null; thoughtTokens?: number | null } | null; error?: { message?: string } | null }) => {
+    const stopReason = u.stopReason ?? "end_turn";
+    note("stop", { stopReason });
+    if (u.usage) {
+      // Claude reports most input as cache writes. Thought tokens are output.
+      const t = { input: u.usage.inputTokens ?? 0, output: (u.usage.outputTokens ?? 0) + (u.usage.thoughtTokens ?? 0), cacheRead: u.usage.cachedReadTokens ?? 0, cacheWrite: u.usage.cachedWriteTokens ?? 0 };
+      log("acp", "tokens", { role: opts.role, ...t }, opts.task);
+      opts.onEvent({ kind: "tokens", ...t });
+    }
+    opts.onEvent({ kind: "done", stopReason });
+    const error = stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : undefined;
+    if (!turn) return;
+    // The idle can arrive before the reply to the prompt that started the turn. It counts once the prompt is accepted.
+    if (!turn.accepted) turn.early = { error };
+    else turn.end(error);
+  };
+
+  void (async () => {
+    for (;;) {
+      const m = await session.nextUpdate().catch(() => null);
+      if (!m) { flushText(); return; }
+      const u = m.update as { sessionUpdate: string; [k: string]: any };
+      if (m.kind === "stop") {
+        if (state === "idle" && !active) { note("state_update", { state: "idle", repeated: true }); continue; }
+        state = "idle"; active = false;
+        opts.onEvent({ kind: "state", state: "idle" });
+        onIdle(u as never);
+        continue;
+      }
+      if (u.sessionUpdate === "state_update") {
+        active = true;
+        if (u.state !== state) {
+          state = u.state;
+          note("state_update", { state: u.state });
+          if (u.state === "running" || u.state === "requires_action") opts.onEvent({ kind: "state", state: u.state });
+        }
+      }
+      else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") active = true;
+      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; opts.onEvent({ kind: "text", text: u.content.text }); }
+      else if (u.sessionUpdate === "tool_call_update") {
+        active = true;
+        // A tool call arrives as upserts: the first one for an ID is the call, the rest update it.
+        const first = !seen.has(u.toolCallId);
+        seen.add(u.toolCallId);
+        if (u.title) titles.set(u.toolCallId, u.title);
+        const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
+        note(first ? "tool_call" : "tool_update", { id: u.toolCallId, name: u.title, status: u.status, ...(detail ? { detail } : {}) });
+        opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail });
+      }
+      else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used }); opts.onEvent({ kind: "usage", used: u.used }); }
+      else note("update", { sessionUpdate: u.sessionUpdate });
+    }
+  })().catch((e) => logError("acp", "session_updates", e, opts.task));
+
+  // The connection ended (the agent exited, or Ratchet closed it): a turn still waiting will never end.
+  void conn.closed.then(() => { closed = true; turn?.fail(new Error("The agent's connection closed.")); });
+
+  return {
+    async prompt(text) {
+      if (closed) throw new Error("The agent's connection closed.");
+      if (turn) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
+      const sent = preface + text;
+      preface = "";
+      note("prompt", { text: sent });
+      const ended = new Promise<void>((resolve, reject) => {
+        const t: Turn = { accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };
+        turn = t;
+      });
+      ended.catch(() => {});
+      const mine = turn!;
+      try {
+        const reply = await session.prompt(sent);
+        mine.accepted = true;
+        note("prompt_accepted", { messageId: reply.messageId });
+        if (mine.early) mine.end(mine.early.error);
+        // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
+        await ended;
+        flushText();
+      } catch (e) {
+        if (turn === mine) turn = undefined;
+        flushText(); logError("acp", "prompt", e, opts.task);
+        opts.onEvent({ kind: "error", message: String(e) });
+        throw e;
+      }
+    },
+    async cancel() { note("cancel"); await ctx.notify("session/cancel", { sessionId: session.sessionId }); },
+    close() { note("session_stop", who); closed = true; turn?.fail(new Error("The session was closed.")); session.dispose(); stopProcess(); },
+  };
+}
+
+/** One select config option an agent offers: its ID, its current value and every value. */
+export type OfferedOption = { id: string; current?: string; values: string[] };
+
+/**
+ * Starts an agent just far enough to read the config options it offers, then stops it. `ratchet doctor` uses it to
+ * check an agent has what Ratchet needs (a mode option, the models and efforts a workflow names). Rejects when the
+ * agent can't start, such as when it isn't logged in.
+ */
+export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<OfferedOption[]> {
+  const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
+  const proc = Bun.spawn(command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd, env: headlessEnv() });
+  running.add(proc);
+  void proc.exited.then(() => running.delete(proc));
+  const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
+  const conn = acp.client({ name: "ratchet" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+        const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
+        const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => ({ id: o.configId, current: (o as { currentValue?: string }).currentValue, values: offered(o) }));
+        session.dispose();
+        return options;
+      })(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`it didn't answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs); }),
+    ]);
+  } finally { clearTimeout(timer); conn.close(); proc.kill(); }
+}
