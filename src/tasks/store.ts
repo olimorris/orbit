@@ -1,4 +1,5 @@
 import { mkdir, readdir, appendFile } from "node:fs/promises";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { ThreadEvent } from "./thread.ts";
@@ -67,6 +68,32 @@ export class TaskStore {
     const ids = await readdir(root).catch(() => [] as string[]);
     const tasks = await Promise.all(ids.map((id) => this.load(id)));
     return tasks.filter((t): t is Task => !!t).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }
+  /**
+   * The orchestrator's saved tokens, in .ratchet/state/orchestrator.json. Missing or unreadable counts as zero.
+   * Read and written synchronously, so a total is on disk the moment an event is handled: a quit loses nothing,
+   * and a budget check never sees an old total.
+   */
+  async orchestratorTokens(): Promise<Tokens> { return this.readOrchestratorTokens(); }
+  private readOrchestratorTokens(): Tokens {
+    const zero: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    try {
+      const t = JSON.parse(readFileSync(join(this.repo, ".ratchet/state/orchestrator.json"), "utf8"));
+      const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+      return { input: n(t?.input), output: n(t?.output), cacheRead: n(t?.cacheRead), cacheWrite: n(t?.cacheWrite) };
+    } catch { return zero; }
+  }
+  /** Adds an orchestrator turn's tokens to the saved totals. */
+  addOrchestratorTokens(x: Tokens): Tokens {
+    const t = this.readOrchestratorTokens();
+    const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
+    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
+    // Write beside it and rename over it, so an interrupted write leaves the old total, never a truncated file.
+    const file = join(this.repo, ".ratchet/state/orchestrator.json");
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
+    renameSync(tmp, file);
+    return next;
   }
   async nextId(): Promise<string> {
     const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);

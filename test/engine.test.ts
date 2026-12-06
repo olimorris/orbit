@@ -513,6 +513,20 @@ test("tokens are recorded per step: input, cache writes and output count, cache 
   expect(spent(saved!)).toBe(3330);
 });
 
+test("saved orchestrator tokens count toward the run budget and Engine.usage()", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { run: 1000 });
+  await h.store.addOrchestratorTokens({ input: 700, output: 200, cacheRead: 99_999, cacheWrite: 100 });
+  expect((await h.engine.usage()).tokens).toBe(1000);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => h.notices.some((n) => n.includes("run's token budget")));
+  await Bun.sleep(100);
+  expect(h.tasks.get(t.id)?.stage).not.toBe("done");
+  expect(h.tasks.get(t.id)?.status).not.toBe("done");
+  expect(spent((await h.store.load(t.id))!)).toBe(0);
+});
+
 test("a task that hits its token budget is blocked, with a message in the Inbox", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { task: 500 });

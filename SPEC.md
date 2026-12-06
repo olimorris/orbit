@@ -238,6 +238,8 @@ Budgets are in tokens, per task and per run. Every agent reports tokens, so the 
 
 - A token counts as input, cache write or output (thought tokens count as output). Claude reports most of its input as cache writes, so they count. Cache reads are recorded separately and don't count, since they're cheap and can be huge.
 - The token count on the input's rule is the same counted total: every task's plus the orchestrator's.
+- The orchestrator's tokens are saved in `.ratchet/state/orchestrator.json` (a plain `input`, `output`, `cacheRead`, `cacheWrite` object). Each orchestrator `tokens` event adds to it, so the total keeps growing across restarts. A missing or unreadable file counts as zero. The demo neither reads nor writes it.
+- The run budget (`budget.run`) counts the orchestrator's counted tokens along with the tasks'. Over it, no new work starts. `ratchet summary` shows the orchestrator as its own row.
 - Ratchet records tokens for every stage and step, so you can see where they go and whether splitting `build` pays off.
 - A task that hits its budget stops and comes to you in its thread.
 
@@ -455,7 +457,7 @@ Fixes and features from the manual test runs in `~/Code/Try/ratchet-test`:
 Done:
 
 - Headless run: `ratchet serve` and the client commands above. Ratchet's non-drawing half is `src/runtime.ts`, which the TUI and the serve both start. Tested against fake agents (`test/serve.test.ts`). Not checked with a live orchestrator or live agents
-- `ratchet summary`: plain text, no colour unless a TTY. PRs in review order (lowest risk, then fewest changed lines, first; a stacked PR right after the one it builds on), what's blocked and why, what waits on you, what's still going, and counted tokens per task and step and for the run, with cache reads shown apart. Orchestrator tokens aren't saved, so they're not in it
+- `ratchet summary`: plain text, no colour unless a TTY. PRs in review order (lowest risk, then fewest changed lines, first; a stacked PR right after the one it builds on), what's blocked and why, what waits on you, what's still going, and counted tokens per task and step and for the run, with cache reads shown apart. The orchestrator is its own row, counted in the run total, and its cache reads in the run's
 - The knowledge folder, `.ratchet/state/knowledge/`: plain markdown notes of kind research, finding, decision or flaky-test. Ratchet's MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`. Every stage session gets them on its own link (`/stage/<token>`), and `/knowledge` has them alone; only the orchestrator gets the task tools. Ratchet saves each research step's notes there itself, and logs every write as `knowledge_add`. The prompts in `prompts/` tell agents about it. Not checked in a live session: whether Claude Code allows these MCP tools in read-only sessions without a prompt, and whether Codex reviewers can call them
 - Test coverage: `src/acp/session.ts` (21% to 100% of lines) is tested against a fake ACP agent (`test/fixtures/fake-agent.ts`, run through `SessionOptions.command`): prompt success and error, usage with cache and thought tokens, permission decisions for Claude and read-only Codex, tool updates, cancel and close mid-prompt. The MCP server and `git.ts` are at 100% of lines (`test/git.test.ts`). `src/tui/panel.tsx` is still at 87%. Tests no longer print git output
 - The merge gate and policy, ported from Foreman. `merge:` in `.ratchet/workflow.yaml` takes `maxRisk` (none, low, medium, high; default none, so you merge every PR), `protect`, `maxLines`, `maxFiles`, `perRun` (default 3), `cooldown` (minutes) and `required` (check names; unset, Ratchet reads GitHub's required checks for the base branch). `withoutChecks: true` lets a repo with no CI merge on the reviewers' word. A `merge:` block that doesn't read turns merging off. A task PR opens as a draft. The task's risk is the highest reviewer risk. Ratchet waits up to 15 minutes for pending checks, then its code merges the PR only when every rule holds, with the head commit it checked. Otherwise the PR waits on you: a message in the task's thread names each rule that held it, and `a` merges it (`r` leaves it open). A PR you opened past failing reviewers is always held. `perRun` counts the gate's merges since Ratchet opened, never ones you approved. Every merge goes in `.ratchet/state/merges.jsonl`, and holds and merges are in the debug log (`gate_hold`, `merged`). A repo with no remote still ends with the work on its branch. Tested with a fake forge only, not against GitHub
@@ -477,7 +479,7 @@ Done:
 
 - Set up (6 Dec 2026): Ratchet's own `.ratchet/` runs `bun run test` and `bun run typecheck` as done-checks. Two reviewers on different agents (Claude Opus and Codex). The gate merges low-risk PRs once CI's `check` passes, and holds any PR that touches `.github/`, `.ratchet/`, the prompts, the guard, the merge code, the ADRs, `AGENTS.md` or the dependencies
 - `bun run shot` screenshots the TUI through a hidden Rex session and headless Chrome, so an agent can see a TUI change
-- Next: 1. Save the orchestrator's tokens, so the summary and the run budget count them
+- Saved the orchestrator's tokens (`.ratchet/state/orchestrator.json`), so the summary, the run budget and the rule's count include them
 
 ### Open questions
 
