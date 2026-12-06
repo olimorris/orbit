@@ -1,5 +1,5 @@
 import { mkdir, readdir, appendFile } from "node:fs/promises";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { ThreadEvent } from "./thread.ts";
@@ -88,7 +88,11 @@ export class TaskStore {
     const t = this.readOrchestratorTokens();
     const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
     mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
-    writeFileSync(join(this.repo, ".ratchet/state/orchestrator.json"), JSON.stringify(next, null, 2) + "\n");
+    // Write beside it and rename over it, so an interrupted write leaves the old total, never a truncated file.
+    const file = join(this.repo, ".ratchet/state/orchestrator.json");
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
+    renameSync(tmp, file);
     return next;
   }
   async nextId(): Promise<string> {
