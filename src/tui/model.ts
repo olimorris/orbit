@@ -4,6 +4,7 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import type { Answer, Message, NewThreadEvent, ThreadEvent } from "../tasks/thread.ts";
+export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
 
@@ -15,7 +16,8 @@ export type ChatItem =
   | { kind: "record"; answer: Answer["kind"]; text: string }
   /** A shell command you ran with !, and what it printed. */
   | { kind: "shell"; command: string; output: string; code: number }
-  | { kind: "notice"; text: string }
+  /** Ratchet's own line in the chat. tone marks an outcome: good (passed review, merged) or bad (blocked, failed). */
+  | { kind: "notice"; text: string; tone?: Tone }
   | { kind: "warning"; text: string };
 
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
@@ -132,7 +134,7 @@ export function createModel(init: Partial<State> = {}) {
     setTokens(n: number) { set("tokens", n); },
     setHalted(h: boolean) { set("halted", h); },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
-    notice(text: string) { set("items", (xs) => [...xs, { kind: "notice", text }]); touched(); },
+    notice(text: string, tone?: Tone) { set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched(); },
     warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text }]); touched(); },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
     chatSince(since?: number): ChatItem[] { return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since); },

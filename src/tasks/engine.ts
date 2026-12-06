@@ -28,7 +28,8 @@ export type Listener = {
   /** The brief the orchestrator gave a new task, the first thing in its thread. */
   brief?(taskId: string, text: string): void;
   feed(taskId: string, item: FeedItem): void;
-  notice(text: string): void;
+  /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
+  notice(text: string, tone?: "good" | "bad"): void;
   /** The orchestrator dealt with a task, so anything waiting on you about it is answered. */
   answered?(taskId: string, text: string): void;
   /**
@@ -279,7 +280,7 @@ export class Engine {
       const running = all.filter((t) => this.active.has(t.id));
       const budget = await this.budget();
       const runOver = budget.run !== undefined && all.reduce((n, t) => n + spent(t), 0) >= budget.run;
-      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json to go on.`);
+      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);
       for (const task of all.filter((t) => t.status === "queued")) {
@@ -308,7 +309,7 @@ export class Engine {
         if (task.id === id) started = true;
         void this.build(task);
       }
-    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Ratchet couldn't start queued tasks: " + String(e)); });
+    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Ratchet couldn't start queued tasks: " + String(e), "bad"); });
     return this.pumping.then(() => started);
   }
 
@@ -694,6 +695,7 @@ export class Engine {
     if (unchanged) return;
     this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
       summary: note + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+    this.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
     this.stopped(task, `${task.id} is blocked at ${task.stage}: ${note}`, wake);
   }
 
@@ -755,7 +757,7 @@ export class Engine {
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
       if (pass) {
-        this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`);
+        this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
         await this.update(task, { risk, overruled: undefined });
         return this.merge(task, verdicts);
       }
@@ -832,7 +834,7 @@ export class Engine {
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
       if (!(await git.hasRemote(task.worktree!))) {
         await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
-        this.on.notice(`${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`);
+        this.on.notice(`${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`, "good");
         this.stopped(task, `${task.id} passed review. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`);
         return this.cleanUp(task);
       }
@@ -874,7 +876,7 @@ export class Engine {
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {
       await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
-      this.on.notice(`${task.id} merged: ${task.pr}`);
+      this.on.notice(`${task.id} merged: ${task.pr}`, "good");
       this.stopped(task, `${task.id} passed review and Ratchet merged its PR: ${task.pr}${reviewed}`);
       return this.cleanUp(task);
     }

@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-04
 
-Every session now runs on ACP v2: see [0015](0015-run-every-session-on-acp-v2.md).
+Every session now runs on ACP v2: see [0015](0015-run-every-session-on-acp-v2.md). Sessions keep the user's rules and skills, not their plugins or MCP servers: see [0017](0017-start-agents-lean.md).
 
 ## Context
 
