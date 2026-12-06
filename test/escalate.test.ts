@@ -1,0 +1,120 @@
+import { afterAll, expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type StartAgent } from "../src/tasks/engine.ts";
+import type { SessionOptions } from "../src/acp/session.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow, loadWorkflow, type AgentRef, type Workflow } from "../src/config/workflow.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+
+async function tempRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  return dir;
+}
+
+const escalate: AgentRef = { agent: "claude", model: "opus", effort: "high" };
+
+/**
+ * A worker that writes a.txt, and ok.txt only once a prompt says checks failed or the reviewers asked for changes.
+ * Reviewers ask for changes in the first `changes` rounds. Every implement session's options are recorded, with
+ * the prompts its worker got. A fake Codex worker also moves the branch, which Ratchet must catch.
+ */
+function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; changes?: number }) {
+  const started: SessionOptions[] = [];
+  const prompts: { model?: string; text: string }[] = [];
+  const threads: string[] = [];
+  const tasks = new Map<string, Task>();
+  let rounds = 0;
+  const agents: StartAgent = async (o) => {
+    if (o.role === "implement") started.push(o);
+    return {
+      async prompt(text: string) {
+        if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") });
+        else if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs(rounds++ < (opts.changes ?? 0) ? "changes" : "approve"));
+        else {
+          prompts.push({ model: o.model, text });
+          const fixing = /checks failed|asked for changes/.test(text);
+          const ok = fixing || !opts.failChecks ? "touch ok.txt" : "true";
+          await $`echo x >> a.txt && ${{ raw: ok }} && git add -A && git commit -qm work`.cwd(o.cwd).nothrow().quiet();
+          await callTool(o, "submit_build", { summary: "Done." });
+        }
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {}, close() {},
+    };
+  };
+  const workflow: Workflow = {
+    ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
+    done: { checks: ["test -f ok.txt"], criteria: [] },
+    reviewers: [{ agent: "claude", model: "opus" }],
+    implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
+  };
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, workflow, store, agents,
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, thread: (_id, text) => threads.push(text) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+  servers.push(serveMcp(engine, store));
+  return { engine, started, prompts, threads, tasks };
+}
+
+test("loadWorkflow reads implement.escalate, and leaves it undefined when unset", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n      escalate:\n        agent: claude\n        model: opus\n        effort: high\n");
+  expect((await loadWorkflow(repo)).implement.escalate).toEqual({ agent: "claude", model: "opus", effort: "high" });
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n");
+  expect((await loadWorkflow(repo)).implement.escalate).toBeUndefined();
+  expect(defaultWorkflow.implement.escalate).toBeUndefined();
+});
+
+test("failed checks move the next round to a new session on the escalate agent", async () => {
+  const repo = await tempRepo();
+  const h = setup(repo, { escalate, failChecks: true });
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
+  await until(() => h.prompts.length >= 2);
+  expect(h.started).toHaveLength(2);
+  expect(h.started[0]).toMatchObject({ agent: "claude", model: "sonnet" });
+  expect(h.started[1]).toMatchObject({ agent: "claude", model: "opus", effort: "high", access: "workspace-write" });
+  expect(h.started[1]!.settings).toBeDefined();
+  expect(h.prompts[1]!.text).toContain("checks failed");
+  expect(h.prompts[1]!.text).toContain("Add a");
+  expect(h.prompts[1]!.text).toContain("You own: a.txt, ok.txt");
+  expect(h.threads).toEqual(["Escalated to claude/opus"]);
+});
+
+test("send-back rounds run on the escalate session, and later ones reuse it", async () => {
+  const repo = await tempRepo();
+  const h = setup(repo, { escalate, changes: 2 });
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
+  await until(() => h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 2);
+  expect(h.started.map((s) => s.model)).toEqual(["sonnet", "opus"]);
+  expect(h.prompts.map((p) => p.model)).toEqual(["sonnet", "opus", "opus"]);
+  expect(h.threads).toEqual(["Escalated to claude/opus"]);
+});
+
+test("with escalate unset, no new session and no thread line", async () => {
+  const repo = await tempRepo();
+  const h = setup(repo, { failChecks: true, changes: 1 });
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
+  await until(() => h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 1);
+  expect(h.started).toHaveLength(1);
+  expect(h.threads).toEqual([]);
+});
+
+test("a Codex escalate ref on a Claude base gets the Codex turn checks", async () => {
+  const repo = await tempRepo();
+  const h = setup(repo, { escalate: { agent: "codex", model: "gpt-6.2" }, failChecks: true });
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
+  // The fake commits in its turn, which moves the branch: a Codex worker may not.
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.started[1]).toMatchObject({ agent: "codex", model: "gpt-6.2", access: "workspace-write" });
+  expect(h.started[1]!.settings).toBeUndefined();
+  expect(h.tasks.get("T1")?.note).toContain("moved");
+});

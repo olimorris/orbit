@@ -17,7 +17,8 @@ export type Workflow = {
   /** Build steps not set in workflow.yaml are skipped. */
   research?: Step;
   design?: Step;
-  implement: AgentRef & { instructions?: string };
+  /** escalate: the agent that runs implement's fix rounds once checks or a review have failed. Unset, the same worker carries on. */
+  implement: AgentRef & { instructions?: string; escalate?: AgentRef };
   reviewers: AgentRef[];
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
@@ -102,7 +103,10 @@ export async function loadWorkflow(repo: string): Promise<Workflow> {
     },
     research: loadStep(y.stages?.build?.research),
     design: loadStep(y.stages?.build?.design),
-    implement: { ...refOf(implement), instructions: instructionsText(implement.instructions) },
+    implement: {
+      ...refOf(implement), instructions: instructionsText(implement.instructions),
+      escalate: implement.escalate && typeof implement.escalate === "object" ? refOf(implement.escalate) : undefined,
+    },
     reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
     // SPEC puts merge under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),

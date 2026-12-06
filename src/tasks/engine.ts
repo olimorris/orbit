@@ -27,6 +27,8 @@ export type Listener = {
   card(c: Card): void;
   /** The brief the orchestrator gave a new task, the first thing in its thread. */
   brief?(taskId: string, text: string): void;
+  /** A line in a task's thread, such as a round that escalated to a stronger agent. */
+  thread?(taskId: string, text: string): void;
   feed(taskId: string, item: FeedItem): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
@@ -72,7 +74,9 @@ export const MAX_ROUNDS = 2;
  * and the engine decides what runs next and what comes to you.
  */
 export class Engine {
-  private workers = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
+  private workers = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task; agent: AgentKind }>();
+  /** Tasks whose fix rounds run on the implement step's escalate agent. */
+  private escalated = new Set<string>();
   private base = new Map<string, string>();
   /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
   private active = new Set<string>();
@@ -509,7 +513,7 @@ export class Engine {
     const w = this.workers.get(task.id)!;
     w.task = task;
     this.on.feed(task.id, { kind: "text", text: "\n" });
-    const codex = this.workflow.implement.agent === "codex";
+    const codex = w.agent === "codex";
     const before = codex ? { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) } : undefined;
     let reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
@@ -617,16 +621,42 @@ export class Engine {
     }
   }
 
-  /** Starts the implement session for a task. */
-  private async startWorker(task: Task) {
+  /**
+   * Before a fix round after failed checks or a failed review: with implement.escalate set, the first such round closes
+   * the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context for a
+   * worker that's new to it, else "". needsWorker: start a worker if none is running (a retry that resumed at review).
+   */
+  private async escalate(task: Task, needsWorker = false): Promise<string> {
+    const ref = this.workflow.implement.escalate;
+    const first = ref && !this.escalated.has(task.id);
+    if (!first && this.workers.has(task.id)) return "";
+    if (first) {
+      this.workers.get(task.id)?.session.close();
+      this.workers.delete(task.id);
+    } else if (!needsWorker) return "";
+    await this.startWorker(task, first ? ref : undefined);
+    if (first) {
+      // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
+      this.escalated.add(task.id);
+      const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
+      this.on.thread?.(task.id, text);
+      log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
+    }
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}\n\n`;
+  }
+
+  /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
+  private async startWorker(task: Task, escalateTo?: AgentRef) {
+    const impl = this.workflow.implement;
+    const ref = escalateTo ?? ((this.escalated.has(task.id) && impl.escalate) || impl);
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(this.workflow.implement, "workspace-write", task.owned),
+      ...this.role(ref, "workspace-write", task.owned),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
     });
-    this.workers.set(task.id, { session, grant, text: "", task });
+    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent });
   }
 
   /**
@@ -668,7 +698,8 @@ export class Engine {
         const problems = await this.check(task);
         if (problems.length === 0) { await this.commit(task); break; }
         if (round >= MAX_ROUNDS) return this.needsYou(task, "build", "Checks still fail after " + MAX_ROUNDS + " rounds", problems.join("\n\n"));
-        reply = await this.turn(task, "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"));
+        const intro = await this.escalate(task);
+        reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"));
       }
       await this.store.write(task.id, "build.md", reply);
       await this.review(task);
@@ -770,11 +801,7 @@ export class Engine {
       if (round >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
       await this.update(task, { stage: "build", status: "working" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
-      let intro = "";
-      if (!this.workers.has(task.id)) {
-        await this.startWorker(task);
-        intro = `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}\n\n`;
-      }
+      const intro = await this.escalate(task, true);
       await this.turn(task, intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings);
       const problems = await this.check(task);
       if (problems.length) return this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
