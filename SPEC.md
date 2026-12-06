@@ -471,7 +471,13 @@ Done:
 - Live headless run (6 Dec 2026, padLeft, PR #17): Codex's reviewer wanted changes, and the orchestrator overruled it, citing the user's reply in the task's thread. The gate held the PR for the overrule and the medium risk. The orchestrator also sent a blocked design back on its own. Every Claude session ran lean, and each stage handed in through its tool, so `strictMcpConfig` keeps Ratchet's MCP server
 - Chat marks: Ratchet's own lines show `✓` for a good outcome (passed review, merged, done), a red `✗` for a bad one (blocked, a failed start, a spent budget), and `·` for the rest. A task that blocks now gets a line in the chat too
 - Lean sessions ([0017](docs/adr/0017-start-agents-lean.md)): every session keeps your rules and skills, but a Claude session leaves out your plugins, MCP servers and claude.ai connectors. Measured: 23.8k to 17.3k tokens at the start of a Claude session
-- Next: 1. Save the orchestrator's tokens, so the summary counts them
+- Next: saving the orchestrator's tokens moves to Milestone 4, as Ratchet's first task on itself
+
+### Milestone 4: in progress
+
+- Set up (6 Dec 2026): Ratchet's own `.ratchet/` runs `bun run test` and `bun run typecheck` as done-checks. Two reviewers on different agents (Claude Opus and Codex). The gate merges low-risk PRs once CI's `check` passes, and holds any PR that touches `.github/`, `.ratchet/`, the prompts, the guard, the merge code, the ADRs, `AGENTS.md` or the dependencies
+- `bun run shot` screenshots the TUI through a hidden Rex session and headless Chrome, so an agent can see a TUI change
+- Next: 1. Save the orchestrator's tokens, so the summary and the run budget count them
 
 ### Open questions
 
