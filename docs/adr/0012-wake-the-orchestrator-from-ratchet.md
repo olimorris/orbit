@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-06. Supersedes [0004](0004-track-work-with-mcp-tasks.md).
 
+Where a wake-up is answered is superseded by [0016](0016-answer-wake-ups-in-the-chat.md): in the chat, not the task's thread.
+
 ## Context
 
 The orchestrator has to hear when a task stops (done, dropped, blocked or waiting on you) without polling. 0004 did it with MCP tasks: a tool answered with a task handle, and Claude Code woke the session when the handle completed. That only works in Claude Code, and only through the Claude adapter with `CLAUDE_AUTO_BACKGROUND_TASKS=1`. A wake-up arrived as a turn with no `session/prompt` open, so Ratchet couldn't tell where it ended or route its answer. Ratchet must work with any agent as the orchestrator.

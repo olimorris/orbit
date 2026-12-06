@@ -56,7 +56,8 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 
 ## Threads
 
-- Every orchestrator turn is one Ratchet starts (your messages, thread replies and wake-ups), so Ratchet knows which thread a turn answers in. A wake-up carrying news about exactly one task answers in that task's thread. News about several tasks, which queues up behind a running turn, answers in the chat. Text that arrives with no turn running goes to the chat.
+- Every orchestrator turn is one Ratchet starts (your messages, thread replies and wake-ups), so Ratchet knows where a turn answers. A thread reply answers in that thread, and everything else in the chat. Text that arrives with no turn running goes to the chat.
+- Live run, 6 Dec 2026: a wake-up answered in T1's thread said the task had merged, but the user was in the chat and never saw it. So wake-ups now answer in the chat (ADR 0016).
 - Thread events are saved from the TUI's model, not the engine, since answers and your replies happen there. Saves are chained on one promise: unawaited appends to the same file landed out of order in the test.
 - The live tool feed isn't saved to `thread.jsonl`. Tool calls are already in `events.jsonl`, and a long build would swamp the thread.
 - A message waiting on you isn't restored from `thread.jsonl` on launch: `engine.resume()` sends its card again with a new ID. The old event stays in the file but the thread hides it, since its message isn't in the model.

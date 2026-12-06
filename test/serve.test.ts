@@ -77,16 +77,15 @@ test("status, wait, decide and stop work over the socket", async () => {
   expect(await remote(dir, "status", [])).toEqual({ out: "No ratchet serve running in this repo. Start one with: ratchet serve", code: 1 });
 });
 
-test("a wake-up about a task is answered in that task's thread, and the chat stays empty", async () => {
+test("a wake-up about a task is answered in the chat, not the task's thread", async () => {
   const { dir, s } = await start();
   await task(s);
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
   await remote(dir, "decide", [idOf(waited.out), "reject"]);
   await remote(dir, "wait", ["--timeout", "20"]);
-  const thread = (await remote(dir, "thread", ["T1"])).out;
-  expect(thread).toContain("orchestrator: echo:[Ratchet updates]\n- The user rejected T1's spec");
-  expect((await remote(dir, "chat", [])).out).not.toContain("orchestrator:");
-  // Chat messages still answer in the chat.
+  expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Ratchet updates]\n- The user rejected T1's spec");
+  expect((await remote(dir, "thread", ["T1"])).out).not.toContain("orchestrator: echo:[Ratchet updates]");
+  // Chat messages answer in the chat too.
   await remote(dir, "say", ["hello"]);
   expect((await remote(dir, "chat", [])).out).toContain("you: hello\norchestrator: echo:hello");
 });
