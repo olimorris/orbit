@@ -631,12 +631,13 @@ export class Engine {
     const first = ref && !this.escalated.has(task.id);
     if (!first && this.workers.has(task.id)) return "";
     if (first) {
-      this.escalated.add(task.id);
       this.workers.get(task.id)?.session.close();
       this.workers.delete(task.id);
     } else if (!needsWorker) return "";
-    await this.startWorker(task);
+    await this.startWorker(task, first ? ref : undefined);
     if (first) {
+      // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
+      this.escalated.add(task.id);
       const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
       this.on.thread?.(task.id, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
@@ -645,9 +646,9 @@ export class Engine {
   }
 
   /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
-  private async startWorker(task: Task) {
+  private async startWorker(task: Task, escalateTo?: AgentRef) {
     const impl = this.workflow.implement;
-    const ref = (this.escalated.has(task.id) && impl.escalate) || impl;
+    const ref = escalateTo ?? ((this.escalated.has(task.id) && impl.escalate) || impl);
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
       ...this.role(ref, "workspace-write", task.owned),
