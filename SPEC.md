@@ -109,6 +109,8 @@ Workers never commit. The user's own Claude Code rules load into every session a
 
 Each step hands the next a written result, stored in the task's folder. When review sends work back, Ratchet resumes the `implement` session instead of starting a new one.
 
+A task can escalate its `implement` worker. With `stages.build.implement.escalate` set (an `agent`, `model` and `effort`, like any role), the first round after failed checks or a failed review closes the worker and starts a new `implement` session on that agent, with the same instructions, access and owned-path guard. It gets the task's title, spec and owned paths along with the failure. Every later round for the task reuses it, and the task's thread says `Escalated to claude/opus`. Unset, the same worker carries on. This is not the top-level `escalate: releases` setting below, which is about approvals. A round started by the orchestrator's note doesn't escalate. After a restart, the next failure escalates again.
+
 ### How a stage agent hands off
 
 A stage agent hands in its work by calling a tool on Ratchet's MCP server, never by what it says. Ratchet reads no reply as a result ([0013](docs/adr/0013-stage-agents-submit-through-tools.md)).
@@ -284,6 +286,10 @@ stages:
     implement:
       agent: claude
       model: sonnet
+      escalate:             # optional: the agent for fix rounds after failed checks or a failed review
+        agent: claude
+        model: opus
+        effort: high
       instructions:
         skills: [pull-request]
         rules:
@@ -479,6 +485,7 @@ Done:
 
 - Set up (6 Dec 2026): Ratchet's own `.ratchet/` runs `bun run test` and `bun run typecheck` as done-checks. Two reviewers on different agents (Claude Opus and Codex). The gate merges low-risk PRs once CI's `check` passes, and holds any PR that touches `.github/`, `.ratchet/`, the prompts, the guard, the merge code, the ADRs, `AGENTS.md` or the dependencies
 - `bun run shot` screenshots the TUI through a hidden Rex session and headless Chrome, so an agent can see a TUI change
+- `stages.build.implement.escalate`: a stronger agent for fix rounds. The first round after failed checks or a failed review starts a new `implement` session on it, later rounds reuse it, and the thread says `Escalated to <agent>/<model>`. Tested with fakes (`test/escalate.test.ts`). Not checked against a live agent. Not turned on in this repo's `workflow.yaml`
 - Saved the orchestrator's tokens (`.ratchet/state/orchestrator.json`), so the summary, the run budget and the rule's count include them
 
 ### Open questions
