@@ -76,9 +76,8 @@ export async function startRuntime(opts: {
         if (!orchestrator) { model.setBusy(false); return ""; }
         model.setBusy(true);
         inTurn = true;
-        // A wake-up about one task answers in that task's thread. Your messages, and news about several tasks, answer in the chat.
-        const about = new Set(news.map((n) => n.task));
-        routed = thread ?? (!userText && about.size === 1 ? news[0]!.task : undefined);
+        // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
+        routed = thread;
         orchestratorTurn = "";
         const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
@@ -142,7 +141,7 @@ export async function startRuntime(opts: {
     headless: true,
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }] : [],
     onEvent(e) {
-      // A turn about a task answers in its thread. Anything else goes to the chat.
+      // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
       if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
       else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
       else if (e.kind === "tokens") { orchestratorTokens += counted(e); showTokens(); }
