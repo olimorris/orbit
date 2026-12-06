@@ -536,9 +536,9 @@ export function App(props: AppProps) {
         <text fg={tint()}>{s.planning ? "  planning" : ""}</text>
         <text fg={colour.blocked}>{s.halted ? "  halted" : ""}</text>
         <text fg={colour.faint}>{"   │   "}</text>
-        <text fg={s.screen === "chat" ? colour.text : colour.dim} attributes={s.screen === "chat" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0}>Chat</text>
+        <text fg={s.screen === "chat" ? colour.text : colour.dim} attributes={s.screen === "chat" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0} onMouseDown={() => { if (s.screen !== "chat") m.toggleScreen(); }}>Chat</text>
         <text>{"  "}</text>
-        <text fg={s.screen === "tasks" ? colour.text : colour.dim} attributes={s.screen === "tasks" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0}>Tasks</text>
+        <text fg={s.screen === "tasks" ? colour.text : colour.dim} attributes={s.screen === "tasks" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0} onMouseDown={() => { if (s.screen !== "tasks") m.toggleScreen(); }}>Tasks</text>
         {/* Everything waiting needs a decision from you, so the count is red. */}
         <Show when={m.waitingTasks().length}>{(n) => <text fg={colour.blocked}>{" (" + n() + ")"}</text>}</Show>
         <box flexGrow={1} />

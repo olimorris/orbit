@@ -620,6 +620,20 @@ test("? types once the input has text", async () => {
   expect(sent).toEqual(["why?"]);
 });
 
+test("clicking Chat or Tasks in the header moves between them", async () => {
+  const t = await setup(130);
+  const header = () => t.captureCharFrame().split("\n")[0]!;
+  await t.mockMouse.click(header().indexOf("Tasks") + 1, 0);
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  await t.mockMouse.click(header().indexOf("Tasks") + 1, 0);
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  await t.mockMouse.click(header().indexOf("Chat") + 1, 0);
+  await settle(t);
+  expect(t.model.state.screen).toBe("chat");
+});
+
 test("clicking a task opens it", async () => {
   const t = await setup(130);
   const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("● build"));
