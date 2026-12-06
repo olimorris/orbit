@@ -1,0 +1,50 @@
+# Ratchet's lifecycle for Ratchet's own repo (Milestone 4: Ratchet builds Ratchet).
+# Stages run in order: plan -> spec -> build -> review -> merge.
+
+done:
+  # Must pass in the task's worktree before review.
+  checks:
+    - bun run test
+    - bun run typecheck
+  # The reviewers judge every task against these, on top of its spec.
+  criteria:
+    - SPEC.md changes in the same PR as any change in behaviour, as AGENTS.md says.
+    - Docs, prompts and UI text are short and plain, with a plain dash, never an em dash.
+    - New behaviour has a test, and nothing is checked against a live agent without saying so.
+
+stages:
+  spec:
+    # Every spec waits for your approval.
+    advance: approve
+  build:
+    implement:
+      agent: claude
+      model: sonnet
+      instructions:
+        rules:
+          always: [Follow AGENTS.md]
+          never: [Weaken or delete a test to make it pass]
+  review:
+    # Two different agents, for a real second opinion.
+    reviewers:
+      - agent: claude
+        model: opus
+      - agent: codex
+
+# Ratchet merges low-risk PRs itself once CI's check passes.
+# Changes to how Ratchet guards, merges or prompts its agents always wait for you.
+merge:
+  maxRisk: low
+  maxLines: 400
+  perRun: 3
+  required: [check]
+  protect:
+    - ".github/**"
+    - ".ratchet/**"
+    - "package.json"
+    - "bun.lock"
+    - "AGENTS.md"
+    - "prompts/**"
+    - "src/guard/**"
+    - "src/merge/**"
+    - "docs/adr/**"

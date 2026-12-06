@@ -1,0 +1,13 @@
+{
+  "orchestrator": {
+    "agent": "claude",
+    "model": "opus"
+  },
+  "budget": {
+    "task": 1000000,
+    "run": 10000000
+  },
+  "workers": {
+    "max": 2
+  }
+}
