@@ -189,6 +189,12 @@ test("the loader reads agent and effort for every role, config.json's orchestrat
   expect((await loadSettings(repo)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high" });
 });
 
+test("config.json's orchestrator instructions read like a stage's", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { instructions: { rules: { always: ["Keep briefs to three lines"] }, prompt: "Plan in small tasks." } } }));
+  expect((await loadSettings(repo)).orchestrator.instructions).toBe("Always: Keep briefs to three lines\nPlan in small tasks.");
+});
+
 test("an orchestrator switched to another agent with no model drops Claude's default model", async () => {
   const repo = await tempRepo();
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));

@@ -58,7 +58,7 @@ Every feature and fix is checked against this vision.
 - Tasks opens reading: `j/k` move between messages, and `a` and `r` answer at once. `i` or `enter` starts a reply, and `esc` stops it. Decisions you can't undo never share keys with typing.
 - A message that arrives while you type never takes focus. The Tasks count in the header updates. Nothing else interrupts you.
 - Colours come from a theme file you can override. Ratchet draws on your terminal's own background and text colour, and maps stages to its 16 ANSI colours: plan 5, spec 4, build 6, review 13, merge 2, needs you 3, blocked 1, dim 8. The theme file isn't built yet.
-- The header holds `ratchet`, `planning` while you plan, and the `Chat  Tasks (N)` tabs on the left. N counts the tasks waiting on you, in red and not bold, since each needs a decision from you. On the right, only the `? keys` hint.
+- The header holds the `Chat` and `Tasks (N)` tabs on the left, and `halted` while Ratchet is halted. The tab you're on sits on a band, and a click on a tab switches to it. N counts the tasks waiting on you, in red, since each needs a decision from you. On the right, only the `? keys` hint. The task panel's `Factory` and `Dashboard` are tabs the same way.
 - There's no status line. The input is the last thing on screen. Its top rule takes the stage tint while you type there and goes dim when keys act elsewhere. The rule's right end holds tasks working, the orchestrator's adapter and model, and tokens, like `⠋ 3 working · claude (opus) · 45k tokens`. Tasks working show only when the Factory panel is hidden, since the Factory already shows them. A short rule drops tasks working first, then the adapter and model. Tokens stay, shortened like `45k` and `1.2M`. A notice about what you just did (`copied`, `ctrl+c again to quit`) takes their place for a moment.
 - Keys aren't customisable yet. Once the defaults settle, you'll set them in your personal `~/.config/ratchet/config.json`, never the team's config.
 - `?` shows every key in a two-column box over the screen. It works when the input is empty, or anywhere keys don't type. Any key closes it.
@@ -310,6 +310,13 @@ escalate:
 ```
 
 `ratchet init` writes both, with comments in the YAML.
+
+How specs come out is yours to set. By default every task gets a spec sized to the ask: a small change gets a few lines and a short definition of done.
+
+- `.ratchet/spec.md` is the spec template: its headings are the ones every spec must have. `~/.config/ratchet/spec.md` is your own, used when the repo has none.
+- `stages.spec.instructions` adds rules for the spec agent, such as "Every spec lists the tests it needs".
+- `stages.spec.advance: auto` skips your approval.
+- `orchestrator.instructions` in `config.json` adds rules for the orchestrator, such as how much to put in a brief. It takes the same `skills`, `rules` and `prompt` as a stage's `instructions`.
 
 ## Commands
 
