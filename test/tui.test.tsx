@@ -634,6 +634,16 @@ test("clicking Chat or Tasks in the header moves between them", async () => {
   expect(t.model.state.screen).toBe("chat");
 });
 
+test("clicking a task opens it", async () => {
+  const t = await setup(130);
+  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("● build"));
+  const col = t.captureCharFrame().split("\n")[row]!.indexOf("T4");
+  await t.mockMouse.click(col, row);
+  await settle(t);
+  expect(t.model.state.thread).toBe("T4");
+  expect(t.model.state.screen).toBe("tasks");
+});
+
 test("the tab you're on sits on a band, in the header and the task panel, and a click switches", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
@@ -650,16 +660,6 @@ test("the tab you're on sits on a band, in the header and the task panel, and a 
   await settle(t);
   expect(t.model.state.view).toBe("dashboard");
   expect(span("Dashboard").bg.toInts()).toEqual(band);
-});
-
-test("clicking a task opens it", async () => {
-  const t = await setup(130);
-  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("● build"));
-  const col = t.captureCharFrame().split("\n")[row]!.indexOf("T4");
-  await t.mockMouse.click(col, row);
-  await settle(t);
-  expect(t.model.state.thread).toBe("T4");
-  expect(t.model.state.screen).toBe("tasks");
 });
 
 test("the selected chip sits on a band, and a blocked task's ID is red", async () => {
