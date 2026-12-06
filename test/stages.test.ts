@@ -178,7 +178,7 @@ function scripted(s: Script, prompts: string[] = []): StartAgent {
   };
 }
 const commit = (o: { cwd: string }) => $`echo x >> src.txt && git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
-const start = async (h: ReturnType<typeof harness>) => { await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] }); await until(() => h.tasks.get("T1")?.stage === "build" || h.tasks.get("T1")?.status === "blocked"); };
+const start = async (h: ReturnType<typeof harness>) => { await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] }); await until(() => { const t = h.tasks.get("T1"); return !!t && (!["plan", "spec"].includes(t.stage) || t.status === "blocked"); }); };
 
 test("the results are saved as files, and every session's link is closed when the task is done", async () => {
   const repo = await tempRepo();
