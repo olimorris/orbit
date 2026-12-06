@@ -170,11 +170,12 @@ function Welcome(props: { width: number }) {
 export const shortTokens = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(1) + "M");
 
 /** Shortens s to n columns with an ellipsis. */
+const graphemes = new Intl.Segmenter();
 export const clip = (s: string, n: number) => {
   if (n <= 0) return "";
   if (Bun.stringWidth(s) <= n) return s;
   let out = "", w = 0;
-  for (const ch of s) {
+  for (const { segment: ch } of graphemes.segment(s)) {
     const cw = Bun.stringWidth(ch);
     if (w + cw > n - 1) break;
     out += ch; w += cw;

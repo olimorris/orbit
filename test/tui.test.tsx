@@ -889,3 +889,12 @@ test("a wide-character task title in the Tasks list stays inside its row", async
   expect(Bun.stringWidth(row)).toBeLessThanOrEqual(100);
   expect(list).toContain("…");
 });
+
+test("clip never splits a grapheme such as a flag or a family emoji", async () => {
+  const { clip } = await import("../src/tui/app.tsx");
+  for (const n of [3, 4, 5, 6, 7]) {
+    const c = clip("🇬🇧🇬🇧🇬🇧🇬🇧 👨‍👩‍👧‍👦👨‍👩‍👧‍👦 tail", n);
+    expect(Bun.stringWidth(c)).toBeLessThanOrEqual(n);
+    expect(c.replace(/…$/, "")).toMatch(/^((🇬🇧)|(👨‍👩‍👧‍👦)| )*$/u);
+  }
+});
