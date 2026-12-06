@@ -59,6 +59,7 @@ export function loadDemo(m: Model) {
   m.feed("T2", { kind: "tool", id: "r2", title: "Review by claude (sonnet): approve, low risk", status: "completed" });
   m.addThread("T4", { kind: "brief", at: at(30), text: "Draw the lifecycle as a line of stations, with each task at its current one." });
   move("T4", "build", 25);
+  m.feed("T4", { kind: "tool", id: "h0", title: "Run cat <<EOF > notes.md\nsome heredoc body that goes on\n\n   and on EOF", status: "completed" });
   for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress" });
   m.addThread("T5", { kind: "brief", at: at(30), text: "List tasks as a table, one row each, with the status you can read at a glance." });
   move("T5", "build", 24);

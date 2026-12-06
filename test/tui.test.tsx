@@ -727,6 +727,33 @@ test("a thread is dividers by stage round, answered messages as one line, and th
   expect(marked.indexOf("new")).toBe(3);
   expect(threadItems([...events], messages, feed, 99).some((i) => i.kind === "new")).toBe(false);
   expect(threadItems([...events], messages, feed).some((i) => i.kind === "new")).toBe(false);
+  // Folded, the tool calls become one summary line, and none means no line.
+  const folded = threadItems([...events], messages, [...feed, ...feed], undefined, false);
+  expect(folded.some((i) => i.kind === "tool")).toBe(false);
+  expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · t to show" }]);
+  expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "notice")).toBe(false);
+});
+
+test("t folds and shows tool calls, a title with newlines is one line, and ctrl+d scrolls while j still moves", async () => {
+  const t = await setup(130);
+  t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
+  await toTasks(t);
+  const f0 = t.captureCharFrame();
+  expect(f0).toContain("1 tool call · t to show");
+  expect(f0).not.toContain("body line");
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+  const f1 = t.captureCharFrame();
+  expect(f1).toContain("Run cat <<EOF body line more");
+  expect(f1).not.toContain("t to show");
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("1 tool call · t to show");
+  expect(t.model.state.thread).toBe("T3");
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.thread).not.toBe("T3");
 });
 
 test("opening a thread marks where it was last left, and saves when you were last in it", () => {
@@ -791,4 +818,83 @@ test("pressing a opens the next waiting task's thread", async () => {
   t.mockInput.pressKey("a");
   await settle(t);
   expect(t.model.state.thread).toBe(others[0]!);
+});
+
+test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
+  const t = await setup(130);
+  for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
+  await toTasks(t);
+  const bottom = t.captureCharFrame();
+  expect(bottom).toContain("line 59");
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const up = t.captureCharFrame();
+  expect(up).not.toBe(bottom);
+  expect(up).not.toContain("line 59");
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const up2 = t.captureCharFrame();
+  expect(up2).not.toBe(up);
+  t.mockInput.pressKey("d", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).toBe(up);
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("a wide-character tool title is cut with … inside the row", async () => {
+  const { clip } = await import("../src/tui/app.tsx");
+  const c = clip("日本語のとても長いタイトル", 9);
+  expect(c.endsWith("…")).toBe(true);
+  expect(Bun.stringWidth(c)).toBeLessThanOrEqual(9);
+});
+
+test("a long multiline tool title in the chat is one line ending with …", async () => {
+  const t = await setup(80);
+  t.model.tool("long1", "Run cat <<EOF\nbody line\n\n  " + "x".repeat(200), "completed");
+  await settle(t);
+  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("Run cat <<EOF body line x"));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.trimEnd().endsWith("…")).toBe(true);
+  expect(t.captureCharFrame()).not.toContain("body line\n");
+});
+
+test("a done task's mark is dim in the Tasks list, and keeps its colour in the Factory and Dashboard", async () => {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const ints = (hex: string) => RGBA.fromHex(hex).toInts();
+  const find = (t: Setup, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text));
+  // Tasks list: T1 is done, under the dim "Done" group.
+  const tasks = await setup(130);
+  await toTasks(tasks);
+  await settle(tasks);
+  expect(find(tasks, "✓ ")!.fg.toInts()).toEqual(ints(colour.dim));
+  expect(find(tasks, "Done")!.fg.toInts()).toEqual(ints(colour.dim));
+  // Factory: a blocked chip keeps its red mark.
+  const factory = await setup(130);
+  expect(find(factory, "■")!.fg.toInts()).toEqual(ints(colour.blocked));
+  // Dashboard: the done row keeps the green check.
+  const dash = await setup(130);
+  dash.model.toggleView();
+  await settle(dash);
+  expect(find(dash, "✓ done")!.fg.toInts()).toEqual(ints(stageColour.merge));
+});
+
+test("a wide-character task title in the Tasks list stays inside its row", async () => {
+  const t = await setup(100);
+  t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
+  await toTasks(t);
+  await settle(t);
+  const row = t.captureCharFrame().split("\n").find((l) => l.includes("T1"))!;
+  const list = row.slice(row.indexOf("│") >= 0 ? row.indexOf("│") : 0);
+  expect(Bun.stringWidth(row)).toBeLessThanOrEqual(100);
+  expect(list).toContain("…");
+});
+
+test("clip never splits a grapheme such as a flag or a family emoji", async () => {
+  const { clip } = await import("../src/tui/app.tsx");
+  for (const n of [3, 4, 5, 6, 7]) {
+    const c = clip("🇬🇧🇬🇧🇬🇧🇬🇧 👨‍👩‍👧‍👦👨‍👩‍👧‍👦 tail", n);
+    expect(Bun.stringWidth(c)).toBeLessThanOrEqual(n);
+    expect(c.replace(/…$/, "")).toMatch(/^((🇬🇧)|(👨‍👩‍👧‍👦)| )*$/u);
+  }
 });
