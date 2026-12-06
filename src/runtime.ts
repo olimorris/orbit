@@ -146,7 +146,8 @@ export async function startRuntime(opts: {
       else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
       else if (e.kind === "tokens") {
         if (opts.demo) return;
-        void store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }).then(showTokens).catch(() => {});
+        try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
+        showTokens();
       }
       else if (e.kind === "done") model.setBusy(false);
       else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
