@@ -857,3 +857,24 @@ test("a long multiline tool title in the chat is one line ending with …", asyn
   expect(rows[0]!.trimEnd().endsWith("…")).toBe(true);
   expect(t.captureCharFrame()).not.toContain("body line\n");
 });
+
+test("a done task's mark is dim in the Tasks list, and keeps its colour in the Factory and Dashboard", async () => {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const ints = (hex: string) => RGBA.fromHex(hex).toInts();
+  const find = (t: Setup, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text));
+  // Tasks list: T1 is done, under the dim "Done" group.
+  const tasks = await setup(130);
+  await toTasks(tasks);
+  await settle(tasks);
+  expect(find(tasks, "✓ ")!.fg.toInts()).toEqual(ints(colour.dim));
+  expect(find(tasks, "Done")!.fg.toInts()).toEqual(ints(colour.dim));
+  // Factory: a blocked chip keeps its red mark.
+  const factory = await setup(130);
+  expect(find(factory, "■")!.fg.toInts()).toEqual(ints(colour.blocked));
+  // Dashboard: the done row keeps the green check.
+  const dash = await setup(130);
+  dash.model.toggleView();
+  await settle(dash);
+  expect(find(dash, "✓ done")!.fg.toInts()).toEqual(ints(stageColour.merge));
+});
