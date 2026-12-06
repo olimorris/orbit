@@ -30,7 +30,7 @@ Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 
 ## Git
 
-The user stages and commits. Leave git state alone, and use plain `rm` and `mv` for files.
+Changes reach `main` as PRs the user merges. Commit on a branch, push it and open the PR. Inside a Ratchet task, Ratchet commits for you: follow your stage prompt.
 
 ## Writing
 
