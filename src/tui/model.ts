@@ -48,6 +48,8 @@ export type State = {
   selectedTask: string | null;
   /** What each task's current agent is doing now: its tool calls. Not saved. */
   feeds: Record<string, FeedItem[]>;
+  /** Whether threads list their tool calls, or fold them into one line. Not saved. */
+  showTools: boolean;
   /** When you last had each task's thread open, in ms. Saved, so it survives a restart. */
   seen: Record<string, number>;
   /** Where "new" starts in the thread you have open: what `seen` was when you opened it. Unset when there's nothing new to mark. */
@@ -62,7 +64,7 @@ const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<strin
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, seen: {}, since: {}, ...init,
+    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -187,6 +189,8 @@ export function createModel(init: Partial<State> = {}) {
       set("focus", "input");
       if (!same) enter();
     },
+    /** t: fold or show the tool calls in every thread. */
+    toggleTools() { set("showTools", !state.showTools); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen() {
       if (state.screen === "chat") {

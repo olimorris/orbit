@@ -727,6 +727,35 @@ test("a thread is dividers by stage round, answered messages as one line, and th
   expect(marked.indexOf("new")).toBe(3);
   expect(threadItems([...events], messages, feed, 99).some((i) => i.kind === "new")).toBe(false);
   expect(threadItems([...events], messages, feed).some((i) => i.kind === "new")).toBe(false);
+  // Folded, the tool calls become one summary line, and none means no line.
+  const folded = threadItems([...events], messages, [...feed, ...feed], undefined, false);
+  expect(folded.some((i) => i.kind === "tool")).toBe(false);
+  expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · t to show" }]);
+  expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "notice")).toBe(false);
+});
+
+test("t folds and shows tool calls, a title with newlines is one line, and ctrl+d scrolls while j still moves", async () => {
+  const t = await setup(130);
+  t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
+  await toTasks(t);
+  const f0 = t.captureCharFrame();
+  expect(f0).toContain("1 tool call · t to show");
+  expect(f0).not.toContain("body line");
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+  const f1 = t.captureCharFrame();
+  expect(f1).toContain("Run cat <<EOF body line more");
+  expect(f1).not.toContain("t to show");
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("1 tool call · t to show");
+  t.mockInput.pressKey("d", { ctrl: true });
+  await settle(t);
+  expect(t.model.state.thread).toBe("T3");
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.thread).not.toBe("T3");
 });
 
 test("opening a thread marks where it was last left, and saves when you were last in it", () => {

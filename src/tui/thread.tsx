@@ -36,7 +36,7 @@ export type ThreadItem =
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number): ThreadItem[] {
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number, showTools = true): ThreadItem[] {
   const out: ThreadItem[] = [];
   let waiting: { id: string; at: number } | undefined;
   let marked = since === undefined;
@@ -55,7 +55,9 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
     else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
     else add(e.at, { kind: "divider", stage: e.stage, at: e.at, label: /^Moved to /.test(e.text) ? e.stage : e.text });
   }
-  for (const f of feed.filter((x) => x.kind === "tool").slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status });
+  const tools = feed.filter((x) => x.kind === "tool");
+  if (showTools) { for (const f of tools.slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status }); }
+  else if (tools.length) out.push({ kind: "notice", text: `${tools.length} tool call${tools.length === 1 ? "" : "s"} · t to show` });
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
   return out;
 }
@@ -159,7 +161,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
 export function ThreadBody(props: { model: Model; taskId: string; width: number }) {
   const s = props.model.state;
-  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId]));
+  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId], s.showTools));
   const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
@@ -185,7 +187,7 @@ export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; qu
     const idColour = () => (p.t.status === "needs-you" ? colour.needsYou : p.t.status === "blocked" ? colour.blocked : p.t.status === "queued" || p.t.status === "dropped" ? colour.dim : colour.text);
     return (
       <text wrapMode="none" onMouseDown={() => props.onOpen(p.t.id)}>
-        <span style={{ fg: markColour(p.t), bg: bg() }}>{mark[p.t.status] + " "}</span>
+        <span style={{ fg: p.t.status === "done" ? colour.dim : markColour(p.t), bg: bg() }}>{mark[p.t.status] + " "}</span>
         <span style={{ fg: on() ? colour.text : idColour(), bg: bg(), attributes: on() ? TextAttributes.BOLD : 0 }}>{p.t.id.padEnd(5)}</span>
         <span style={{ fg: on() ? colour.text : colour.dim, bg: bg() }}>{clip(p.t.title, props.width - 7).padEnd(props.width - 7)}</span>
       </text>

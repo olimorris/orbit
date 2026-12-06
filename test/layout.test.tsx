@@ -41,6 +41,7 @@ function heavy() {
   model.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
   model.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++) model.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress" });
+  model.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
   return model;
 }
 
@@ -81,6 +82,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   chat: {},
   tasks: { setup: (m) => m.toggleScreen() },
   thread: { setup: (m) => m.openThread("T2") },
+  folded: { setup: (m) => m.openThread("T2") },
+  expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
   finished: { setup: (m) => m.openThread("T1") },
   factory: {},
   dashboard: { setup: (m) => m.toggleView() },
@@ -100,6 +103,12 @@ for (const width of [80, 100, 130, 170]) {
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // The rule shows tokens past a million as 1.2M, never 1235k.
+      if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
+      if (name === "expanded") {
+        const f = t.captureCharFrame();
+        expect(f).not.toContain("t to show");
+        expect(f).toContain("cat <<EOF > notes.md line two");
+      }
       if (name === "chat") expect(t.captureCharFrame()).not.toContain("1235k");
     });
   }

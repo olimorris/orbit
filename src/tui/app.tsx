@@ -218,6 +218,7 @@ export function Tab(props: { label: string; active: boolean; count?: number; onC
 /** One background step. With a width, it stays on one line and is cut with …, like a list row. */
 export function ActivityLine(props: { item: ChatItem; width?: number }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
+  const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const wrap = () => (props.width ? "none" : "word");
   return (
     <Switch>
@@ -230,7 +231,7 @@ export function ActivityLine(props: { item: ChatItem; width?: number }) {
         )}
       </Match>
       <Match when={props.item.kind === "tool" && props.item}>
-        {(it) => <text fg={colour.faint} wrapMode={wrap()}>{fit((it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title)}</text>}
+        {(it) => <text fg={colour.faint} wrapMode={wrap()}>{fit((it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + oneLine(it().title))}</text>}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => (
@@ -509,6 +510,9 @@ export function App(props: AppProps) {
       { key: "k", cmd: () => moveThread(-1), desc: "next or previous task", group: "Tasks" },
       { key: "down", cmd: () => moveThread(1) },
       { key: "up", cmd: () => moveThread(-1) },
+      { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
+      { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
+      { key: "t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
@@ -582,7 +586,7 @@ export function App(props: AppProps) {
                 {(g) => (
                   <Show when={g().activity} fallback={<Item item={s.items[g().items[0]!]!} model={m} youBg={colour.you} last={g().items[0] === s.items.length - 1} />}>
                     <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
-                      <Index each={g().items}>{(i) => <ActivityLine item={s.items[i()]!} />}</Index>
+                      <Index each={g().items}>{(i) => <ActivityLine item={s.items[i()]!} width={s.items[i()]!.kind === "tool" ? chatWidth() - 2 : undefined} />}</Index>
                     </box>
                   </Show>
                 )}
