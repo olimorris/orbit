@@ -656,6 +656,24 @@ test("clicking a task opens it", async () => {
   expect(t.model.state.screen).toBe("tasks");
 });
 
+test("the tab you're on sits on a band, in the header and the task panel, and a click switches", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const t = await setup(130);
+  const band = RGBA.fromHex(colour.band ?? colour.faint).toInts();
+  const span = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))!;
+  expect(t.captureCharFrame().split("\n")[0]).not.toContain("ratchet");
+  expect(span("Chat").bg.toInts()).toEqual(band);
+  expect(span("Factory").bg.toInts()).toEqual(band);
+  expect(span("Dashboard").bg.toInts()).not.toEqual(band);
+  const rows = t.captureCharFrame().split("\n");
+  const row = rows.findIndex((l) => l.includes("Dashboard"));
+  await t.mockMouse.click(rows[row]!.indexOf("Dashboard") + 2, row);
+  await settle(t);
+  expect(t.model.state.view).toBe("dashboard");
+  expect(span("Dashboard").bg.toInts()).toEqual(band);
+});
+
 test("the selected chip sits on a band, and a blocked task's ID is red", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");

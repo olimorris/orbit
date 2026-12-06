@@ -133,7 +133,7 @@ export async function startRuntime(opts: {
     model: settings.orchestrator.model,
     effort: settings.orchestrator.effort,
     role: "orchestrator",
-    instructions: orchestratorPrompt,
+    instructions: [orchestratorPrompt, settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
     // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes ROADMAP.md through update_roadmap, and never merges, pushes, pulls or commits.
     access: "read-only",
     settings: guardSettings([], "orchestrator"),

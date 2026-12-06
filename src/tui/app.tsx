@@ -203,6 +203,18 @@ export function groupItems(kinds: string[]): { activity: boolean; items: number[
 /** The last lines of a command's output, which is all the chat shows. */
 export const shellTail = (output: string, n = 20) => output.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
 
+/** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows in red. */
+export function Tab(props: { label: string; active: boolean; count?: number; onClick: () => void }) {
+  const bg = () => (props.active ? (colour.band ?? colour.faint) : undefined);
+  return (
+    <text fg={props.active ? colour.text : colour.dim} bg={bg()} attributes={props.active ? TextAttributes.BOLD : 0} wrapMode="none" onMouseDown={props.onClick}>
+      {" " + props.label}
+      <Show when={props.count}>{(n) => <span style={{ fg: colour.blocked, bg: bg() }}>{" (" + n() + ")"}</span>}</Show>
+      {" "}
+    </text>
+  );
+}
+
 /** One background step. With a width, it stays on one line and is cut with …, like a list row. */
 export function ActivityLine(props: { item: ChatItem; width?: number }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
@@ -537,15 +549,10 @@ export function App(props: AppProps) {
     <MarkdownStyle.Provider value={mdStyle}>
     <box flexDirection="column" width="100%" height="100%">
       <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1}>
-        <text fg={colour.text}>ratchet</text>
-        <text fg={tint()}>{s.planning ? "  planning" : ""}</text>
-        <text fg={colour.blocked}>{s.halted ? "  halted" : ""}</text>
-        <text fg={colour.faint}>{"   │   "}</text>
-        <text fg={s.screen === "chat" ? colour.text : colour.dim} attributes={s.screen === "chat" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0} onMouseDown={() => { if (s.screen !== "chat") m.toggleScreen(); }}>Chat</text>
-        <text>{"  "}</text>
-        <text fg={s.screen === "tasks" ? colour.text : colour.dim} attributes={s.screen === "tasks" ? TextAttributes.BOLD | TextAttributes.UNDERLINE : 0} onMouseDown={() => { if (s.screen !== "tasks") m.toggleScreen(); }}>Tasks</text>
+        <Tab label="Chat" active={s.screen === "chat"} onClick={() => { if (s.screen !== "chat") m.toggleScreen(); }} />
         {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Show when={m.waitingTasks().length}>{(n) => <text fg={colour.blocked}>{" (" + n() + ")"}</text>}</Show>
+        <Tab label="Tasks" count={m.waitingTasks().length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(); }} />
+        <text fg={colour.blocked}>{s.halted ? "  halted" : ""}</text>
         <box flexGrow={1} />
         <Keys keys={[["?", "keys"]]} />
       </box>
@@ -606,11 +613,10 @@ export function App(props: AppProps) {
           <box width={PANEL_WIDTH} flexDirection="column" onMouseDown={enterPanel} border={["left"]} borderColor={panelFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
             <Show when={s.screen === "chat"} fallback={<TaskList groups={m.taskGroups()} selected={s.thread} width={PANEL_WIDTH - 3} onOpen={openTask} />}>
               <>
-                <text fg={colour.dim} wrapMode="none">
-                  <span style={{ fg: s.view === "factory" ? colour.text : colour.dim }}>Factory</span>
-                  {"  "}
-                  <span style={{ fg: s.view === "dashboard" ? colour.text : colour.dim }}>Dashboard</span>
-                </text>
+                <box flexDirection="row" height={1}>
+                  <Tab label="Factory" active={s.view === "factory"} onClick={() => { if (s.view !== "factory") m.toggleView(); }} />
+                  <Tab label="Dashboard" active={s.view === "dashboard"} onClick={() => { if (s.view !== "dashboard") m.toggleView(); }} />
+                </box>
                 <Show when={s.view === "factory"} fallback={<Dashboard tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />}>
                   <Factory tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />
                 </Show>

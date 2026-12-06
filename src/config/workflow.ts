@@ -23,7 +23,8 @@ export type Workflow = {
   merge: MergeConfig;
 };
 export type Settings = {
-  orchestrator: AgentRef;
+  /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
+  orchestrator: AgentRef & { instructions?: string };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -123,7 +124,7 @@ export async function loadSettings(repo: string): Promise<Settings> {
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort) },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions) },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
   };
