@@ -847,3 +847,13 @@ test("a wide-character tool title is cut with … inside the row", async () => {
   expect(c.endsWith("…")).toBe(true);
   expect(Bun.stringWidth(c)).toBeLessThanOrEqual(9);
 });
+
+test("a long multiline tool title in the chat is one line ending with …", async () => {
+  const t = await setup(80);
+  t.model.tool("long1", "Run cat <<EOF\nbody line\n\n  " + "x".repeat(200), "completed");
+  await settle(t);
+  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("Run cat <<EOF body line x"));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.trimEnd().endsWith("…")).toBe(true);
+  expect(t.captureCharFrame()).not.toContain("body line\n");
+});
