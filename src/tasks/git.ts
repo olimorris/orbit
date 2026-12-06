@@ -183,6 +183,8 @@ export async function prChanges(repo: string, base: string, branch: string): Pro
 export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
   await logged(worktree, `git push -u origin ${branch}`, $`git push -u origin ${branch}`.cwd(worktree).quiet());
   const base = baseBranch ? ["--base", baseBranch] : [];
-  const r = await logged(worktree, `gh pr create --draft --head ${branch} ${base.join(" ")} --title ${title}`, $`gh pr create --draft --head ${branch} ${base} --title ${title} --body ${body}`.cwd(worktree).quiet());
+  // Squash-merge makes the PR title the commit subject, so it is the conventional message.
+  const prTitle = commitMessage(title);
+  const r = await logged(worktree, `gh pr create --draft --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create --draft --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
   return r.text().trim();
 }
