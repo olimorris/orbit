@@ -161,14 +161,31 @@ test("a session passes its extra environment, and headless strips the terminal's
 });
 
 test("a Claude session passes its instructions, settings and MCP servers to the adapter through _meta", async () => {
-  const { session, text, until } = await start({ instructions: "BE BRIEF", settings: { hooks: {} }, mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }] });
+  // A lean session (the default) turns off the user's plugins, other MCP servers and claude.ai connectors.
+  const home = await mkdtemp(join(tmpdir(), "ratchet-claude-"));
+  await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true, "b@m": false } }));
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = home;
+  try {
+    const { session, text, until } = await start({ instructions: "BE BRIEF", settings: { hooks: {} }, mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }] });
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    const seen = JSON.parse(text());
+    expect(seen.session.mcpServers).toEqual([{ type: "http", name: "ratchet", url: "http://127.0.0.1:1/mcp", headers: [] }]);
+    expect(seen.session._meta).toEqual({ systemPrompt: { append: "BE BRIEF" }, claudeCode: { options: { strictMcpConfig: true, settings: { hooks: {}, enabledPlugins: { "a@m": false } } } } });
+    expect(seen.env.connectors).toBe("false");
+    // Claude keeps its own system prompt, so ACP's systemPrompt is left out and the first prompt is untouched.
+    expect(seen.session.systemPrompt).toBeUndefined();
+  } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
+});
+
+test("a session that isn't lean keeps the user's whole setup", async () => {
+  const { session, text, until } = await start({ lean: false, settings: { hooks: {} } });
   await session.prompt("params");
   await until(() => text().includes("env"));
   const seen = JSON.parse(text());
-  expect(seen.session.mcpServers).toEqual([{ type: "http", name: "ratchet", url: "http://127.0.0.1:1/mcp", headers: [] }]);
-  expect(seen.session._meta).toEqual({ systemPrompt: { append: "BE BRIEF" }, claudeCode: { options: { settings: { hooks: {} } } } });
-  // Claude keeps its own system prompt, so ACP's systemPrompt is left out and the first prompt is untouched.
-  expect(seen.session.systemPrompt).toBeUndefined();
+  expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { hooks: {} } } } });
+  expect(seen.env.connectors).toBeUndefined();
 });
 
 test("the agent's states are reported, and a turn ends at the idle that follows its prompt", async () => {

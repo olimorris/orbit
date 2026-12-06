@@ -107,7 +107,7 @@ export async function startRuntime(opts: {
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
     feed: (id, item) => model.feed(id, item),
-    notice: (text) => model.notice(text),
+    notice: (text, tone) => model.notice(text, tone),
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); },
   }, { worker, reviewer, spec }, { workers: settings.workers.max });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
@@ -146,9 +146,9 @@ export async function startRuntime(opts: {
       else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
       else if (e.kind === "tokens") { orchestratorTokens += counted(e); showTokens(); }
       else if (e.kind === "done") model.setBusy(false);
-      else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message); model.setBusy(false); }
+      else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
     },
-  }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e)); });
+  }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
 
   /** The agent and model on a task now, for its thread's header. */
   const name = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");

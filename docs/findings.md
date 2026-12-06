@@ -94,6 +94,12 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - A spec agent won't reliably keep a free-form "Owned paths" list parseable, so the template asks for one backticked path or glob per bullet.
 - The edit guard used to match prefixes only. Globs now go through `Bun.Glob`.
 
+## Session start cost
+
+- Measured 6 Dec 2026, Claude Sonnet, one-line prompt in the test repo: 23.8k tokens counted with the user's full setup, 17.3k lean (no plugins, MCP servers or claude.ai connectors). The rest is Claude Code's own prompt and tools, rules and the skills list.
+- Most MCP tools load on demand, so MCP servers cost less than their tool count suggests. The plugins' session-start hooks and skills cost more.
+- `strictMcpConfig` keeps the MCP servers passed over ACP. Turning a plugin off takes `enabledPlugins: { id: false }` in the session's settings, one entry per plugin the user turned on.
+
 ## Terminal status
 
 - OpenTUI already speaks OSC 7501: renderer.setProgramStatus({ state, app, kind, message }) encodes it (base64 message) and writes it in order with the frame, so Ratchet writes no raw escapes. programStatusSequence in src/tui/status.ts builds the same bytes for tests only.

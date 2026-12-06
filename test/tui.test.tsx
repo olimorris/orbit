@@ -620,6 +620,18 @@ test("? types once the input has text", async () => {
   expect(sent).toEqual(["why?"]);
 });
 
+test("Ratchet's lines in the chat mark good outcomes with a check and bad ones with a cross", async () => {
+  const t = await setup(130, 40);
+  t.model.notice("T9 merged: https://example.com/pull/1", "good");
+  t.model.notice("T8 is blocked at build. It's waiting in its thread.", "bad");
+  t.model.notice("The spec agent is drafting T7's spec.");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("✓ T9 merged");
+  expect(f).toContain("✗ T8 is blocked at build");
+  expect(f).toContain("· The spec agent is drafting T7's spec.");
+});
+
 test("clicking Chat or Tasks in the header moves between them", async () => {
   const t = await setup(130);
   const header = () => t.captureCharFrame().split("\n")[0]!;

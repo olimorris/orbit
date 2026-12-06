@@ -74,7 +74,7 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
   if (text === "repeat") { say(sessionId, "first"); idle(sessionId); return setTimeout(() => idle(sessionId), 20); }
   if (text === "slow") { say(sessionId, "slow "); return setTimeout(() => { say(sessionId, "done"); idle(sessionId); }, 300); }
   if (text === "config") say(sessionId, JSON.stringify(setCalls));
-  else if (text === "params") say(sessionId, JSON.stringify({ session: sessionParams, model: current.model, env: { rex: process.env.REX_BLOCK, extra: process.env.EXTRA } }));
+  else if (text === "params") say(sessionId, JSON.stringify({ session: sessionParams, model: current.model, env: { rex: process.env.REX_BLOCK, extra: process.env.EXTRA, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS } }));
   else say(sessionId, "echo:" + text);
   idle(sessionId);
 }

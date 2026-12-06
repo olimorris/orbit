@@ -39,6 +39,11 @@ export type SessionOptions = {
   instructions?: string;
   /** Claude Code settings, such as hooks. Only Claude reads them. */
   settings?: Record<string, unknown>;
+  /**
+   * Start with only the user's rules and skills, and Ratchet's own MCP servers (ADR 0017). Claude leaves out the user's
+   * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
+   */
+  lean?: boolean;
   /** MCP servers the agent can call, served over HTTP. */
   mcp?: { name: string; url: string }[];
   /** Run without the terminal's identity, so the agent can't act on the tab Ratchet runs in. Workers and reviewers are headless. */
@@ -56,6 +61,12 @@ export type AgentSession = {
   cancel(): Promise<void>;
   close(): void;
 };
+
+/** The plugins the user's Claude Code settings turn on. A lean session turns each one off. */
+async function userPlugins(home = process.env.CLAUDE_CONFIG_DIR ?? `${process.env.HOME}/.claude`): Promise<string[]> {
+  const s = await Bun.file(`${home}/settings.json`).json().catch(() => ({}));
+  return Object.entries(s?.enabledPlugins ?? {}).filter(([, on]) => on === true).map(([id]) => id);
+}
 
 /** The environment without terminal identity, such as Rex's REX_BLOCK, so hooks that act on "this tab" do nothing. */
 export function headlessEnv(env: Record<string, string | undefined> = process.env) {
@@ -141,7 +152,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const readOnly = opts.readOnly || (kind === "codex" && opts.access === "read-only");
   // The packages export only their library, so run the bin installed beside Ratchet, whatever the cwd.
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
-  const env = { ...(opts.headless ? headlessEnv() : process.env), ...opts.env };
+  // A lean Claude session leaves out the claude.ai connectors too.
+  const env = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
   const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: opts.cwd, env });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
@@ -171,7 +183,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (kind === "claude") {
       // Claude's adapter reads its own system prompt and options from _meta, so Claude Code's prompt stays and the instructions are appended.
       const options: Record<string, unknown> = {};
-      if (opts.settings) options.settings = opts.settings;
+      const settings = { ...opts.settings };
+      if (opts.lean ?? true) {
+        options.strictMcpConfig = true;
+        const off = await userPlugins();
+        if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
+      }
+      if (Object.keys(settings).length) options.settings = settings;
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
       if (init.capabilities?.session?.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };

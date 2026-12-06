@@ -221,7 +221,12 @@ export function ActivityLine(props: { item: ChatItem; width?: number }) {
         {(it) => <text fg={colour.faint} wrapMode={wrap()}>{fit((it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title)}</text>}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
-        {(it) => <text fg={colour.dim} wrapMode={wrap()}>{fit("· " + it().text)}</text>}
+        {(it) => (
+          <text fg={colour.dim} wrapMode={wrap()}>
+            <span style={{ fg: it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim }}>{it().tone === "good" ? "✓ " : it().tone === "bad" ? "✗ " : "· "}</span>
+            {fit(it().text)}
+          </text>
+        )}
       </Match>
       <Match when={props.item.kind === "shell" && props.item}>
         {(it) => (
