@@ -9,7 +9,7 @@ import { UsageLimitError, usageLimit } from "../acp/limits.ts";
 import { parseOwnedPaths } from "./spec.ts";
 import { combine, trim, verdictText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole } from "./stages.ts";
-import { spent, type Task, type TaskStore } from "./store.ts";
+import { counted, spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
@@ -146,7 +146,12 @@ export class Engine {
 
   /** Tokens spent so far this run, and the run's budget. The TUI can show these. */
   async usage(): Promise<{ tokens: number; budget?: number }> {
-    return { tokens: (await this.store.list()).reduce((n, t) => n + spent(t), 0), budget: (await this.budget()).run };
+    return { tokens: await this.runTokens(), budget: (await this.budget()).run };
+  }
+
+  /** Counted tokens this run: every task's plus the orchestrator's saved total. */
+  private async runTokens(all?: Task[]): Promise<number> {
+    return (all ?? await this.store.list()).reduce((n, t) => n + spent(t), 0) + counted(await this.store.orchestratorTokens());
   }
 
   private overTask(task: Task, budget: number | undefined): string | undefined {
@@ -279,7 +284,7 @@ export class Engine {
       const byId = new Map(all.map((t) => [t.id, t]));
       const running = all.filter((t) => this.active.has(t.id));
       const budget = await this.budget();
-      const runOver = budget.run !== undefined && all.reduce((n, t) => n + spent(t), 0) >= budget.run;
+      const runOver = budget.run !== undefined && (await this.runTokens(all)) >= budget.run;
       if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);

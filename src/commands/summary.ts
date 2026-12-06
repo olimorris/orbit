@@ -5,7 +5,7 @@ import { counted, spent, TaskStore, type Task, type Tokens } from "../tasks/stor
 
 /** One PR (or finished branch) waiting for you to review. */
 export type Ready = { task: Task; risk?: Verdict["risk"]; /** Lines added plus removed. */ size?: number; stackedOn?: string };
-export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[] };
+export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens };
 
 const RISK = { low: 0, medium: 1, high: 2 } as const;
 
@@ -55,7 +55,7 @@ export async function gather(repo: string, store = new TaskStore(repo)): Promise
     else if (t.status === "needs-you") waiting.push(t);
     else if (t.status !== "done") running.push(t);
   }
-  return { ready, blocked, waiting, running, tasks, merged };
+  return { ready, blocked, waiting, running, tasks, merged, orchestrator: await store.orchestratorTokens() };
 }
 
 export const short = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, "") + "k" : (n / 1e6).toFixed(1) + "M");
@@ -68,8 +68,9 @@ export function renderSummary(s: SummaryInput, opts: { colour?: boolean } = {}):
   const bold = (x: string) => (opts.colour ? `\x1b[1m${x}\x1b[0m` : x);
   const dim = (x: string) => (opts.colour ? `\x1b[2m${x}\x1b[0m` : x);
   const ordered = reviewOrder(s.ready);
-  const total = s.tasks.reduce((n, t) => n + spent(t), 0);
-  const reads = s.tasks.reduce((n, t) => n + cacheOf(t), 0);
+  const orch = s.orchestrator && (counted(s.orchestrator) || s.orchestrator.cacheRead) ? s.orchestrator : undefined;
+  const total = s.tasks.reduce((n, t) => n + spent(t), 0) + (orch ? counted(orch) : 0);
+  const reads = s.tasks.reduce((n, t) => n + cacheOf(t), 0) + (orch?.cacheRead ?? 0);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const out = [
     bold("Ratchet summary"),
@@ -95,8 +96,9 @@ export function renderSummary(s: SummaryInput, opts: { colour?: boolean } = {}):
     const steps = Object.entries(t.tokens!).map(([k, x]) => `${k} ${short(counted(x))}`).join(", ");
     out.push(`  ${t.id} ${short(spent(t))}${cacheOf(t) ? dim(` (+${short(cacheOf(t))} cache reads)`) : ""}  ${dim(steps)}`);
   }
-  if (!rows.length) out.push("  None recorded.");
-  out.push(`  Run ${short(total)}${reads ? dim(` (+${short(reads)} cache reads, not counted)`) : ""}`, dim("  Orchestrator tokens aren't saved, so they're not in these numbers."));
+  if (orch) out.push(`  Orchestrator ${short(counted(orch))}${orch.cacheRead ? dim(` (+${short(orch.cacheRead)} cache reads)`) : ""}`);
+  if (!rows.length && !orch) out.push("  None recorded.");
+  out.push(`  Run ${short(total)}${reads ? dim(` (+${short(reads)} cache reads, not counted)`) : ""}`);
   return out.join("\n");
 }
 

@@ -68,6 +68,30 @@ export class TaskStore {
     const tasks = await Promise.all(ids.map((id) => this.load(id)));
     return tasks.filter((t): t is Task => !!t).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   }
+  /** The orchestrator's saved tokens, in .ratchet/state/orchestrator.json. Missing or unreadable counts as zero. */
+  async orchestratorTokens(): Promise<Tokens> {
+    const zero: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    try {
+      const f = Bun.file(join(this.repo, ".ratchet/state/orchestrator.json"));
+      if (!(await f.exists())) return zero;
+      const t = await f.json();
+      const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+      return { input: n(t?.input), output: n(t?.output), cacheRead: n(t?.cacheRead), cacheWrite: n(t?.cacheWrite) };
+    } catch { return zero; }
+  }
+  /** Adds an orchestrator turn's tokens to the saved totals, one write at a time. */
+  addOrchestratorTokens(x: Tokens): Promise<Tokens> {
+    const saved = this.orchestratorSaving.then(async () => {
+      const t = await this.orchestratorTokens();
+      const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
+      await mkdir(join(this.repo, ".ratchet/state"), { recursive: true });
+      await Bun.write(join(this.repo, ".ratchet/state/orchestrator.json"), JSON.stringify(next, null, 2) + "\n");
+      return next;
+    });
+    this.orchestratorSaving = saved.then(() => {}, () => {});
+    return saved;
+  }
+  private orchestratorSaving: Promise<void> = Promise.resolve();
   async nextId(): Promise<string> {
     const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);
     return "T" + (Math.max(0, ...n) + 1);

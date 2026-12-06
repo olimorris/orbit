@@ -95,8 +95,8 @@ export async function startRuntime(opts: {
     }));
   };
   // The rule's token count is the counted total (input, cache writes, output): the tasks' plus the orchestrator's.
-  let orchestratorTokens = 0;
-  const showTokens = () => void engine.usage().then((u) => model.setTokens(orchestratorTokens + u.tokens)).catch(() => {});
+  // The orchestrator's tokens are saved in .ratchet/state/orchestrator.json, and Engine.usage() counts them.
+  const showTokens = () => void engine.usage().then((u) => model.setTokens(u.tokens)).catch(() => {});
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   const launch = opts.agents?.start ?? startAgent;
@@ -113,7 +113,7 @@ export async function startRuntime(opts: {
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   const mcp = opts.demo ? undefined : serveMcp(engine, store);
   knowledgeUrl = mcp?.agentUrl;
-  if (!opts.demo) void engine.resume();
+  if (!opts.demo) { void engine.resume(); showTokens(); }
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
@@ -144,7 +144,10 @@ export async function startRuntime(opts: {
       // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
       if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
       else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
-      else if (e.kind === "tokens") { orchestratorTokens += counted(e); showTokens(); }
+      else if (e.kind === "tokens") {
+        if (opts.demo) return;
+        void store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }).then(showTokens).catch(() => {});
+      }
       else if (e.kind === "done") model.setBusy(false);
       else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
     },

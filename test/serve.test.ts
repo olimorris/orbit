@@ -172,3 +172,26 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
   expect(pickChoice({ actions: ["open PR anyway", "stop"] }, "open-pr-anyway")).toBe("approve");
   expect(pickChoice({}, "approve")).toBe("approve");
 });
+
+test("orchestrator tokens are saved, add up across restarts, and show once on the rule", async () => {
+  const dir = await tempRepo();
+  const spends: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+  const file = join(dir, ".ratchet/state/orchestrator.json");
+  const s1 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
+  await remote(dir, "say", ["hi"]);
+  await s1.runtime.idle();
+  const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); };
+  await until(() => s1.runtime.model.state.tokens === 175);
+  expect(await Bun.file(file).json()).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
+  await s1.stop();
+
+  const s2 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
+  running.push(s2);
+  await until(() => s2.runtime.model.state.tokens === 175);
+  expect(s2.runtime.model.state.tokens).toBe(175);
+  await remote(dir, "say", ["again"]);
+  await s2.runtime.idle();
+  await until(() => s2.runtime.model.state.tokens === 350);
+  expect(s2.runtime.model.state.tokens).toBe(350);
+  expect(await Bun.file(file).json()).toEqual({ input: 200, output: 100, cacheRead: 2000, cacheWrite: 50 });
+});

@@ -77,3 +77,13 @@ test("a PR Ratchet merged is listed as merged, not as one to review", async () =
   expect(text).toContain("1 PR to review, 1 merged,");
   expect(text).toContain("Merged\n  T1 Task T1: https://x/pull/1 (by the merge gate)");
 });
+
+test("the orchestrator is its own row, counted in the run total and its cache reads in the run's", () => {
+  const text = renderSummary({ ...input(), orchestrator: { input: 2000, output: 900, cacheRead: 40_000, cacheWrite: 100 } });
+  expect(text).toContain("8.1k tokens");
+  expect(text).toContain("  Orchestrator 3k (+40k cache reads)");
+  expect(text.indexOf("Orchestrator 3k")).toBeGreaterThan(text.indexOf("T2 5.1k"));
+  expect(text).toContain("Run 8.1k (+130k cache reads, not counted)");
+  expect(text).not.toContain("aren't saved");
+  expect(renderSummary({ ...input(), orchestrator: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })).not.toContain("Orchestrator 0");
+});
