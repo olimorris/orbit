@@ -179,6 +179,9 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number 
   );
 }
 
+/** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
+const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
+
 /** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped. */
 export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] }; selected: string | null; width: number; onOpen: (id: string) => void }) {
   const Row = (p: { t: Task }) => {
@@ -189,7 +192,7 @@ export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; qu
       <text wrapMode="none" onMouseDown={() => props.onOpen(p.t.id)}>
         <span style={{ fg: p.t.status === "done" ? colour.dim : markColour(p.t), bg: bg() }}>{mark[p.t.status] + " "}</span>
         <span style={{ fg: on() ? colour.text : idColour(), bg: bg(), attributes: on() ? TextAttributes.BOLD : 0 }}>{p.t.id.padEnd(5)}</span>
-        <span style={{ fg: on() ? colour.text : colour.dim, bg: bg() }}>{clip(p.t.title, props.width - 7).padEnd(props.width - 7)}</span>
+        <span style={{ fg: on() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, props.width - 7), props.width - 7)}</span>
       </text>
     );
   };

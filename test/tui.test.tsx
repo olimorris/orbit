@@ -878,3 +878,14 @@ test("a done task's mark is dim in the Tasks list, and keeps its colour in the F
   await settle(dash);
   expect(find(dash, "✓ done")!.fg.toInts()).toEqual(ints(stageColour.merge));
 });
+
+test("a wide-character task title in the Tasks list stays inside its row", async () => {
+  const t = await setup(100);
+  t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
+  await toTasks(t);
+  await settle(t);
+  const row = t.captureCharFrame().split("\n").find((l) => l.includes("T1"))!;
+  const list = row.slice(row.indexOf("│") >= 0 ? row.indexOf("│") : 0);
+  expect(Bun.stringWidth(row)).toBeLessThanOrEqual(100);
+  expect(list).toContain("…");
+});
