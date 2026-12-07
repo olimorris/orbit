@@ -6,7 +6,7 @@ import { STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
 /**
- * Ratchet's MCP server for the orchestrator, over HTTP on localhost. It speaks JSON-RPC by hand, like Foreman's.
+ * Ratchet's MCP server for the orchestrator, over HTTP on localhost. It speaks JSON-RPC by hand.
  * Every tool answers at once. The server never holds a call open to wait for a task: when a task stops, Ratchet
  * wakes the orchestrator with a prompt, so this works the same for any agent.
  */
