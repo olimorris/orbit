@@ -140,7 +140,8 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
 
 test("overrule records a reviewer's overrule, and refuses a task that isn't waiting at review", async () => {
   const { rpc, store } = await setup();
-  await store.save(task("T1", { stage: "review", status: "needs-you" }));
+  // With no worktree, the overrule's PR step would run git where `bun test` was started.
+  await store.save(task("T1", { stage: "review", status: "needs-you", worktree: store.repo }));
   await store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: [] }]));
   await store.save(task("T2", { status: "working" }));
   expect((await call(rpc, "overrule", { task: "T2", reviewer: "claude", reason: "x" })).result.content[0].text).toContain("only a task whose reviewers still want changes");
