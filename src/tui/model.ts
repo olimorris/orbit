@@ -126,6 +126,8 @@ export function createModel(init: Partial<State> = {}) {
     taskGroups,
     taskOrder,
     addThread,
+    /** A one-line record in the chat of something you did in a thread. */
+    record,
     onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
     /** Puts back when each thread was last open, as saved. */
     loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
@@ -348,12 +350,13 @@ export function recordDecision(m: Model, id: string, choice: "approve" | "reject
 }
 
 /**
- * Records your reply in a task's thread, as typing in it and `ratchet reply` both make it. It answers the thread's
- * latest waiting message if there is one, and is otherwise just words in the thread. Returns the message it answered.
+ * Records your reply in a task's thread, as typing in it and `ratchet reply` both make it. It's your words in the
+ * thread and answers nothing: a waiting message keeps its choices. Returns that message, which the reply was about.
  */
 export function recordReply(m: Model, taskId: string, text: string): Message | undefined {
   const msg = m.waiting().filter((x) => x.taskId === taskId).at(-1);
   log("tui", "reply", { message: msg?.id, text }, taskId);
-  if (msg) m.answer("reply", text, msg.id); else m.threadSay(taskId, "you", text);
+  m.threadSay(taskId, "you", text);
+  if (msg) m.record("reply", `You replied about ${taskId}`);
   return msg;
 }

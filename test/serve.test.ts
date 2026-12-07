@@ -125,18 +125,39 @@ test("say prints the orchestrator's reply, and the chat keeps it", async () => {
   expect((await remote(dir, "say", [])).code).toBe(1);
 });
 
-test("a reply in the spec stage goes to the spec agent and answers the message", async () => {
+test("a reply in the spec stage goes to the spec agent and leaves the message waiting", async () => {
   const { dir, s } = await start();
   await task(s);
-  await remote(dir, "wait", ["--timeout", "20"]);
+  const first = idOf((await remote(dir, "wait", ["--timeout", "20"])).out);
   const r = await remote(dir, "reply", ["T1", "also", "cover", "b"]);
   expect(r.code).toBe(0);
   expect(r.out).toContain("Sent to T1's spec agent");
-  expect((await remote(dir, "thread", ["T1"])).out).toContain("reply - also cover b");
+  expect((await remote(dir, "thread", ["T1"])).out).toContain("you: also cover b");
   expect((await remote(dir, "reply", ["T9", "hi"])).out).toBe("There's no task T9.");
   // the revised draft is a new message waiting on you
   const again = await remote(dir, "wait", ["--timeout", "20"]);
   expect(again.out).toContain("Needs you: 1 waiting.");
+  expect(idOf(again.out)).not.toBe(first);
+});
+
+test("a replied-to message stays listed and decidable, but wait doesn't return for it", async () => {
+  // The spec agent drafts once, then never comes back from the revision.
+  let prompts = 0;
+  const once: StartAgent = async (o) => {
+    const agent = await drafts(o);
+    return { ...agent, prompt: (text: string) => (prompts++ ? new Promise<void>(() => {}) : agent.prompt(text)) };
+  };
+  const { dir, s } = await start(once);
+  await task(s);
+  const id = idOf((await remote(dir, "wait", ["--timeout", "20"])).out);
+  // With no reply after it, wait returns at once.
+  expect((await remote(dir, "wait", ["--timeout", "1"])).code).toBe(0);
+  await remote(dir, "reply", ["T1", "also", "cover", "b"]);
+  const waited = await remote(dir, "wait", ["--timeout", "1"]);
+  expect(waited.code).toBe(2);
+  expect(waited.out).toContain("Timed out");
+  expect((await remote(dir, "status", [])).out).toContain(id);
+  expect((await remote(dir, "decide", [id, "reject"])).code).toBe(0);
 });
 
 test("a reply outside the spec stage waits for the orchestrator's answer", async () => {

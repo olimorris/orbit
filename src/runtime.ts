@@ -202,7 +202,7 @@ export async function startRuntime(opts: {
     return turn(model.withShell(text), undefined, images);
   };
 
-  /** Sends a reply in a task's thread on its way. `msg` is the message it answers, if any. */
+  /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
   const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
     if (model.state.tasks.find((t) => t.id === taskId)?.stage === "spec") {
@@ -251,8 +251,8 @@ export async function startRuntime(opts: {
       return msg;
     },
     /**
-     * Replies in a task's thread, for typing in it and for `ratchet reply` alike: it answers the latest waiting message
-     * if there is one, then goes on to the spec agent or the orchestrator. The recording happens before the first await.
+     * Replies in a task's thread, for typing in it and for `ratchet reply` alike: the thread records it, then it goes
+     * on to the spec agent or the orchestrator. A waiting message stays waiting. The recording happens before the first await.
      */
     async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
       return reply(taskId, text, () => recordReply(model, taskId, text), images);
