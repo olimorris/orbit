@@ -91,7 +91,7 @@ export function threadHeader(task: Task, agent: string | undefined, width: numbe
 export function ThreadHeader(props: { task: Task; agent?: string; width: number; position?: string }) {
   const h = () => threadHeader(props.task, props.agent, props.width, props.position);
   return (
-    <text fg={colour.dim} wrapMode="none">
+    <text fg={colour.dim} wrapMode="none" flexShrink={0}>
       <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{props.task.id + " " + h().title}</span>
       <span style={{ fg: stageColour[props.task.stage] }}>{h().tail.slice(0, 2 + props.task.stage.length)}</span>
       {h().tail.slice(2 + props.task.stage.length)}
@@ -149,7 +149,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         }}
       </Match>
       <Match when={props.item.kind === "new" && props.item}>
-        <text fg={colour.needsYou} wrapMode="none" marginTop={1}>── new ──</text>
+        <text id={NEW_MARKER_ID} fg={colour.needsYou} wrapMode="none" marginTop={1}>── new ──</text>
       </Match>
       <Match when={props.item.kind === "message" && props.item}>
         {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} />}
@@ -157,6 +157,9 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
     </Switch>
   );
 }
+
+/** The "new" marker's element, so a thread can open with it at the top. */
+export const NEW_MARKER_ID = "thread-new";
 
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
 export function ThreadBody(props: { model: Model; taskId: string; width: number }) {
