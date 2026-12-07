@@ -53,7 +53,9 @@ const STEP_PROMPTS = {
 };
 
 /** A session Ratchet prompts for a stage. watch is set for a read-only one in the worktree: Ratchet checks afterwards that it left it alone. */
-type Seat = { session: AgentSession; grant: Grant; text: string; watch?: { cwd: string; agent: AgentKind } };
+type Seat = { session: AgentSession; grant: Grant; text: string; watch?: { cwd: string; agent: AgentKind }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+/** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
+type Reviewer = { seat: Seat; head: string; task: Task };
 
 /** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
 class StageBlocked extends Error {}
@@ -93,6 +95,8 @@ export class Engine {
   /** Set when Ratchet is quitting. Nothing that ends after that counts as a result, so the task stays as it was and resumes next launch. */
   private closing = false;
   private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
+  /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
+  private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
 
@@ -230,6 +234,8 @@ export class Engine {
         this.on.notice(`Dropped ${task.id}.`);
         this.stopped(task, `The user dropped ${task.id} (${task.title}).`);
       } else {
+        // Your retry is your call to spend more, so the task's rounds start again.
+        if (task.rounds || task.sentBack) await this.update(task, { rounds: 0, sentBack: 0, status: task.status });
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         if (task.stage === "spec") void this.draftSpec(task, undefined);
         else if (task.stage === "merge") void this.merge(task); else await this.queue(task);
@@ -286,13 +292,26 @@ export class Engine {
     this.pumping = this.pumping.then(async () => {
       const all = await this.store.list();
       const byId = new Map(all.map((t) => [t.id, t]));
-      const running = all.filter((t) => this.active.has(t.id));
       const budget = await this.budget();
       const runOver = budget.run !== undefined && (await this.runTokens(all)) >= budget.run;
       if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);
-      for (const task of all.filter((t) => t.status === "queued")) {
+      // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
+      for (const id of [...this.active]) {
+        const t = byId.get(id);
+        if (!t || !(t.status === "queued" || t.status === "working") || t.stage === "merge") {
+          this.active.delete(id);
+          log("engine", "slot_freed", { status: t?.status, stage: t?.stage }, id);
+        }
+      }
+      const running = all.filter((t) => this.active.has(t.id));
+      // Tasks the orchestrator put first go first, the latest first. Then by ID.
+      const queued = all.filter((t) => t.status === "queued" && !this.active.has(t.id))
+        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+      /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
+      const first: Task[] = [];
+      for (const task of queued) {
         if (halted) {
           const note = "Waiting: ratchet halt is on. Run ratchet halt --lift to carry on.";
           if (task.note !== note) await this.update(task, { note });
@@ -307,12 +326,18 @@ export class Engine {
           continue;
         }
         const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
-        const clash = running.find((r) => overlaps(r.owned, task.owned));
+        const clash = running.find((r) => overlaps(r.owned, task.owned, this.workflow.shared));
+        const ahead = first.find((r) => overlaps(r.owned, task.owned, this.workflow.shared));
         const note = runOver ? "Waiting: the run's token budget is spent." : waiting.length ? `Waiting for ${waiting.join(" and ")} to finish.`
           : running.length >= this.limits.workers ? `Waiting for a free worker. ${this.limits.workers} are busy.`
           : clash ? `Waiting for ${clash.id}, which owns some of the same paths.`
+          : ahead ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
           : undefined;
-        if (note) { if (task.note !== note) await this.update(task, { note }); continue; }
+        if (note) {
+          if (task.priority && !runOver && !waiting.length) first.push(task);
+          if (task.note !== note) await this.update(task, { note });
+          continue;
+        }
         this.active.add(task.id);
         running.push(task);
         if (task.id === id) started = true;
@@ -336,10 +361,15 @@ export class Engine {
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (task.stage === "spec") throw new Error(`${id} hasn't started yet. Its spec is with the user and the spec agent.`);
     if (task.status !== "blocked" && task.status !== "needs-you") throw new Error(`${id} is ${task.status}, so there's nothing to send back. Only a blocked task or one waiting on the user can go back.`);
-    // Code holds the round limit: past it, the orchestrator can only overrule, ask the user or drop.
+    // Code holds the round limit for the task's life: past it, the orchestrator can only overrule, ask the user or drop.
+    // A send-back that only retries the PR gives the worker no turn, so it isn't counted.
     const fromReview = task.stage === "review" && task.status === "needs-you";
-    if (fromReview && (task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(`${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`);
-    if (fromReview) await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: "needs-you" });
+    if (task.stage !== "merge") {
+      if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
+        ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
+        : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
+      await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
+    }
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     if (task.stage === "merge") { void this.merge(task); return task; }
@@ -349,7 +379,7 @@ export class Engine {
   }
 
   /** Records one of the orchestrator's choices on a task, in its events. */
-  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop", text: string, extra: Record<string, unknown> = {}) {
+  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise", text: string, extra: Record<string, unknown> = {}) {
     log("engine", "choice", { move, text, ...extra }, task.id);
     return this.store.event(task.id, { type: "choice", move, text, ...extra });
   }
@@ -394,6 +424,20 @@ export class Engine {
     await this.choice(task, "ask_user", question);
     this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: "review", from: "Orchestrator", title: `${task.id} ${task.title} - reviewers disagree`, summary: `${question}\n\n${verdictText(verdicts)}`, actions: ["open PR anyway", "stop"] });
     return task;
+  }
+
+  /**
+   * The orchestrator's move: put a task first in line. Once queued, it starts before other ready tasks, within the
+   * dependency and path rules, and later tasks don't take its paths first. Saved on the task, so it survives a restart.
+   */
+  async prioritise(id: string): Promise<Task> {
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
+    await this.choice(task, "prioritise", "first in line");
+    await this.update(task, { priority: Date.now(), status: task.status });
+    await this.pump(id);
+    return (await this.store.load(id)) ?? task;
   }
 
   /** The orchestrator's move: stop a task for good. Its branch stays. */
@@ -579,7 +623,7 @@ export class Engine {
         const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
         const from = deps.map((d) => d?.branch).filter((b): b is string => !!b);
         const wt = await git.addWorktree(this.repo, task.id, task.title, from);
-        await this.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base, ...(from.length === 1 ? { prBase: from[0] } : {}) });
+        await this.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
       }
       this.base.set(task.id, task.base!);
       const note = this.feedback.get(task.id);
@@ -669,7 +713,7 @@ export class Engine {
     const opened = await this.openSession(task, name, `${name} agent`, {
       cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], step.instructions].filter(Boolean).join("\n\n"),
       headless: true,
-      onEvent: (e) => { if (e.kind === "text") w.text += e.text; feed(e); },
+      onEvent: (e) => { if (e.kind === "text") w.text += e.text; if (e.kind === "denied") (w.denied ??= []).push(e.title); feed(e); },
     });
     const { session, grant } = opened;
     w.session = session; w.grant = grant;
@@ -694,10 +738,12 @@ export class Engine {
   private async afterBuild(task: Task, first: string) {
     let reply = first;
     try {
-      for (let round = 0; ; round++) {
+      for (;;) {
         const problems = await this.check(task);
         if (problems.length === 0) { await this.commit(task); break; }
-        if (round >= MAX_ROUNDS) return this.needsYou(task, "build", "Checks still fail after " + MAX_ROUNDS + " rounds", problems.join("\n\n"));
+        // The task's rounds hold across send-backs and reviews, so a task can't loop.
+        if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
+        await this.update(task, { rounds: (task.rounds ?? 0) + 1 });
         const intro = await this.escalate(task);
         reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"));
       }
@@ -787,7 +833,7 @@ export class Engine {
   }
 
   async review(task: Task) {
-    for (let round = 0; ; round++) {
+    for (;;) {
       await this.update(task, { stage: "review", status: "working", step: "review" });
       const verdicts = await this.runReviewers(task);
       const { pass, risk } = combine(verdicts);
@@ -795,14 +841,18 @@ export class Engine {
       if (pass) {
         this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
         await this.update(task, { risk, overruled: undefined });
+        // The build is done, so the slot and paths go to the next task while the PR waits on CI.
+        this.release(task.id);
         return this.merge(task, verdicts);
       }
       const findings = verdicts.filter((v) => v.verdict === "changes").map((v) => `${v.reviewer}: ${v.summary}\n${v.findings.map((f) => "- " + f).join("\n")}`).join("\n\n");
-      if (round >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
-      await this.update(task, { stage: "build", status: "working" });
+      // The cap holds for the task's life: a send-back or a failed check doesn't start it again.
+      if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
+      await this.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
       const intro = await this.escalate(task, true);
-      await this.turn(task, intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings);
+      const fixed = await this.turn(task, intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings);
+      await this.store.write(task.id, "build.md", fixed);
       const problems = await this.check(task);
       if (problems.length) return this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
       await this.commit(task);
@@ -811,35 +861,57 @@ export class Engine {
 
   private async runReviewers(task: Task): Promise<Verdict[]> {
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
-    const d = await git.diff(task.worktree!, this.base.get(task.id)!);
+    const base = this.base.get(task.id)!;
+    const d = await git.diff(task.worktree!, base);
+    const head = (await git.headSha(task.worktree!))!;
+    const summary = (await this.store.read(task.id, "build.md")) ?? "";
     const done = this.workflow.done.criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria";
+    const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
+    this.reviewers.set(task.id, open);
     return Promise.all(this.workflow.reviewers.map(async (r) => {
       const name = r.model ? `${r.agent}/${r.model}` : r.agent;
-      const prompt = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name, status: "in_progress" });
-      // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, then the task blocks.
+      // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the task blocks.
       let failure = "";
       for (let attempt = 0; attempt < 2; attempt++) {
-        const w: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: r.agent } };
-        const opened = await this.openSession(task, "review", name, {
-          cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
-          onEvent: (e) => { if (e.kind === "text") w.text += e.text; this.count(task, "review", e); },
-        });
-        w.session = opened.session; w.grant = opened.grant;
+        let seat = open.get(name);
+        let prompt = full;
+        if (seat) {
+          // A re-review carries on in the reviewer's own session, so it gets only what changed since its last verdict.
+          seat.task = task;
+          const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
+          prompt = since === undefined ? full
+            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+          log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
+        } else {
+          const holder = { task } as Reviewer;
+          holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: r.agent } };
+          const opened = await this.openSession(task, "review", name, {
+            cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
+            onEvent: (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, "review", e); },
+          });
+          holder.seat.session = opened.session; holder.seat.grant = opened.grant;
+          seat = holder;
+          open.set(name, seat);
+        }
         let got: Handoff;
-        try { got = await this.handoff(task, `reviewer ${name}`, w, prompt); }
+        try { got = await this.handoff(task, `reviewer ${name}`, seat.seat, prompt); }
         catch (e) {
+          open.delete(name); seat.seat.session.close();
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
           if (this.closing || e instanceof UsageLimitError || e instanceof BudgetError) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
-        } finally { w.session.close(); }
+        }
         if (got.kind === "submitted") {
+          seat.head = head;
           const v: Verdict = { reviewer: name, verdict: got.value.verdict, risk: got.value.risk, summary: got.value.summary, findings: got.value.findings };
           this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk`, status: "completed" });
           return v;
         }
+        open.delete(name); seat.seat.session.close();
         failure = `It reported it can't review: "${trim(got.reason, 500)}"`;
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
@@ -863,6 +935,8 @@ export class Engine {
     const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
     const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
     try {
+      // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
+      if (task.worktree) await this.commit(task);
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
       if (!(await git.hasRemote(task.worktree!))) {
         await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
@@ -871,8 +945,11 @@ export class Engine {
         return this.cleanUp(task);
       }
       if (!task.pr) {
-        const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, task.prBase);
-        await this.update(task, { pr });
+        const target = await this.prTarget(task);
+        // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
+        const base = target.rebase && !(await this.rebase(task, target.branch)) ? undefined : target.branch;
+        const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
+        await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       }
       await this.gate(task, reviewed);
@@ -880,6 +957,71 @@ export class Engine {
       logError("engine", "open_pr", e, task.id);
       await this.blocked(task, "Couldn't open a PR. " + String(e instanceof Error ? e.message : e));
     }
+  }
+
+  /**
+   * The branch a task's PR targets. A task built on one other task whose PR is still open stacks on that branch.
+   * Otherwise it's the repo's base branch, and the task's own commits are rebased onto it first: a parent's squash merge
+   * put its work there as a different commit, and the parent's branch may be gone.
+   */
+  private async prTarget(task: Task): Promise<{ branch: string; rebase: boolean }> {
+    const wt = task.worktree!;
+    const deps = (await Promise.all((task.after ?? []).map((d) => this.store.load(d)))).filter((d): d is Task => !!d);
+    const unmerged: Task[] = [];
+    for (const d of deps) if (!(await this.landed(d))) unmerged.push(d);
+    if (unmerged.length === 1 && deps.length === 1 && unmerged[0]!.branch) return { branch: unmerged[0]!.branch, rebase: false };
+    const branch = await git.defaultBranch(wt);
+    // With some of several parents still unmerged, their commits stay on the branch, so it isn't rebased.
+    return { branch, rebase: unmerged.length === 0 };
+  }
+
+  /** Whether a task's work is on the base branch: its PR merged, or its branch is gone from origin. */
+  private async landed(dep: Task): Promise<boolean> {
+    if (dep.pr) {
+      const view = await this.forge.view(this.repo, dep.pr).catch(() => undefined);
+      if (view) return view.state === "MERGED";
+    }
+    return !!dep.branch && (await git.remoteHead(this.repo, dep.branch)) === "";
+  }
+
+  /**
+   * Rebases the task's own commits onto origin's base branch before its PR opens. A conflict only in shared docs (SPEC.md,
+   * GLOSSARY.md) goes to the worker, in its session, to resolve. Any other conflict stops the rebase and throws, so the
+   * task blocks with the branch as it was.
+   */
+  private async rebase(task: Task, branch: string): Promise<boolean> {
+    const wt = task.worktree!;
+    const onto = "origin/" + branch;
+    // Without origin's base branch there's nothing to rebase onto. The PR opens as it is, and GitHub says what's wrong.
+    if (!(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
+    let r = await git.rebaseOnto(wt, onto, task.base!);
+    for (let round = 0; r.conflicts.length; round++) {
+      const other = r.conflicts.filter((f) => !this.workflow.shared?.includes(f));
+      if (other.length) {
+        await git.rebaseAbort(wt);
+        log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
+        throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${other.join(", ")}, so Ratchet left the branch as it was. Resolve it on the branch, or send the task back to rework it on top of ${branch}, then retry.`);
+      }
+      if (round >= 10) { await git.rebaseAbort(wt); throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`); }
+      log("engine", "rebase_docs", { onto, files: r.conflicts }, task.id);
+      await this.resolveDocs(task, onto, r.conflicts);
+      const left = await git.withMarkers(wt, r.conflicts);
+      if (left.length) { await git.rebaseAbort(wt); throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`); }
+      r = await git.rebaseContinue(wt, r.conflicts);
+    }
+    const base = await git.revParse(wt, onto);
+    this.base.set(task.id, base);
+    await this.update(task, { base });
+    log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
+    return true;
+  }
+
+  /** The worker resolves conflict markers in shared docs, in its own session, or a new one after a restart. */
+  private async resolveDocs(task: Task, onto: string, files: string[]) {
+    const intro = this.workers.has(task.id) ? "" : await (async () => { await this.startWorker(task); return `# Task ${task.id}: ${task.title}\n\nYou own: ${task.owned.join(", ")}\n\n`; })();
+    const w = this.workers.get(task.id)!;
+    w.task = task;
+    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other tasks changed the same docs, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep both sides' changes, and remove every <<<<<<<, ======= and >>>>>>> line. Edit nothing else, and don't run git. Finish with submit_build.`);
   }
 
   /** You approved a held PR. */
@@ -929,6 +1071,8 @@ export class Engine {
     this.specs.delete(taskId);
     this.workers.get(taskId)?.session.close();
     this.workers.delete(taskId);
+    for (const r of this.reviewers.get(taskId)?.values() ?? []) r.seat.session.close();
+    this.reviewers.delete(taskId);
   }
 
   /** Removes worktrees left by tasks that finished before this run, such as from an older Ratchet. */
@@ -975,10 +1119,12 @@ export class Engine {
    */
   private async handoff(task: Task, who: string, w: Seat, prompt: string): Promise<Handoff> {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
       w.text = "";
+      w.denied = [];
       const before = w.watch ? await this.snapshot(w.watch) : undefined;
       w.grant.expect();
-      try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}. Call it now.`); }
+      try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`); }
       catch (e) { w.grant.take(); throw e; }
       const got = w.grant.take();
       if (w.watch && before) await this.untouched(task, who, w.watch, before);
@@ -1002,13 +1148,14 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys()]) this.finish(id); }
+  closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys()]) this.finish(id); }
 }
 
-/** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". */
-export function overlaps(a: string[], b: string[]): boolean {
+/** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like SPEC.md, never clash. */
+export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
   const norm = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
-  return a.some((x) => b.some((y) => {
+  const own = (l: string[]) => l.filter((p) => !shared.some((s) => norm(s) === norm(p)));
+  return own(a).some((x) => own(b).some((y) => {
     const [p, q] = [norm(x), norm(y)];
     return p === q || p === "" || q === "" || p === "." || q === "." || q.startsWith(p + "/") || p.startsWith(q + "/");
   }));

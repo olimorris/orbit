@@ -1,12 +1,15 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
-import { doctor, formatChecks } from "../src/commands/doctor.ts";
+import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
 import { loadWorkflow } from "../src/config/workflow.ts";
+
+// Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
+setDefaultTimeout(30_000);
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
@@ -50,13 +53,21 @@ test("doctor flags a repo with no commits and a workflow with an unsupported age
   expect(out).toMatch(/✗ \d+ problems?, \d+ warnings?\./);
 });
 
+/** gh and claude answer from here, so doctor never reaches GitHub or Anthropic. Git runs for real. */
+const offline: Exec = async (cmd, cwd) => {
+  if (cmd[0] === "gh") return { ok: false, out: "" };
+  if (cmd[0] === "claude") return { ok: true, out: JSON.stringify({ loggedIn: true, authMethod: "test" }) };
+  const r = await $`${cmd}`.cwd(cwd).quiet().nothrow();
+  return { ok: r.exitCode === 0, out: r.stdout.toString().trim() };
+};
+
 test("doctor warns when GitHub's required checks can't be read, and says what the gate does", async () => {
   const dir = await repo();
   await $`git remote add origin https://example.com/x.git`.cwd(dir);
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "merge:\n  maxRisk: low\n");
   const find = async (required: string[] | undefined, yaml?: string) => {
     if (yaml) await Bun.write(join(dir, ".ratchet/workflow.yaml"), yaml);
-    return (await doctor(dir, { required: async () => required })).find((c) => c.label === "Required checks");
+    return (await doctor(dir, { required: async () => required }, undefined, offline)).find((c) => c.label === "Required checks");
   };
   const c = await find(undefined);
   expect(c?.ok).toBe("warn");

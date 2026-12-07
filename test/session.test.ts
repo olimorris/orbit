@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,9 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { decidePermission, headlessEnv, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+
+// Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
+setDefaultTimeout(30_000);
 
 const fake = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 const open: AgentSession[] = [];
@@ -18,7 +21,8 @@ async function start(opts: Partial<SessionOptions> = {}) {
   const session = await startAgent({ cwd, command: fake, onEvent: (e) => events.push(e), ...opts });
   open.push(session);
   const text = () => events.flatMap((e) => (e.kind === "text" ? [e.text] : [])).join("");
-  const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); };
+  // Polls every 25ms for up to 10 seconds. The assertions after it say what was missing.
+  const until = async (f: () => boolean) => { const end = Date.now() + 10_000; while (!f() && Date.now() < end) await Bun.sleep(25); };
   return { session, events, text, until };
 }
 
@@ -39,8 +43,8 @@ test("a prompt streams the agent's text, tool calls and usage, then reports the 
   expect(failed.title).toBe("Edit b.ts");
   expect(failed.detail).toContain("denied");
   expect(events).toContainEqual({ kind: "usage", used: 1234 });
-  // Thought tokens count as output. Cache reads and writes are kept apart.
-  expect(events).toContainEqual({ kind: "tokens", input: 10, output: 8, cacheRead: 100, cacheWrite: 7 });
+  // Thought tokens are already inside output (totalTokens says so), so they aren't added again. Cache reads and writes are kept apart.
+  expect(events).toContainEqual({ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 });
   expect(events).toContainEqual({ kind: "done", stopReason: "end_turn" });
 });
 
@@ -180,12 +184,17 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
 });
 
 test("a session that isn't lean keeps the user's whole setup", async () => {
-  const { session, text, until } = await start({ lean: false, settings: { hooks: {} } });
-  await session.prompt("params");
-  await until(() => text().includes("env"));
-  const seen = JSON.parse(text());
-  expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { hooks: {} } } } });
-  expect(seen.env.connectors).toBeUndefined();
+  // Ratchet may be running these tests from a lean session of its own, which sets this. The agent must not get it from Ratchet.
+  const before = process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
+  delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
+  try {
+    const { session, text, until } = await start({ lean: false, settings: { hooks: {} } });
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    const seen = JSON.parse(text());
+    expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { hooks: {} } } } });
+    expect(seen.env.connectors).toBeUndefined();
+  } finally { if (before !== undefined) process.env.ENABLE_CLAUDEAI_MCP_SERVERS = before; }
 });
 
 test("the agent's states are reported, and a turn ends at the idle that follows its prompt", async () => {
@@ -232,9 +241,9 @@ test("a second prompt while one runs is refused, since turns run one at a time",
 });
 
 test("an agent that exits mid-turn rejects the prompt", async () => {
-  const { session, events } = await start();
+  const { session, events, until } = await start();
   const turn = session.prompt("hang").then(() => null, (e) => e);
-  await Bun.sleep(100);
+  await until(() => events.some((e) => e.kind === "state" && e.state === "running"));
   killAgents();
   expect(String(await turn)).toContain("closed");
   expect(events.some((e) => e.kind === "error")).toBe(true);
@@ -243,7 +252,7 @@ test("an agent that exits mid-turn rejects the prompt", async () => {
 test("cancel ends a turn that is waiting", async () => {
   const { session, events, until } = await start();
   const turn = session.prompt("hang");
-  await Bun.sleep(100);
+  await until(() => events.some((e) => e.kind === "state" && e.state === "running"));
   await session.cancel();
   await turn;
   await until(() => events.some((e) => e.kind === "done"));
@@ -251,10 +260,10 @@ test("cancel ends a turn that is waiting", async () => {
 });
 
 test("closing mid-prompt rejects the prompt and stops the agent", async () => {
-  const { session, events } = await start();
+  const { session, events, until } = await start();
   const turn = session.prompt("hang");
   const failure = turn.then(() => null, (e) => e);
-  await Bun.sleep(100);
+  await until(() => events.some((e) => e.kind === "state" && e.state === "running"));
   session.close();
   expect(await failure).toBeDefined();
   expect(events.some((e) => e.kind === "error")).toBe(true);

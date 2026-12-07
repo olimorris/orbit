@@ -22,6 +22,8 @@ export type Workflow = {
   reviewers: AgentRef[];
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
+  /** Docs any number of tasks may own at once, such as SPEC.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
+  shared: string[];
 };
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
@@ -38,6 +40,7 @@ export const defaultWorkflow: Workflow = {
   implement: { agent: "claude", model: "sonnet" },
   reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
   merge: defaultMerge,
+  shared: ["SPEC.md", "GLOSSARY.md"],
 };
 export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {} };
 
@@ -110,6 +113,7 @@ export async function loadWorkflow(repo: string): Promise<Workflow> {
     reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
     // SPEC puts merge under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
+    shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
   };
 }
 

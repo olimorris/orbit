@@ -1,0 +1,347 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, overlaps, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { defaultMerge } from "../src/merge/gate.ts";
+import type { Forge, PrView } from "../src/merge/forge.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { decidePermission, tokensOf } from "../src/acp/session.ts";
+import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+setDefaultTimeout(60_000);
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+
+const tmp = () => mkdtemp(join(tmpdir(), "ratchet-queue-"));
+
+/** A repo with one commit. With remote, it has a bare origin with main pushed, so rebases have a base to fetch. */
+async function repoWith(remote = false) {
+  const dir = await tmp();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && printf 'spec\n' > SPEC.md && git add . && git commit -qm init`.cwd(dir).quiet();
+  if (remote) {
+    const origin = await tmp();
+    await $`git init -q --bare -b main`.cwd(origin).quiet();
+    await $`git remote add origin ${origin} && git push -q origin main`.cwd(dir).quiet();
+  }
+  return dir;
+}
+
+/** Waits for a condition, polling, so a busy machine only makes it slower. */
+const until = async (f: () => boolean | Promise<boolean>, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
+};
+
+const taskOf = (prompt: string) => prompt.match(/# Task (T\d+)/)?.[1];
+
+type Seen = { role: "worker" | "reviewer"; task?: string; prompts: string[] };
+type Plan = {
+  /** What a worker does with a prompt: edits files in its worktree. Ratchet commits them. */
+  work?: (o: { task: string; prompt: string; cwd: string }) => Promise<void>;
+  verdict?: (task: string, n: number) => "approve" | "changes";
+  /** A worker's first turn waits on this, by task. */
+  hold?: Record<string, Promise<void>>;
+};
+
+/** Fake agents that hand in over MCP and record every session and prompt. */
+function agentsFor(plan: Plan, seen: Seen[]): StartAgent {
+  return async (o) => {
+    const me: Seen = { role: o.instructions?.includes("You are a reviewer") ? "reviewer" : "worker", task: o.task, prompts: [] };
+    const spec = o.instructions?.includes("You are a spec agent");
+    if (!spec) seen.push(me);
+    let n = 0;
+    return {
+      async prompt(text: string) {
+        if (spec) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+        me.prompts.push(text);
+        const task = o.task!;
+        if (me.role === "reviewer") {
+          await callTool(o, "submit_verdict", verdictArgs(plan.verdict?.(task, n++) ?? "approve"));
+        } else {
+          if (me.prompts.length === 1) await plan.hold?.[task];
+          await (plan.work ?? (async ({ task, cwd }) => { await Bun.write(join(cwd, `${task}.txt`), "x\n"); }))({ task, prompt: text, cwd: o.cwd });
+          await callTool(o, "submit_build", { summary: "Done." });
+        }
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+}
+
+/** A forge that opens PRs by branch and says each PR is open, unless the test marked it merged. Checks can be pending. */
+function fakeForge(o: { pending?: boolean } = {}) {
+  const opened: { branch: string; base?: string }[] = [];
+  const merged = new Set<string>();
+  const forge: Forge = {
+    async open(_cwd, branch, _title, _body, base) { opened.push({ branch, base }); return `https://example.test/pr/${branch}`; },
+    async view(_cwd, pr): Promise<PrView> {
+      return { state: merged.has(pr) ? "MERGED" : "OPEN", sha: "abc", base: "main", checks: o.pending ? [{ name: "ci", state: "pending" }] : [] };
+    },
+    async required() { return []; },
+    async merge() { return undefined; },
+  };
+  return { forge, opened, merged };
+}
+
+function harness(repo: string, plan: Plan, o: { workers?: number; workflow?: Partial<Workflow>; forge?: Forge; checkWait?: { total: number; every: number } } = {}) {
+  const seen: Seen[] = [];
+  const cards: Card[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...o.workflow };
+  const engine = new Engine(repo, workflow, store, agentsFor(plan, seen),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: o.workers ?? 3, checkWait: o.checkWait ?? { total: 0, every: 1 } }, o.forge ?? fakeForge().forge);
+  servers.push(serveMcp(engine, store));
+  const status = (id: string) => tasks.get(id)?.status;
+  return { engine, store, seen, cards, tasks, status };
+}
+
+const gate = () => { let open!: () => void; const p = new Promise<void>((r) => (open = r)); return { p, open }; };
+
+// 1. Approving past failed checks commits before the PR.
+
+test("opening a PR past failed checks commits the worker's changes first", async () => {
+  const repo = await repoWith();
+  const h = harness(repo, {}, { workflow: { done: { checks: ["false"], criteria: [] } } });
+  const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.cards.some((c) => c.id.includes("-review-")));
+  const saved = (await h.store.load(t.id))!;
+  expect(saved.note).toContain("Checks still fail");
+  expect(saved.rounds).toBe(2);
+  expect(await $`git rev-list --count main..${saved.branch}`.cwd(repo).text()).toBe("0\n");
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-review-"))!.id, "approve");
+  await until(() => h.status(t.id) === "done");
+  expect(await $`git show ${saved.branch}:T1.txt`.cwd(repo).text()).toBe("x\n");
+});
+
+// 2. A task built on another opens against the base branch once the parent merged.
+
+async function parentAndChild(parentMerged: boolean) {
+  const repo = await repoWith(true);
+  const f = fakeForge();
+  const h = harness(repo, {}, { forge: f.forge });
+  await h.engine.createTask({ title: "Parent", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+  // The PR waits on the user (maxRisk none). They leave it open, so T1 is done.
+  await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "reject");
+  const t1 = (await h.store.load("T1"))!;
+  if (parentMerged) {
+    // GitHub squash-merges it: main gets T1's work as a new commit, and the branch goes.
+    await $`git merge -q --squash ${t1.branch} && git commit -qm "feat: parent" && git push -q origin main`.cwd(repo).quiet();
+    f.merged.add(t1.pr!);
+  }
+  await h.engine.createTask({ title: "Child", brief: "b", owned: ["T2.txt"], after: ["T1"] });
+  await until(() => h.cards.some((c) => c.id.startsWith("T2-")));
+  return { repo, f, h, t1 };
+}
+
+test("a task built on a merged parent opens its PR against main, with only its own commit", async () => {
+  const { repo, f, h } = await parentAndChild(true);
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2.status).not.toBe("blocked");
+  expect(f.opened.find((o) => o.branch === t2.branch)?.base).toBe("main");
+  expect(t2.prBase).toBe("main");
+  await $`git fetch -q origin main`.cwd(repo).quiet();
+  expect((await $`git rev-list origin/main..${t2.branch}`.cwd(repo).text()).trim().split("\n").length).toBe(1);
+  expect(await $`git show ${t2.branch}:T1.txt`.cwd(repo).text()).toBe("x\n");
+});
+
+test("a task built on a parent whose PR is still open stacks on the parent's branch", async () => {
+  const { f, h, t1 } = await parentAndChild(false);
+  const t2 = (await h.store.load("T2"))!;
+  expect(f.opened.find((o) => o.branch === t2.branch)?.base).toBe(t1.branch);
+});
+
+// 3. Only building and reviewing hold a slot and paths.
+
+test("a task waiting on CI at merge gives its paths to the next task", async () => {
+  const repo = await repoWith(true);
+  const f = fakeForge({ pending: true });
+  const h = harness(repo, {}, { forge: f.forge, workflow: { merge: { ...defaultMerge, maxRisk: "low" } }, checkWait: { total: 60_000, every: 25 } });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
+  await until(() => h.tasks.get("T1")?.stage === "merge");
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"] });
+  await until(() => h.tasks.get("T2")?.stage === "merge");
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "working" });
+});
+
+test("a blocked task never holds the queue", async () => {
+  const repo = await repoWith();
+  const h = harness(repo, { work: async ({ task }) => { if (task === "T1") throw new Error("worker crashed"); } }, { workers: 1 });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
+  await until(() => h.status("T1") === "blocked");
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"] });
+  await until(() => h.status("T2") === "done");
+});
+
+// 4. prioritise puts a queued task first.
+
+test("a prioritised task starts before other ready tasks, and keeps its place after a restart", async () => {
+  const repo = await repoWith();
+  const t1 = gate();
+  const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
+  for (const n of [1, 2, 3]) await h.engine.createTask({ title: "t" + n, brief: "b", owned: [`T${n}.txt`] });
+  await until(() => h.status("T2") === "queued" && h.status("T3") === "queued");
+  await h.engine.prioritise("T3");
+  expect((await h.store.load("T3"))!.priority).toBeGreaterThan(0);
+  // A fresh engine reads the same task files, as after a restart.
+  const again = harness(repo, {}, { workers: 1 });
+  expect((await again.store.load("T3"))!.priority).toBeGreaterThan(0);
+  t1.open();
+  await until(() => h.status("T2") === "done" && h.status("T3") === "done");
+  const order = h.seen.filter((s) => s.role === "worker").map((s) => s.task);
+  expect(order).toEqual(["T1", "T3", "T2"]);
+});
+
+test("a task behind a prioritised one doesn't take the paths it's waiting for", async () => {
+  const repo = await repoWith();
+  const t1 = gate();
+  const h = harness(repo, { hold: { T1: t1.p } }, { workers: 3 });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "a"] });
+  await until(() => h.status("T1") === "working");
+  // T2 needs a (held by T1) and b. T3 needs only b.
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "a", "b"] });
+  await until(() => h.status("T2") === "queued");
+  await h.engine.prioritise("T2");
+  await h.engine.createTask({ title: "c", brief: "c", owned: ["T3.txt", "b"] });
+  await until(() => h.tasks.get("T3")?.note?.includes("first in line") ?? false);
+  t1.open();
+  await until(() => ["T1", "T2", "T3"].every((id) => h.status(id) === "done"));
+  const order = h.seen.filter((s) => s.role === "worker").map((s) => s.task);
+  expect(order.indexOf("T2")).toBeLessThan(order.indexOf("T3"));
+});
+
+test("prioritise refuses a task that's finished or unknown", async () => {
+  const repo = await repoWith();
+  const h = harness(repo, {});
+  await expect(h.engine.prioritise("T9")).rejects.toThrow("no task T9");
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.status("T1") === "done");
+  await expect(h.engine.prioritise("T1")).rejects.toThrow("already done");
+});
+
+// 7. Review rounds.
+
+test("a re-review resumes each reviewer's session and sends only what changed", async () => {
+  const repo = await repoWith();
+  let round = 0;
+  const h = harness(repo, {
+    verdict: (_t, n) => (n === 0 ? "changes" : "approve"),
+    work: async ({ cwd }) => { await Bun.write(join(cwd, "T1.txt"), `round ${round++}\n`); },
+  });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.status("T1") === "done");
+  const reviewers = h.seen.filter((s) => s.role === "reviewer");
+  expect(reviewers.length).toBe(2);
+  for (const r of reviewers) {
+    expect(r.prompts.length).toBe(2);
+    expect(r.prompts[0]).toContain("## Spec");
+    expect(r.prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+    expect(r.prompts[1]).not.toContain("## Spec");
+    expect(r.prompts[1]).toContain("+round 1");
+    expect(r.prompts[1]).not.toContain("+round 0");
+  }
+});
+
+test("the round cap holds across send-backs, so a task can't loop", async () => {
+  const repo = await repoWith();
+  const h = harness(repo, { verdict: () => "changes" });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.status("T1") === "needs-you");
+  const reviews = () => h.seen.filter((s) => s.role === "reviewer").reduce((n, s) => n + s.prompts.length, 0) / 2;
+  expect(reviews()).toBe(3);
+  for (const n of [1, 2]) {
+    await h.engine.sendBack("T1", "Try again.");
+    await until(() => reviews() === 3 + n && h.status("T1") === "needs-you");
+  }
+  // Each send-back got one worker turn and one review, not a fresh set of rounds.
+  expect(reviews()).toBe(5);
+  await expect(h.engine.sendBack("T1", "Again.")).rejects.toThrow("sent back 2 times");
+  expect((await h.store.load("T1"))!).toMatchObject({ rounds: 2, sentBack: 2 });
+});
+
+test("thought tokens aren't counted twice when output already includes them", () => {
+  // Codex and Claude: totalTokens is input + output + cache, so thinking is inside output.
+  expect(tokensOf({ totalTokens: 1100, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 500, cacheRead: 400, cacheWrite: 100 });
+  // An agent whose total counts thinking on top of output.
+  expect(tokensOf({ totalTokens: 1400, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 800, cacheRead: 400, cacheWrite: 100 });
+});
+
+test("a refused command declines rather than cancelling the turn", () => {
+  const options = [{ kind: "allow_once", optionId: "allow_once" }, { kind: "reject_once", optionId: "cancel" }, { kind: "reject_once", optionId: "decline" }];
+  const d = decidePermission({ title: "Run command?", subject: { type: "command", command: "bun test" }, options }, true);
+  expect(d.outcome).toEqual({ outcome: "selected", optionId: "decline" });
+  const only = decidePermission({ title: "Edit", subject: { type: "tool_call", toolCall: { kind: "edit" } }, options: options.slice(0, 2) }, true);
+  expect(only.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
+});
+
+// 8. Shared docs.
+
+test("tasks that share only SPEC.md run at once", () => {
+  expect(overlaps(["src/a.ts", "SPEC.md"], ["src/b.ts", "SPEC.md"], ["SPEC.md", "GLOSSARY.md"])).toBe(false);
+  expect(overlaps(["src/a.ts", "SPEC.md"], ["src/a.ts"], ["SPEC.md"])).toBe(true);
+  expect(overlaps(["SPEC.md"], ["SPEC.md"])).toBe(true);
+});
+
+async function docsConflict(files: { t1: Record<string, string>; t2: Record<string, string> }, resolve: Record<string, string>, onMain: Record<string, string> = {}) {
+  const repo = await repoWith(true);
+  const t2 = gate();
+  const f = fakeForge();
+  const h = harness(repo, {
+    hold: { T2: t2.p },
+    work: async ({ task, prompt, cwd }) => {
+      const edits = prompt.includes("Ratchet is rebasing") ? resolve : files[task === "T1" ? "t1" : "t2"];
+      for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
+    },
+  }, { forge: f.forge });
+  await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
+  await h.engine.createTask({ title: "Two", brief: "b", owned: [...Object.keys(files.t2)] });
+  // Both own SPEC.md, and both build at once.
+  await until(() => h.status("T1") === "working" && h.status("T2") === "working");
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-"))).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify([...h.tasks.values()].map((t) => [t.id, t.stage, t.status, t.note]))}`); });
+  const t1 = (await h.store.load("T1"))!;
+  await $`git merge -q --squash ${t1.branch} && git commit -qm "feat: one"`.cwd(repo).quiet();
+  // Someone else's change lands on main too.
+  for (const [p, text] of Object.entries(onMain)) await Bun.write(join(repo, p), text);
+  if (Object.keys(onMain).length) await $`git commit -qam "fix: elsewhere"`.cwd(repo).quiet();
+  await $`git push -q origin main`.cwd(repo).quiet();
+  t2.open();
+  await until(() => h.cards.some((c) => c.id.startsWith("T2-")));
+  return { repo, h, f };
+}
+
+test("a rebase that conflicts only in SPEC.md goes to the worker, and the PR opens", async () => {
+  const { repo, h, f } = await docsConflict(
+    { t1: { "SPEC.md": "spec\none\n", "a.txt": "a\n" }, t2: { "SPEC.md": "spec\ntwo\n", "b.txt": "b\n" } },
+    { "SPEC.md": "spec\none\ntwo\n" },
+  );
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2.status).not.toBe("blocked");
+  expect(f.opened.find((o) => o.branch === t2.branch)?.base).toBe("main");
+  expect(await $`git show ${t2.branch}:SPEC.md`.cwd(repo).text()).toBe("spec\none\ntwo\n");
+  const worker = h.seen.find((s) => s.role === "worker" && s.task === "T2")!;
+  expect(worker.prompts.at(-1)).toContain("conflict markers: SPEC.md");
+});
+
+test("a rebase that conflicts in code blocks the task with a clear note", async () => {
+  const { h } = await docsConflict(
+    { t1: { "SPEC.md": "spec\none\n", "src/x.ts": "one\n" }, t2: { "SPEC.md": "spec\ntwo\n", "README.md": "two\n" } },
+    {},
+    { "README.md": "main\n" },
+  );
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2.status).toBe("blocked");
+  expect(t2.note).toContain("conflicts in README.md");
+  expect(t2.note).not.toContain("SPEC.md");
+  // The branch is left as it was, with no rebase in progress.
+  expect(await $`git status --porcelain`.cwd(t2.worktree!).text()).toBe("");
+});

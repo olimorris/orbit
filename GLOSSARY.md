@@ -60,6 +60,18 @@ The shape every **Spec** follows. A project's template wins over the **User**'s 
 The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them before it happens.
 _Avoid_: scope, allowed files
 
+**Shared docs**:
+Files any number of **Tasks** may own at once without waiting on each other, `SPEC.md` and `GLOSSARY.md` by default. A rebase conflict in one goes to the **Worker** to resolve.
+_Avoid_: common files
+
+**First in line**:
+A queued **Task** the **Orchestrator** chose with `prioritise`. It starts before other ready tasks, within the dependency and **Owned paths** rules.
+_Avoid_: urgent, high priority
+
+**Round**:
+One more turn for a **Worker** to fix failed checks or review findings. A **Task**'s rounds are capped for its whole life, send-backs included.
+_Avoid_: iteration, retry (a retry is the **User**'s)
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

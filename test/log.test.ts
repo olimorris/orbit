@@ -27,8 +27,13 @@ test("appends in the background without a flush", async () => {
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   log("tui", "send", { text: "x" });
-  await Bun.sleep(200);
-  expect(lines(file).map((l) => l.event)).toEqual(["launch", "send"]);
+  // The append lands on its own, with no flush. Wait for it rather than a fixed time: a busy CI runner is slow.
+  const read = () => { try { return lines(file).map((l) => l.event); } catch { return []; } };
+  for (const end = Date.now() + 10_000; !read().includes("send") && Date.now() < end;) await Bun.sleep(20);
+  // The log is one sink for the whole process, so a git command still finishing from an earlier test file can add its own line.
+  const events = read();
+  expect(events[0]).toBe("launch");
+  expect(events.filter((e) => e === "send")).toEqual(["send"]);
 });
 
 test("cuts long text to about 2000 chars, nested too", () => {

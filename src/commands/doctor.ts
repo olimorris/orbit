@@ -9,10 +9,13 @@ import { loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
 
-async function run(cmd: string[], cwd: string) {
+/** Runs a command and returns whether it passed and what it printed. Tests pass a fake, so doctor needn't reach GitHub or Anthropic. */
+export type Exec = (cmd: string[], cwd: string) => Promise<{ ok: boolean; out: string }>;
+
+const run: Exec = async (cmd, cwd) => {
   const r = await $`${cmd}`.cwd(cwd).quiet().nothrow();
   return { ok: r.exitCode === 0, out: r.stdout.toString().trim() };
-}
+};
 
 /** Starts an agent far enough to read the config options it offers. `ratchet doctor` passes the real one, tests pass a fake. */
 export type Probe = (agent: AgentKind) => Promise<OfferedOption[]>;
@@ -32,19 +35,19 @@ function rolesOf(w: Workflow, s: Settings): Role[] {
 }
 
 /** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
 
-  const inRepo = await run(["git", "rev-parse", "--is-inside-work-tree"], repo);
+  const inRepo = await exec(["git", "rev-parse", "--is-inside-work-tree"], repo);
   if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run ratchet inside a git repo."); return checks; }
-  const head = await run(["git", "rev-parse", "HEAD"], repo);
+  const head = await exec(["git", "rev-parse", "HEAD"], repo);
   add(head.ok, "Git", head.ok ? "repo has commits" : "no commits yet", head.ok ? undefined : "Commit once, so tasks have something to branch from.");
-  const remote = (await run(["git", "remote"], repo)).out;
+  const remote = (await exec(["git", "remote"], repo)).out;
   if (!remote) add("warn", "Remote", "none", "Tasks finish with their work on a branch. Add a remote to get PRs.");
   else {
-    const gh = await run(["gh", "auth", "status"], repo);
+    const gh = await exec(["gh", "auth", "status"], repo);
     add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
   }
 
@@ -52,7 +55,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
   try { roles = rolesOf(await loadWorkflow(repo), await loadSettings(repo)); } catch {}
-  const claude = await run(["claude", "auth", "status"], repo);
+  const claude = await exec(["claude", "auth", "status"], repo);
   let auth: { loggedIn?: boolean; authMethod?: string } = {};
   try { auth = JSON.parse(claude.out); } catch {}
   add(!!auth.loggedIn, "Claude", auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in", auth.loggedIn ? undefined : "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.");
@@ -108,7 +111,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   const merge = parse(await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => ""))?.merge ?? {};
   // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
   if (remote && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
-    const base = (await run(["git", "rev-parse", "--abbrev-ref", "HEAD"], repo)).out || "main";
+    const base = (await exec(["git", "rev-parse", "--abbrev-ref", "HEAD"], repo)).out || "main";
     const required = await forge.required(repo, base);
     if (!required) add("warn", "Required checks", `can't read GitHub's required checks for ${base} (no permission, no branch protection, or gh isn't logged in)`,
       "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
