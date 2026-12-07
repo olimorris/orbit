@@ -27,8 +27,10 @@ test("appends in the background without a flush", async () => {
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   log("tui", "send", { text: "x" });
-  await Bun.sleep(200);
-  expect(lines(file).map((l) => l.event)).toEqual(["launch", "send"]);
+  // The append lands on its own, with no flush. Wait for it rather than a fixed time: a busy CI runner is slow.
+  const read = () => { try { return lines(file).map((l) => l.event); } catch { return []; } };
+  for (const end = Date.now() + 10_000; read().length < 2 && Date.now() < end;) await Bun.sleep(20);
+  expect(read()).toEqual(["launch", "send"]);
 });
 
 test("cuts long text to about 2000 chars, nested too", () => {
