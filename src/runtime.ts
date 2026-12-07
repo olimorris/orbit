@@ -12,6 +12,7 @@ import { TaskStore, counted } from "./tasks/store.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
+import { claimRepo } from "./commands/reset.ts";
 import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
@@ -31,6 +32,7 @@ export async function startRuntime(opts: {
 }) {
   const model = createModel();
   if (opts.demo) loadDemo(model);
+  let releaseRepo = () => {};
 
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
     loadWorkflow(opts.cwd), loadSettings(opts.cwd), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
@@ -42,6 +44,8 @@ export async function startRuntime(opts: {
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: settings, workflow });
+    // ratchet reset refuses while this file names a live process.
+    releaseRepo = claimRepo(opts.cwd);
     for (const [event, fn] of onCrash) process.on(event, fn);
   }
   const store = new TaskStore(opts.cwd);
@@ -232,6 +236,7 @@ export async function startRuntime(opts: {
       engine.closeAll(); orchestrator?.close(); killAgents(); mcp?.stop();
       log("engine", "exit");
       flushLog();
+      releaseRepo();
     },
   };
 }

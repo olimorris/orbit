@@ -332,6 +332,7 @@ How specs come out is yours to set. By default every task gets a spec sized to t
 - `ratchet init`: write a starting `.ratchet/workflow.yaml` and `.ratchet/config.json`
 - `ratchet doctor`: check agents, adapter versions, logins, `gh` and the config. Says which agents can be workers
 - `ratchet halt`: stop the run and turn merging off
+- `ratchet reset`: a clean start for the repo. It lists what it removes, then asks you to type `yes` (`--yes` skips the question, for an agent; with no terminal and no `--yes` it removes nothing). It force-removes every task worktree under `.ratchet/state/worktrees/`, prunes git's worktree list, and deletes the local `ratchet/t*` branches, `.ratchet/state/tasks/`, `orchestrator.json`, `log.jsonl` and `merges.jsonl`. It keeps the knowledge notes, `ROADMAP.md`, the config and everything on the remote. It refuses while Ratchet runs in the repo: the TUI and `ratchet serve` write their pid to `.ratchet/state/ratchet.pid`
 - `ratchet summary`: print the morning summary
 - `ratchet serve`, `say`, `status`, `thread`, `chat`, `decide`, `reply`, `wait`, `stop`: a headless run, below
 

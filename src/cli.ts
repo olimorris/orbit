@@ -24,6 +24,8 @@ Usage:
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
   ratchet summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
+  ratchet reset      Remove task worktrees, ratchet/t* branches and task state, after you confirm (--yes skips it).
+                     Keeps knowledge notes, ROADMAP.md and the config. Refuses while Ratchet runs here
 
 Headless, for an agent to run a live test with no TUI (scaffold the test repo first):
   ratchet serve                       Run Ratchet with no screen, in this repo. Leave it running
@@ -64,6 +66,23 @@ if (cmd === "doctor") {
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
   console.log(formatChecks(checks, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo }));
   process.exit(checks.some((c) => c.ok === false) ? 1 : 0);
+}
+
+if (cmd === "reset") {
+  const { describe, isEmpty, reset, resetPlan, runningRatchet } = await import("./commands/reset.ts");
+  const repo = process.cwd();
+  const other = runningRatchet(repo);
+  if (other !== undefined) { console.error(`Ratchet is running in this repo (pid ${other}). Quit it, or run ratchet stop, then reset.`); process.exit(1); }
+  const plan = await resetPlan(repo);
+  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, ratchet/t* branches or task state here."); process.exit(0); }
+  console.log(describe(repo, plan).join("\n"));
+  if (!rest.includes("--yes")) {
+    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run ratchet reset --yes to confirm without a prompt."); process.exit(1); }
+    const answer = prompt("\nType yes to remove these:");
+    if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
+  }
+  try { console.log((await reset(repo, plan)).join("\n")); process.exit(0); }
+  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
 }
 
 if (cmd === "summary") {
