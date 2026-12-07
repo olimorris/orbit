@@ -522,7 +522,12 @@ export function App(props: AppProps) {
   const enterPanel = () => { if (s.screen === "chat") m.setFocus("panel"); };
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
-      { key: "tab", cmd: () => { m.toggleScreen(); log("tui", "tab", { screen: s.screen }); }, desc: "chat ⇄ tasks", group: "Anywhere" },
+      // While / lists commands, tab completes the top one instead of switching screens.
+      { key: "tab", cmd: () => {
+        const top = s.screen === "chat" && m.typing() ? slash()[0] : undefined;
+        if (top) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); return; }
+        m.toggleScreen(); log("tui", "tab", { screen: s.screen });
+      }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
     ] },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.

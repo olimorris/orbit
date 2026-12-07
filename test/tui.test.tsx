@@ -921,6 +921,20 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   expect(commands).toEqual(["reload"]);
   expect(sent).toEqual([]);
   expect(t.captureCharFrame()).not.toContain("/reload");
+  // Tab completes the top command, and the chat stays open.
+  await t.mockInput.typeText("/su");
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(model.state.screen).toBe("chat");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(commands).toEqual(["reload", "summary"]);
+  // With no command listed, tab still switches to the Tasks tab and back.
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(model.state.screen).toBe("tasks");
+  t.mockInput.pressTab();
+  await settle(t);
   await t.mockInput.typeText("/nope is a message");
   t.mockInput.pressEnter();
   await settle(t);
