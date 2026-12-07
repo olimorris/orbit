@@ -649,7 +649,10 @@ export function App(props: AppProps) {
   const [spin, setSpin] = createSignal(0);
   const spinTimer = setInterval(() => { if (working()) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
-  const status = () => ruleStatus(chatWidth() - 4, working(), s.tokens, props.agent, spinnerFrames[spin()]);
+  // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
+  const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()]);
+  const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.
   const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : undefined);
@@ -711,8 +714,15 @@ export function App(props: AppProps) {
               </Index>
             </box>
           </Show>
-          <box border={["top"]} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} borderColor={!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint()} height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexShrink={0}
+          <box height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexDirection="column" flexShrink={0}
             onMouseDown={() => { if (s.screen === "chat") m.setFocus("input"); else void reply(); }}>
+            {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
+            <box flexDirection="row" height={1} flexShrink={0}>
+              <Show when={replyLabel()}>
+                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying ? colour.needsYou : colour.dim} />
+              </Show>
+              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
+            </box>
             <textarea
               ref={(el: TextareaRenderable) => (input = el)}
               focused={m.typing()}

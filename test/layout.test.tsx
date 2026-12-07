@@ -84,6 +84,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   thread: { setup: (m) => m.openThread("T2") },
   folded: { setup: (m) => m.openThread("T2") },
   expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
+  replying: { setup: (m) => m.openThread("T2"), press: "i" },
   finished: { setup: (m) => m.openThread("T1") },
   factory: {},
   dashboard: { setup: (m) => m.toggleView() },
@@ -102,6 +103,9 @@ for (const width of [80, 100, 130, 170]) {
       await Bun.sleep(10);
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+      // The reply label and the status share the rule, and neither is dropped.
+      if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
+      if (name === "replying") expect(model.state.replying).toBe(true);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {
