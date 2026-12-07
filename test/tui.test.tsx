@@ -920,7 +920,7 @@ test("clip never splits a grapheme such as a flag or a family emoji", async () =
 });
 
 test("/ lists the commands, and a one-word match runs the first; anything else is a message", async () => {
-  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "halt", "summary", "keys", "quit"]);
+  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "halt", "summary", "mcp", "keys", "quit"]);
   expect(slashMatches("/re").map((c) => c.name)).toEqual(["reload"]);
   expect(slashMatches("/reload now")).toEqual([]);
   expect(slashMatches("/src/app.tsx")).toEqual([]);
@@ -959,6 +959,29 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   t.mockInput.pressEnter();
   await settle(t);
   expect(sent).toEqual(["/nope is a message"]);
+});
+
+test("/mcp with arguments is a command, never a message, and / lists it", async () => {
+  const model = createModel();
+  const sent: string[] = [];
+  const commands: [string, string | undefined][] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  await t.mockInput.typeText("/");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("list or add the orchestrator's MCP servers");
+  await t.mockInput.typeText("mcp add docs https://example.com/mcp");
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.mockInput.typeText("/mcp");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(commands).toEqual([["mcp", "add docs https://example.com/mcp"], ["mcp", undefined]]);
+  expect(sent).toEqual([]);
+  await t.mockInput.typeText("/quit now");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual(["/quit now"]);
 });
 
 /** An app whose pastes read from `queue`, one image per paste with no text (what a terminal sends for an image), and that records what it's sent. */

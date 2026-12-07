@@ -1,6 +1,8 @@
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
+import type { McpServer } from "../acp/session.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 
 /**
@@ -29,7 +31,7 @@ export type Workflow = {
 };
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { instructions?: string };
+  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[] };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -121,14 +123,49 @@ export async function loadWorkflow(repo: string): Promise<Workflow> {
   };
 }
 
-export async function loadSettings(repo: string): Promise<Settings> {
-  // A file that doesn't parse throws an error that names it, so the engine can tell the user which one to fix.
-  const read = async (p: string, shown: string) => {
-    const t = await readIf(p);
-    try { return t ? JSON.parse(t) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
-  };
-  const team = await read(join(repo, ".ratchet/config.json"), ".ratchet/config.json");
-  const mine = await read(join(homedir(), ".config/ratchet/config.json"), "~/.config/ratchet/config.json");
+const personalConfig = (home: string) => join(home, ".config/ratchet/config.json");
+
+/** A config file's JSON, or {} when there's none. One that doesn't parse throws an error that names it, so the engine can tell the user which one to fix. */
+function readConfig(path: string, shown: string): any {
+  const t = existsSync(path) ? readFileSync(path, "utf8") : "";
+  try { return t ? (JSON.parse(t) ?? {}) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
+}
+const teamSettings = (repo: string) => readConfig(join(repo, ".ratchet/config.json"), ".ratchet/config.json");
+const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/ratchet/config.json");
+
+const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
+/** An entry needs a name and a url or a command. "ratchet" is Ratchet's own server, so no entry may take its name. */
+const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "ratchet" && (filled(s.url) || filled(s.command));
+
+/** The config files' orchestrator.mcpServers, merged by name. A later layer wins. */
+function mergeServers(...layers: any[]): McpServer[] {
+  const byName = new Map<string, McpServer>();
+  for (const l of layers) {
+    const list = l?.orchestrator?.mcpServers;
+    for (const s of Array.isArray(list) ? list : []) if (isMcpServer(s)) byName.set(s.name, s);
+  }
+  return [...byName.values()];
+}
+
+/**
+ * Saves a server to orchestrator.mcpServers in the personal config, keeping its other keys and replacing a server of the
+ * same name. Returns the merged list. Never the team's file: URLs and args can hold secrets.
+ */
+export function addMcpServer(repo: string, server: McpServer, home = homedir()): McpServer[] {
+  // Both files are read first, so one that doesn't parse stops this before anything is written.
+  const team = teamSettings(repo);
+  const mine = mySettings(home);
+  const list: any[] = Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : [];
+  mine.orchestrator = { ...mine.orchestrator, mcpServers: [...list.filter((s) => s?.name !== server.name), server] };
+  mkdirSync(dirname(personalConfig(home)), { recursive: true });
+  writeFileSync(personalConfig(home), JSON.stringify(mine, null, 2) + "\n");
+  return mergeServers(team, mine);
+}
+
+export async function loadSettings(repo: string, home = homedir()): Promise<Settings> {
+  const team = teamSettings(repo);
+  const mine = mySettings(home);
+  const servers = mergeServers(team, mine);
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
     if (!layer || typeof layer !== "object") return acc;
@@ -136,7 +173,7 @@ export async function loadSettings(repo: string): Promise<Settings> {
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions) },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
   };

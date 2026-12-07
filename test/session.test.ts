@@ -388,3 +388,18 @@ test("probeAgent reports whether the agent takes images", async () => {
   const yes = ["env", "FAKE_IMAGES=1", ...fake];
   expect((await probeAgent("codex", tmpdir(), yes)).images).toBe(true);
 });
+
+test("HTTP and stdio MCP servers both reach the agent's session", async () => {
+  const { session, text, until } = await start({ mcp: [
+    { name: "docs", url: "https://example.com/mcp", headers: { Authorization: "x" } },
+    { name: "files", command: "bun", args: ["server.ts"], env: { KEY: "v" } },
+    { name: "bare", command: "/bin/server" },
+  ] });
+  await session.prompt("params");
+  await until(() => text().includes("mcpServers"));
+  expect(JSON.parse(text()).session.mcpServers).toEqual([
+    { type: "http", name: "docs", url: "https://example.com/mcp", headers: [{ name: "Authorization", value: "x" }] },
+    { type: "stdio", name: "files", command: Bun.which("bun"), args: ["server.ts"], env: [{ name: "KEY", value: "v" }] },
+    { type: "stdio", name: "bare", command: "/bin/server", args: [], env: [] },
+  ]);
+});

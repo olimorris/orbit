@@ -225,7 +225,7 @@ test("the orchestrator starts on its configured agent, read-only, with its effor
 test("update_roadmap writes ROADMAP.md from the orchestrator's tool, and refuses an empty one", async () => {
   const dir = await tempRepo();
   let url = "";
-  const spy: StartAgent = async (o) => { url = o.mcp![0]!.url; return { async prompt() {}, async cancel() {}, close() {} }; };
+  const spy: StartAgent = async (o) => { url = o.mcp![0]!.url!; return { async prompt() {}, async cancel() {}, close() {} }; };
   running.push(await serve(dir, { agents: { orchestrator: spy } }));
   await until(() => url !== "");
   const call = (markdown: string) => callTool({ mcp: [{ name: "ratchet", url }] }, "update_roadmap", { markdown });

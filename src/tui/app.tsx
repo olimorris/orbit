@@ -37,8 +37,8 @@ export type AppProps = {
   agent?: string;
   /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
-  /** A slash command typed in the chat, by name: reload, halt, summary or quit. keys is handled here. */
-  onCommand?: (name: string) => void;
+  /** A slash command typed in the chat, by name: reload, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
+  onCommand?: (name: string, args?: string) => void;
 };
 
 /** What / offers in the chat's input. */
@@ -46,6 +46,7 @@ export const SLASH_COMMANDS: { name: string; desc: string }[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
+  { name: "mcp", desc: "list or add the orchestrator's MCP servers" },
   { name: "keys", desc: "the key list" },
   { name: "quit", desc: "quit Ratchet" },
 ];
@@ -439,13 +440,16 @@ export function App(props: AppProps) {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
     const { text, images } = imagesIn(typed);
-    const cmd = s.screen === "chat" ? slashMatches(text)[0] : undefined;
+    // /mcp is the one command that takes arguments. Its line is never a message.
+    const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
+    const cmd = mcpArgs !== undefined ? { name: "mcp" } : s.screen === "chat" ? slashMatches(text)[0] : undefined;
     if (cmd) {
       clearInput();
       setInputLines(1);
       setSlash([]);
       log("tui", "slash", { name: cmd.name });
       if (cmd.name === "keys") setHelp(true);
+      else if (mcpArgs !== undefined) props.onCommand?.(cmd.name, mcpArgs);
       else props.onCommand?.(cmd.name);
       return;
     }
