@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
+import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
 const dirs: string[] = [];
@@ -84,6 +84,17 @@ test("branches that conflict stop the worktree, and the merge is aborted", async
   await commitFiles(b.path, ["README.md"], "feat: b");
   await expect(addWorktree(dir, "T3", "C", [a.branch, b.branch])).rejects.toThrow(`conflict: ${a.branch} and ${b.branch}`);
   expect((await $`git status --porcelain`.cwd(join(dir, ".ratchet/state/worktrees/T3")).text()).trim()).toBe("");
+});
+
+test("rebasing is true while a rebase is stopped, and false once it's aborted", async () => {
+  const dir = await repo();
+  await $`git checkout -qb side && echo side > README.md && git commit -qam side`.cwd(dir).quiet();
+  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`.cwd(dir).quiet();
+  expect(await rebasing(dir)).toBe(false);
+  expect((await rebaseOnto(dir, "main", "main~1")).conflicts).toEqual(["README.md"]);
+  expect(await rebasing(dir)).toBe(true);
+  await rebaseAbort(dir);
+  expect(await rebasing(dir)).toBe(false);
 });
 
 test("a git command that fails is logged and still throws", async () => {

@@ -1172,6 +1172,7 @@ export class Engine {
         // No worker can take a turn now. The task blocks, so the next Ratchet doesn't run the rebase again by itself.
         if (this.draining || this.closing) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Ratchet was stopping, so no worker could resolve it. Ratchet left the branch as it was.`);
         const edited = await this.resolveConflicts(task, onto, r.conflicts, note);
+        if (!(await git.rebasing(wt))) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
         const left = await git.withMarkers(wt, r.conflicts);
         if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
         r = await git.rebaseContinue(wt, [...new Set([...r.conflicts, ...edited])]);
@@ -1236,7 +1237,7 @@ export class Engine {
     const dirty = new Set(await git.dirtyFiles(wt));
     const codex = w.agent === "codex";
     const before = codex ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
-    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Don't run git: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
+    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
     if (before) await this.unmoved(task, before);
     const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
     const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
