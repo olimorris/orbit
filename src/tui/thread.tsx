@@ -6,6 +6,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
+import { taskStatus } from "../tasks/thread.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -91,12 +92,17 @@ export function threadHeader(task: Task, agent: string | undefined, width: numbe
 export function ThreadHeader(props: { task: Task; agent?: string; width: number; position?: string }) {
   const h = () => threadHeader(props.task, props.agent, props.width, props.position);
   return (
-    <text fg={colour.dim} wrapMode="none">
+    <text fg={colour.dim} wrapMode="none" flexShrink={0}>
       <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{props.task.id + " " + h().title}</span>
       <span style={{ fg: stageColour[props.task.stage] }}>{h().tail.slice(0, 2 + props.task.stage.length)}</span>
       {h().tail.slice(2 + props.task.stage.length)}
     </text>
   );
+}
+
+/** The line under the header: what has happened to the task and where it stands. It never wraps. */
+export function ThreadStatus(props: { task: Task; events?: ThreadEvent[]; width: number }) {
+  return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{clip(taskStatus(props.task, props.events ?? []), props.width)}</text>;
 }
 
 /** The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. */

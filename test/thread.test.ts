@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TaskStore } from "../src/tasks/store.ts";
+import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
+import { taskStatus, type ThreadEvent } from "../src/tasks/thread.ts";
 import { createModel } from "../src/tui/model.ts";
 
 test("a thread's events are saved to thread.jsonl and read back into a new model, answers included", async () => {
@@ -23,4 +24,41 @@ test("a thread's events are saved to thread.jsonl and read back into a new model
   // The answered draft is back. The one still waiting comes back from the engine, as it did before threads.
   expect(second.state.messages.map((x) => x.id)).toEqual(["T1-spec-1"]);
   expect(second.state.messages[0]!.answer).toEqual({ kind: "reply", text: "shorter please" });
+});
+
+const task = (status: TaskStatus, more: Partial<Task> = {}): Task => ({ id: "T4", title: "a", stage: "build", status, owned: [], ...more });
+const move = (stage: Task["stage"], text = "Moved to " + stage): ThreadEvent => ({ kind: "move", at: 1, stage, text });
+const moves = [move("spec"), move("build"), move("review")];
+const counts = { rounds: 2, reviews: 1, sentBack: 1 };
+const history = "spec → build → review, 2 fix rounds, 1 review, sent back 1× · ";
+
+const cases: [TaskStatus, Partial<Task>, string][] = [
+  ["queued", {}, "queued"],
+  ["queued", { after: ["T2", "T3"] }, "queued after T2, T3"],
+  ["working", {}, "working in build"],
+  ["working", { step: "implement" }, "working in build (implement)"],
+  ["needs-you", {}, "waiting on you"],
+  ["blocked", {}, "blocked"],
+  ["blocked", { note: "checks failed" }, "blocked: checks failed"],
+  ["done", {}, "done"],
+  ["done", { pr: "https://example.com/pr/1" }, "done PR https://example.com/pr/1"],
+  ["dropped", {}, "dropped"],
+  ["dropped", { note: "not needed" }, "dropped: not needed"],
+];
+
+for (const [status, more, stands] of cases) {
+  test(`the status of a ${status} task reads "${stands}"`, () => {
+    expect(taskStatus(task(status, { ...more, ...counts }), moves)).toBe(history + stands);
+    expect(taskStatus(task(status, more), [])).toBe(stands);
+  });
+}
+
+test("the status counts a stage once in a row, reads nothing said, and stays one line", () => {
+  const events: ThreadEvent[] = [
+    { kind: "brief", at: 1, text: "secret brief" },
+    move("build"), move("build", "Escalated to claude/opus"), move("review"), move("build"),
+    { kind: "say", at: 2, from: "orchestrator", text: "secret words" },
+    { kind: "message", at: 3, message: { id: "m", taskId: "T4", stage: "build", from: "Ratchet", title: "secret title", summary: "secret summary", at: 3 } },
+  ];
+  expect(taskStatus(task("blocked", { note: "one\ntwo", reviews: 2 }), events)).toBe("build → review → build, 2 reviews · blocked: one two");
 });

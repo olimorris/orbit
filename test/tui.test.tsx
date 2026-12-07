@@ -1086,3 +1086,22 @@ test("a paste that finishes after its message was sent is dropped", async () => 
   await settle(t);
   expect(t.sent).toEqual([{ text: "first", images: undefined }, { text: "second", images: undefined }]);
 });
+
+test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
+  const t = await setup(130, 24);
+  for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
+  await toTasks(t);
+  const top = () => t.captureCharFrame().split("\n").slice(1, 3);
+  const before = top();
+  expect(before[0]).toContain("T3 ACP session wrapper");
+  expect(before[1]).toContain("build → review · waiting on you");
+  const span = t.captureSpans().lines[2]!.spans.find((x) => x.text.includes("waiting on you"))!;
+  const { colour } = await import("../src/tui/theme.ts");
+  const { parseColor } = await import("@opentui/core");
+  expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
+  const body = t.captureCharFrame();
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toBe(body);
+  expect(top()).toEqual(before);
+});

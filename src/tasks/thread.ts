@@ -1,4 +1,5 @@
 import type { Stage } from "../tui/theme.ts";
+import type { Task } from "./store.ts";
 
 /** How a message was answered: a or r, a written reply, or the orchestrator dealt with it. */
 export type Answer = { kind: "yes" | "no" | "reply" | "handled"; text: string };
@@ -33,3 +34,29 @@ export type ThreadEvent =
 
 /** A thread event as callers give it: the time is filled in when left out. */
 export type NewThreadEvent = ThreadEvent extends infer E ? (E extends { at: number } ? Omit<E, "at"> & { at?: number } : never) : never;
+
+/**
+ * One line on what has happened to a task and where it stands, like "build → review · 1 review · waiting on you".
+ * It reads only Ratchet's own state: the task record and the stages of its move events, never anything said.
+ */
+export function taskStatus(task: Task, events: ThreadEvent[]): string {
+  // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row counts once.
+  const stages = events.flatMap((e) => (e.kind === "move" ? [e.stage] : [])).filter((s, i, all) => s !== all[i - 1]);
+  const times = (n: number | undefined, noun: string) => (n ? `${n} ${noun}${n === 1 ? "" : "s"}` : "");
+  const counts = [times(task.rounds, "fix round"), times(task.reviews, "review"), task.sentBack ? `sent back ${task.sentBack}×` : ""];
+  const happened = stages.length ? [stages.join(" → "), ...counts].filter(Boolean).join(", ") : "";
+  // A note can run over several lines, and the status is always one.
+  return [happened, standing(task)].filter(Boolean).join(" · ").replace(/\s+/g, " ");
+}
+
+function standing(task: Task): string {
+  const note = task.note?.trim();
+  switch (task.status) {
+    case "queued": return task.after?.length ? "queued after " + task.after.join(", ") : "queued";
+    case "working": return "working in " + task.stage + (task.step ? ` (${task.step})` : "");
+    case "needs-you": return "waiting on you";
+    case "blocked": return note ? "blocked: " + note : "blocked";
+    case "done": return task.pr ? "done PR " + task.pr : "done";
+    case "dropped": return note ? "dropped: " + note : "dropped";
+  }
+}

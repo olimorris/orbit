@@ -81,7 +81,11 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
 const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string }> = {
   chat: {},
   tasks: { setup: (m) => m.toggleScreen() },
-  thread: { setup: (m) => m.openThread("T2") },
+  // Enough rounds that the status line is wider than any thread.
+  thread: { setup: (m) => {
+    for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
+    m.openThread("T2");
+  } },
   folded: { setup: (m) => m.openThread("T2") },
   expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
@@ -106,6 +110,8 @@ for (const width of [80, 100, 130, 170]) {
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
+      // The status line under the header is cut with "…" at the thread's width.
+      if (name === "thread") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ spec → review → build → .*…/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {
