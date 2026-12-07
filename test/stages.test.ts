@@ -248,6 +248,9 @@ test("a reviewer's refused verdict can be fixed in the same turn, and a reviewer
   expect(failing.tasks.get("T1")!.note).toContain("ended its turn without calling submit_verdict, even after a reminder");
   expect(failing.tasks.get("T1")!.note).toContain("Looks good to me.");
   // Each reviewer: two tries, each a prompt and a reminder. Work was never sent back.
+  // The first reviewer to fail blocks the task while the other may still be trying, so wait for it, then give a ninth prompt a moment to show up.
+  await until(() => sessions.length === 4 * 2);
+  await Bun.sleep(100);
   expect(sessions.length).toBe(4 * 2);
   expect(await failing.store.read("T1", "review.json")).toBeUndefined();
 });
