@@ -104,6 +104,13 @@ export async function dirtyFiles(worktree: string): Promise<string[]> {
   return files;
 }
 
+/** Files changed in the worktree but not staged, untracked ones too. */
+export async function unstagedFiles(worktree: string): Promise<string[]> {
+  const changed = await $`git diff --name-only -z`.cwd(worktree).quiet().text();
+  const untracked = await $`git ls-files --others --exclude-standard -z`.cwd(worktree).quiet().text();
+  return [...new Set((changed + untracked).split("\0").filter(Boolean))];
+}
+
 /**
  * Puts exactly these paths back as the last commit left them: tracked files are restored, files the commit doesn't
  * have are unstaged and deleted. Nothing else in the worktree is touched.

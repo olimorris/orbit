@@ -193,7 +193,7 @@ A task's rounds are capped for its whole life, so it can't loop:
 
 - The reviewers judge a task at most `review.maxReviews` times (3 by default, `reviews` in `task.json`). When the last review still wants changes, the worker gets one fix round, the checks run, and the PR opens without another review. It waits for you, with the reviewers' findings on it. A send-back after the last review gets a worker turn and no review.
 - The worker gets at most 2 fix rounds, after failed checks or review findings, counted together (`rounds` in `task.json`). An orchestrator send-back doesn't reset them: a task sent back gets one worker turn and one review, and if the reviewers still want changes it comes straight back.
-- The orchestrator can send a task back at most 2 times (`sentBack`), from review or from a block. A send-back that only retries a PR isn't counted.
+- The orchestrator can send a task back at most 2 times (`sentBack`), from review or from a block. A send-back that only retries a PR isn't counted, and its note reaches the worker if the rebase needs it. Conflict and check turns during a rebase count as neither send-backs nor rounds.
 - Past a cap, the task comes to you. Your retry starts every count again, since spending more is your call.
 
 ## Running tasks in parallel
@@ -206,7 +206,7 @@ A task's rounds are capped for its whole life, so it can't loop:
 - If a task it builds on is dropped, it comes to you to drop or replan.
 - When Ratchet opens, a task that was running when it closed comes to you to retry, and every message waiting on you comes back.
 - A task's worktree is removed once it's done or dropped. Its branch stays.
-- Before a task's PR opens, Ratchet commits anything the worker left within its owned paths, however the task got there: review passed, an overrule, or you opening it past failed checks or reviewers. Then it rebases the task's own commits onto origin's base branch (`git rebase --onto origin/<base> <task base>`), so a parent's squash merge doesn't come back as a conflict. A conflict only in shared docs goes to the worker, in its own session, to resolve. Any other conflict aborts the rebase and blocks the task, naming the files, with the branch as it was. A branch rebased after an earlier push is pushed with `--force-with-lease`.
+- Before a task's PR opens, Ratchet commits anything the worker left within its owned paths, however the task got there: review passed, an overrule, or you opening it past failed checks or reviewers. Then it rebases the task's own commits onto origin's base branch (`git rebase --onto origin/<base> <task base>`), so a parent's squash merge doesn't come back as a conflict. A conflict in any file goes to the worker, in its own session, or a new one after a restart. A conflicted file outside its owned paths starts a new session that may edit it. The worker only edits files: Ratchet runs git and carries the rebase on. Leftover conflict markers, or more than 10 conflict rounds, abort the rebase and block the task with the branch as it was. After a rebase the worker resolved, Ratchet runs `done.checks`. Failures go back to the worker, at most 2 times, then the task blocks at merge, naming the failing checks. A retry runs them again. A rebase with no conflicts runs no checks. A branch rebased after an earlier push is pushed with `--force-with-lease`.
 
 ## Owned paths
 
@@ -512,6 +512,7 @@ Done:
 - Parallel tasks without deadlocks (7 Dec 2026), after Ratchet's first run on itself queued, stalled and burned a task's 1M-token budget in review. A task passing review gives its slot and paths back while its PR waits on CI, and a stopped task can't hold the queue. `SPEC.md` and `GLOSSARY.md` are shared docs that never make tasks wait, and a rebase onto the base branch before each PR sends a conflict in them to the worker. A task built on a merged parent opens against the base branch. Opening a PR always commits the worker's changes first. The orchestrator's `prioritise` puts a task first in line. The round caps hold for a task's life. Re-reviews resume each reviewer's session with only what changed. Codex reviewers no longer have their first turn cancelled, and thought tokens are no longer counted twice. Tested with fakes (`test/queue.test.ts`)
 - Cost by stage (7 Dec 2026). `c` in a thread shows the task's tokens, cache reads and models by stage. Tested with fakes. Not checked against a live agent
 - Context fill and task totals (7 Dec 2026). The input's rule shows how full the orchestrator's context is, and each thread's header shows the task's counted tokens. Tested with fakes. Not checked against a live agent
+- A merge conflict goes to the worker (7 Dec 2026). A conflict in any file at the pre-PR rebase is resolved by the task's worker, then the checks run, and failures get up to 2 fix turns. Before, a code conflict blocked the task and retrying only failed again. Tested with fakes (`test/queue.test.ts`). Not checked against a live agent
 
 ### Open questions
 
