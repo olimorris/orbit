@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { halt } from "../src/halt/state.ts";
 import { mergesFile, recordMerge, runMerges } from "../src/merge/record.ts";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import * as git from "../src/tasks/git.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
@@ -157,14 +158,14 @@ const agents: StartAgent = async (o) => ({
   async cancel() {}, close() {},
 });
 
-function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Forge) {
-  const cards: Card[] = [], notices: string[] = [], updates: string[] = [], tasks = new Map<string, Task>();
+function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Forge, start: StartAgent = agents) {
+  const cards: Card[] = [], notices: string[] = [], updates: string[] = [], wakes: string[] = [], tasks = new Map<string, Task>();
   const wf = { ...defaultWorkflow, merge: { ...defaultMerge, ...merge } };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, wf, store, agents, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u) => updates.push(u) },
+  const engine = new Engine(repo, wf, store, start, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u, wake) => { updates.push(u); if (wake) wakes.push(u); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
   servers.push(serveMcp(engine, store));
-  return { engine, store, cards, notices, tasks, updates };
+  return { engine, store, cards, notices, tasks, updates, wakes };
 }
 const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
 
@@ -237,4 +238,130 @@ test("while halted no queued task starts, and it says why", async () => {
   await Bun.sleep(300);
   expect(h.tasks.get("T1")?.status).toBe("queued");
   expect(h.tasks.get("T1")?.note).toContain("ratchet halt");
+});
+
+// A task blocked at merge stays blocked until a retry or a send-back.
+
+const note = "Couldn't open a PR. Rebasing ratchet/t1 onto origin/main conflicts in src.txt.";
+
+/** Counts the fetches and rebases Ratchet runs. */
+function gitSpies() {
+  const fetch = spyOn(git, "fetchBranch"), rebase = spyOn(git, "rebaseOnto");
+  return { fetch, rebase, restore: () => { fetch.mockRestore(); rebase.mockRestore(); } };
+}
+
+for (const parked of [undefined, true]) {
+  test(`a restart leaves a task blocked at merge alone${parked ? ", even one with a stale parked flag" : ""}`, async () => {
+    const repo = await remoteRepo();
+    await new TaskStore(repo).save({ id: "T1", title: "Add a", stage: "merge", status: "blocked", note, owned: ["src.txt"], branch: "ratchet/t1", ...(parked ? { parked } : {}) });
+    const f = fakeForge();
+    const h = engineWith(repo, {}, f.forge);
+    const g = gitSpies();
+    try {
+      await h.engine.resume();
+      await Bun.sleep(200);
+      expect(g.fetch).not.toHaveBeenCalled();
+      expect(g.rebase).not.toHaveBeenCalled();
+    } finally { g.restore(); }
+    expect(f.calls).toEqual([]);
+    const saved = (await h.store.load("T1"))!;
+    expect(saved).toMatchObject({ stage: "merge", status: "blocked", note });
+    expect(saved.parked).toBeUndefined();
+    expect(h.cards).toMatchObject([{ taskId: "T1", actions: ["retry", "drop"] }]);
+    expect(h.wakes).toEqual([]);
+    expect(h.updates.join("\n")).toContain("Picked up from the last run: T1 is blocked at merge");
+  });
+}
+
+/** A task whose rebase conflicts: main moves while the worker builds, and the worker never resolves the markers. */
+async function conflicting() {
+  const repo = await remoteRepo();
+  await $`git push -q origin main`.cwd(repo).quiet();
+  let moved = false;
+  const start: StartAgent = async (s) => {
+    const inner = await agents(s);
+    return {
+      ...inner,
+      async prompt(text: string) {
+        if (text.includes("conflict markers")) {
+          await callTool(s, "submit_build", { summary: "Left them." });
+          return void s.onEvent({ kind: "done", stopReason: "end_turn" });
+        }
+        if (!moved && s.instructions?.includes("You are a worker")) {
+          moved = true;
+          await $`echo main > src.txt && git add src.txt && git commit -qm main && git push -q origin main`.cwd(repo).quiet();
+        }
+        await inner.prompt(text);
+      },
+    };
+  };
+  const f = fakeForge();
+  return { repo, start, f, h: engineWith(repo, {}, f.forge, start) };
+}
+
+for (const move of ["retry", "send_back"] as const) {
+  test(`after a restart, ${move} runs the merge again once, and a fresh conflict wakes the orchestrator`, async () => {
+    const c = await conflicting();
+    await approvedTask(c.h);
+    await until(() => c.h.wakes.some((w) => w.includes("T1 is blocked at merge")));
+    c.h.engine.closeAll();
+
+    const next = engineWith(c.repo, {}, c.f.forge, c.start);
+    const g = gitSpies();
+    try {
+      await next.engine.resume();
+      expect(g.rebase).not.toHaveBeenCalled();
+      expect(next.wakes).toEqual([]);
+      if (move === "retry") await next.engine.decide(next.cards[0]!.id, "approve");
+      else await next.engine.sendBack("T1", "Try again.");
+      await until(() => next.wakes.some((w) => w.includes("T1 is blocked at merge")));
+      expect(g.rebase).toHaveBeenCalledTimes(1);
+    } finally { g.restore(); }
+    expect(await next.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+  });
+}
+
+test("a rebase that conflicts while Ratchet drains for a reload is saved as blocked, and isn't carried on", async () => {
+  const c = await conflicting();
+  let drained: Promise<void> | undefined;
+  const real = git.rebaseOnto;
+  const rebase = spyOn(git, "rebaseOnto").mockImplementation(async (...args) => {
+    drained = c.h.engine.drain();
+    return real(...args);
+  });
+  try {
+    await approvedTask(c.h);
+    await until(() => !!drained);
+    await drained;
+  } finally { rebase.mockRestore(); }
+  await c.h.engine.park();
+  c.h.engine.closeAll();
+  const saved = (await c.h.store.load("T1"))!;
+  expect(saved).toMatchObject({ stage: "merge", status: "blocked" });
+  expect(saved.note).toContain("conflicts in src.txt");
+  expect(saved.parked).toBeUndefined();
+
+  const next = engineWith(c.repo, {}, c.f.forge, c.start);
+  const g = gitSpies();
+  try {
+    await next.engine.resume();
+    await Bun.sleep(200);
+    expect(g.rebase).not.toHaveBeenCalled();
+  } finally { g.restore(); }
+  expect(next.wakes).toEqual([]);
+});
+
+test("a rebase that conflicts while Ratchet is closing is saved as blocked", async () => {
+  const c = await conflicting();
+  const real = git.rebaseOnto;
+  const rebase = spyOn(git, "rebaseOnto").mockImplementation(async (...args) => {
+    const r = await real(...args);
+    c.h.engine.closeAll();
+    return r;
+  });
+  try {
+    await approvedTask(c.h);
+    for (let i = 0; i < 300 && (await c.h.store.load("T1"))?.status !== "blocked"; i++) await Bun.sleep(25);
+  } finally { rebase.mockRestore(); }
+  expect(await c.h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
 });
