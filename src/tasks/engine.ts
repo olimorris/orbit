@@ -904,6 +904,8 @@ export class Engine {
       // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
       if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
       await this.update(task, { stage: "review", status: "working", step: "review", reviews: (task.reviews ?? 0) + 1 });
+      // An earlier round's record says nothing about the fix for this review.
+      await this.forgetRound(task);
       const verdicts = await this.runReviewers(task);
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
@@ -930,20 +932,28 @@ export class Engine {
 
   /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */
   private async commitRound(task: Task) {
+    // Closing between the commit and the record leaves no record, never a stale one.
+    await this.forgetRound(task);
     await this.store.write(task.id, "round.json", JSON.stringify({ changed: await this.commit(task) }));
   }
 
+  private forgetRound(task: Task) { return this.store.write(task.id, "round.json", "{}"); }
+
   private maxReviews() { return this.workflow.maxReviews ?? 3; }
 
-  /** The last review wanted changes and the worker has had its fix round: no more reviews, so the PR opens and waits for you. */
+  /** The last review wanted changes: no more reviews, so the PR opens and waits for you. */
   private async pastLastReview(task: Task, verdicts: Verdict[]) {
     const n = this.maxReviews();
     log("engine", "review_cap", { reviews: task.reviews, max: n }, task.id);
     this.on.notice(`${task.id} has had ${n} review${n === 1 ? "" : "s"}, the most workflow.yaml allows. Opening its PR for you to judge.`);
-    const { changed } = JSON.parse((await this.store.read(task.id, "round.json"))!) as { changed: boolean };
-    const did = changed ? "made changes without another review" : "kept the code, with no further review";
-    const said = trim(((await this.store.read(task.id, "build.md")) ?? "").trim(), 500);
-    await this.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `the reviewers wanted changes on their last review (review.maxReviews is ${n}), and the worker ${did}. It said: "${said}"` });
+    // No record: a reload or restart cut the fix round off, or an older Ratchet ran it. build.md may be from before the review.
+    const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
+    let did = "Ratchet has no record of a fix round after it";
+    if (changed !== undefined) {
+      const said = trim(((await this.store.read(task.id, "build.md")) ?? "").trim(), 500);
+      did = `${changed ? "the worker made changes without another review" : "the worker kept the code, with no further review"}. It said: "${said}"`;
+    }
+    await this.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `the reviewers wanted changes on their last review (review.maxReviews is ${n}), and ${did}` });
     this.release(task.id);
     return this.merge(task, verdicts);
   }

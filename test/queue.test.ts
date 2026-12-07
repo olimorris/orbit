@@ -457,6 +457,25 @@ for (const changes of [true, false]) {
 
 // /reload: drain, park, and the next Ratchet carries the task on.
 
+test("a reload during the last review doesn't claim a fix round that never ran", async () => {
+  const repo = await repoWith(true);
+  let drained: Promise<void> | undefined;
+  const h: ReturnType<typeof harness> = harness(repo, { verdict: () => { drained ??= h.engine.drain(); return "changes"; } }, { workflow: { maxReviews: 1 } });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(() => !!drained);
+  await drained;
+  await h.engine.park();
+  h.engine.closeAll();
+
+  const next = harness(repo, {}, { workflow: { maxReviews: 1 } });
+  await next.engine.resume();
+  await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")));
+  const saved = (await next.store.load("T1"))!;
+  expect(saved.overruled).toContain("maxReviews is 1");
+  expect(saved.overruled).toContain("no record of a fix round");
+  expect(saved.overruled).not.toContain("Done.");
+});
+
 test("a reload waits for the running turn, starts nothing new, and the next Ratchet carries the task on", async () => {
   const repo = await repoWith(true);
   const held = gate();
