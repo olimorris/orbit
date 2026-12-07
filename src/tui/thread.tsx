@@ -2,7 +2,7 @@ import { For, Index, Match, Show, Switch, createMemo } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import type { FeedItem } from "../tasks/engine.ts";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
-import { spent } from "../tasks/store.ts";
+import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
@@ -100,6 +100,54 @@ export function ThreadHeader(props: { task: Task; agent?: string; width: number;
       <span style={{ fg: stageColour[props.task.stage] }}>{h().tail.slice(0, 2 + props.task.stage.length)}</span>
       {h().tail.slice(2 + props.task.stage.length)}
     </text>
+  );
+}
+
+/** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */
+const STEPS: [string, Stage][] = [["spec", "spec"], ["research", "build"], ["design", "build"], ["implement", "build"], ["review", "review"]];
+
+export type BreakdownRow = { step: string; stage?: Stage; tokens: string; cache: string; models: string };
+
+/** A task's cost: a row per step that used tokens, then the total. Empty when it has used none. */
+export function breakdownRows(task: Pick<Task, "tokens" | "models">): BreakdownRow[] {
+  const rows: BreakdownRow[] = [];
+  let cache = 0;
+  for (const [step, stage] of STEPS) {
+    const x = task.tokens?.[step];
+    if (!x) continue;
+    cache += x.cacheRead;
+    rows.push({ step, stage, tokens: shortTokens(counted(x)), cache: shortTokens(x.cacheRead), models: task.models?.[step]?.join(", ") || "-" });
+  }
+  if (rows.length) rows.push({ step: "total", tokens: shortTokens(spent(task)), cache: shortTokens(cache), models: "" });
+  return rows;
+}
+
+/** The step, tokens and cache reads columns. The models take what's left. */
+const columns = (step: string, tokens: string, cache: string) => step.padEnd(10) + tokens.padStart(7) + cache.padStart(13) + "  ";
+
+/** The open task's tokens and models by stage. Every row is one line: the models are cut first. */
+export function Breakdown(props: { task: Task; width: number }) {
+  const rows = () => breakdownRows(props.task);
+  const head = columns("stage", "tokens", "cache reads");
+  const room = () => props.width - head.length;
+  return (
+    <box flexDirection="column" marginTop={1}>
+      <Show when={rows().length} fallback={<text fg={colour.dim} wrapMode="none">{clip("No tokens have been used yet.", props.width)}</text>}>
+        <text fg={colour.dim} wrapMode="none">{head + clip("models", room())}</text>
+        <Index each={rows()}>
+          {(r) => {
+            const line = () => columns(r().step, r().tokens, r().cache);
+            return (
+              <text fg={colour.text} wrapMode="none" marginTop={r().stage ? 0 : 1} attributes={r().stage ? 0 : TextAttributes.BOLD}>
+                <span style={{ fg: r().stage ? stageColour[r().stage!] : colour.text }}>{line().slice(0, 10)}</span>
+                {line().slice(10)}
+                <span style={{ fg: colour.dim }}>{clip(r().models, room())}</span>
+              </text>
+            );
+          }}
+        </Index>
+      </Show>
+    </box>
   );
 }
 

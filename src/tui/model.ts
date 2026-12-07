@@ -52,6 +52,8 @@ export type State = {
   feeds: Record<string, FeedItem[]>;
   /** Whether threads list their tool calls, or fold them into one line. Not saved. */
   showTools: boolean;
+  /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
+  breakdown: boolean;
   /** When you last had each task's thread open, in ms. Saved, so it survives a restart. */
   seen: Record<string, number>;
   /** Where "new" starts in the thread you have open: what `seen` was when you opened it. Unset when there's nothing new to mark. */
@@ -66,7 +68,7 @@ const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<strin
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, seen: {}, since: {}, ...init,
+    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -94,7 +96,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { const id = opened(); if (id) markSeen(id); };
+  const leave = () => { set("breakdown", false); const id = opened(); if (id) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -132,7 +134,10 @@ export function createModel(init: Partial<State> = {}) {
     onThread(fn: (taskId: string, e: ThreadEvent) => void) { persist = fn; },
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
     typing() { return state.screen === "chat" ? state.focus === "input" : state.replying; },
-    setReplying(b: boolean) { set("replying", b); },
+    /** A reply is written under the thread, so starting one closes the breakdown. */
+    setReplying(b: boolean) { set("replying", b); if (b) set("breakdown", false); },
+    /** c: the open thread's tokens and models by stage, and back. */
+    toggleBreakdown() { set("breakdown", !state.breakdown); },
     toggleView() { set("view", (v) => (v === "factory" ? "dashboard" : "factory")); },
     setBusy(b: boolean) { set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
@@ -301,8 +306,10 @@ export function createModel(init: Partial<State> = {}) {
     setTasks(tasks: Task[]) { set("tasks", tasks); },
     /** Adds or updates a task. A move to another stage, or to done or dropped, is a line in its thread. */
     upsertTask(task: Task) {
-      // The engine adds to a task's tokens in place, which the store can't see. A copy makes the new total show.
-      const t = task.tokens ? { ...task, tokens: structuredClone(task.tokens) } : task;
+      // The engine adds to a task's tokens and models in place, which the store can't see. A copy makes them show.
+      // A JSON copy, since the task may come from this store, and structuredClone can't copy its proxies.
+      const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}) };
       const i = state.tasks.findIndex((x) => x.id === t.id);
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {

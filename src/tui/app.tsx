@@ -12,7 +12,7 @@ import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
-import { AnswerKeys, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
 
 export const PANEL_WIDTH = 40;
 /** Below this width the task panel collapses so the chat keeps its room. */
@@ -625,12 +625,13 @@ export function App(props: AppProps) {
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
       { key: "t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Tasks" },
+      { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => m.toggleScreen(), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => m.setReplying(false) },
@@ -685,9 +686,11 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
-                      <scrollbox ref={(el: ScrollBoxRenderable) => (threadScroll = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
+                      <scrollbox ref={(el: ScrollBoxRenderable) => (threadScroll = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }} visible={!s.breakdown}>
                         <ThreadBody model={m} taskId={t().id} width={chatWidth()} />
                       </scrollbox>
+                      {/* The thread stays mounted under it, so it comes back where you left it. */}
+                      <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                     </>
                   )}
                 </Show>
