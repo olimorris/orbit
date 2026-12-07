@@ -196,6 +196,26 @@ test("a reply with nothing waiting is still said in the thread", async () => {
   expect(t.model.state.threads["T4"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "how is it going?" });
 });
 
+test("the input's rule names the task a reply goes to, only on the Tasks tab", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const t = await setup(130);
+  const label = () => t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes("reply to T"));
+  expect(t.captureCharFrame()).not.toContain("reply to T");
+  t.model.openThread("T3");
+  await settle(t);
+  expect(label()!.text).toContain(" reply to T3 ");
+  expect(label()!.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
+  expect(t.captureCharFrame()).toMatch(/─ reply to T3 ─.*tokens ─/);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(label()!.text).toContain(" reply to T3 ");
+  expect(label()!.fg.toInts()).toEqual(RGBA.fromHex(colour.needsYou).toInts());
+  t.model.toggleScreen();
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("reply to T");
+});
+
 test("esc stops replying, and then goes back to the chat", async () => {
   const t = await setup(130);
   await toTasks(t);
