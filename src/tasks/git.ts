@@ -85,7 +85,8 @@ export async function addWorktree(repo: string, id: string, title: string, from:
 /** Every file the branch changed since base, committed or not. */
 export async function changedFiles(worktree: string, base: string): Promise<string[]> {
   const committed = (await $`git diff --name-only ${base}...HEAD`.cwd(worktree).quiet().text()).split("\n");
-  const dirty = (await $`git status --porcelain`.cwd(worktree).quiet().text()).split("\n").map((l) => l.slice(3));
+  // -uall lists each new file, not just its new directory, so a new file in a new folder is checked against owned paths by name.
+  const dirty = await dirtyFiles(worktree);
   return [...new Set([...committed, ...dirty].map((f) => f.trim()).filter(Boolean))];
 }
 
@@ -181,10 +182,83 @@ export async function prChanges(repo: string, base: string, branch: string): Pro
 
 /** Pushes the branch and opens a draft PR with gh. Ratchet's code merges it once the gate allows. */
 export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
-  await logged(worktree, `git push -u origin ${branch}`, $`git push -u origin ${branch}`.cwd(worktree).quiet());
+  // The branch is Ratchet's own and may have been rebased since an earlier push that never became a PR.
+  await logged(worktree, `git push --force-with-lease -u origin ${branch}`, $`git push --force-with-lease -u origin ${branch}`.cwd(worktree).quiet());
   const base = baseBranch ? ["--base", baseBranch] : [];
   // Squash-merge makes the PR title the commit subject, so it is the conventional message.
   const prTitle = commitMessage(title);
   const r = await logged(worktree, `gh pr create --draft --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create --draft --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
   return r.text().trim();
+}
+
+
+/**
+ * The branch origin's HEAD points at, like "main". Origin is asked first: the local origin/HEAD is set at clone time and
+ * can name a branch deleted long ago. Falls back to the local one, then "main".
+ */
+export async function defaultBranch(cwd: string): Promise<string> {
+  const r = await logged(cwd, "git ls-remote --symref origin HEAD", $`git ls-remote --symref origin HEAD`.cwd(cwd).quiet().nothrow());
+  const remote = r.stdout.toString().match(/ref: refs\/heads\/(\S+)\s+HEAD/)?.[1];
+  if (remote) return remote;
+  const local = await $`git symbolic-ref --short refs/remotes/origin/HEAD`.cwd(cwd).quiet().nothrow();
+  return local.exitCode === 0 && local.text().trim() ? local.text().trim().replace(/^origin\//, "") : "main";
+}
+
+/** Fetches one branch from origin, so origin/<branch> is current. Returns false when origin hasn't got it or can't be reached. */
+export async function fetchBranch(cwd: string, branch: string): Promise<boolean> {
+  const r = await logged(cwd, `git fetch origin ${branch}`, $`git fetch -q origin +refs/heads/${branch}:refs/remotes/origin/${branch}`.cwd(cwd).quiet().nothrow());
+  return r.exitCode === 0;
+}
+
+export async function revParse(cwd: string, ref: string): Promise<string> {
+  return (await $`git rev-parse ${ref}`.cwd(cwd).quiet().text()).trim();
+}
+
+/** Files with unresolved conflicts in a rebase or merge. */
+async function conflicted(cwd: string): Promise<string[]> {
+  return (await $`git diff --name-only --diff-filter=U`.cwd(cwd).quiet().nothrow().text()).split("\n").map((f) => f.trim()).filter(Boolean);
+}
+
+/** Whether a rebase is stopped part way, such as after Ratchet closed during one. */
+async function rebasing(cwd: string): Promise<boolean> {
+  const dir = (await $`git rev-parse --git-dir`.cwd(cwd).quiet().text()).trim();
+  const abs = dir.startsWith("/") ? dir : join(cwd, dir);
+  return (await Bun.file(join(abs, "rebase-merge/head-name")).exists()) || (await Bun.file(join(abs, "rebase-apply/head-name")).exists());
+}
+
+export async function rebaseAbort(cwd: string): Promise<void> {
+  if (await rebasing(cwd)) await logged(cwd, "git rebase --abort", $`git rebase --abort`.cwd(cwd).quiet().nothrow());
+}
+
+/**
+ * Replays the commits after `from` onto `onto`, like `git rebase --onto onto from`. Returns the files that conflict,
+ * or none when it finished. A rebase left stopped by an earlier run is dropped first.
+ */
+export async function rebaseOnto(cwd: string, onto: string, from: string): Promise<{ conflicts: string[] }> {
+  await rebaseAbort(cwd);
+  const r = await logged(cwd, `git rebase --onto ${onto} ${from}`, $`git -c core.editor=true rebase --onto ${onto} ${from}`.cwd(cwd).quiet().nothrow());
+  if (r.exitCode === 0) return { conflicts: [] };
+  const conflicts = await conflicted(cwd);
+  if (!conflicts.length) { await rebaseAbort(cwd); throw new Error(`git rebase failed: ${reason(r.stderr.toString() + r.stdout.toString())}`); }
+  return { conflicts };
+}
+
+/** Stages the resolved files and carries the rebase on. Returns the next commit's conflicts, or none once it finished. */
+export async function rebaseContinue(cwd: string, files: string[]): Promise<{ conflicts: string[] }> {
+  await logged(cwd, "git add", $`git add -- ${files}`.cwd(cwd).quiet());
+  const r = await logged(cwd, "git rebase --continue", $`git -c core.editor=true rebase --continue`.cwd(cwd).env({ ...process.env, GIT_EDITOR: "true" }).quiet().nothrow());
+  if (r.exitCode === 0) return { conflicts: [] };
+  const conflicts = await conflicted(cwd);
+  if (!conflicts.length) { await rebaseAbort(cwd); throw new Error(`git rebase --continue failed: ${reason(r.stderr.toString() + r.stdout.toString())}`); }
+  return { conflicts };
+}
+
+/** Files that still hold conflict markers. */
+export async function withMarkers(cwd: string, files: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const f of files) {
+    const text = await Bun.file(join(cwd, f)).text().catch(() => "");
+    if (/^(<{7}|>{7})( |$)|^={7}$/m.test(text)) out.push(f);
+  }
+  return out;
 }

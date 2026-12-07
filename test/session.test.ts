@@ -39,8 +39,8 @@ test("a prompt streams the agent's text, tool calls and usage, then reports the 
   expect(failed.title).toBe("Edit b.ts");
   expect(failed.detail).toContain("denied");
   expect(events).toContainEqual({ kind: "usage", used: 1234 });
-  // Thought tokens count as output. Cache reads and writes are kept apart.
-  expect(events).toContainEqual({ kind: "tokens", input: 10, output: 8, cacheRead: 100, cacheWrite: 7 });
+  // Thought tokens are already inside output (totalTokens says so), so they aren't added again. Cache reads and writes are kept apart.
+  expect(events).toContainEqual({ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 });
   expect(events).toContainEqual({ kind: "done", stopReason: "end_turn" });
 });
 

@@ -45,7 +45,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "overrule", "ask_user", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "overrule", "ask_user", "prioritise", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 

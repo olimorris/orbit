@@ -355,7 +355,6 @@ test("a task that builds on another waits for it, then starts from its branch", 
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => done(h, "T2"));
   const t2 = h.tasks.get("T2")!;
-  expect(t2.prBase).toBe(h.tasks.get("T1")!.branch);
   expect(await $`git show ${t2.branch}:src/T1.ts`.cwd(repo).nothrow().text()).toContain("x");
 });
 

@@ -1,0 +1,25 @@
+# Live-test lifecycle for review rounds: the worker leaves something out on purpose, so the reviewers ask for changes
+# and a re-review runs. Claude and Codex review side by side. Every PR waits for you.
+done:
+  checks: []
+  criteria:
+    - Every new function has a test.
+
+stages:
+  spec:
+    agent: claude
+    model: sonnet
+    advance: approve
+  build:
+    implement:
+      agent: claude
+      model: sonnet
+      instructions:
+        prompt: "Test fixture: on your first turn, write the code but no tests. Add the tests only once the reviewers ask for them."
+  review:
+    reviewers:
+      - agent: claude
+        model: sonnet
+      - agent: codex
+  merge:
+    maxRisk: none

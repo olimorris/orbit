@@ -91,6 +91,16 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
       async run(args) { const t = await engine.askUser(args.id as string, args.question as string); return `Asked the user about ${t.id}.`; },
     },
     {
+      name: "prioritise",
+      description: "Put a task first in line. Once it's queued, it starts before other ready tasks, as soon as the tasks it builds on are done, a worker is free and no running task owns the same paths. Tasks behind it don't take its paths first. The latest call goes first. It survives a restart.",
+      properties: { id: { type: "string", description: "The task's ID, like 'T3'" } },
+      required: ["id"],
+      async run(args) {
+        const t = await engine.prioritise(args.id as string);
+        return `${t.id} is first in line. It's at ${t.stage}, ${t.status}${t.note ? " - " + t.note : ""}.`;
+      },
+    },
+    {
       name: "drop_task",
       description: "Stop a task for good, such as when the user says so in a reply. Its branch stays.",
       properties: {
@@ -119,7 +129,7 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
       async run() {
         const tasks = await store.list();
         return tasks.length
-          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}`).join("\n")
+          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}`).join("\n")
           : "No tasks yet.";
       },
     },

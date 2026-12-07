@@ -12,7 +12,9 @@ export type AgentEvent =
   | { kind: "done"; stopReason: string }
   /** The agent's own report of what it's doing: working, finished, or waiting on a permission or an answer. */
   | { kind: "state"; state: "running" | "idle" | "requires_action" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+  /** Ratchet refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
+  | { kind: "denied"; title: string };
 
 export type AgentKind = "claude" | "codex";
 
@@ -92,7 +94,7 @@ type PermissionParams = {
 
 /** A call to one of Ratchet's own MCP tools (hand-in, report_blocked, knowledge). Agents name them differently, such as mcp__ratchet__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
 // The whole title must be the tool's name, so a shell command that merely mentions one ("echo ratchet: submit_spec") never passes.
-const ratchetTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__ratchet__|ratchet\s*[:/]\s*)(submit_\w+|report_blocked|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|list_tasks|update_roadmap)\s*$/i.test(title);
+const ratchetTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__ratchet__|ratchet\s*[:/]\s*)(submit_\w+|report_blocked|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
 
 /** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Ratchet's own tools. */
 export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
@@ -103,11 +105,25 @@ export function decidePermission(params: PermissionParams, readOnly?: boolean, g
   // The command guard also holds here, for an agent that asks before it runs a command: no session merges, pushes or pulls.
   const forbidden = guard && typeof command === "string" ? forbiddenCommand(command, guard.role, guard.cwd) : undefined;
   if (forbidden || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (ratchetTool(params.title) || ratchetTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
-    const deny = params.options.find((o) => o.kind === "reject_once") ?? params.options.find((o) => o.kind === "reject_always");
+    // Codex offers two rejections: "decline" carries on without the call, "cancel" ends the whole turn. Prefer one that carries on.
+    const rejects = params.options.filter((o) => o.kind === "reject_once" || o.kind === "reject_always");
+    const deny = rejects.find((o) => !/cancel|abort/i.test(o.optionId)) ?? rejects[0];
     return deny ? { outcome: { outcome: "selected" as const, optionId: deny.optionId } } : { outcome: { outcome: "cancelled" as const } };
   }
   const allow = params.options.find((o) => o.kind === "allow_once") ?? params.options[0]!;
   return { outcome: { outcome: "selected" as const, optionId: allow.optionId } };
+}
+
+type Usage = { totalTokens?: number | null; inputTokens?: number; outputTokens?: number; cachedReadTokens?: number | null; cachedWriteTokens?: number | null; thoughtTokens?: number | null };
+
+/**
+ * One turn's tokens from an idle's usage. Cache reads are kept apart. Both adapters count thinking inside outputTokens
+ * and report it again as thoughtTokens, so thought tokens are added only when totalTokens shows they aren't in output.
+ */
+export function tokensOf(u: Usage) {
+  const input = u.inputTokens ?? 0, out = u.outputTokens ?? 0, cacheRead = u.cachedReadTokens ?? 0, cacheWrite = u.cachedWriteTokens ?? 0, thought = u.thoughtTokens ?? 0;
+  const apart = thought > 0 && typeof u.totalTokens === "number" && u.totalTokens >= input + out + cacheRead + cacheWrite + thought;
+  return { input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
 }
 
 /** Starts a Claude session through claude-agent-acp. */
@@ -166,6 +182,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
       const tc = (params as PermissionParams).subject;
       log("acp", "permission", { role: opts.role, tool: (params as { title?: string }).title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
+      const chosen = (decision.outcome as { optionId?: string }).optionId;
+      const refused = decision.outcome.outcome === "cancelled" || p.options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
+      if (refused) opts.onEvent({ kind: "denied", title: tc?.type === "command" ? String(tc.command ?? "a command") : known ?? tc?.toolCall?.kind ?? (params as { title?: string }).title ?? "a tool call" });
       return decision;
     })
     .connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
@@ -227,13 +246,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let active = false;
   const seen = new Set<string>();
 
-  const onIdle = (u: { stopReason?: string | null; usage?: { inputTokens?: number; outputTokens?: number; cachedReadTokens?: number | null; cachedWriteTokens?: number | null; thoughtTokens?: number | null } | null; error?: { message?: string } | null }) => {
+  const onIdle = (u: { stopReason?: string | null; usage?: Usage | null; error?: { message?: string } | null }) => {
     const stopReason = u.stopReason ?? "end_turn";
     note("stop", { stopReason });
     if (u.usage) {
-      // Claude reports most input as cache writes. Thought tokens are output.
-      const t = { input: u.usage.inputTokens ?? 0, output: (u.usage.outputTokens ?? 0) + (u.usage.thoughtTokens ?? 0), cacheRead: u.usage.cachedReadTokens ?? 0, cacheWrite: u.usage.cachedWriteTokens ?? 0 };
-      log("acp", "tokens", { role: opts.role, ...t }, opts.task);
+      const t = tokensOf(u.usage);
+      log("acp", "tokens", { role: opts.role, agent: kind, sessionId: session.sessionId, ...t, raw: u.usage }, opts.task);
       opts.onEvent({ kind: "tokens", ...t });
     }
     opts.onEvent({ kind: "done", stopReason });

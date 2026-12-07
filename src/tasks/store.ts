@@ -16,7 +16,7 @@ export type Task = {
   /** Tasks this one builds on. It starts once they're done, from their branches. */
   after?: string[];
   branch?: string;
-  /** The branch its PR targets, when it builds on exactly one other task. */
+  /** The branch its PR targets. Set when the PR opens: the task it builds on while that one's PR is still open, else the repo's base branch. */
   prBase?: string;
   /** The commit the branch started from. */
   base?: string;
@@ -31,8 +31,12 @@ export type Task = {
   overruled?: string;
   /** Reviewers the orchestrator overruled, each with its reason. */
   overruledReviewers?: Record<string, string>;
-  /** Times the orchestrator sent the task back from review, after the reviewers still wanted changes. Capped at MAX_ROUNDS. */
+  /** Times the orchestrator sent the task back for another worker turn. Capped at MAX_ROUNDS for the task's life. */
   sentBack?: number;
+  /** Fix rounds the worker has had after failed checks or review findings. Capped at MAX_ROUNDS for the task's life: a send-back doesn't reset it. Only your retry does. */
+  rounds?: number;
+  /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */
+  priority?: number;
   /** Tokens used, by stage or build step: research, design, implement, review. Saved with the task, so they survive a restart. */
   tokens?: Record<string, Tokens>;
 };

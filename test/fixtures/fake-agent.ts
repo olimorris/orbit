@@ -4,7 +4,7 @@ export {};
 // with the stop reason and usage). The prompt text picks what it does.
 const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
 const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
-const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
+const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 122, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
 const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
 const refuseSystemPrompt = process.env.FAKE_REFUSE_SYSTEM_PROMPT === "1";
 let nextId = 1000;

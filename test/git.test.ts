@@ -102,7 +102,8 @@ test("changed and dirty files, commits and diffs", async () => {
   expect(await commitFiles(w.path, ["a.txt"], "feat: a")).toBe(true);
   // Naming a file with nothing to commit makes no commit.
   expect(await commitFiles(w.path, ["a.txt"], "feat: again")).toBe(false);
-  expect((await changedFiles(w.path, w.base)).sort()).toEqual(["a.txt", "sub/"]);
+  // A new file in a new folder is listed by name, so it's checked against owned paths as itself.
+  expect((await changedFiles(w.path, w.base)).sort()).toEqual(["a.txt", "sub/b.txt"]);
   expect(await diff(w.path, w.base)).toContain("+a");
 });
 
