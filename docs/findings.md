@@ -65,6 +65,10 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - The live tool feed isn't saved to `thread.jsonl`. Tool calls are already in `events.jsonl`, and a long build would swamp the thread.
 - A message waiting on you isn't restored from `thread.jsonl` on launch: `engine.resume()` sends its card again with a new ID. The old event stays in the file but the thread hides it, since its message isn't in the model.
 
+## Task state
+
+- Two reviewers save `task.json` at once. `Bun.file(path).json()` can read the length the file had before a save replaced it, so a load got cut-off JSON and a reviewer was retried. The store writes beside the file and renames over it, and reads with one `readFile`.
+
 ## Workers and git
 
 - `git status --porcelain` without `-uall` lists a new folder (`src/`), not the new files in it. The owned-path backstop read that, so a task owning `src/new.ts` in a new folder failed its checks every round. It now lists each file.
