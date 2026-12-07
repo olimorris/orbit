@@ -1007,6 +1007,7 @@ test("a wide-character tool title is cut with … inside the row", async () => {
 
 test("a long multiline tool title in the chat is one line ending with …", async () => {
   const t = await setup(80);
+  t.model.toggleTools();
   t.model.tool("long1", "Run cat <<EOF\nbody line\n\n  " + "x".repeat(200), "completed");
   await settle(t);
   const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("Run cat <<EOF body line x"));
@@ -1279,4 +1280,95 @@ test("the breakdown has a row per step that used tokens, in lifecycle order, and
   ]);
   expect(spent(task)).toBe(9000);
   expect(breakdownRows({})).toEqual([]);
+});
+
+async function chat() {
+  const model = createModel();
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, { width: 130, height: 40 });
+  await t.renderOnce();
+  return { model, sent, decided: [] as string[], replies: [] as string[], ...t };
+}
+const folds = (f: string) => [...f.matchAll(/· (\d+ tool calls?) · t to show/g)].map((x) => x[1]);
+
+test("the chat folds each turn's tool calls into one line, counting live, and keeps the rest of the block", async () => {
+  const t = await chat();
+  t.model.say("go");
+  t.model.setBusy(true);
+  t.model.tool("a", "Read a.ts", "completed");
+  await settle(t);
+  expect(folds(t.captureCharFrame())).toEqual(["1 tool call"]);
+  t.model.notice("T1 started");
+  t.model.shell("ls", "shell output", 0);
+  // A message sent mid-turn doesn't start a new turn.
+  t.model.setBusy(true);
+  t.model.tool("b", "Read b.ts", "completed");
+  t.model.stream("Here is what I found.");
+  t.model.tool("c", "Read c.ts", "completed");
+  t.model.setBusy(false);
+  // A wake-up turn: no message of yours, only tool calls.
+  t.model.setBusy(true);
+  t.model.tool("d", "Read d.ts", "completed");
+  t.model.tool("e", "Read e.ts", "completed");
+  t.model.setBusy(false);
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(folds(f)).toEqual(["3 tool calls", "2 tool calls"]);
+  expect(f).not.toContain("Read a.ts");
+  expect(f.indexOf("3 tool calls")).toBeLessThan(f.indexOf("T1 started"));
+  expect(f.indexOf("T1 started")).toBeLessThan(f.indexOf("shell output"));
+  expect(f.indexOf("shell output")).toBeLessThan(f.indexOf("Here is what I found."));
+});
+
+test("t in the task panel shows and folds the chat's tool calls, and types in the input", async () => {
+  const t = await chat();
+  t.model.say("go");
+  t.model.setBusy(true);
+  t.model.tool("a", "Read a.ts", "completed");
+  t.model.tool("b", "Read b.ts", "completed");
+  t.model.setBusy(false);
+  await settle(t);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(false);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["t"]);
+  await intoPanel(t);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+  const f = t.captureCharFrame();
+  expect(f).toContain("✓ Read a.ts");
+  expect(f).toContain("✓ Read b.ts");
+  expect(folds(f)).toEqual([]);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(folds(t.captureCharFrame())).toEqual(["2 tool calls"]);
+});
+
+test("the chat and threads share the tool-call toggle, both ways", async () => {
+  const t = await setup(130, 40);
+  t.model.setBusy(true);
+  t.model.tool("chat1", "Read chat.ts", "completed");
+  t.model.setBusy(false);
+  t.model.feed("T3", { kind: "tool", id: "f1", title: "Read thread.ts", status: "completed" });
+  await settle(t);
+  // Shown from the chat's panel, so threads list them too.
+  await intoPanel(t);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("Read chat.ts");
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("Read thread.ts");
+  // Folded from the thread, so the chat folds too.
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("Read thread.ts");
+  t.model.toggleScreen();
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).not.toContain("Read chat.ts");
+  expect(f).toContain("1 tool call · t to show");
 });

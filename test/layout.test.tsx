@@ -41,6 +41,10 @@ function heavy() {
   }
   model.answer("yes", "approved", "T1-m");
   model.answer("no", "rejected", "T2-m");
+  // A turn in the chat with long tool calls.
+  model.setBusy(true);
+  for (let i = 0; i < 14; i++) model.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
+  model.setBusy(false);
   // Rounds with dividers, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
   model.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: Date.now() + 1 });
   model.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
@@ -85,6 +89,7 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
 
 const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string }> = {
   chat: {},
+  "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   thread: { setup: (m) => m.openThread("T2") },
   folded: { setup: (m) => m.openThread("T2") },
@@ -132,7 +137,15 @@ for (const width of [80, 100, 130, 170]) {
         expect(f).not.toContain("t to show");
         expect(f).toContain("cat <<EOF > notes.md line two");
       }
-      if (name === "chat") expect(t.captureCharFrame()).not.toContain("1235k");
+      if (name === "chat") {
+        expect(t.captureCharFrame()).not.toContain("1235k");
+        expect(t.captureCharFrame()).toMatch(/· 14 tool calls · t to show/);
+      }
+      if (name === "chat expanded") {
+        const f = t.captureCharFrame();
+        expect(f).not.toContain("t to show");
+        expect(f).toMatch(/✓ Read src\/deeply.*…/);
+      }
     });
   }
 }

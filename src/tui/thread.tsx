@@ -32,6 +32,9 @@ export type ThreadItem =
   | { kind: "new" }
   | { kind: "message"; id: string };
 
+/** What folded tool calls say, in a thread and in the chat. */
+export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} · t to show`;
+
 /**
  * A thread's events as items, in time order. A stage move is a divider, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
@@ -58,7 +61,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   }
   const tools = feed.filter((x) => x.kind === "tool");
   if (showTools) { for (const f of tools.slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status }); }
-  else if (tools.length) out.push({ kind: "notice", text: `${tools.length} tool call${tools.length === 1 ? "" : "s"} · t to show` });
+  else if (tools.length) out.push({ kind: "notice", text: foldedTools(tools.length) });
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
   return out;
 }
