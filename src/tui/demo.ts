@@ -3,7 +3,9 @@ import type { Model, Task } from "./model.ts";
 export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
   { id: "T2", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
-  { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: [] },
+  { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: [],
+    tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, implement: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
+    models: { spec: ["claude/opus"], implement: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
   { id: "T4", title: "Factory panel", stage: "build", status: "working", owned: [] },
   { id: "T5", title: "Dashboard panel", stage: "build", status: "working", owned: [] },
   { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", owned: [] },

@@ -43,6 +43,8 @@ export type Task = {
   priority?: number;
   /** Tokens used, by stage or build step: research, design, implement, review. Saved with the task, so they survive a restart. */
   tokens?: Record<string, Tokens>;
+  /** What ran each stage or build step, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
+  models?: Record<string, string[]>;
 };
 
 /** What counts toward a budget: input, cache writes and output (thought tokens included). Never cache reads. */

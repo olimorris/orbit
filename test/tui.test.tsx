@@ -1200,3 +1200,60 @@ test("a paste that finishes after its message was sent is dropped", async () => 
   await settle(t);
   expect(t.sent).toEqual([{ text: "first", images: undefined }, { text: "second", images: undefined }]);
 });
+
+test("c opens a task's tokens and models by stage, and c or esc brings the thread back", async () => {
+  const t = await setup(130);
+  t.model.openThread("T3");
+  await settle(t);
+  const thread = t.captureCharFrame();
+  expect(thread).not.toContain("cache reads");
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/implement +120k +1\.4M  claude\/sonnet, claude\/opus/);
+  expect(t.captureCharFrame()).toMatch(/total +176k +1\.6M/);
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(t.captureCharFrame()).toBe(thread);
+  t.mockInput.pressKey("c");
+  await settle(t);
+  t.mockInput.pressKey(KeyCodes.ESCAPE);
+  await Bun.sleep(80);
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.captureCharFrame()).not.toContain("cache reads");
+  t.mockInput.pressKey(KeyCodes.ESCAPE);
+  await Bun.sleep(80);
+  await settle(t);
+  expect(t.model.state.screen).toBe("chat");
+});
+
+test("the breakdown closes when you move to another task or start a reply, and ? lists c", async () => {
+  const t = await setup(130, 40);
+  t.model.openThread("T3");
+  for (const key of ["c", "j"]) t.mockInput.pressKey(key);
+  await settle(t);
+  expect(t.model.state.breakdown).toBe(false);
+  for (const key of ["c", "i"]) t.mockInput.pressKey(key);
+  await settle(t);
+  expect(t.model.state.breakdown).toBe(false);
+  t.model.setReplying(false);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("tokens and models by stage");
+});
+
+test("the breakdown has a row per step that used tokens, in lifecycle order, and a total that matches spent()", async () => {
+  const { breakdownRows } = await import("../src/tui/thread.tsx");
+  const { spent } = await import("../src/tasks/store.ts");
+  const x = (input: number, cacheRead: number) => ({ input, output: 100, cacheRead, cacheWrite: 900 });
+  // Saved out of order, and spec and design ran before models were recorded.
+  const task = { tokens: { review: x(2000, 30_000), design: x(1000, 0), spec: x(3000, 5000) }, models: { review: ["claude/opus", "codex"] } };
+  expect(breakdownRows(task)).toEqual([
+    { step: "spec", stage: "spec", tokens: "4k", cache: "5k", models: "-" },
+    { step: "design", stage: "build", tokens: "2k", cache: "0", models: "-" },
+    { step: "review", stage: "review", tokens: "3k", cache: "30k", models: "claude/opus, codex" },
+    { step: "total", tokens: "9k", cache: "35k", models: "" },
+  ]);
+  expect(spent(task)).toBe(9000);
+  expect(breakdownRows({})).toEqual([]);
+});

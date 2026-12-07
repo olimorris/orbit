@@ -19,7 +19,10 @@ const tasks: Task[] = Array.from({ length: 26 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? long : "Short " + i, owned: [],
   stage: stages[i % stages.length]!, status: statuses[i % statuses.length]!,
   // T2, whose thread the views open, has used millions. The others have recorded none.
-  ...(i === 1 ? { tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 } } } : {}),
+  ...(i === 1 ? {
+    tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
+    models: { implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
+  } : {}),
 }));
 
 function heavy() {
@@ -90,6 +93,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   finished: { setup: (m) => m.openThread("T1") },
   factory: {},
   dashboard: { setup: (m) => m.toggleView() },
+  breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
+  unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
 };
 
@@ -111,6 +116,15 @@ for (const width of [80, 100, 130, 170]) {
       // The thread's header carries the task's total, on its one line. A task with none has no token part.
       if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*· 3\.4M tokens/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
+      if (name === "breakdown") {
+        const f = t.captureCharFrame();
+        expect(f).toMatch(/implement +3\.4M +0  claude\/claude-sonnet-5-5/);
+        expect(f).toMatch(/review +1k +123\.4M  claude\/claude-opus-5-5/);
+        expect(f).toMatch(/total +3\.4M +123\.4M/);
+        // Where the two reviewers don't fit, the models are cut with … and nothing else is.
+        if (width < 100) expect(f).toMatch(/claude\/claude-opus-5-5, codex\/\S*…/);
+      }
+      if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {

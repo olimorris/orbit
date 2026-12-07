@@ -27,7 +27,7 @@ const escalate: AgentRef = { agent: "claude", model: "opus", effort: "high" };
  * Reviewers ask for changes in the first `changes` rounds. Every implement session's options are recorded, with
  * the prompts its worker got. A fake Codex worker also moves the branch, which Ratchet must catch.
  */
-function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; changes?: number }) {
+function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; changes?: number; reviewers?: AgentRef[] }) {
   const started: SessionOptions[] = [];
   const prompts: { model?: string; text: string }[] = [];
   const threads: string[] = [];
@@ -54,7 +54,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
   const workflow: Workflow = {
     ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
     done: { checks: ["test -f ok.txt"], criteria: [] },
-    reviewers: [{ agent: "claude", model: "opus" }],
+    reviewers: opts.reviewers ?? [{ agent: "claude", model: "opus" }],
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };
   const store = new TaskStore(repo);
@@ -62,7 +62,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
     { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, thread: (_id, text) => threads.push(text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
   servers.push(serveMcp(engine, store));
-  return { engine, started, prompts, threads, tasks };
+  return { engine, store, started, prompts, threads, tasks };
 }
 
 test("loadWorkflow reads implement.escalate, and leaves it undefined when unset", async () => {
@@ -117,4 +117,36 @@ test("a Codex escalate ref on a Claude base gets the Codex turn checks", async (
   expect(h.started[1]).toMatchObject({ agent: "codex", model: "gpt-6.2", access: "workspace-write" });
   expect(h.started[1]!.settings).toBeUndefined();
   expect(h.tasks.get("T1")?.note).toContain("moved");
+});
+
+test("the task records each step's agents and models, with no repeats, and keeps them on disk", async () => {
+  const repo = await tempRepo();
+  // Two reviewers, one with no model.
+  const h = setup(repo, { escalate, changes: 2, reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude" }] });
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
+  await until(() => h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 1 && h.tasks.get(t.id)?.models?.review?.length === 2);
+  const spec = defaultWorkflow.spec;
+  // A new TaskStore, as after a restart.
+  const saved = await new TaskStore(repo).load(t.id);
+  expect(saved?.models?.spec).toEqual([spec.model ? `${spec.agent}/${spec.model}` : spec.agent]);
+  expect(saved?.models?.implement).toEqual(["claude/sonnet", "claude/opus"]);
+  expect(saved?.models?.review?.toSorted()).toEqual(["claude", "claude/opus"]);
+});
+
+test("a session whose model can't be saved is closed", async () => {
+  const repo = await tempRepo();
+  let started = 0, closed = 0;
+  const store = new TaskStore(repo);
+  const save = store.save.bind(store);
+  // Only the save that records the model fails, so the task can still be marked blocked.
+  let failed = false;
+  store.save = async (task) => { if (task.models && !failed) { failed = true; throw new Error("disk full"); } await save(task); };
+  const engine = new Engine(repo, defaultWorkflow, store,
+    async () => { started++; return { async prompt() {}, async cancel() {}, close() { closed++; } }; },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+  servers.push(serveMcp(engine, store));
+  await engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => closed > 0);
+  expect(closed).toBe(started);
 });

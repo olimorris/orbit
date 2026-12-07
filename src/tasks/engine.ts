@@ -187,6 +187,14 @@ export class Engine {
     t.input += e.input; t.output += e.output; t.cacheRead += e.cacheRead; t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
   }
 
+  /** Notes on the task which agent and model a step's session runs, and saves it. */
+  private async ran(task: Task, step: string, label: string) {
+    const labels = ((task.models ??= {})[step] ??= []);
+    if (labels.includes(label)) return;
+    labels.push(label);
+    await this.update(task, {});
+  }
+
   /** After a turn: saves the task's tokens, and stops the task if it's over budget. */
   private async settle(task: Task) {
     await this.update(task, {});
@@ -580,7 +588,7 @@ export class Engine {
    * PreToolUse hook (the owned paths, or none for a read-only role). Codex has no hooks, so its sandbox mode does it,
    * and Ratchet checks the worktree after each of its turns.
    */
-  private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "agent" | "model" | "effort" | "access" | "settings"> {
+  private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "model" | "effort" | "access" | "settings"> & { agent: AgentKind } {
     return { agent: ref.agent, model: ref.model, effort: ref.effort, access, ...(ref.agent === "claude" ? { settings: guardSettings(owned) } : {}) };
   }
 
@@ -1192,12 +1200,14 @@ export class Engine {
    * Starts a stage agent's session with its own MCP link, so its submissions are tied to this task and role. Closing the
    * session closes the link.
    */
-  private async openSession(task: Task, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task">, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
+  private async openSession(task: Task, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task"> & { agent: AgentKind }, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
     // While Ratchet drains for a reload, no new agent starts. The new Ratchet starts it.
     if (this.draining) throw new Paused("Ratchet is reloading");
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const session = await this.startAgent({ ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }] });
+      // The caller doesn't hold the session yet, so a failed save has to close it here.
+      await this.ran(task, role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
     } catch (e) {
       grant.close();
