@@ -199,6 +199,7 @@ A task's rounds are capped for its whole life, so it can't loop:
 ## Running tasks in parallel
 
 - Up to `workers.max` tasks build at once (3 by default). A task holds its slot and its paths only while it builds or is in review. Once it passes review it gives them back, so the next task starts while its PR waits on CI. A blocked task, or one waiting on you, holds nothing.
+- A new task starts from the repo's base branch, fetched from origin, so you don't need to pull. With no remote, or when the fetch fails, it starts from local HEAD and the log says why (`base_fallback`). Your local branch and checkout never move.
 - A task can name the tasks it builds on (`after`), only when it needs their code. It waits until they're done, then starts from their branch: the first one's, with the others merged in. When its PR opens, it stacks on the parent's branch only while the parent's PR is still open. If the parent's PR merged, or its branch is gone, the PR targets the repo's base branch.
 - Two tasks whose owned paths overlap never run at once. Shared docs never count as an overlap: `shared` in `workflow.yaml`, `SPEC.md` and `GLOSSARY.md` by default. Any number of tasks can own them at once.
 - A task that can't start yet is `queued`, with a note saying why.

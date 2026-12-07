@@ -62,15 +62,30 @@ export async function freeBranch(repo: string, name: string): Promise<string> {
 }
 
 /**
- * Creates the task's worktree and branch. It starts from the repo's HEAD, or from the branches of the tasks it
- * builds on: the first one, with the rest merged in. base is where the task's own work starts.
+ * The commit a new task starts from: the base branch, just fetched from origin, since the local one trails it after
+ * every merge. Local HEAD when there's no remote or the fetch fails. The local branch never moves.
+ */
+async function freshBase(repo: string): Promise<string> {
+  let branch: string | undefined;
+  if (await hasRemote(repo)) {
+    branch = await defaultBranch(repo);
+    // A commit, not origin/<branch>, so git doesn't make the base branch the task branch's upstream.
+    if (await fetchBranch(repo, branch)) return revParse(repo, `refs/remotes/origin/${branch}`);
+  }
+  log("git", "base_fallback", { repo, branch, why: branch ? "fetch failed" : "no remote" });
+  return (await headSha(repo))!;
+}
+
+/**
+ * Creates the task's worktree and branch. It starts from the base branch as origin has it (freshBase), or from the
+ * branches of the tasks it builds on: the first one, with the rest merged in. base is where the task's own work starts.
  */
 export async function addWorktree(repo: string, id: string, title: string, from: string[] = []) {
   if (!(await headSha(repo))) throw new Error("The repo has no commits yet. Commit once, then try again.");
   await ignoreState(repo);
   const branch = await freeBranch(repo, `ratchet/${id.toLowerCase()}-${slug(title)}`);
   const path = join(repo, ".ratchet/state/worktrees", id);
-  const start = from[0] ?? (await headSha(repo))!;
+  const start = from[0] ?? (await freshBase(repo));
   await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet());
   for (const other of from.slice(1)) {
     const m = await logged(path, `git merge --no-edit ${other}`, $`git merge --no-edit ${other}`.cwd(path).quiet().nothrow());
