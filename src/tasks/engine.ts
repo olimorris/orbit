@@ -418,6 +418,8 @@ export class Engine {
     if (task.status !== "blocked") throw new Error(`${id} is ${task.status}. Only a blocked task's owned paths can be widened.`);
     const asked = paths.map((p) => p.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean);
     if (!asked.length) throw new Error("paths needs at least one path.");
+    const outside = asked.filter((p) => p.startsWith("/") || p.split("/").includes(".."));
+    if (outside.length) throw new Error(`paths must be relative to the repo root and stay inside it, not ${outside.join(", ")}.`);
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;

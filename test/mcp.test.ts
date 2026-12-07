@@ -120,6 +120,9 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   await refused({ id: "T3" }, "T3 is needs-you");
   await refused({ paths: [] }, "at least one path");
   await refused({ paths: [" "] }, "at least one path");
+  await refused({ paths: ["src/b.ts", "/tmp/file"] }, "not /tmp/file.");
+  await refused({ paths: ["../file"] }, "not ../file.");
+  await refused({ paths: ["src/../../file"] }, "not src/../../file.");
   await refused({ reason: "  " }, "needs a written reason");
   expect((await store.load("T1"))!.owned).toEqual(["src/T1.ts"]);
   expect((await store.load("T2"))!.owned).toEqual(["src/T2.ts"]);
