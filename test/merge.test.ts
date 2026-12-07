@@ -365,3 +365,14 @@ test("a rebase that conflicts while Ratchet is closing is saved as blocked", asy
   } finally { rebase.mockRestore(); }
   expect(await c.h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
 });
+
+test("a merge whose first save fails doesn't keep a reload waiting", async () => {
+  const repo = await remoteRepo();
+  const h = engineWith(repo, {}, fakeForge().forge);
+  const task: Task = { id: "T1", title: "Add a", stage: "review", status: "working", owned: ["src.txt"] };
+  await h.store.save(task);
+  const save = spyOn(h.store, "save").mockImplementationOnce(async () => { throw new Error("disk full"); });
+  try { await h.engine.merge(task); } finally { save.mockRestore(); }
+  await h.engine.drain();
+  expect(await h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+});

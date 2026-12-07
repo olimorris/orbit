@@ -1020,16 +1020,16 @@ export class Engine {
     // It does wait for the PR to open or the rebase to fail.
     if (!task.pr) this.opening.add(task.id);
     this.busy.delete(task.id); this.checkDrained();
-    await this.update(task, { stage: "merge", status: "working" });
-    // A send-back's note, for the worker if the rebase needs it.
-    const note = this.feedback.get(task.id);
-    this.feedback.delete(task.id);
-    const spec = (await this.store.read(task.id, "spec.md")) ?? "";
-    const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
-    const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
-    const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
-    const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
     try {
+      await this.update(task, { stage: "merge", status: "working" });
+      // A send-back's note, for the worker if the rebase needs it.
+      const note = this.feedback.get(task.id);
+      this.feedback.delete(task.id);
+      const spec = (await this.store.read(task.id, "spec.md")) ?? "";
+      const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
+      const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
+      const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
+      const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
       if (task.worktree) {
         // A rebase Ratchet closed during is dropped first, so nothing from it is committed. An open PR's isn't Ratchet's.
