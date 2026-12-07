@@ -114,6 +114,8 @@ export class Engine {
   private parkedAll = false;
   private checkDrained() { if (this.inflight === 0 && this.busy.size === 0) for (const r of this.settled.splice(0)) r(); }
   private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
+  /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
+  private drafts = new Map<string, string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
@@ -251,6 +253,8 @@ export class Engine {
     if (!task) return;
     // Every decision says at once what happens next.
     if (kind === "spec") {
+      const shown = this.drafts.get(taskId);
+      if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
       else {
         await this.update(task, { status: "dropped", note: "You rejected the spec." });
@@ -563,6 +567,7 @@ export class Engine {
   }
 
   private postSpec(task: Task, spec: string, revised: boolean) {
+    this.drafts.set(task.id, spec);
     this.on.card({ id: `${task.id}-spec-${fresh()}`, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }
