@@ -10,7 +10,7 @@ Give each one a width budget and a set way to shrink:
 
 1. Truncate with `…`. A title is cut, never the ID or the status beside it.
 2. Show `+N` for what doesn't fit. A station's second row and the Factory's done and dropped footers do this.
-3. Drop the least important part. The input's rule drops tasks working first, then the adapter and model. Tokens stay. The reply label is never cut.
+3. Drop the least important part. The input's rule drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut. The thread's header cuts the title, then drops the position, then the agent, then the tokens, before it cuts the stage.
 
 Set `wrapMode="none"` on these lines. A cut that has no `…` is a bug.
 

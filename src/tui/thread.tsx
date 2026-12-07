@@ -1,7 +1,8 @@
 import { For, Index, Match, Show, Switch, createMemo } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import type { FeedItem } from "../tasks/engine.ts";
-import { ActivityLine, Item, Keys, Md, clip, groupItems } from "./app.tsx";
+import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
+import { spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
@@ -79,11 +80,14 @@ export function Divider(props: { stage: Stage; label: string; at: number; width:
 }
 
 /**
- * The thread's header line: ID, title, stage, and the agent and model on the task now. It never wraps. A short line
- * cuts the title first, and drops the position and then the agent before it cuts the stage.
+ * The thread's header line: ID, title, stage, the agent and model on the task now, and the task's counted tokens. It
+ * never wraps. A short line cuts the title first, and drops the position, then the agent, then the tokens before it
+ * cuts the stage.
  */
 export function threadHeader(task: Task, agent: string | undefined, width: number, position?: string): { title: string; tail: string } {
-  const tails = [[task.stage, agent, position], [task.stage, agent], [task.stage, position], [task.stage]].map((p) => "  " + p.filter(Boolean).join(" · "));
+  const total = spent(task);
+  const tokens = total ? shortTokens(total) + " tokens" : undefined;
+  const tails = [[task.stage, agent, tokens, position], [task.stage, agent, tokens], [task.stage, tokens], [task.stage]].map((p) => "  " + p.filter(Boolean).join(" · "));
   const tail = tails.find((t) => task.id.length + 1 + Math.min(task.title.length, 12) + t.length <= width) ?? tails[3]!;
   return { title: clip(task.title, width - task.id.length - 1 - tail.length), tail };
 }

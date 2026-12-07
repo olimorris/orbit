@@ -13,7 +13,7 @@ import { callTool, specMarkdown } from "./fixtures/stage.ts";
 // A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
 const drafts: StartAgent = async (o) => ({ async prompt() { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
 const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
-const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "usage", used: 1000, size: 200000 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));

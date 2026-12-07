@@ -31,6 +31,8 @@ export type State = {
   planning: boolean;
   busy: boolean;
   tokens: number;
+  /** How full the orchestrator's context window is, as a whole percent. Unset until its agent reports it. Not saved. */
+  context?: number;
   /** ratchet halt is on: nothing starts or merges. */
   halted: boolean;
   items: ChatItem[];
@@ -134,6 +136,7 @@ export function createModel(init: Partial<State> = {}) {
     toggleView() { set("view", (v) => (v === "factory" ? "dashboard" : "factory")); },
     setBusy(b: boolean) { set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
+    setContext(percent: number) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
     notice(text: string, tone?: Tone) { set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched(); },
@@ -297,7 +300,9 @@ export function createModel(init: Partial<State> = {}) {
     },
     setTasks(tasks: Task[]) { set("tasks", tasks); },
     /** Adds or updates a task. A move to another stage, or to done or dropped, is a line in its thread. */
-    upsertTask(t: Task) {
+    upsertTask(task: Task) {
+      // The engine adds to a task's tokens in place, which the store can't see. A copy makes the new total show.
+      const t = task.tokens ? { ...task, tokens: structuredClone(task.tokens) } : task;
       const i = state.tasks.findIndex((x) => x.id === t.id);
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {

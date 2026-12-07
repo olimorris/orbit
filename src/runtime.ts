@@ -140,6 +140,8 @@ export async function startRuntime(opts: {
     else { model.notice("Halt lifted. Retry the tasks it stopped in their threads."); void engine.pump(); }
   }, 2000);
 
+  // Whether the orchestrator's session has reported its context size, and whether the chat has said it doesn't.
+  let sized = false, toldUnsized = false;
   const ready = (opts.agents?.orchestrator ?? startAgent)({
     cwd: opts.cwd,
     agent: settings.orchestrator.agent,
@@ -162,7 +164,16 @@ export async function startRuntime(opts: {
         try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
         showTokens();
       }
-      else if (e.kind === "done") model.setBusy(false);
+      else if (e.kind === "usage") {
+        if (opts.demo || !(e.size > 0)) return;
+        sized = true;
+        model.setContext(Math.round((e.used / e.size) * 100));
+      }
+      else if (e.kind === "done") {
+        model.setBusy(false);
+        // Fails closed: no size, no context part on the rule, and the chat says why.
+        if (!opts.demo && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
+      }
       else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
     },
   }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
