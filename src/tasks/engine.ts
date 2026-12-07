@@ -114,6 +114,8 @@ export class Engine {
   private parkedAll = false;
   private checkDrained() { if (this.inflight === 0 && this.busy.size === 0) for (const r of this.settled.splice(0)) r(); }
   private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
+  /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
+  private drafts = new Map<string, string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
@@ -212,6 +214,8 @@ export class Engine {
     // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
     const saved = await this.store.load(task.id);
     if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return;
+    // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
+    if (task.stage === "spec" && saved && saved.stage !== "spec") return;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     if (patch.status === "working") this.announced.delete(task.id);
     const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
@@ -249,6 +253,8 @@ export class Engine {
     if (!task) return;
     // Every decision says at once what happens next.
     if (kind === "spec") {
+      const shown = this.drafts.get(taskId);
+      if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
       else {
         await this.update(task, { status: "dropped", note: "You rejected the spec." });
@@ -546,7 +552,7 @@ export class Engine {
       checked?.(true);
       for (let round = 0; ; round++) {
         const { markdown } = await this.submission(task, "spec agent", w, prompt, round === 0 ? images : undefined);
-        if ((await this.store.load(task.id))?.status === "dropped") return;
+        if (await this.pastSpec(task.id)) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems: string[] = [];
         for (const c of spec.checks) {
@@ -557,6 +563,8 @@ export class Engine {
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
       }
+      // The user can also decide while the checks run.
+      if (await this.pastSpec(task.id)) return;
       const text = (await this.store.read(task.id, "spec.md")) ?? "";
       // submit_spec only takes a spec with owned paths, and they define what the worker owns.
       const owned = parseOwnedPaths(text);
@@ -570,11 +578,19 @@ export class Engine {
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
       logError("engine", "spec_failed", e, task.id);
+      if (await this.pastSpec(task.id)) return;
       await this.blocked(task, String(e instanceof Error ? e.message : e));
     } finally { checked?.(true); this.unhold(task.id); }
   }
 
+  /** Whether the user already decided on a draft: the task is dropped or has left spec, so a revision stands down. */
+  private async pastSpec(id: string) {
+    const saved = await this.store.load(id);
+    return !!saved && (saved.status === "dropped" || saved.stage !== "spec");
+  }
+
   private postSpec(task: Task, spec: string, revised: boolean) {
+    this.drafts.set(task.id, spec);
     this.on.card({ id: `${task.id}-spec-${fresh()}`, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }

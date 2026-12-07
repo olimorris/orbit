@@ -1,5 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
+import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -498,6 +499,63 @@ test("a reply about a spec goes to its spec agent, and the revised draft is a ne
   expect(first).toBe(one!.id);
   // Past its spec, a reply isn't for the spec agent any more.
   expect(await h.engine.replySpec("T1", "x")).toBe(false);
+});
+
+for (const ends of ["hands in", "fails"]) {
+  test(`a draft approved mid-revision stays approved when the revision ${ends}`, async () => {
+    const repo = await tempRepo();
+    const held = Promise.withResolvers<void>();
+    let drafts = 0;
+    const h = harness(repo, async (o) => ({
+      async prompt() {
+        const revision = ++drafts > 1;
+        if (revision) {
+          await held.promise;
+          if (ends === "fails") throw new Error("The revision broke.");
+        }
+        await callTool(o, "submit_spec", { markdown: specMarkdown([revision ? "src/late.ts" : "src/a.ts"], revision ? "LATE REVISION" : "FIRST DRAFT") });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {}, close() {},
+    }), 0);
+    await h.engine.createTask({ title: "a", brief: "b", owned: ["src/a.ts"] });
+    const first = await h.specCard("T1");
+    await until(() => h.tasks.get("T1")?.status === "needs-you");
+    expect(await h.engine.replySpec("T1", "Make it smaller")).toBe(true);
+    await until(() => drafts === 2);
+    await h.engine.decide(first, "approve");
+    held.resolve();
+    await until(() => !(h.engine as unknown as { busy: Map<string, number> }).busy.has("T1"));
+    expect(await h.store.load("T1")).toMatchObject({ stage: "build", status: "queued", owned: ["src/a.ts"] });
+    expect(await h.store.read("T1", "spec.md")).toContain("FIRST DRAFT");
+    expect(h.cards.map((c) => c.id)).toEqual([first]);
+  });
+}
+
+test("a draft approved while the revision's checks run keeps its own spec.md", async () => {
+  const repo = await tempRepo();
+  const [checking, go] = [join(repo, ".git/checking"), join(repo, ".git/go")];
+  let drafts = 0;
+  // The check passes at once for the first draft, and holds the revision until the test lets it go.
+  const check = `grep -q FIRST .ratchet/state/tasks/T1/spec.md || { touch ${checking}; while [ ! -f ${go} ]; do sleep 0.05; done; }`;
+  const h = harness(repo, async (o) => ({
+    async prompt() {
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], ++drafts > 1 ? "LATE REVISION" : "FIRST DRAFT") });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  }), 0, undefined, { checks: [check] });
+  await h.engine.createTask({ title: "a", brief: "b", owned: ["src/a.ts"] });
+  const first = await h.specCard("T1");
+  await until(() => h.tasks.get("T1")?.status === "needs-you");
+  await h.engine.replySpec("T1", "Make it smaller");
+  await until(() => existsSync(checking));
+  await h.engine.decide(first, "approve");
+  await Bun.write(go, "");
+  await until(() => !(h.engine as unknown as { busy: Map<string, number> }).busy.has("T1"));
+  expect(await h.store.read("T1", "spec.md")).toContain("FIRST DRAFT");
+  expect(await h.store.load("T1")).toMatchObject({ stage: "build", status: "queued" });
+  expect(h.cards.map((c) => c.id)).toEqual([first]);
 });
 
 test("a failing spec check gives the spec agent another round, then blocks the task, and retry drafts again", async () => {
