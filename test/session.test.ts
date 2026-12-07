@@ -42,7 +42,7 @@ test("a prompt streams the agent's text, tool calls and usage, then reports the 
   const failed = events.find((e) => e.kind === "tool" && e.status === "failed") as Extract<AgentEvent, { kind: "tool" }>;
   expect(failed.title).toBe("Edit b.ts");
   expect(failed.detail).toContain("denied");
-  expect(events).toContainEqual({ kind: "usage", used: 1234 });
+  expect(events).toContainEqual({ kind: "usage", used: 1234, size: 200000 });
   // Thought tokens are already inside output (totalTokens says so), so they aren't added again. Cache reads and writes are kept apart.
   expect(events).toContainEqual({ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 });
   expect(events).toContainEqual({ kind: "done", stopReason: "end_turn" });

@@ -18,6 +18,8 @@ const long = "Rework the authentication middleware so session tokens rotate on e
 const tasks: Task[] = Array.from({ length: 26 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? long : "Short " + i, owned: [],
   stage: stages[i % stages.length]!, status: statuses[i % statuses.length]!,
+  // T2, whose thread the views open, has used millions. The others have recorded none.
+  ...(i === 1 ? { tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 } } } : {}),
 }));
 
 function heavy() {
@@ -106,6 +108,9 @@ for (const width of [80, 100, 130, 170]) {
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
+      // The thread's header carries the task's total, on its one line. A task with none has no token part.
+      if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*· 3\.4M tokens/);
+      if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {
@@ -116,4 +121,17 @@ for (const width of [80, 100, 130, 170]) {
       if (name === "chat") expect(t.captureCharFrame()).not.toContain("1235k");
     });
   }
+}
+
+for (const width of [80, 100, 130, 170]) {
+  test(`the rule with a context part and a reply label fits at ${width} columns`, async () => {
+    const model = heavy();
+    model.setContext(100);
+    model.openThread("T2");
+    const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+    open.push(t);
+    await t.renderOnce();
+    expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( · 100% context)? ─/);
+  });
 }

@@ -207,14 +207,14 @@ export const clip = (s: string, n: number) => {
 };
 
 /**
- * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens. When the rule is short,
- * "working" goes first, then the adapter and model. Tokens stay.
+ * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens, and how full its context
+ * is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
  */
-export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋"): string {
-  const parts = (withW: boolean, withAgent: boolean) =>
-    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens"].filter(Boolean).join(" · ");
-  const fits = [parts(true, true), parts(false, true), parts(false, false)].find((p) => p.length + 2 <= room);
-  return fits ?? parts(false, false);
+export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋", context?: number): string {
+  const parts = (withW: boolean, withAgent: boolean, withContext: boolean) =>
+    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
+  const fits = [parts(true, true, true), parts(false, true, true), parts(false, false, true)].find((p) => p.length + 2 <= room);
+  return fits ?? parts(false, false, false);
 }
 
 /** Ratchet's and the orchestrator's background steps: tool calls, notices and records of your answers. */
@@ -658,7 +658,7 @@ export function App(props: AppProps) {
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()]);
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.

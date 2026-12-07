@@ -501,6 +501,46 @@ test("threads saved on disk come back, with the messages that were answered but 
   expect(m.waiting()).toEqual([]);
 });
 
+test("the rule ends with how full the context is, and drops it after working and the agent", async () => {
+  const { ruleStatus } = await import("../src/tui/app.tsx");
+  const a = "claude (opus)";
+  const status = (room: number, context?: number) => ruleStatus(room, 3, 45_000, a, "⠋", context);
+  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k tokens · 38% context");
+  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k tokens");
+  expect(status(80, 0)).toEndWith("· 0% context");
+  expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
+  expect(status(30, 38)).toBe("45k tokens · 38% context");
+  expect(status(20, 38)).toBe("45k tokens");
+  expect(status(5, 38)).toBe("45k tokens");
+});
+
+test("the thread's header shows the task's counted tokens, and drops position, then agent, then tokens", async () => {
+  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const tokens = { implement: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 }, review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 } };
+  const task: Task = { id: "T2", title: "Add login to the app", stage: "build", status: "working", owned: [], tokens };
+  const tail = (width: number) => threadHeader(task, "claude (opus)", width, "2/12").tail;
+  expect(tail(100)).toBe("  build · claude (opus) · 120k tokens · 2/12");
+  expect(tail(55)).toBe("  build · claude (opus) · 120k tokens");
+  expect(tail(45)).toBe("  build · 120k tokens");
+  expect(tail(30)).toBe("  build");
+  expect(threadHeader({ ...task, tokens: undefined }, "claude (opus)", 100).tail).toBe("  build · claude (opus)");
+});
+
+test("an open thread's header follows the task's tokens as the engine adds to them", async () => {
+  const model = createModel();
+  const task: Task = { id: "T1", title: "Add login", stage: "build", status: "working", owned: [], tokens: { implement: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  model.upsertTask({ ...task });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+  await t.renderOnce();
+  expect(t.captureCharFrame()).toContain("build · 1k tokens");
+  task.tokens!.implement!.input = 120_000;
+  model.upsertTask({ ...task });
+  await t.renderOnce();
+  expect(t.captureCharFrame()).toContain("build · 120k tokens");
+  t.renderer.destroy();
+});
+
 test("the thread's header never wraps: it cuts the title, then drops the agent", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
   const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [] };

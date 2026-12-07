@@ -6,7 +6,8 @@ import pkg from "../../package.json";
 export type AgentEvent =
   | { kind: "text"; text: string }
   | { kind: "tool"; id: string; title: string; status?: string; detail?: string }
-  | { kind: "usage"; used: number }
+  /** The tokens in the context now, and the context window's size. size is 0 when the agent gives none. */
+  | { kind: "usage"; used: number; size: number }
   /** Tokens one turn used, from the agent's reply to a prompt. Cache reads are kept apart: they don't count against budgets. */
   | { kind: "tokens"; input: number; output: number; cacheRead: number; cacheWrite: number }
   | { kind: "done"; stopReason: string }
@@ -301,7 +302,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         note(first ? "tool_call" : "tool_update", { id: u.toolCallId, name: u.title, status: u.status, ...(detail ? { detail } : {}) });
         opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail });
       }
-      else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used }); opts.onEvent({ kind: "usage", used: u.used }); }
+      else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); opts.onEvent({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
       else note("update", { sessionUpdate: u.sessionUpdate });
     }
   })().catch((e) => logError("acp", "session_updates", e, opts.task));
