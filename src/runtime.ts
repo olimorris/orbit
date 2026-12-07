@@ -1,7 +1,7 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo } from "./tui/demo.ts";
 import { usageLimit } from "./acp/limits.ts";
-import { killAgents, startAgent, type AgentSession } from "./acp/session.ts";
+import { killAgents, startAgent, type AgentSession, type Image } from "./acp/session.ts";
 import { loadSettings, loadWorkflow } from "./config/workflow.ts";
 import { Engine } from "./tasks/engine.ts";
 import { guardSettings } from "./guard/owned.ts";
@@ -73,7 +73,7 @@ export async function startRuntime(opts: {
   let queue: Promise<string> = Promise.resolve("");
   // Set by reload(): no new orchestrator turn starts, so the new Ratchet's orchestrator hears the news instead.
   let reloading = false;
-  const turn = (userText?: string, thread?: string) => {
+  const turn = (userText?: string, thread?: string, images?: Image[]) => {
     pending++;
     return (queue = queue.then(async () => {
       try {
@@ -82,6 +82,8 @@ export async function startRuntime(opts: {
         if (!userText && news.length === 0) return "";
         await ready;
         if (!orchestrator) { model.setBusy(false); return ""; }
+        // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
+        if (images?.length && !orchestrator.images) { noImages(); model.setBusy(false); return ""; }
         model.setBusy(true);
         inTurn = true;
         // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
@@ -90,7 +92,7 @@ export async function startRuntime(opts: {
         const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
-        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it.")).catch(() => {});
+        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images).catch(() => {});
         inTurn = false;
         const said = orchestratorTurn;
         if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
@@ -102,6 +104,7 @@ export async function startRuntime(opts: {
       } finally { pending--; }
     }));
   };
+  const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // The rule's token count is the orchestrator's own counted tokens (input, cache writes, output), saved in
   // .ratchet/state/orchestrator.json. The tasks' tokens are in ratchet summary and each task's record.
   const showTokens = () => void store.orchestratorTokens().then((t) => model.setTokens(counted(t))).catch(() => {});
@@ -179,27 +182,35 @@ export async function startRuntime(opts: {
   const isIdle = () => pending === 0 && !inTurn && !model.state.busy;
 
   /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
-  const say = (text: string) => {
+  const say = (text: string, images?: Image[]) => {
     if (reloading) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
+    if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
     model.say(text);
     model.setBusy(true);
-    return turn(model.withShell(text));
+    return turn(model.withShell(text), undefined, images);
   };
 
   /** Sends a reply in a task's thread on its way. `msg` is the message it answers, if any. */
-  const reply = async (taskId: string, text: string, msg?: Message): Promise<Routed> => {
+  const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
     if (model.state.tasks.find((t) => t.id === taskId)?.stage === "spec") {
-      log("tui", "thread_route", { to: "spec agent", message: msg?.id }, taskId);
-      if (opts.demo) return { to: "spec agent", sent: false, text: "" };
-      const sent = await engine.replySpec(taskId, text);
-      if (!sent) model.notice(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
-      return { to: "spec agent", sent, text: "" };
+      if (opts.demo) { log("tui", "thread_route", { to: "spec agent", message: record()?.id }, taskId); return { to: "spec agent", sent: false, text: "" }; }
+      // A reply with images is recorded only once the spec agent has taken them, so a refused one leaves the thread as it was.
+      const early = images?.length ? undefined : record();
+      const sent = await engine.replySpec(taskId, text, images);
+      if (sent === "no-images") return { to: "spec agent", sent: false, text: "" };
+      log("tui", "thread_route", { to: "spec agent", message: (early ?? (images?.length ? record() : undefined))?.id }, taskId);
+      // The engine says itself when the spec agent can't take images.
+      if (sent === false) model.notice(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
+      return { to: "spec agent", sent: sent === true, text: "" };
     }
     // You never talk to a worker. Any other reply goes to the orchestrator with the thread's recent history, and its answer lands in the thread.
-    log("tui", "thread_route", { to: "orchestrator", message: msg?.id }, taskId);
+    // Checked before the reply is recorded, so a refused one leaves the thread as it was.
+    if (images?.length && orchestrator && !orchestrator.images) { noImages(); return { to: "orchestrator", sent: false, text: "" }; }
+    log("tui", "thread_route", { to: "orchestrator", message: record()?.id }, taskId);
     model.setBusy(true);
-    const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId);
+    const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId, images);
     return { to: "orchestrator", sent: true, text: said };
   };
 
@@ -232,8 +243,8 @@ export async function startRuntime(opts: {
      * Replies in a task's thread, for typing in it and for `ratchet reply` alike: it answers the latest waiting message
      * if there is one, then goes on to the spec agent or the orchestrator. The recording happens before the first await.
      */
-    async userReply(taskId: string, text: string): Promise<Routed> {
-      return reply(taskId, text, recordReply(model, taskId, text));
+    async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
+      return reply(taskId, text, () => recordReply(model, taskId, text), images);
     },
     /**
      * Gets ready to relaunch on new code: no task or orchestrator turn starts, running agent turns and build steps

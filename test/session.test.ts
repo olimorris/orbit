@@ -349,7 +349,42 @@ test("a Codex session with read-only access is denied edits behind its sandbox",
 });
 
 test("probeAgent reads the options an agent offers", async () => {
-  const options = await probeAgent("codex", tmpdir(), fake);
+  const { options, images } = await probeAgent("codex", tmpdir(), fake);
+  expect(images).toBe(false);
   expect(options).toContainEqual({ id: "mode", current: "auto", values: ["auto"] });
   expect(options.find((o) => o.id === "model")?.values).toEqual(["fake-small", "fake-large"]);
+});
+
+const png = { data: Buffer.from("png bytes").toString("base64"), mimeType: "image/png" };
+const jpg = { data: Buffer.from("jpg bytes").toString("base64"), mimeType: "image/jpeg" };
+
+test("a prompt with images sends the text block, then an image block per image (with base64 data and the MIME type)", async () => {
+  const { session, text, until } = await start({ env: { FAKE_IMAGES: "1" } });
+  expect(session.images).toBe(true);
+  await session.prompt("look [Image 1] [Image 2]", [png, jpg]);
+  await session.prompt("blocks");
+  await until(() => text().includes("[{"));
+  expect(JSON.parse(text().slice(text().indexOf("[{")))).toEqual([
+    { type: "text", text: "look [Image 1] [Image 2]" },
+    { type: "image", data: png.data, mimeType: "image/png" },
+    { type: "image", data: jpg.data, mimeType: "image/jpeg" },
+  ]);
+});
+
+test("a prompt with images to an agent without the capability throws and sends nothing", async () => {
+  const { session, events, text, until } = await start();
+  expect(session.images).toBe(false);
+  await expect(session.prompt("look [Image 1]", [png])).rejects.toThrow("can't take images");
+  // Nothing went out, so the next prompt's turn is the first, and the agent saw no image.
+  await session.prompt("hi");
+  await session.prompt("blocks");
+  await until(() => text().includes("[{"));
+  expect(JSON.parse(text().slice(text().indexOf("[")))).toEqual([{ type: "text", text: "hi" }]);
+  expect(events.some((e) => e.kind === "error")).toBe(false);
+});
+
+test("probeAgent reports whether the agent takes images", async () => {
+  expect((await probeAgent("codex", tmpdir(), fake)).images).toBe(false);
+  const yes = ["env", "FAKE_IMAGES=1", ...fake];
+  expect((await probeAgent("codex", tmpdir(), yes)).images).toBe(true);
 });

@@ -57,9 +57,14 @@ export type SessionOptions = {
   onEvent: (e: AgentEvent) => void;
 };
 
+/** A pasted image: base64 bytes and their MIME type, such as image/png. */
+export type Image = { data: string; mimeType: string };
+
 export type AgentSession = {
+  /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
+  images?: boolean;
   /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection. One turn at a time: callers queue. */
-  prompt(text: string): Promise<void>;
+  prompt(text: string, images?: Image[]): Promise<void>;
   cancel(): Promise<void>;
   close(): void;
 };
@@ -195,8 +200,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let session: acp.ActiveSession;
   // Instructions that didn't go in the system prompt go in front of the first prompt.
   let preface = "";
+  let images = false;
   try {
     const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+    images = !!init.capabilities?.session?.prompt?.image;
     const mcpServers = (opts.mcp ?? []).map((s) => ({ type: "http" as const, name: s.name, url: s.url, headers: [] }));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (kind === "claude") {
@@ -303,12 +310,15 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   void conn.closed.then(() => { closed = true; turn?.fail(new Error("The agent's connection closed.")); });
 
   return {
-    async prompt(text) {
+    images,
+    async prompt(text, pasted) {
       if (closed) throw new Error("The agent's connection closed.");
+      // Fails closed: nothing is sent to an agent that can't take images.
+      if (pasted?.length && !images) throw new Error(`${kind} can't take images.`);
       if (turn) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
       const sent = preface + text;
       preface = "";
-      note("prompt", { text: sent });
+      note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
       const ended = new Promise<void>((resolve, reject) => {
         const t: Turn = { accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };
         turn = t;
@@ -316,7 +326,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       ended.catch(() => {});
       const mine = turn!;
       try {
-        const reply = await session.prompt(sent);
+        const reply = await session.prompt(pasted?.length ? [{ type: "text", text: sent }, ...pasted.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))] : sent);
         mine.accepted = true;
         note("prompt_accepted", { messageId: reply.messageId });
         if (mine.early) mine.end(mine.early.error);
@@ -338,12 +348,15 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
 /** One select config option an agent offers: its ID, its current value and every value. */
 export type OfferedOption = { id: string; current?: string; values: string[] };
 
+/** What probeAgent reads: the config options an agent offers, and whether it takes images in a prompt. */
+export type Probed = { options: OfferedOption[]; images: boolean };
+
 /**
  * Starts an agent just far enough to read the config options it offers, then stops it. `ratchet doctor` uses it to
  * check an agent has what Ratchet needs (a mode option, the models and efforts a workflow names). Rejects when the
  * agent can't start, such as when it isn't logged in.
  */
-export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<OfferedOption[]> {
+export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<Probed> {
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
   const proc = Bun.spawn(command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd, env: headlessEnv() });
   running.add(proc);
@@ -354,11 +367,11 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   try {
     return await Promise.race([
       (async () => {
-        await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+        const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => ({ id: o.configId, current: (o as { currentValue?: string }).currentValue, values: offered(o) }));
         session.dispose();
-        return options;
+        return { options, images: !!init.capabilities?.session?.prompt?.image };
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`it didn't answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs); }),
     ]);

@@ -67,8 +67,8 @@ export async function run(opts: { cwd: string; demo: boolean }) {
       onShell={(command) => runShell(command, opts.cwd)}
       onDecide={(id, choice) => void rt.userDecide(id, choice)}
       agentFor={rt.agentFor}
-      onReply={(taskId, text) => void rt.userReply(taskId, text)}
-      onSubmit={(text) => void rt.say(text)}
+      onReply={(taskId, text, images) => void rt.userReply(taskId, text, images)}
+      onSubmit={(text, images) => void rt.say(text, images)}
     />
   ), renderer);
 }

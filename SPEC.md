@@ -76,6 +76,8 @@ Every feature and fix is checked against this vision.
   - `/summary`: the same as `ratchet summary`, shown in the chat.
   - `/keys`: the key list, the same as `?`.
   - `/quit`: quit Ratchet.
+- Pasting an image into the chat's input or a thread reply inserts `[Image N]` at the cursor, with N counting from 1 in that message. Terminals send no image bytes in a paste, so on a paste with no text, or on `ctrl+v`, Ratchet reads the system clipboard (macOS, through `osascript`) for a PNG. A pasted path to an existing `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp` file, as Finder gives a dragged file, counts as an image too. Any other pasted text goes in as text. On send, the text goes to the agent as before and each image whose `[Image N]` is still in the text goes with it as an ACP `image` block in the same `session/prompt` (the placeholders are numbered again from 1 in the order they stand). Delete a placeholder and its image isn't sent. The agent is the orchestrator, or the spec agent for a reply in the spec stage. The debug log's `prompt` and `send` entries record how many images went, never their data. The chat and thread show the sent text with its placeholders, not the images. Headless `say` and `reply` take no images.
+  - It fails closed. An agent whose `initialize` reply lacks `capabilities.session.prompt.image` is sent nothing, and a notice names the agent and says it can't take images, so the message wasn't sent. The orchestrator's turn or the spec agent's doesn't start. A refused thread reply isn't recorded in the thread, and a waiting message stays waiting. A clipboard read that finishes after you've sent, emptied or left the draft is dropped. The check is made when you send, in the session (`AgentSession.images`).
 - Decisions are made only in a task's thread.
 
 Designs: [TUI canvas](https://claude.ai/artifact/GqyzgP99UxEaS6kKxcmcsN). The v3 page is the current design.
@@ -354,7 +356,7 @@ How specs come out is yours to set. By default every task gets a spec sized to t
 
 - `ratchet`: open the TUI
 - `ratchet init`: write a starting `.ratchet/workflow.yaml` and `.ratchet/config.json`
-- `ratchet doctor`: check agents, adapter versions, logins, `gh` and the config. Says which agents can be workers
+- `ratchet doctor`: check agents, adapter versions, logins, `gh` and the config. Says which agents can be workers, and per agent in use whether it takes pasted images (`Images (claude)`: a warning when it doesn't, since text messages still work)
 - `ratchet halt`: stop the run and turn merging off
 - `ratchet reset`: a clean start for the repo. It lists what it removes, then asks you to type `yes` (`--yes` skips the question, for an agent; with no terminal and no `--yes` it removes nothing). It force-removes every task worktree under `.ratchet/state/worktrees/`, prunes git's worktree list, and deletes the local `ratchet/t*` branches, `.ratchet/state/tasks/`, `orchestrator.json`, `log.jsonl` and `merges.jsonl`. It keeps the knowledge notes, `ROADMAP.md`, the config and everything on the remote. It refuses while Ratchet runs in the repo: the TUI and `ratchet serve` write their pid to `.ratchet/state/ratchet.pid`
 - `ratchet summary`: print the morning summary

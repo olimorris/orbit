@@ -178,3 +178,11 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - The agent sessions' SIGTERM handler calls `process.exit(0)` first, so `ratchet serve` also removes its socket and `serve.json` in an `exit` handler.
 - `fetch(url, { unix: path })` needs a URL with a host (any name works, Ratchet uses `http://ratchet`). A dead socket throws a connection error, which the client reports as "no serve running".
 - `solid-js` loads its server build when Bun runs without the OpenTUI preload (as `ratchet serve` does). The model's store works there, since nothing in the headless run needs a reactive effect.
+
+## Pasted images
+
+- A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Ratchet reads the clipboard itself (`src/tui/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
+- `onPaste` on the `<textarea>` runs before the default insert. Calling `event.preventDefault()` stops the text going in, but the clipboard read is async, so Ratchet only prevents the default when the paste is empty or names an image file. Other text pastes as usual, so copying cells from a spreadsheet (which also puts a PNG on the clipboard) pastes the text.
+- In ACP v2 `capabilities.session.prompt.image` is an object, and `{}` means supported. A bare `true` fails the SDK's schema and is dropped, so a fake agent must send `image: {}`.
+- Checked with `probeAgent` on 2026-12-07: claude-agent-acp and codex-acp both advertise `session.prompt.image`. Not checked: that either model reads the image it's sent.
+
