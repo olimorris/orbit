@@ -1,4 +1,4 @@
-import { mkdir, readdir, appendFile } from "node:fs/promises";
+import { mkdir, readdir, appendFile, readFile, rename } from "node:fs/promises";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
@@ -51,18 +51,26 @@ export function spent(t: Pick<Task, "tokens">): number {
 }
 
 /** A task's files live in .ratchet/state/tasks/<id>/. Plain files, no database. */
+/** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
+let saves = 0;
+
 export class TaskStore {
   constructor(readonly repo: string) {}
   dir(id: string) { return join(this.repo, ".ratchet/state/tasks", id); }
 
   async save(task: Task) {
     await mkdir(this.dir(task.id), { recursive: true });
-    await Bun.write(join(this.dir(task.id), "task.json"), JSON.stringify(task, null, 2) + "\n");
+    // Write beside it and rename over it. Two reviewers save the same task at once, and a load must never read half a file.
+    const file = join(this.dir(task.id), "task.json");
+    const tmp = `${file}.${process.pid}.${++saves}.tmp`;
+    await Bun.write(tmp, JSON.stringify(task, null, 2) + "\n");
+    await rename(tmp, file);
   }
   async load(id: string): Promise<Task | undefined> {
-    const f = Bun.file(join(this.dir(id), "task.json"));
-    if (!(await f.exists())) return undefined;
-    const t: Task = await f.json();
+    // One read of the whole file. Bun.file can read a length it found before a save replaced the file, and cut the JSON short.
+    const text = await readFile(join(this.dir(id), "task.json"), "utf8").catch((e) => { if (e?.code === "ENOENT") return undefined; throw e; });
+    if (text === undefined) return undefined;
+    const t: Task = JSON.parse(text);
     // Before "dropped" existed, a dropped task was saved as done with a note saying so.
     if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
     return t;

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -20,6 +20,12 @@ async function tempRepo() {
   return dir;
 }
 
+// Each test starts a serve and a git repo, which can be slow on a busy machine. The waits below are on conditions.
+setDefaultTimeout(30_000);
+
+/** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
+const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+
 const running: { stop(): Promise<void> }[] = [];
 afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
 async function start(start: StartAgent = drafts) {
@@ -35,6 +41,8 @@ test("status, wait, decide and stop work over the socket", async () => {
   const { dir, s } = await start();
   expect((await remote(dir, "status", [])).out).toContain("No tasks yet.");
   await task(s);
+  // The spec agent drafts in the background. Once its draft is waiting, wait answers on its first look.
+  await until(() => s.runtime.model.waiting().length > 0);
 
   // wait returns as soon as the spec needs you, and says what it offers
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
@@ -60,6 +68,7 @@ test("status, wait, decide and stop work over the socket", async () => {
   expect((await remote(dir, "decide", [id, "reject"])).out).toContain("No message " + id + " is waiting");
 
   // the task is dropped and the orchestrator has answered the news, so everything has settled
+  await s.runtime.idle();
   const settled = await remote(dir, "wait", ["--timeout", "20"]);
   expect(settled.code).toBe(0);
   expect(settled.out).toContain("Settled");
@@ -180,7 +189,6 @@ test("orchestrator tokens are saved, add up across restarts, and show once on th
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   await remote(dir, "say", ["hi"]);
   await s1.runtime.idle();
-  const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); };
   await until(() => s1.runtime.model.state.tokens === 175);
   expect(await Bun.file(file).json()).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
   await s1.stop();

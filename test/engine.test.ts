@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +8,30 @@ import { TaskStore, spent, type Task } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
 import { serveMcp } from "../src/mcp/server.ts";
+import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+
+// A task's life runs many git commands, which can be slow on a busy machine. Tests wait on conditions, not fixed sleeps.
+setDefaultTimeout(30_000);
+
+/** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
+const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+
+/** A forge that refuses every call, so no test here pushes, calls gh or reaches GitHub. */
+const offline: Forge = {
+  open: async () => { throw new Error("The tests' forge is offline."); },
+  view: async () => { throw new Error("The tests' forge is offline."); },
+  required: async () => { throw new Error("The tests' forge is offline."); },
+  merge: async () => { throw new Error("The tests' forge is offline."); },
+};
+
+/** Wraps agents to count prompts that have ended, by returning or throwing, so a test can wait for a turn to end. */
+function counted(agents: StartAgent, ended: { n: number }): StartAgent {
+  return async (o) => {
+    const s = await agents(o);
+    return { ...s, prompt: (text: string) => s.prompt(text).finally(() => { ended.n++; }) };
+  };
+}
 
 /** Stage agents hand in their work over Ratchet's MCP server, so every engine here serves one. */
 const servers: { stop(): void }[] = [];
@@ -67,18 +90,18 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec } }, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget });
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget }, offline);
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
   const specCard = async (taskId: string) => {
     const find = () => cards.findLast((c) => c.taskId === taskId && c.id.includes("-spec-"))?.id;
-    for (let i = 0; i < 200 && !find(); i++) await Bun.sleep(25);
+    await until(() => find() !== undefined);
     return find()!;
   };
   serve(engine, store);
   return { engine, store, cards, notices, tasks, updates, woke, briefs, specCard };
 }
 
-function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[]) {
+function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>()) {
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
       if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
@@ -93,9 +116,9 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
   });
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
   serve(engine, store);
-  return { engine, store };
+  return { engine, store, tasks };
 }
 
 test("research and design run first, each with its own model, and hand their results on", async () => {
@@ -135,12 +158,10 @@ test("a failing step check gives the step another round, then blocks the task", 
   const prompts: { model?: string; text: string }[] = [];
   const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: ["false"] } }, prompts);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
-  await Bun.sleep(1500);
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
   expect((await h.store.load(t.id))?.status).toBe("blocked");
   expect(prompts.filter((p) => p.model === "haiku").length).toBe(3);
 });
-
-const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
 
 /** Like fakeAgents, but the spec agent submits the given spec. */
 const specSays = (spec: string, opts: Fake): StartAgent => async (o) => {
@@ -194,6 +215,8 @@ test("a spec with no owned paths is refused with the reason, and the agent's ret
 
 test("a task waits for spec approval, builds, passes review and tries to open a PR", async () => {
   const repo = await tempRepo();
+  // No remote, so the merge stage never pushes. The forge is offline too, so nothing here reaches GitHub.
+  expect((await $`git remote`.cwd(repo).text()).trim()).toBe("");
   const h = harness(repo, fakeAgents({ write: ["src/a.ts"] }));
   const t = await h.engine.createTask({ title: "Add a", brief: "Make src/a.ts", owned: ["src"] });
   expect(t.id).toBe("T1");
@@ -406,12 +429,15 @@ test("send_back gives a blocked task to its worker again with the note", async (
 
 test("drop_task stops a task for good, even mid-build", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ownFile, slow: 200 }));
+  const ended = { n: 0 };
+  const h = harness(repo, counted(fakeAgents({ write: ownFile, slow: 200 }), ended));
   await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.tasks.get("T1")?.status === "working");
   await h.engine.dropTask("T1", "Not needed");
-  await Bun.sleep(400);
+  // The spec agent's turn and the worker's have ended. The grace after it is for what must not happen next.
+  await until(() => ended.n >= 2);
+  await Bun.sleep(200);
   expect((await h.store.load("T1"))?.status).toBe("dropped");
   expect(h.cards.filter((c) => c.title.includes("blocked"))).toEqual([]);
 });
@@ -520,7 +546,8 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await until(() => h.notices.some((n) => n.includes("run's token budget")));
-  await Bun.sleep(100);
+  // pump runs one pass at a time, so this resolves once the pass that refused to start the task is over.
+  await h.engine.pump();
   expect(h.tasks.get(t.id)?.stage).not.toBe("done");
   expect(h.tasks.get(t.id)?.status).not.toBe("done");
   expect(spent((await h.store.load(t.id))!)).toBe(0);
@@ -539,7 +566,7 @@ test("a task that hits its token budget is blocked, with a message in the Inbox"
   const told = h.updates.length;
   await h.engine.decide(h.cards.at(-1)!.id, "approve");
   await until(() => h.tasks.get(t.id)?.status === "blocked");
-  await Bun.sleep(100);
+  await h.engine.pump();
   expect(h.cards.length).toBe(n);
   expect(h.updates.length).toBe(told);
   expect(h.tasks.get(t.id)?.status).toBe("blocked");
@@ -588,7 +615,8 @@ test("a run that hits its token budget starts no new work", async () => {
   await h.engine.decide(await h.specCard(a.id), "approve");
   await until(() => (h.tasks.get(a.id)?.tokens?.implement?.input ?? 0) > 0);
   await h.engine.decide(await h.specCard(b.id), "approve");
-  await Bun.sleep(300);
+  await until(() => h.tasks.get(b.id)?.note?.includes("budget") === true);
+  await h.engine.pump();
   expect(h.tasks.get(b.id)?.status).toBe("queued");
   expect(h.tasks.get(b.id)?.note).toContain("budget");
   expect(h.notices.some((n) => n.includes("token budget"))).toBe(true);
@@ -603,12 +631,15 @@ test("a spec prompt that fails while Ratchet quits makes no draft and leaves the
     async prompt() { started++; o.onEvent({ kind: "text", text: "partial" }); await hold; throw new Error("ACP connection closed"); },
     async cancel() {}, close() {},
   });
-  const h = harness(repo, agents);
+  const ended = { n: 0 };
+  const h = harness(repo, counted(agents, ended));
   const t = await h.engine.createTask({ title: "Add a", brief: "b", owned: ["src/a.ts"] });
   await until(() => started > 0);
   h.engine.closeAll();
   release();
-  await Bun.sleep(150);
+  await until(() => ended.n === 1);
+  // The prompt has thrown. The grace after it is for what must not happen next.
+  await Bun.sleep(100);
   expect(h.cards.filter((c) => c.taskId === t.id)).toEqual([]);
   expect(h.notices.filter((n) => n.includes("owned"))).toEqual([]);
   expect(await Bun.file(join(repo, ".ratchet/state/tasks", t.id, "spec.md")).exists()).toBe(false);
