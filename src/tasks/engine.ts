@@ -112,7 +112,9 @@ export class Engine {
   private unhold(id: string) { const n = (this.busy.get(id) ?? 1) - 1; if (n > 0) this.busy.set(id, n); else this.busy.delete(id); this.checkDrained(); }
   private settled: (() => void)[] = [];
   private parkedAll = false;
-  private checkDrained() { if (this.inflight === 0 && this.busy.size === 0) for (const r of this.settled.splice(0)) r(); }
+  /** Tasks at merge opening their PR. drain() waits for them, so a rebase that fails is saved as blocked before a reload. */
+  private opening = new Set<string>();
+  private checkDrained() { if (this.inflight === 0 && this.busy.size === 0 && this.opening.size === 0) for (const r of this.settled.splice(0)) r(); }
   private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
   private drafts = new Map<string, string>();
@@ -222,6 +224,8 @@ export class Engine {
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
     // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
     if (this.parkedAll && task.status === "working") task.parked = true;
+    // A blocked task waits for a retry or a send-back, so no restart carries it on.
+    if (task.status === "blocked") task.parked = undefined;
     await this.store.save(task);
     await this.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
@@ -855,7 +859,8 @@ export class Engine {
 
   /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
   private async blocked(task: Task, note: string, wake = true) {
-    if (this.closing) return;
+    // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
+    if (this.closing && (task.stage !== "merge" || note.includes("Ratchet is closing"))) return;
     const halted = haltRefusal(this.repo);
     if (halted) note = `Stopped by ratchet halt (${halted}). Run ratchet halt --lift, then retry.`;
     if ((await this.store.load(task.id))?.status === "dropped") return;
@@ -866,7 +871,8 @@ export class Engine {
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     this.release(task.id);
     await this.update(task, { status: "blocked", note });
-    if (unchanged) return;
+    // While closing there's nobody to tell. The next Ratchet puts the card back.
+    if (unchanged || this.closing) return;
     this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
       summary: note + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
     this.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
@@ -885,6 +891,9 @@ export class Engine {
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
       } else if (task.status === "blocked") {
+        if (task.parked) await this.update(task, { parked: undefined });
+        // The last run already told of this block.
+        if (task.note) this.announced.set(task.id, task.note);
         this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
           summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
       } else if (task.status === "needs-you" && task.stage === "spec") {
@@ -1047,17 +1056,19 @@ export class Engine {
 
   async merge(task: Task, verdicts: Verdict[] = []) {
     // Waiting on CI can take minutes, and a merge picks up safely after a reload, so a reload doesn't wait for it.
+    // It does wait for the PR to open or the rebase to fail.
+    if (!task.pr) this.opening.add(task.id);
     this.busy.delete(task.id); this.checkDrained();
-    await this.update(task, { stage: "merge", status: "working" });
-    // A send-back's note, for the worker if the rebase needs it.
-    const note = this.feedback.get(task.id);
-    this.feedback.delete(task.id);
-    const spec = (await this.store.read(task.id, "spec.md")) ?? "";
-    const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
-    const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
-    const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
-    const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
     try {
+      await this.update(task, { stage: "merge", status: "working" });
+      // A send-back's note, for the worker if the rebase needs it.
+      const note = this.feedback.get(task.id);
+      this.feedback.delete(task.id);
+      const spec = (await this.store.read(task.id, "spec.md")) ?? "";
+      const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
+      const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
+      const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
+      const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
       if (task.worktree) {
         // A rebase Ratchet closed during is dropped first, so nothing from it is committed. An open PR's isn't Ratchet's.
@@ -1080,12 +1091,17 @@ export class Engine {
         await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       }
+      this.opened(task.id);
       await this.gate(task, reviewed);
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "open_pr", e, task.id);
       await this.blocked(task, "Couldn't open a PR. " + String(e instanceof Error ? e.message : e));
-    }
+    } finally { this.opened(task.id); }
+  }
+
+  private opened(taskId: string) {
+    if (this.opening.delete(taskId)) this.checkDrained();
   }
 
   /**
@@ -1133,6 +1149,8 @@ export class Engine {
         for (const f of r.conflicts) resolved.add(f);
         // Kept on disk until the checks pass, so a retry or a reload still runs them. Written before the rebase can finish.
         await this.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
+        // No worker can take a turn now. The task blocks, so the next Ratchet doesn't run the rebase again by itself.
+        if (this.draining || this.closing) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Ratchet was stopping, so no worker could resolve it. Ratchet left the branch as it was.`);
         const edited = await this.resolveConflicts(task, onto, r.conflicts, note);
         const left = await git.withMarkers(wt, r.conflicts);
         if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
@@ -1319,7 +1337,7 @@ export class Engine {
   }
 
   /** Tasks a reload is waiting for, for the notice while it waits. */
-  get waitingFor() { return [...this.busy.keys()]; }
+  get waitingFor() { return [...new Set([...this.busy.keys(), ...this.opening])]; }
 
   /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
   async park() {
