@@ -1401,3 +1401,45 @@ test("the status line sits dim under the thread's header, and stays there as the
   expect(t.captureCharFrame()).not.toBe(body);
   expect(top()).toEqual(before);
 });
+
+test("results and progress lines show under their round's divider", async () => {
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  const events = [
+    { kind: "move", at: 1, stage: "build", text: "Moved to build" },
+    { kind: "progress", at: 2, stage: "build", role: "implement", text: "Running the tests " + "and more ".repeat(40) },
+    { kind: "result", at: 3, stage: "build", role: "implement", text: "Added **the hook**." },
+    { kind: "result", at: 4, stage: "review", role: "review", reviewer: "codex", verdict: "changes", risk: "medium", text: "Close." },
+    { kind: "move", at: 5, stage: "review", text: "Moved to review" },
+  ] as const;
+  const items = threadItems([...events], [], []);
+  expect(items.map((i) => i.kind)).toEqual(["divider", "progress", "result", "result", "divider"]);
+  expect(items[3]).toMatchObject({ label: "Review from codex · changes · medium risk" });
+  for (const width of [80, 100, 130, 170]) {
+    const model = createModel({ planning: false });
+    model.setTasks([{ id: "T1", title: "a", stage: "review", status: "working", owned: [] }]);
+    for (const e of events) model.addThread("T1", e);
+    model.openThread("T1");
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+    await t.renderOnce();
+    await Bun.sleep(50);
+    await t.renderOnce();
+    const frame = t.captureCharFrame();
+    t.renderer.destroy();
+    expect(frame).toContain("Build summary");
+    expect(frame).toContain("the hook");
+    expect(frame).not.toContain("**");
+    const lines = frame.split("\n");
+    const at = lines.findIndex((l) => l.includes("› Running the tests"));
+    expect(lines[at]).toMatch(/… · \d\d:\d\d/);
+    expect(lines[at + 1]).not.toContain("and more");
+  }
+});
+
+test("the orchestrator's thread history skips progress lines, and labels and trims results", () => {
+  const m = createModel();
+  m.addThread("T1", { kind: "brief", text: "Do a." });
+  m.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "codex", verdict: "changes", risk: "medium", text: "x".repeat(2000) });
+  for (let i = 0; i < 20; i++) m.addThread("T1", { kind: "progress", stage: "build", role: "implement", text: "Step " + i });
+  const history = m.history("T1");
+  expect(history).toBe("Brief: Do a.\n\nReview from codex · changes · medium risk:\n" + "x".repeat(1500) + "…");
+});

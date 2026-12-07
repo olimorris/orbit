@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { log } from "../log.ts";
 import { checkSpec } from "./spec.ts";
+import type { Stage } from "../tui/theme.ts";
+import type { NewThreadEvent } from "./thread.ts";
 
 /**
  * How a stage agent hands its work to Ratchet: by calling a tool, never by what it says. Each stage agent session
  * gets a Grant: its own MCP URL with a token Ratchet maps back to a task and a role. The session sees only its own
- * submit tool, report_blocked and the knowledge tools. A submission is checked against a schema before Ratchet takes it.
+ * submit tool, report_blocked, report_progress and the knowledge tools. A submission is checked against a schema before Ratchet takes it.
  */
 
 export type StageRole = "spec" | "research" | "design" | "implement" | "review";
@@ -14,6 +16,14 @@ export type StageRole = "spec" | "research" | "design" | "implement" | "review";
 export const ROLE_TOOL = { spec: "submit_spec", research: "submit_research", design: "submit_design", implement: "submit_build", review: "submit_verdict" } as const satisfies Record<StageRole, string>;
 export type SubmitTool = (typeof ROLE_TOOL)[StageRole];
 export const BLOCKED_TOOL = "report_blocked";
+export const PROGRESS_TOOL = "report_progress";
+type StageTool = SubmitTool | typeof BLOCKED_TOOL | typeof PROGRESS_TOOL;
+
+/** The stage a role works in. A thread event's stage comes from here, never from the agent. */
+const ROLE_STAGE: Record<StageRole, Stage> = { spec: "spec", research: "build", design: "build", implement: "build", review: "review" };
+
+/** A thread event a stage session causes: what it handed in, or a line of progress. */
+export type StageEvent = Extract<NewThreadEvent, { kind: "result" | "progress" }>;
 
 /** What a session handed over: the validated arguments of its submit tool, or why it can't go on. */
 export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<string, any> } | { kind: "blocked"; reason: string };
@@ -21,7 +31,7 @@ export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<strin
 type Prop = { type: "string" | "array"; description: string; enum?: string[] };
 export type StageToolDef = { description: string; properties: Record<string, Prop>; required: string[] };
 
-export const STAGE_TOOLS: Record<SubmitTool | typeof BLOCKED_TOOL, StageToolDef> = {
+export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
   submit_spec: {
     description: "Hand in the task's spec. Call it once the spec is written, and again with the whole revised spec when the user replies. Ratchet checks it has every heading from the spec template and at least one backticked owned path, and tells you what's missing.",
     properties: { markdown: { type: "string", description: "The whole spec in markdown, following the spec template's headings. No code fence around it." } },
@@ -57,6 +67,11 @@ export const STAGE_TOOLS: Record<SubmitTool | typeof BLOCKED_TOOL, StageToolDef>
     properties: { reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" } },
     required: ["reason"],
   },
+  report_progress: {
+    description: "Post a one-line update to the task's thread while you work, such as what you're doing now. It isn't a hand-in and doesn't end your turn, so carry on after it.",
+    properties: { text: { type: "string", description: "One short line, like: Running the tests" } },
+    required: ["text"],
+  },
 };
 
 const text = (name: string) => z.string({ error: `${name} must be a string` }).trim().min(1, `${name} can't be empty`);
@@ -72,13 +87,14 @@ const schemas = {
     findings: z.array(text("a finding"), { error: "findings must be an array of strings" }),
   }).refine((v) => v.verdict === "approve" || v.findings.length > 0, { path: ["findings"], message: 'a verdict of "changes" needs at least one finding saying what to change' }),
   report_blocked: z.strictObject({ reason: text("reason") }),
+  report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
 };
 
 /** What a session's checks can depend on. The spec's is its template. */
 export type GrantContext = { template?: string };
 
 /** Checks a tool call's arguments. The error says what to fix, for the agent to read. */
-export function validate(tool: SubmitTool | typeof BLOCKED_TOOL, args: unknown, context: GrantContext = {}): { ok: true; value: Record<string, any> } | { ok: false; error: string } {
+export function validate(tool: StageTool, args: unknown, context: GrantContext = {}): { ok: true; value: Record<string, any> } | { ok: false; error: string } {
   const parsed = schemas[tool].safeParse(args);
   if (!parsed.success) return { ok: false, error: `${tool} was refused:\n` + parsed.error.issues.map((i) => `- ${i.path.length ? i.path.join(".") + ": " : ""}${i.message}`).join("\n") + "\nFix it and call \`" + tool + "\` again." };
   const value = parsed.data as Record<string, any>;
@@ -105,7 +121,19 @@ export class Grant {
   }
 
   /** The tools this session can call, besides the knowledge tools. */
-  get tools(): string[] { return [this.tool, BLOCKED_TOOL]; }
+  get tools(): string[] { return [this.tool, BLOCKED_TOOL, PROGRESS_TOOL]; }
+
+  /** Who a thread event is from: this session's stage and role, and a reviewer's name. */
+  get from() { return { stage: ROLE_STAGE[this.role], role: this.role, ...(this.role === "review" ? { reviewer: this.session } : {}) }; }
+
+  /** What a hand-in puts in the task's thread. The spec stage puts nothing: its drafts arrive as messages. */
+  result(value: Record<string, any>): StageEvent | undefined {
+    if (this.role === "spec") return undefined;
+    const at = { kind: "result" as const, ...this.from };
+    if (this.role !== "review") return { ...at, text: String(value.notes ?? value.design ?? value.summary) };
+    const findings = (value.findings as string[]).map((f) => "- " + f.replace(/\s+/g, " ")).join("\n");
+    return { ...at, verdict: value.verdict, risk: value.risk, text: [value.summary, findings].filter(Boolean).join("\n\n") };
+  }
 
   get url(): string { return this.stages.urlFor(this.token); }
 
@@ -133,10 +161,15 @@ export class Grant {
       log("mcp", "stage_denied", { ...at, error }, this.task);
       return { ok: false, error };
     }
-    const checked = validate(tool as SubmitTool | typeof BLOCKED_TOOL, args, this.context);
+    const checked = validate(tool as StageTool, args, this.context);
     if (!checked.ok) {
       log("mcp", "stage_rejected", { ...at, error: checked.error }, this.task);
       return checked;
+    }
+    if (tool === PROGRESS_TOOL) {
+      log("mcp", "stage_progress", at, this.task);
+      this.stages.onProgress?.(this.task, { kind: "progress", ...this.from, text: checked.value.text });
+      return { ok: true, text: "Noted. Carry on." };
     }
     if (tool === BLOCKED_TOOL) {
       this.got = { kind: "blocked", reason: checked.value.reason };
@@ -156,6 +189,8 @@ export class Grant {
 export class Stages {
   /** Where the MCP server listens, such as http://127.0.0.1:51234. Set when it starts. */
   base?: string;
+  /** Takes each progress line a session posts. */
+  onProgress?: (task: string, event: StageEvent) => void;
   private grants = new Map<string, Grant>();
 
   /** Opens a session's grant. Its URL carries a token nobody can guess. */

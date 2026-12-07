@@ -48,6 +48,8 @@ function heavy() {
   // Rounds with dividers, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
   model.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: Date.now() + 1 });
   model.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
+  model.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
+  model.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
   model.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++) model.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress" });
   model.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });

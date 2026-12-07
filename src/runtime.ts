@@ -117,6 +117,7 @@ export async function startRuntime(opts: {
     card: (c) => model.message(c),
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text) => model.addThread(id, { kind: "move", stage: "build", text }),
+    report: (id, event) => model.addThread(id, event),
     answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
     feed: (id, item) => model.feed(id, item),
     notice: (text, tone) => model.notice(text, tone),

@@ -8,7 +8,7 @@ import { log, logError } from "../log.ts";
 import { UsageLimitError, usageLimit } from "../acp/limits.ts";
 import { parseOwnedPaths } from "./spec.ts";
 import { combine, trim, verdictText, type Verdict } from "./review.ts";
-import { Stages, type GrantContext, type Grant, type Handoff, type StageRole } from "./stages.ts";
+import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { counted, spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
@@ -29,6 +29,8 @@ export type Listener = {
   brief?(taskId: string, text: string): void;
   /** A line in a task's thread, such as a round that escalated to a stronger agent. */
   thread?(taskId: string, text: string): void;
+  /** A stage agent's hand-in or progress line, for its task's thread. */
+  report?(taskId: string, event: StageEvent): void;
   feed(taskId: string, item: FeedItem): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
@@ -134,6 +136,7 @@ export class Engine {
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
   ) {
+    this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     // Every session is tracked, so ratchet halt can stop them all.
     const start = this.startAgent;
     this.startAgent = async (o) => {
@@ -1399,6 +1402,8 @@ export class Engine {
       try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, attempt === 0 ? images : undefined); }
       catch (e) { w.grant.take(); throw e; }
       const got = w.grant.take();
+      const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
+      if (result) this.on.report?.(task.id, result);
       if (w.watch && before) await this.untouched(task, who, w.watch, before);
       const limit = usageLimit(w.text);
       if (limit) throw new UsageLimitError(limit);

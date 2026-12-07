@@ -1,4 +1,5 @@
 import type { Stage } from "../tui/theme.ts";
+import type { StageRole } from "./stages.ts";
 import type { Task } from "./store.ts";
 
 /** How a message was answered: a or r, a written reply, or the orchestrator dealt with it. */
@@ -30,10 +31,20 @@ export type ThreadEvent =
   | { kind: "answer"; at: number; id: string; answer: Answer }
   /** Your words outside an answer, or the orchestrator's reply to them. */
   | { kind: "say"; at: number; from: "you" | "orchestrator"; text: string }
-  | { kind: "move"; at: number; stage: Stage; text: string };
+  | { kind: "move"; at: number; stage: Stage; text: string }
+  /** What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. */
+  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string }
+  /** One line a stage agent posted while it worked. */
+  | { kind: "progress"; at: number; stage: Stage; role: StageRole; reviewer?: string; text: string };
 
 /** A thread event as callers give it: the time is filled in when left out. */
 export type NewThreadEvent = ThreadEvent extends infer E ? (E extends { at: number } ? Omit<E, "at"> & { at?: number } : never) : never;
+
+/** The line above a result, like "Build summary" or "Review from codex · changes · medium risk". */
+export function resultLabel(e: Extract<ThreadEvent, { kind: "result" }>): string {
+  if (e.role === "review") return `Review from ${e.reviewer} · ${e.verdict} · ${e.risk} risk`;
+  return { research: "Research notes", design: "Design", implement: "Build summary", spec: "Spec" }[e.role];
+}
 
 /**
  * What has happened to a task, like "build → review, 1 review", and where it stands, like "waiting on you".
