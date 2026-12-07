@@ -1206,7 +1206,8 @@ export class Engine {
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const session = await this.startAgent({ ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }] });
-      await this.ran(task, role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent);
+      // The caller doesn't hold the session yet, so a failed save has to close it here.
+      await this.ran(task, role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
     } catch (e) {
       grant.close();

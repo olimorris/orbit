@@ -132,3 +132,21 @@ test("the task records each step's agents and models, with no repeats, and keeps
   expect(saved?.models?.implement).toEqual(["claude/sonnet", "claude/opus"]);
   expect(saved?.models?.review?.toSorted()).toEqual(["claude", "claude/opus"]);
 });
+
+test("a session whose model can't be saved is closed", async () => {
+  const repo = await tempRepo();
+  let started = 0, closed = 0;
+  const store = new TaskStore(repo);
+  const save = store.save.bind(store);
+  // Only the save that records the model fails, so the task can still be marked blocked.
+  let failed = false;
+  store.save = async (task) => { if (task.models && !failed) { failed = true; throw new Error("disk full"); } await save(task); };
+  const engine = new Engine(repo, defaultWorkflow, store,
+    async () => { started++; return { async prompt() {}, async cancel() {}, close() { closed++; } }; },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+  servers.push(serveMcp(engine, store));
+  await engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => closed > 0);
+  expect(closed).toBe(started);
+});
