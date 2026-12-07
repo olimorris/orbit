@@ -843,6 +843,8 @@ test("pressing a opens the next waiting task's thread", async () => {
 test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   const t = await setup(130);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
+  // Nothing new in T3, so it opens at the bottom.
+  t.model.loadSeen({ T3: Date.now() + 1000 });
   await toTasks(t);
   const bottom = t.captureCharFrame();
   expect(bottom).toContain("line 59");
@@ -859,6 +861,78 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   await settle(t);
   expect(t.captureCharFrame()).toBe(up);
   expect(t.model.state.thread).toBe("T3");
+});
+
+/** The thread's first row: the one under its header. */
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 1]!; };
+/** T3 with 40 events you've seen and 40 you haven't. */
+const unread = async () => {
+  const t = await setup(130);
+  const seen = Date.now() + 1000;
+  for (let i = 0; i < 40; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "old " + i, at: seen - 1 });
+  for (let i = 0; i < 40; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "fresh " + i, at: seen + 1 });
+  t.model.loadSeen({ T3: seen });
+  return t;
+};
+const atMarker = (t: Setup) => {
+  const f = t.captureCharFrame();
+  expect(t.model.state.thread).toBe("T3");
+  expect(threadTop(f)).toContain("── new ──");
+  expect(f).toContain("fresh 0");
+  expect(f).not.toContain("fresh 39");
+};
+
+test("a thread with unread events opens with the new marker at the top on tab, and ctrl+d scrolls on from there", async () => {
+  const t = await unread();
+  await toTasks(t);
+  await settle(t);
+  atMarker(t);
+  const opened = t.captureCharFrame();
+  t.mockInput.pressKey("d", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toBe(opened);
+  expect(t.captureCharFrame()).not.toContain("── new ──");
+  expect(t.captureCharFrame()).not.toContain("old 39");
+});
+
+test("a thread with unread events opens with the new marker at the top on j/k", async () => {
+  const t = await unread();
+  t.model.openThread("T6");
+  await settle(t);
+  t.mockInput.pressKey("k");
+  await settle(t);
+  await settle(t);
+  atMarker(t);
+});
+
+test("a thread with unread events opens with the new marker at the top on a click", async () => {
+  const t = await unread();
+  t.model.openThread("T6");
+  await settle(t);
+  const rows = t.captureCharFrame().split("\n");
+  const row = rows.findIndex((l) => /T3 +ACP/.test(l));
+  await t.mockMouse.click(rows[row]!.search(/T3 +ACP/), row);
+  await settle(t);
+  await settle(t);
+  atMarker(t);
+});
+
+test("a thread with nothing new opens at the bottom, the first time and after", async () => {
+  const t = await setup(130);
+  for (let i = 0; i < 60; i++) t.model.addThread("T4", { kind: "say", from: "orchestrator", text: "line " + i });
+  const check = async () => {
+    t.model.openThread("T4");
+    await settle(t);
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("line 59");
+    expect(t.captureCharFrame()).not.toContain("── new ──");
+  };
+  expect(t.model.state.seen.T4).toBeUndefined();
+  await check();
+  t.model.toggleScreen();
+  await Bun.sleep(5);
+  await settle(t);
+  await check();
 });
 
 test("a wide-character tool title is cut with … inside the row", async () => {

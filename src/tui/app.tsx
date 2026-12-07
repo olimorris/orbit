@@ -12,7 +12,7 @@ import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
-import { AnswerKeys, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
 
 export const PANEL_WIDTH = 40;
 /** Below this width the task panel collapses so the chat keeps its room. */
@@ -554,7 +554,14 @@ export function App(props: AppProps) {
   let chat: ScrollBoxRenderable | undefined;
   createEffect(on(() => s.items.filter((x) => x.kind === "you").length, () => chat?.scrollTo(Infinity), { defer: true }));
 
-  createEffect(on(() => s.thread, () => threadScroll?.scrollTo(Infinity), { defer: true }));
+  // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
+  // opens it too, so the screen is watched as well. The marker has a position only after layout.
+  createEffect(on(() => [s.screen, s.thread], () => {
+    const box = threadScroll;
+    if (s.screen !== "tasks" || !box || box.isDestroyed) return;
+    box.scrollTo(Infinity);
+    box.afterLayout(() => box.scrollChildIntoView(NEW_MARKER_ID, { align: "start" }));
+  }, { defer: true }));
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
