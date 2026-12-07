@@ -7,6 +7,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
+import { statusParts, taskStatus } from "../tasks/thread.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -104,6 +105,23 @@ export function ThreadHeader(props: { task: Task; agent?: string; width: number;
       {h().tail.slice(2 + props.task.stage.length)}
     </text>
   );
+}
+
+/** The status fitted to the width. Where the task stands stays whole, so the history is cut first. */
+export function fitStatus(task: Task, events: ThreadEvent[], width: number): string {
+  const full = taskStatus(task, events);
+  if (Bun.stringWidth(full) <= width) return full;
+  const { happened, stands } = statusParts(task, events);
+  const tail = " · " + stands;
+  const room = width - Bun.stringWidth(tail);
+  if (happened && room > 0) return clip(happened, room) + tail;
+  // With no room left for the space after "…", the cut marker still fits against the "·".
+  return happened && room === 0 ? "…· " + stands : clip(stands, width);
+}
+
+/** The line under the header: what has happened to the task and where it stands. It never wraps. */
+export function ThreadStatus(props: { task: Task; events?: ThreadEvent[]; width: number }) {
+  return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{fitStatus(props.task, props.events ?? [], props.width)}</text>;
 }
 
 /** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */

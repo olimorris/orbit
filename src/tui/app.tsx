@@ -12,7 +12,7 @@ import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
-import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark, foldedTools } from "./thread.tsx";
+import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
 export const PANEL_WIDTH = 40;
 /** Below this width the task panel collapses so the chat keeps its room. */
@@ -705,6 +705,7 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
+                      <ThreadStatus task={t()} events={s.threads[t().id]} width={chatWidth()} />
                       <scrollbox ref={(el: ScrollBoxRenderable) => (threadScroll = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }} visible={!s.breakdown}>
                         <ThreadBody model={m} taskId={t().id} width={chatWidth()} />
                       </scrollbox>

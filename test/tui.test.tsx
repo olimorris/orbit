@@ -926,8 +926,8 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   expect(t.model.state.thread).toBe("T3");
 });
 
-/** The thread's first row: the one under its header. */
-const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 1]!; };
+/** The thread's first row: the one under its header and status line. */
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 2]!; };
 /** T3 with 40 events you've seen and 40 you haven't. */
 const unread = async () => {
   const t = await setup(130);
@@ -1371,4 +1371,33 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   const f = t.captureCharFrame();
   expect(f).not.toContain("Read chat.ts");
   expect(f).toContain("1 tool call · t to show");
+});
+
+test("the status line stays under the header in the cost view", async () => {
+  const t = await setup(130, 24);
+  await toTasks(t);
+  t.mockInput.pressKey("c");
+  await settle(t);
+  const lines = t.captureCharFrame().split("\n");
+  expect(t.captureCharFrame()).toContain("cache reads");
+  expect(lines[2]).toContain("build → review · waiting on you");
+});
+
+test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
+  const t = await setup(130, 24);
+  for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
+  await toTasks(t);
+  const top = () => t.captureCharFrame().split("\n").slice(1, 3);
+  const before = top();
+  expect(before[0]).toContain("T3 ACP session wrapper");
+  expect(before[1]).toContain("build → review · waiting on you");
+  const span = t.captureSpans().lines[2]!.spans.find((x) => x.text.includes("waiting on you"))!;
+  const { colour } = await import("../src/tui/theme.ts");
+  const { parseColor } = await import("@opentui/core");
+  expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
+  const body = t.captureCharFrame();
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toBe(body);
+  expect(top()).toEqual(before);
 });
