@@ -254,6 +254,7 @@ Ratchet's merge gate applies the merge policy. A task PR opens as a draft, title
 - its required checks pass
 - its risk is at or below `merge.maxRisk`
 - it touches no protected path
+- it changes nothing under `src/acp/`, since those changes need a live agent test first
 - no reviewer was overruled
 - it stays within `maxLines`, `maxFiles`, `perRun` and the cooldown
 
@@ -514,6 +515,7 @@ Done:
 - Cost by stage (7 Dec 2026). `c` in a thread shows the task's tokens, cache reads and models by stage. Tested with fakes. Not checked against a live agent
 - Context fill and task totals (7 Dec 2026). The input's rule shows how full the orchestrator's context is, and each thread's header shows the task's counted tokens. Tested with fakes. Not checked against a live agent
 - A merge conflict goes to the worker (7 Dec 2026). A conflict in any file at the pre-PR rebase is resolved by the task's worker, then the checks run, and failures get up to 2 fix turns. Before, a code conflict blocked the task and retrying only failed again. Tested with fakes (`test/queue.test.ts`). Not checked against a live agent
+- A live test before an `src/acp/` merge (7 Dec 2026). The gate holds any PR that changes a file under `src/acp/`, and any PR whose changes it can't list. You run the live test and merge it with `a`. Tested in `test/gate.test.ts`
 
 ### Open questions
 
