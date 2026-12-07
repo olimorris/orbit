@@ -29,8 +29,11 @@ test("appends in the background without a flush", async () => {
   log("tui", "send", { text: "x" });
   // The append lands on its own, with no flush. Wait for it rather than a fixed time: a busy CI runner is slow.
   const read = () => { try { return lines(file).map((l) => l.event); } catch { return []; } };
-  for (const end = Date.now() + 10_000; read().length < 2 && Date.now() < end;) await Bun.sleep(20);
-  expect(read()).toEqual(["launch", "send"]);
+  for (const end = Date.now() + 10_000; !read().includes("send") && Date.now() < end;) await Bun.sleep(20);
+  // The log is one sink for the whole process, so a git command still finishing from an earlier test file can add its own line.
+  const events = read();
+  expect(events[0]).toBe("launch");
+  expect(events.filter((e) => e === "send")).toEqual(["send"]);
 });
 
 test("cuts long text to about 2000 chars, nested too", () => {
