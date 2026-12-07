@@ -3,6 +3,7 @@ import { $ } from "bun";
 import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
 import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
 
@@ -125,6 +126,45 @@ test("removeWorktree leaves one with uncommitted changes, and removes a clean on
   await $`git reset -q`.cwd(w.path).quiet();
   await $`rm tracked.txt`.cwd(w.path).quiet();
   expect(await removeWorktree(dir, w.path)).toBe(true);
+});
+
+test("a new task starts from the base branch on origin, and the local branch and checkout stay put", async () => {
+  const dir = await repo();
+  const local = (await headSha(dir))!;
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  dirs.push(remote);
+  await $`git branch -m trunk && git clone -q --bare ${dir} ${remote} && git remote add origin ${remote}`.cwd(dir).quiet();
+  // Someone else's merge: origin moves on, and this repo hasn't fetched it.
+  const ahead = (await $`git -c user.name=t -c user.email=t@t commit-tree -p trunk -m ahead ${"trunk^{tree}"}`.cwd(remote).text()).trim();
+  await $`git update-ref refs/heads/trunk ${ahead}`.cwd(remote).quiet();
+  // The user is on a branch of their own.
+  await $`git checkout -qb mine`.cwd(dir).quiet();
+
+  const w = await addWorktree(dir, "T1", "A");
+  expect(w.base).toBe(ahead);
+  expect(await headSha(w.path)).toBe(ahead);
+  expect((await $`git rev-parse origin/trunk`.cwd(dir).text()).trim()).toBe(ahead);
+  expect((await $`git rev-parse trunk`.cwd(dir).text()).trim()).toBe(local);
+  expect(await headSha(dir)).toBe(local);
+  expect((await $`git branch --show-current`.cwd(dir).text()).trim()).toBe("mine");
+  expect((await $`git config --get branch.${w.branch}.merge`.cwd(dir).nothrow().quiet()).exitCode).not.toBe(0);
+});
+
+test("with no remote, or an origin that can't be reached, a task starts from local HEAD and the log says why", async () => {
+  const dir = await repo();
+  const file = join(dir, ".ratchet/state/log.jsonl");
+  initLog(dir, {}, file);
+  try {
+    expect((await addWorktree(dir, "T1", "A")).base).toBe((await headSha(dir))!);
+    await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
+    expect((await addWorktree(dir, "T2", "B")).base).toBe((await headSha(dir))!);
+  } finally {
+    stopLog();
+  }
+  const lines = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l));
+  const fallbacks = lines.filter((l) => l.event === "base_fallback");
+  expect(fallbacks.map((l) => l.why)).toEqual(["no remote", "fetch failed"]);
+  expect(fallbacks[1].branch).toBe("main");
 });
 
 test("openPr pushes the branch and returns the PR url gh prints", async () => {
