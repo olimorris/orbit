@@ -290,7 +290,7 @@ test("tasks that share only SPEC.md run at once", () => {
   expect(overlaps(["SPEC.md"], ["SPEC.md"])).toBe(true);
 });
 
-type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; land?: (repo: string) => Promise<void> };
+type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; owned?: string[]; land?: (repo: string) => Promise<void> };
 
 /** T1 and T2 build at once. T1 lands on main first, so T2's rebase meets it. resolve and fix are what T2's worker writes. */
 async function docsConflict(files: { t1: Record<string, string>; t2: Record<string, string> }, resolve: Record<string, string>, o: Conflict = {}) {
@@ -307,7 +307,7 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
     },
   }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] } } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
-  await h.engine.createTask({ title: "Two", brief: "b", owned: [...Object.keys(files.t2)] });
+  await h.engine.createTask({ title: "Two", brief: "b", owned: o.owned ?? [...Object.keys(files.t2)] });
   // Both own SPEC.md, and both build at once.
   await until(() => h.status("T1") === "working" && h.status("T2") === "working");
   await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-"))).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify([...h.tasks.values()].map((t) => [t.id, t.stage, t.status, t.note]))}`); });
@@ -394,6 +394,19 @@ test("leftover markers block the task with the branch as it was, and a send-back
   await until(() => f.opened.some((o) => o.branch === t2.branch));
   expect(workerPrompts(h).at(-1)).toContain("## From the orchestrator\nKeep both lines.");
   expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
+});
+
+test("an aborted rebase leaves none of the worker's new files behind", async () => {
+  const resolve: Record<string, string> = { "README.md": markers, "extra.txt": "left over\n" };
+  const { repo, h, f } = await docsConflict(code, resolve, { onMain, owned: ["README.md", "extra.txt"] });
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2.status).toBe("blocked");
+  expect(await Bun.file(join(t2.worktree!, "extra.txt")).exists()).toBe(false);
+  delete resolve["extra.txt"];
+  resolve["README.md"] = "both\n";
+  await h.engine.sendBack("T2", "Again.");
+  await until(() => f.opened.some((o) => o.branch === t2.branch));
+  expect((await $`git ls-tree --name-only ${t2.branch}`.cwd(repo).text()).split("\n")).not.toContain("extra.txt");
 });
 
 test("a conflicted file outside the owned paths isn't reverted", async () => {

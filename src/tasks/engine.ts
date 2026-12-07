@@ -79,6 +79,8 @@ export const MAX_ROUNDS = 2;
  */
 /** The task file naming what a worker resolved in a rebase, until the checks pass. */
 const UNCHECKED = "rebase.json";
+/** The task file there while a rebase runs, naming what was already uncommitted before it. */
+const REBASING = "rebasing.json";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -1011,8 +1013,8 @@ export class Engine {
     try {
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
       if (task.worktree) {
-        // A rebase Ratchet closed during is dropped first, so conflict markers are never committed.
-        await git.rebaseAbort(task.worktree);
+        // A rebase Ratchet closed during is dropped first, so nothing from it is committed. An open PR's isn't Ratchet's.
+        if (!task.pr) await this.dropRebase(task);
         await this.commit(task, await this.unchecked(task));
       }
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
@@ -1075,30 +1077,41 @@ export class Engine {
     // Without origin's base branch there's nothing to rebase onto. The PR opens as it is, and GitHub says what's wrong.
     if (!(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
     const resolved = new Set(await this.unchecked(task));
-    let conflicted = false;
+    await this.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
     try {
       let r = await git.rebaseOnto(wt, onto, task.base!);
       for (let round = 0; r.conflicts.length; round++) {
         if (round >= 10) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`);
         log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
-        conflicted = true;
         for (const f of r.conflicts) resolved.add(f);
+        // Kept on disk until the checks pass, so a retry or a reload still runs them. Written before the rebase can finish.
+        await this.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
         const edited = await this.resolveConflicts(task, onto, r.conflicts, note);
         const left = await git.withMarkers(wt, r.conflicts);
         if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
         r = await git.rebaseContinue(wt, [...new Set([...r.conflicts, ...edited])]);
       }
     } catch (e) {
-      await git.rebaseAbort(wt);
+      await this.dropRebase(task);
       throw e;
     }
+    await this.store.write(task.id, REBASING, "");
     const base = await git.revParse(wt, onto);
     this.base.set(task.id, base);
     await this.update(task, { base });
-    // Kept on disk until the checks pass, so a retry or a reload still runs them.
-    if (conflicted) await this.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
     log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
     return true;
+  }
+
+  /** Aborts an unfinished rebase and removes what it left behind, such as a new file the worker made, which an abort keeps. */
+  private async dropRebase(task: Task) {
+    const wt = task.worktree!;
+    await git.rebaseAbort(wt);
+    const before = await this.store.read(task.id, REBASING);
+    if (!before) return;
+    const had = new Set<string>(JSON.parse(before));
+    await git.revertPaths(wt, (await git.dirtyFiles(wt)).filter((f) => !had.has(f)));
+    await this.store.write(task.id, REBASING, "");
   }
 
   /** The files the worker resolved in a rebase whose checks haven't passed yet. Empty when none are waiting. */
