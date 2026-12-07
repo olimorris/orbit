@@ -460,15 +460,12 @@ export function App(props: AppProps) {
       return;
     }
     if (s.screen === "tasks") {
-      // A reply answers the thread's latest waiting message, if any, and goes on to the spec agent or the orchestrator.
-      // onReply records it in the thread before it returns, so the thread is up to date when the view moves on.
+      // A reply goes to the spec agent or the orchestrator. It answers nothing, so the view stays on the thread.
+      // onReply records it in the thread before it returns, so scrolling to the end shows it.
       const id = s.thread;
       if (!id) return;
-      const msg = m.current();
-      const before = m.waitingTasks();
       props.onReply?.(id, text, images.length ? images : undefined);
       m.setReplying(false);
-      if (msg) m.advance(id, before);
       threadScroll?.scrollTo(Infinity);
     } else { log("tui", "send", { text, ...(images.length ? { images: images.length } : {}) }); props.onSubmit(text, images.length ? images : undefined); }
     clearInput();

@@ -177,10 +177,33 @@ test("i writes a reply, which goes to the orchestrator, and the chat gets one li
   expect(t.sent).toEqual([]);
   expect(t.model.typing()).toBe(false);
   expect(t.model.state.items.at(-1)).toEqual({ kind: "record", answer: "reply", text: "You replied about T3" });
-  expect(t.model.state.thread).toBe("T6");
-  t.model.openThread("T3");
+  // The reply answers nothing: the view stays, and the message still waits with its rail and keys.
+  expect(t.model.state.thread).toBe("T3");
+  expect(t.model.waitingTasks()).toEqual(["T3", "T6"]);
+  expect(t.model.current()?.id).toBe("T3-review");
+  expect(t.model.taskGroups().waiting.map((x) => x.id)).toContain("T3");
+  expect(t.model.state.threads["T3"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "fix the leak first" });
+  const f = t.captureCharFrame();
+  expect(f).toContain("› fix the leak first");
+  expect(f).toContain("Needs you · From Reviewers");
+  expect(f).toContain("a approve   r reject");
+});
+
+test("a still answers a message after replies to it, and then moves on", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  for (const text of ["fix the leak first", "and add a test"]) {
+    t.mockInput.pressKey("i");
+    await settle(t);
+    await t.mockInput.typeText(text);
+    t.mockInput.pressEnter();
+    await settle(t);
+  }
+  t.mockInput.pressKey("a");
   await settle(t);
-  expect(t.captureCharFrame()).toContain("› fix the leak first");
+  expect(t.decided).toEqual(["T3-review approve"]);
+  expect(t.model.state.messages.find((x) => x.id === "T3-review")?.answer).toEqual({ kind: "yes", text: "approved" });
+  expect(t.model.state.thread).toBe("T6");
 });
 
 test("a reply with nothing waiting is still said in the thread", async () => {

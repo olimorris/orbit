@@ -31,7 +31,7 @@ export type Status = {
   waiting: WaitingView[];
   orchestrator: "idle" | "busy";
   halted: boolean;
-  /** Something is waiting on the user. */
+  /** A message is waiting that you haven't replied to. `ratchet wait` returns on it. */
   needsYou: boolean;
   /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
   settled: boolean;
@@ -46,12 +46,18 @@ export function status(rt: Runtime): Status {
   const waitingTasks = new Set(waiting.map((m) => m.taskId));
   const tasks = model.state.tasks.map((t): TaskView => ({ id: t.id, title: t.title, stage: t.stage, status: t.status, step: t.step, note: t.note, pr: t.pr, waiting: waitingTasks.has(t.id) }));
   const idle = rt.isIdle();
+  // A message you've replied to still waits, but it's old news to `wait`: the next new one is what you're after.
+  const replied = (m: Message) => {
+    const events = model.state.threads[m.taskId] ?? [];
+    const at = events.findLastIndex((e) => e.kind === "message" && e.message.id === m.id);
+    return events.slice(at + 1).some((e) => e.kind === "say" && e.from === "you");
+  };
   return {
     tasks,
     waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",
     halted: model.state.halted,
-    needsYou: waiting.length > 0,
+    needsYou: waiting.some((m) => !replied(m)),
     settled: waiting.length === 0 && idle && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
   };
 }
