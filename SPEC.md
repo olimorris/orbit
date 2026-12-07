@@ -154,7 +154,7 @@ The orchestrator is a long-running agent session, driven over ACP, with skills a
 
 - It conducts, and never plays. Each stage's own agent does that stage's work. The orchestrator writes each task a short brief, hands it on, and gets the best out of each agent. It never writes a spec, builds or reviews.
 - It talks to you in the chat: planning, reports and questions.
-- It decides each next move through Ratchet's MCP tools: `create_task`, `send_back`, `overrule`, `ask_user`, `prioritise`, `drop_task`, `update_roadmap` and `list_tasks`. Every tool answers at once. `create_task` returns the task's ID. `prioritise` puts a queued task first in line (see Running tasks in parallel). `update_roadmap` takes the whole roadmap as markdown and writes `ROADMAP.md`.
+- It decides each next move through Ratchet's MCP tools: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `ask_user`, `prioritise`, `drop_task`, `update_roadmap` and `list_tasks`. Every tool answers at once. `create_task` returns the task's ID. `prioritise` puts a queued task first in line (see Running tasks in parallel). `update_roadmap` takes the whole roadmap as markdown and writes `ROADMAP.md`.
 - It is read-only on every agent, and edits no file itself. `update_roadmap` is the one way `ROADMAP.md` changes. Claude's hook allows no edit and only reading commands. Codex runs in its `read-only` mode.
 - Ratchet wakes it, whichever agent it is. When a task stops (done, dropped, blocked or waiting on you), Ratchet starts a turn on the orchestrator with the news, as a "[Ratchet updates]" prompt. Every stop wakes it once, and a block that hasn't changed isn't announced again. News that doesn't need an answer, like a task picked up from the last run, waits for the orchestrator's next turn.
 - Every orchestrator turn is one Ratchet starts, and they run one at a time: your messages and wake-ups queue behind each other. Wake-ups and your chat messages are answered in the chat. Only a reply you write in a task's thread is answered in that thread ([0016](docs/adr/0016-answer-wake-ups-in-the-chat.md)).
@@ -212,6 +212,8 @@ A task's rounds are capped for its whole life, so it can't loop:
 ## Owned paths
 
 Each task owns a list of paths, set in its spec. A worker can only edit those. Ratchet blocks an edit outside them before it happens where the agent allows it, and puts it back after the turn where it doesn't. A worker that needs another file asks for it, and the orchestrator or you releases it. The orchestrator decides by default. It asks you only when your config says a release needs your approval, and then the TUI offers: allow once, release until merge or deny.
+
+Today a release works like this. A worker that needs another file blocks. The orchestrator calls `add_owned_paths` with the task, the paths and a reason, which works only on a blocked task. The paths are added to the task's own, and the reason goes in its thread and events. Any open worker session closes, since its edit guard holds the old paths. The orchestrator then calls `send_back`, and a new worker session starts with the wider paths. Approval by you isn't built yet.
 
 ### Every stage runs on any agent
 

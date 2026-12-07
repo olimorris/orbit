@@ -45,7 +45,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "overrule", "ask_user", "prioritise", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "add_owned_paths", "overrule", "ask_user", "prioritise", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -100,6 +100,42 @@ test("send_back refuses a task that can't go back, and sends a stopped one back 
   // Once it has gone back it is moving, so a second send_back is refused.
   const followed = await call(rpc, "send_back", { id: "T3", note: "again" });
   expect(followed.result.content[0].text).toContain("so there's nothing to send back");
+});
+
+test("add_owned_paths widens a blocked task's paths, and refuses anything else without changing it", async () => {
+  const { rpc, store, engine } = await setup();
+  const answered: string[] = [];
+  (engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  await store.save(task("T1", { status: "blocked", note: "Needs b" }));
+  await store.save(task("T2", { status: "working" }));
+  await store.save(task("T3", { status: "needs-you", stage: "review" }));
+  const add = async (a: object) => (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b", ...a })).result;
+  const refused = async (a: object, why: string) => {
+    const r = await add(a);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(why);
+  };
+  await refused({ id: "T9" }, "There's no task T9");
+  await refused({ id: "T2" }, "T2 is working");
+  await refused({ id: "T3" }, "T3 is needs-you");
+  await refused({ paths: [] }, "at least one path");
+  await refused({ paths: [" "] }, "at least one path");
+  await refused({ paths: ["src/b.ts", "/tmp/file"] }, "not /tmp/file.");
+  await refused({ paths: ["../file"] }, "not ../file.");
+  await refused({ paths: ["src/../../file"] }, "not src/../../file.");
+  await refused({ reason: "  " }, "needs a written reason");
+  expect((await store.load("T1"))!.owned).toEqual(["src/T1.ts"]);
+  expect((await store.load("T2"))!.owned).toEqual(["src/T2.ts"]);
+  expect(answered).toEqual([]);
+
+  const ok = await add({ paths: ["src/b.ts", "src/T1.ts", "./docs/", "src/b.ts"] });
+  expect(ok.isError).toBeUndefined();
+  expect(ok.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts, docs. It's still blocked: send_back it so its worker carries on.");
+  expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts", "docs"], status: "blocked", note: "Needs b" });
+  expect(answered).toEqual(["T1 added owned paths src/b.ts, docs: It needs b"]);
+  const events = await Bun.file(join(store.repo, ".ratchet/state/tasks/T1/events.jsonl")).text();
+  const choice = events.trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "choice");
+  expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
 });
 
 test("overrule records a reviewer's overrule, and refuses a task that isn't waiting at review", async () => {
