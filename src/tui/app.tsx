@@ -5,6 +5,8 @@ import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentu
 import { TextAttributes } from "@opentui/core";
 import { runShell } from "./shell.ts";
 import { log } from "../log.ts";
+import type { Image } from "../acp/session.ts";
+import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model } from "./model.ts";
@@ -18,12 +20,15 @@ export const PANEL_MIN_COLUMNS = 120;
 
 export type AppProps = {
   model: Model;
-  onSubmit: (text: string) => void;
+  /** A message in the chat. images are the ones pasted into it, in the order their [Image N] placeholders appear in text. */
+  onSubmit: (text: string, images?: Image[]) => void;
+  /** Reads the image a paste stands for, from the file it names or the system clipboard. Tests replace it. */
+  pasteImage?: (pasted: string) => Promise<Image | undefined>;
   onQuit: () => void;
   /** A decision you made on a message with a or r. The handler records it (recordDecision) before it returns, then acts on it. */
   onDecide?: (messageId: string, choice: "approve" | "reject") => void;
   /** A written reply in a task's thread. The handler records it (recordReply) before it returns. It goes to the spec agent in spec, and to the orchestrator otherwise. */
-  onReply?: (taskId: string, text: string) => void;
+  onReply?: (taskId: string, text: string, images?: Image[]) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
   agentFor?: (task: Task) => string | undefined;
   /** Runs a command for !, in the repo root. Without it, Ratchet runs it in the current directory. */
@@ -388,12 +393,44 @@ export function App(props: AppProps) {
   const [bang, setBang] = createSignal(false);
   /** The slash commands the input could mean, shown above it. */
   const [slash, setSlash] = createSignal<{ name: string; desc: string }[]>([]);
+  // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
+  let pasted: Image[] = [];
+  const clearInput = () => { input?.setText(""); pasted = []; };
+  /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
+  const imagesIn = (text: string) => {
+    const used = new Map<number, number>();
+    const images: Image[] = [];
+    const renumbered = text.replace(/\[Image (\d+)\]/g, (all, n) => {
+      const image = pasted[Number(n) - 1];
+      if (!image) return all;
+      if (!used.has(Number(n))) { images.push(image); used.set(Number(n), images.length); }
+      return `[Image ${used.get(Number(n))}]`;
+    });
+    return { text: renumbered, images };
+  };
+  /** A paste, or ctrl+v (no text): an image from the file it names or the clipboard goes in as [Image N]. Otherwise the text goes in as typed. */
+  const pasteInto = async (text: string) => {
+    const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
+    if (!input || input.isDestroyed) return;
+    if (!image) { if (text) input.insertText(text); return; }
+    pasted.push(image);
+    log("tui", "paste_image", { n: pasted.length, mimeType: image.mimeType, bytes: image.data.length });
+    input.insertText(`[Image ${pasted.length}]`);
+  };
+  const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
+    const text = new TextDecoder().decode(e.bytes);
+    // Text that isn't an image's path pastes as usual.
+    if (!mayBeImage(text)) return;
+    e.preventDefault();
+    void pasteInto(text);
+  };
   const send = () => {
-    const text = input?.plainText.trim() ?? "";
-    if (!text) return;
+    const typed = input?.plainText.trim() ?? "";
+    if (!typed) return;
+    const { text, images } = imagesIn(typed);
     const cmd = s.screen === "chat" ? slashMatches(text)[0] : undefined;
     if (cmd) {
-      input?.setText("");
+      clearInput();
       setInputLines(1);
       setSlash([]);
       log("tui", "slash", { name: cmd.name });
@@ -404,7 +441,7 @@ export function App(props: AppProps) {
     if (s.screen === "chat" && text.startsWith("!")) {
       const command = text.slice(1).trim();
       if (!command) return;
-      input?.setText("");
+      clearInput();
       setInputLines(1);
       setBang(false);
       log("tui", "shell", { command });
@@ -418,12 +455,12 @@ export function App(props: AppProps) {
       if (!id) return;
       const msg = m.current();
       const before = m.waitingTasks();
-      props.onReply?.(id, text);
+      props.onReply?.(id, text, images.length ? images : undefined);
       m.setReplying(false);
       if (msg) m.advance(id, before);
       threadScroll?.scrollTo(Infinity);
-    } else { log("tui", "send", { text }); props.onSubmit(text); }
-    input?.setText("");
+    } else { log("tui", "send", { text, ...(images.length ? { images: images.length } : {}) }); props.onSubmit(text, images.length ? images : undefined); }
+    clearInput();
     setInputLines(1);
   };
   // Wrapped lines count too, so a long line grows the box instead of scrolling out of sight.
@@ -431,6 +468,7 @@ export function App(props: AppProps) {
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let threadScroll: ScrollBoxRenderable | undefined;
   const measureInput = () => {
+    if (!input?.plainText) pasted = [];
     setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
     setSlash(s.screen === "chat" ? slashMatches(input?.plainText ?? "") : []);
     setInputLines(lines());
@@ -529,6 +567,10 @@ export function App(props: AppProps) {
         m.toggleScreen(); log("tui", "tab", { screen: s.screen });
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
+    ] },
+    // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
+    { enabled: () => m.typing(), bindings: [
+      { key: "ctrl+v", cmd: () => { void pasteInto(""); }, desc: "paste an image", group: "Anywhere" },
     ] },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
     { enabled: () => s.screen === "chat" && s.focus === "input", bindings: [
@@ -665,6 +707,7 @@ export function App(props: AppProps) {
               placeholder={s.screen === "tasks"
                 ? ""
                 : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
+              onPaste={onPaste}
               onContentChange={measureInput}
               onSizeChange={measureInput}
               onSubmit={send}

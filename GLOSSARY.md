@@ -83,6 +83,9 @@ _Avoid_: restart (that loses nothing only by luck), hot reload
 **Slash command**:
 A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
 
+**Image**:
+A picture pasted into the chat's input or a thread reply, shown as `[Image N]` and sent to the **Orchestrator** or **Spec agent** as an ACP `image` block with the message. An **Agent** that doesn't advertise image support is sent nothing.
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

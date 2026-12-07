@@ -77,3 +77,13 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   expect(await find(undefined, "merge:\n  maxRisk: low\n  required: [ci]\n")).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: none\n")).toBeUndefined();
 });
+
+test("doctor says per agent whether it takes pasted images, and a missing capability is a warning", async () => {
+  const dir = await repo();
+  const probe = (images: boolean) => async () => ({ options: [{ id: "effort", values: ["low"] }], images });
+  const line = async (images: boolean) => (await doctor(dir, { required: async () => ["ci"] }, probe(images), offline)).filter((c) => c.label.startsWith("Images"));
+  expect(await line(true)).toMatchObject([{ ok: true, label: "Images (claude)", detail: "takes pasted images" }]);
+  const without = await line(false);
+  expect(without).toMatchObject([{ ok: "warn", label: "Images (claude)", detail: "can't take pasted images" }]);
+  expect(formatChecks(without, { colour: false, repo: dir })).toContain("No problems, 1 warning");
+});

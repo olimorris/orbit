@@ -940,3 +940,89 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   await settle(t);
   expect(sent).toEqual(["/nope is a message"]);
 });
+
+/** An app whose pastes read from `queue`, one image per paste with no text (what a terminal sends for an image), and that records what it's sent. */
+async function pasting(queue: { data: string; mimeType: string }[]) {
+  const model = createModel();
+  const sent: { text: string; images?: unknown[] }[] = [];
+  const replies: { text: string; images?: unknown[] }[] = [];
+  const t = await testRender(() => (
+    <App model={model} onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })} onReply={(_, text, images) => replies.push({ text, images })}
+      pasteImage={async () => queue.shift()} />
+  ), { width: 100, height: 24 });
+  await t.renderOnce();
+  return { model, sent, replies, ...t };
+}
+const img = (n: number) => ({ data: `ZGF0YQ${n}`, mimeType: "image/png" });
+
+test("pasting an image puts [Image N] in the input, numbered from 1, and sending hands the images over", async () => {
+  const t = await pasting([img(1), img(2), img(3)]);
+  await t.mockInput.typeText("see ");
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  await t.mockInput.typeText(" and ");
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("see [Image 1] and [Image 2]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "see [Image 1] and [Image 2]", images: [img(1), img(2)] }]);
+  // The next message starts again at 1.
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Image 1]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent[1]).toEqual({ text: "[Image 1]", images: [img(3)] });
+});
+
+test("an image whose placeholder was deleted isn't sent, and the rest are numbered again", async () => {
+  const t = await pasting([img(1), img(2)]);
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  // Delete the first placeholder (9 characters), then paste another.
+  for (let i = 0; i < 9; i++) t.mockInput.pressBackspace();
+  await settle(t);
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "[Image 1]", images: [img(2)] }]);
+});
+
+test("ctrl+v reads the clipboard for an image, and a message with no image sends none", async () => {
+  const t = await pasting([img(1)]);
+  t.mockInput.pressKey("v", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Image 1]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.mockInput.typeText("plain");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "[Image 1]", images: [img(1)] }, { text: "plain", images: undefined }]);
+});
+
+test("a paste that holds text goes in as text, with no clipboard read", async () => {
+  const queue = [img(1)];
+  const t = await pasting(queue);
+  await t.mockInput.pasteBracketedText("some words");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("some words");
+  expect(t.captureCharFrame()).not.toContain("[Image");
+  expect(queue.length).toBe(1);
+});
+
+test("pasting an image in a thread reply sends it with the reply", async () => {
+  const t = await pasting([img(1)]);
+  t.model.setTasks([{ id: "T1", title: "x", stage: "build", status: "working", owned: [], risk: "low" } as never]);
+  t.model.openThread("T1");
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual([{ text: "[Image 1]", images: [img(1)] }]);
+});

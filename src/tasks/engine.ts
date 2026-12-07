@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentKind, AgentSession, SessionOptions } from "../acp/session.ts";
+import type { AgentEvent, AgentKind, AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
@@ -475,7 +475,7 @@ export class Engine {
    * calling submit_spec: it's stored as spec.md, and comes to the user as a new message. The session stays open for
    * the user's next reply.
    */
-  private async draftSpec(task: Task, reply?: string) {
+  private async draftSpec(task: Task, reply?: string, images?: Image[]) {
     this.hold(task.id);
     try {
       const spec = this.workflow.spec;
@@ -484,6 +484,7 @@ export class Engine {
       let prompt: string;
       if (w) {
         w.task = task;
+        if (images?.length && !w.session.images) return await this.noImages(task, "spec agent");
         prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
@@ -497,6 +498,8 @@ export class Engine {
         holder.grant = opened.grant;
         this.specs.set(task.id, holder);
         w = holder;
+        // The check is the session's: an agent that can't take images fails closed, and the spec stays waiting for a reply.
+        if (images?.length && !holder.session.images) return await this.noImages(task, "spec agent");
         const brief = (await this.store.read(task.id, "brief.md")) ?? "";
         const current = reply === undefined ? undefined : await this.store.read(task.id, "spec.md");
         prompt = specPrompt(task, brief, template);
@@ -504,7 +507,7 @@ export class Engine {
         if (reply !== undefined) prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}\n\nThe user replied:\n\n${reply}\n\nSubmit the whole revised spec with submit_spec.`;
       }
       for (let round = 0; ; round++) {
-        const { markdown } = await this.submission(task, "spec agent", w, prompt);
+        const { markdown } = await this.submission(task, "spec agent", w, prompt, round === 0 ? images : undefined);
         if ((await this.store.load(task.id))?.status === "dropped") return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems: string[] = [];
@@ -539,11 +542,23 @@ export class Engine {
   }
 
   /** The user's written reply about a task in spec goes to its spec agent, which revises the spec. */
-  async replySpec(id: string, text: string): Promise<boolean> {
+  async replySpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
     const task = await this.store.load(id);
     if (!task || task.stage !== "spec" || task.status !== "needs-you") return false;
-    void this.draftSpec(task, text);
+    // A spec agent already running that can't take images never gets the reply: nothing starts.
+    if (images?.length && this.specs.get(id) && !this.specs.get(id)!.session.images) { this.noImagesNotice(task, "spec agent"); return "no-images"; }
+    void this.draftSpec(task, text, images);
     return true;
+  }
+
+  private noImagesNotice(task: Task, who: string) {
+    this.on.notice(`${task.id}'s ${who} (${this.workflow.spec.agent}) can't take images, so your reply wasn't sent. Send it again without them.`, "bad");
+  }
+
+  /** The spec agent can't take images: say so, and leave the spec waiting for a reply. */
+  private async noImages(task: Task, who: string) {
+    this.noImagesNotice(task, who);
+    await this.update(task, { status: "needs-you" });
   }
 
   private feed(task: Task, step: string): (e: AgentEvent) => void {
@@ -1141,10 +1156,10 @@ export class Engine {
   }
 
   /** Sends the agent one prompt. It throws if the prompt errored or Ratchet is quitting, so the caller never uses a partial reply. */
-  private async ask(session: AgentSession, text: string) {
+  private async ask(session: AgentSession, text: string, images?: Image[]) {
     if (this.draining) throw new Paused("Ratchet is reloading");
     this.inflight++;
-    try { await session.prompt(text); } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
+    try { await session.prompt(text, images); } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
     finally { this.inflight--; this.checkDrained(); }
     if (this.closing) throw new Error("Ratchet is closing");
   }
@@ -1192,14 +1207,14 @@ export class Engine {
    * without calling it gets one reminder in the same session. Past that, this throws. What the agent says is never read
    * as a result, only for a usage limit. `who` names it in messages.
    */
-  private async handoff(task: Task, who: string, w: Seat, prompt: string): Promise<Handoff> {
+  private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Handoff> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
       w.text = "";
       w.denied = [];
       const before = w.watch ? await this.snapshot(w.watch) : undefined;
       w.grant.expect();
-      try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`); }
+      try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, attempt === 0 ? images : undefined); }
       catch (e) { w.grant.take(); throw e; }
       const got = w.grant.take();
       if (w.watch && before) await this.untouched(task, who, w.watch, before);
@@ -1214,8 +1229,8 @@ export class Engine {
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */
-  private async submission(task: Task, who: string, w: Seat, prompt: string): Promise<Record<string, any>> {
-    const got = await this.handoff(task, who, w, prompt);
+  private async submission(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Record<string, any>> {
+    const got = await this.handoff(task, who, w, prompt, images);
     if (got.kind === "blocked") {
       log("engine", "stage_agent_blocked", { who, reason: got.reason }, task.id);
       throw new StageBlocked(`The ${who} can't go on: ${trim(got.reason, 1000)}`);

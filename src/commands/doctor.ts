@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import type { AgentKind, OfferedOption } from "../acp/session.ts";
+import type { AgentKind, OfferedOption, Probed } from "../acp/session.ts";
 import { loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
@@ -18,7 +18,7 @@ const run: Exec = async (cmd, cwd) => {
 };
 
 /** Starts an agent far enough to read the config options it offers. `ratchet doctor` passes the real one, tests pass a fake. */
-export type Probe = (agent: AgentKind) => Promise<OfferedOption[]>;
+export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
 type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write" };
 
@@ -81,7 +81,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for Codex, the model and the effort.
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();
-    if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) found.set(kind, await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e)))));
+    // Whether each agent takes pasted images. A probe that only lists options says nothing about it.
+    const images = new Map<AgentKind, boolean>();
+    if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) {
+      const got = await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e))));
+      if (got instanceof Error || Array.isArray(got)) found.set(kind, got);
+      else { found.set(kind, got.options); images.set(kind, got.images); }
+    }
     for (const { label, ref, access } of roles) {
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
       const offered = found.get(ref.agent);
@@ -104,6 +110,11 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       }
       const kept = ref.agent === "codex" ? `sandbox mode ${access}` : "Ratchet's hook";
       add(!problems.length, label, `${shown} · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
+    }
+    // Pasted images go to the orchestrator and the spec agent. An agent that can't take them is a warning: messages with images are refused, the rest works.
+    for (const [kind, takes] of images) {
+      if (takes) add(true, `Images (${kind})`, "takes pasted images");
+      else add("warn", `Images (${kind})`, "can't take pasted images", `Messages with an [Image N] to ${kind} are refused. Text messages work as before.`);
     }
   }
 

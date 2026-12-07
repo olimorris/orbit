@@ -6,10 +6,13 @@ const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0"
 const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 122, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
 const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
+// FAKE_IMAGES=1 advertises capabilities.session.prompt.image. The "blocks" prompt says the content blocks the last prompt held.
+const takesImages = process.env.FAKE_IMAGES === "1";
 const refuseSystemPrompt = process.env.FAKE_REFUSE_SYSTEM_PROMPT === "1";
 let nextId = 1000;
 let nextMessage = 1;
 let sessionParams: unknown;
+let lastBlocks: unknown;
 // FAKE_MODES lists the values of the "mode" option (none at all when empty), FAKE_EFFORT_ID names an effort option and FAKE_EFFORTS its values.
 const modes = (process.env.FAKE_MODES ?? "auto").split(",").filter(Boolean);
 const effortId = process.env.FAKE_EFFORT_ID;
@@ -73,7 +76,8 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
   // A turn that ends, then a second idle that only repeats the snapshot.
   if (text === "repeat") { say(sessionId, "first"); idle(sessionId); return setTimeout(() => idle(sessionId), 20); }
   if (text === "slow") { say(sessionId, "slow "); return setTimeout(() => { say(sessionId, "done"); idle(sessionId); }, 300); }
-  if (text === "config") say(sessionId, JSON.stringify(setCalls));
+  if (text === "blocks") say(sessionId, JSON.stringify(lastBlocks));
+  else if (text === "config") say(sessionId, JSON.stringify(setCalls));
   else if (text === "params") say(sessionId, JSON.stringify({ session: sessionParams, model: current.model, env: { rex: process.env.REX_BLOCK, extra: process.env.EXTRA, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS } }));
   else say(sessionId, "echo:" + text);
   idle(sessionId);
@@ -94,7 +98,7 @@ async function handle(m: any) {
     return;
   }
   if (m.method === "initialize") {
-    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { prompt: {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
+    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { prompt: takesImages ? { image: {} } : {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
   }
   if (m.method === "session/new") {
     if (m.params.systemPrompt && refuseSystemPrompt) return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });
@@ -114,6 +118,7 @@ async function handle(m: any) {
   }
   if (m.method === "session/prompt") {
     const text = m.params.prompt.map((p: any) => p.text ?? "").join("");
+    if (text !== "blocks") lastBlocks = m.params.prompt;
     prompts.set(m.params.sessionId, m.id);
     return prompt(m.id, m.params.sessionId, text);
   }
