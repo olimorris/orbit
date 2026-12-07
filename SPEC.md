@@ -70,6 +70,12 @@ Every feature and fix is checked against this vision.
 - Bands (your messages, the selected chip or row, the key list's background) are drawn from the terminal's own background and text colour, nudged toward the text, so they work on light and dark themes. If the terminal won't report its colours, Ratchet assumes by its light or dark mode.
 - The reply box has no placeholder. Answered shows each task once, by its latest message, so a task retried many times doesn't grow the list. A revised spec's card can be approved the same as the first.
 - `!` at the start of the chat's input runs the rest as a shell command in the repo root. The chat shows the command and the last 20 lines of its output in the dimmed block, and the input's rule takes the needs-you colour while the line starts with `!`. The orchestrator gets the command and its output with your next message. `!` is in the `?` key list.
+- `/` at the start of the chat's input lists Ratchet's commands above it, narrowing as you type. Enter runs the first match. A line that is more than one word, or matches no command, goes to the orchestrator as a message.
+  - `/reload`: start again on the code on disk, after a `git pull` or an update. Nothing new starts: no task, no agent and no orchestrator turn. Running agent turns finish, the chat says what it waits for, and a task waiting on CI at merge isn't waited for. Every task still working is marked `parked` in `task.json`. Then Ratchet stops and starts again. The new Ratchet says "Reloaded on the code on disk", and each parked task carries on from where it was: a spec is drafted again, build and review are queued again at their step, and a merge picks up its PR. Ratchet doesn't pull: you update the code. `bin/ratchet` runs Ratchet in a loop that starts it again on exit code 75. Run any other way, Ratchet runs the new copy itself and waits for it.
+  - `/halt`: the same as `ratchet halt`, or `ratchet halt --lift` while halted.
+  - `/summary`: the same as `ratchet summary`, shown in the chat.
+  - `/keys`: the key list, the same as `?`.
+  - `/quit`: quit Ratchet.
 - Decisions are made only in a task's thread.
 
 Designs: [TUI canvas](https://claude.ai/artifact/GqyzgP99UxEaS6kKxcmcsN). The v3 page is the current design.
@@ -182,9 +188,10 @@ Code enforces the round limit and records the choice.
 
 A task's rounds are capped for its whole life, so it can't loop:
 
+- The reviewers judge a task at most `review.maxReviews` times (3 by default, `reviews` in `task.json`). When the last review still wants changes, the worker gets one fix round, the checks run, and the PR opens without another review. It waits for you, with the reviewers' findings on it. A send-back after the last review gets a worker turn and no review.
 - The worker gets at most 2 fix rounds, after failed checks or review findings, counted together (`rounds` in `task.json`). An orchestrator send-back doesn't reset them: a task sent back gets one worker turn and one review, and if the reviewers still want changes it comes straight back.
 - The orchestrator can send a task back at most 2 times (`sentBack`), from review or from a block. A send-back that only retries a PR isn't counted.
-- Past either cap, the task comes to you. Your retry starts both counts again, since spending more is your call.
+- Past a cap, the task comes to you. Your retry starts every count again, since spending more is your call.
 
 ## Running tasks in parallel
 
@@ -253,7 +260,7 @@ Ratchet ports Foreman's merge gate and policy. A task PR opens as a draft, title
 Budgets are in tokens, per task and per run. Every agent reports tokens, so the same budget works whatever agent a stage uses.
 
 - A token counts as input, cache write or output. Thought tokens are part of output and count once: both adapters already include them in `outputTokens` and report them again as `thoughtTokens`, so Ratchet adds `thoughtTokens` only when `totalTokens` shows they're apart. Claude reports most of its input as cache writes, so they count. Cache reads are recorded separately and don't count, since they're cheap and can be huge.
-- The token count on the input's rule is the same counted total: every task's plus the orchestrator's.
+- The token count on the input's rule is the orchestrator's own counted tokens. The tasks' tokens are in `ratchet summary` and each task's record.
 - The orchestrator's tokens are saved in `.ratchet/state/orchestrator.json` (a plain `input`, `output`, `cacheRead`, `cacheWrite` object). Each orchestrator `tokens` event adds to it, so the total keeps growing across restarts. A missing or unreadable file counts as zero. The demo neither reads nor writes it.
 - The run budget (`budget.run`) counts the orchestrator's counted tokens along with the tasks'. Over it, no new work starts. `ratchet summary` shows the orchestrator as its own row.
 - Ratchet records tokens for every stage and step, so you can see where they go and whether splitting `build` pays off.
@@ -309,6 +316,7 @@ stages:
         rules:
           never: [Weaken a test to make it pass]
   review:
+    maxReviews: 3   # the most times the reviewers judge a task (the default)
     reviewers:
       - agent: claude
         model: opus
@@ -364,6 +372,7 @@ A headless run is Ratchet with no TUI, so an agent can test it end to end: read 
 - `ratchet reply <task> "<text>"`: the same as replying in the thread. In the spec stage it goes to the spec agent, otherwise to the orchestrator, whose answer is printed
 - `ratchet wait [--timeout <seconds>]` (default 600): returns when something needs the user, or every task is done, dropped or blocked with nothing running and the orchestrator idle, or on the timeout. Prints why, then the same as `status`. Exit 0 for the first two, 2 on timeout
 - `ratchet stop`: stops the serve
+- `ratchet reload`: the same as `/reload` in the TUI. Ratchet serve stops once running steps finish, then starts again on the code on disk
 - With no serve running, every client command exits 1 with "No ratchet serve running in this repo. Start one with: ratchet serve". `say` and `reply` also take `--timeout` (default 600, exit 2 when the orchestrator is still answering)
 
 ## Agents and logins
@@ -467,7 +476,7 @@ Fixes and features from the manual test runs in `~/Code/Try/ratchet-test`:
 - Not done: `ratchet doctor` doesn't warn about a rejected model. Checking one needs a live session per model, so it isn't cheap
 - After you answer a waiting message in the Tasks tab (`a`, `r` or a reply), the selection moves to the next task that still needs you (the next in the Needs you group, wrapping to the first) and opens its thread. If none need you, it stays on the answered task. Not checked in a live session
 - Switching the terminal between light and dark (the `theme_mode` event) re-reads the palette and repaints every colour, and rebuilds the Markdown style. Logged as `theme` in the debug log. Not checked in a live terminal
-- Budgets count input, cache writes and output (thought tokens as output), read from the prompt reply's `usage`. Cache reads are recorded apart. The rule's token count is the same counted total across tasks and the orchestrator. ADR 0007 clarified
+- Budgets count input, cache writes and output (thought tokens as output), read from the prompt reply's `usage`. Cache reads are recorded apart. The rule's token count is the orchestrator's alone. ADR 0007 clarified
 - A task's note clears whenever its stage or status moves, unless the move sets a new one, so a note only describes the current state
 - A retry resumes where the task was blocked: a task blocked in review goes back to review, keeping the build and its commits. The task's `step` (research, design, implement, review) is saved in `task.json`. A retry that finds reviewers wanting changes starts a fresh worker with the spec
 - A block that hasn't changed (same note) isn't announced twice: no second message, no second wake-up for the orchestrator. It counts as changed once the task does real work again
@@ -504,6 +513,7 @@ Done:
 - `bun run shot` screenshots the TUI through a hidden Rex session and headless Chrome, so an agent can see a TUI change
 - `stages.build.implement.escalate`: a stronger agent for fix rounds. The first round after failed checks or a failed review starts a new `implement` session on it, later rounds reuse it, and the thread says `Escalated to <agent>/<model>`. Tested with fakes (`test/escalate.test.ts`). Not checked against a live agent. Not turned on in this repo's `workflow.yaml`
 - Saved the orchestrator's tokens (`.ratchet/state/orchestrator.json`), so the summary, the run budget and the rule's count include them
+- Review cap and reload (7 Dec 2026). `review.maxReviews` caps the reviews per task (this repo: 1, with Claude Sonnet and Codex reviewing). `/` in the chat lists commands. `/reload` and `ratchet reload` start Ratchet again on the code on disk, and working tasks carry on. The rule's token count is the orchestrator's alone. Tested with fakes (`test/queue.test.ts`, `test/serve.test.ts`, `test/tui.test.tsx`). Not checked against a live agent
 - Parallel tasks without deadlocks (7 Dec 2026), after Ratchet's first run on itself queued, stalled and burned a task's 1M-token budget in review. A task passing review gives its slot and paths back while its PR waits on CI, and a stopped task can't hold the queue. `SPEC.md` and `GLOSSARY.md` are shared docs that never make tasks wait, and a rebase onto the base branch before each PR sends a conflict in them to the worker. A task built on a merged parent opens against the base branch. Opening a PR always commits the worker's changes first. The orchestrator's `prioritise` puts a task first in line. The round caps hold for a task's life. Re-reviews resume each reviewer's session with only what changed. Codex reviewers no longer have their first turn cancelled, and thought tokens are no longer counted twice. Tested with fakes (`test/queue.test.ts`)
 
 ### Open questions

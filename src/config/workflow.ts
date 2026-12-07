@@ -20,6 +20,8 @@ export type Workflow = {
   /** escalate: the agent that runs implement's fix rounds once checks or a review have failed. Unset, the same worker carries on. */
   implement: AgentRef & { instructions?: string; escalate?: AgentRef };
   reviewers: AgentRef[];
+  /** Most times the reviewers judge a task. When the last review still wants changes, the worker gets one fix round, then the PR opens and waits for you. */
+  maxReviews: number;
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
   /** Docs any number of tasks may own at once, such as SPEC.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
@@ -39,6 +41,7 @@ export const defaultWorkflow: Workflow = {
   spec: { agent: "claude", model: "opus", advance: "approve", checks: [] },
   implement: { agent: "claude", model: "sonnet" },
   reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
+  maxReviews: 3,
   merge: defaultMerge,
   shared: ["SPEC.md", "GLOSSARY.md"],
 };
@@ -111,6 +114,7 @@ export async function loadWorkflow(repo: string): Promise<Workflow> {
       escalate: implement.escalate && typeof implement.escalate === "object" ? refOf(implement.escalate) : undefined,
     },
     reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
+    maxReviews: Number.isInteger(y.stages?.review?.maxReviews) && y.stages.review.maxReviews > 0 ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
     // SPEC puts merge under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,

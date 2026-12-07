@@ -57,6 +57,8 @@ type Seat = { session: AgentSession; grant: Grant; text: string; watch?: { cwd: 
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
 type Reviewer = { seat: Seat; head: string; task: Task };
 
+/** Ratchet is reloading, so no new prompt goes out. The task stays as it is, and the new Ratchet picks it up. */
+export class Paused extends Error {}
 /** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
 class StageBlocked extends Error {}
 /** A stage agent ended its turn, and then its reminder's turn, without calling its tool. */
@@ -94,6 +96,17 @@ export class Engine {
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   /** Set when Ratchet is quitting. Nothing that ends after that counts as a result, so the task stays as it was and resumes next launch. */
   private closing = false;
+  /** Set by drain(): no task starts and no prompt goes out, so running turns can finish before a reload. */
+  private draining = false;
+  /** Agent turns running now, and tasks building, reviewing or drafting a spec. drain() waits for none of either. A task waiting at merge isn't counted: it carries on safely after a reload. */
+  private inflight = 0;
+  /** Flows running per task. A spec that advances starts the build before its own flow ends, so one task can have two. */
+  private busy = new Map<string, number>();
+  private hold(id: string) { this.busy.set(id, (this.busy.get(id) ?? 0) + 1); }
+  private unhold(id: string) { const n = (this.busy.get(id) ?? 1) - 1; if (n > 0) this.busy.set(id, n); else this.busy.delete(id); this.checkDrained(); }
+  private settled: (() => void)[] = [];
+  private parkedAll = false;
+  private checkDrained() { if (this.inflight === 0 && this.busy.size === 0) for (const r of this.settled.splice(0)) r(); }
   private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
@@ -189,6 +202,8 @@ export class Engine {
     if (patch.status === "working") this.announced.delete(task.id);
     const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
+    // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
+    if (this.parkedAll && task.status === "working") task.parked = true;
     await this.store.save(task);
     await this.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
@@ -235,7 +250,7 @@ export class Engine {
         this.stopped(task, `The user dropped ${task.id} (${task.title}).`);
       } else {
         // Your retry is your call to spend more, so the task's rounds start again.
-        if (task.rounds || task.sentBack) await this.update(task, { rounds: 0, sentBack: 0, status: task.status });
+        if (task.rounds || task.sentBack || task.reviews) await this.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         if (task.stage === "spec") void this.draftSpec(task, undefined);
         else if (task.stage === "merge") void this.merge(task); else await this.queue(task);
@@ -290,6 +305,7 @@ export class Engine {
   pump(id?: string): Promise<boolean> {
     let started = false;
     this.pumping = this.pumping.then(async () => {
+      if (this.draining) return;
       const all = await this.store.list();
       const byId = new Map(all.map((t) => [t.id, t]));
       const budget = await this.budget();
@@ -460,6 +476,7 @@ export class Engine {
    * the user's next reply.
    */
   private async draftSpec(task: Task, reply?: string) {
+    this.hold(task.id);
     try {
       const spec = this.workflow.spec;
       await this.update(task, { status: "working", note: undefined });
@@ -510,9 +527,10 @@ export class Engine {
         await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
       }
     } catch (e) {
+      if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
       logError("engine", "spec_failed", e, task.id);
       await this.blocked(task, String(e instanceof Error ? e.message : e));
-    }
+    } finally { this.unhold(task.id); }
   }
 
   private postSpec(task: Task, spec: string, revised: boolean) {
@@ -615,6 +633,7 @@ export class Engine {
   }
 
   async build(task: Task) {
+    this.hold(task.id);
     try {
       await this.update(task, { stage: "build", status: "working", note: undefined });
       // A retry reuses the task's worktree and branch.
@@ -636,7 +655,7 @@ export class Engine {
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
       if (note && this.workers.has(task.id)) {
         const reply = await this.turn(task, "The orchestrator sent your work back:\n\n" + note + "\n\nFix it. Ratchet commits for you. Finish with submit_build.");
-        return this.afterBuild(task, reply);
+        return await this.afterBuild(task, reply);
       }
       this.finish(task.id);
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
@@ -662,7 +681,7 @@ export class Engine {
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
-    }
+    } finally { this.unhold(task.id); }
   }
 
   /**
@@ -756,6 +775,7 @@ export class Engine {
 
   /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */
   private async failed(task: Task, e: unknown) {
+    if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
     await this.blocked(task, String(e instanceof Error ? e.message : e));
@@ -786,8 +806,11 @@ export class Engine {
    * A task that was running when Ratchet closed has no worker now, so it comes to you to retry or drop.
    */
   async resume() {
+    const carried: Task[] = [];
     for (const task of await this.store.list()) {
-      if (task.status === "working") {
+      if (task.status === "working" && task.parked) {
+        carried.push(task);
+      } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
       } else if (task.status === "blocked") {
         this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
@@ -805,6 +828,15 @@ export class Engine {
     const open = (await this.store.list()).filter((t) => t.status === "blocked" || t.status === "needs-you");
     if (open.length) this.on.update?.(`Picked up from the last run: ${open.map((t) => `${t.id} is ${t.status} at ${t.stage}`).join("; ")}.`);
     await this.sweep();
+    // Tasks a reload stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
+    for (const task of carried) {
+      await this.update(task, { parked: undefined });
+      log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
+      if (task.stage === "spec") void this.draftSpec(task);
+      else if (task.stage === "merge") void this.merge(task);
+      else await this.queue(task, `Carrying on with ${task.id} after the reload.`);
+    }
+    if (carried.length) this.on.update?.(`Ratchet reloaded on new code. ${carried.map((t) => t.id).join(", ")} carried on from where they were.`);
     await this.pump();
   }
 
@@ -834,7 +866,9 @@ export class Engine {
 
   async review(task: Task) {
     for (;;) {
-      await this.update(task, { stage: "review", status: "working", step: "review" });
+      // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
+      if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
+      await this.update(task, { stage: "review", status: "working", step: "review", reviews: (task.reviews ?? 0) + 1 });
       const verdicts = await this.runReviewers(task);
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
@@ -857,6 +891,18 @@ export class Engine {
       if (problems.length) return this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
       await this.commit(task);
     }
+  }
+
+  private maxReviews() { return this.workflow.maxReviews ?? 3; }
+
+  /** The last review wanted changes and the worker has fixed them: no more reviews, so the PR opens and waits for you. */
+  private async pastLastReview(task: Task, verdicts: Verdict[]) {
+    const n = this.maxReviews();
+    log("engine", "review_cap", { reviews: task.reviews, max: n }, task.id);
+    this.on.notice(`${task.id} has had ${n} review${n === 1 ? "" : "s"}, the most workflow.yaml allows. Opening its PR for you to judge.`);
+    await this.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `the reviewers wanted changes on their last review (review.maxReviews is ${n}), and the worker fixed them without another review` });
+    this.release(task.id);
+    return this.merge(task, verdicts);
   }
 
   private async runReviewers(task: Task): Promise<Verdict[]> {
@@ -900,7 +946,7 @@ export class Engine {
         catch (e) {
           open.delete(name); seat.seat.session.close();
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.closing || e instanceof UsageLimitError || e instanceof BudgetError) throw e;
+          if (this.closing || e instanceof UsageLimitError || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
@@ -928,6 +974,8 @@ export class Engine {
   }
 
   async merge(task: Task, verdicts: Verdict[] = []) {
+    // Waiting on CI can take minutes, and a merge picks up safely after a reload, so a reload doesn't wait for it.
+    this.busy.delete(task.id); this.checkDrained();
     await this.update(task, { stage: "merge", status: "working" });
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
@@ -954,6 +1002,7 @@ export class Engine {
       }
       await this.gate(task, reviewed);
     } catch (e) {
+      if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "open_pr", e, task.id);
       await this.blocked(task, "Couldn't open a PR. " + String(e instanceof Error ? e.message : e));
     }
@@ -1093,8 +1142,32 @@ export class Engine {
 
   /** Sends the agent one prompt. It throws if the prompt errored or Ratchet is quitting, so the caller never uses a partial reply. */
   private async ask(session: AgentSession, text: string) {
+    if (this.draining) throw new Paused("Ratchet is reloading");
+    this.inflight++;
     try { await session.prompt(text); } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
+    finally { this.inflight--; this.checkDrained(); }
     if (this.closing) throw new Error("Ratchet is closing");
+  }
+
+  /**
+   * Before a reload: starts no task and sends no new prompt, then resolves once every running agent turn has ended.
+   * A task whose next step would prompt an agent stops where it is, still working, for the new Ratchet to pick up.
+   */
+  drain(): Promise<void> {
+    this.draining = true;
+    log("engine", "drain", { turns: this.inflight, busy: [...this.busy.keys()] });
+    const p = new Promise<void>((r) => this.settled.push(r));
+    this.checkDrained();
+    return p;
+  }
+
+  /** Tasks a reload is waiting for, for the notice while it waits. */
+  get waitingFor() { return [...this.busy.keys()]; }
+
+  /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
+  async park() {
+    this.parkedAll = true;
+    for (const t of await this.store.list()) if (t.status === "working") { t.parked = true; await this.store.save(t); log("engine", "parked", { stage: t.stage, step: t.step }, t.id); }
   }
 
   /**
@@ -1102,6 +1175,8 @@ export class Engine {
    * session closes the link.
    */
   private async openSession(task: Task, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task">, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
+    // While Ratchet drains for a reload, no new agent starts. The new Ratchet starts it.
+    if (this.draining) throw new Paused("Ratchet is reloading");
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const session = await this.startAgent({ ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }] });

@@ -37,6 +37,7 @@ Headless, for an agent to run a live test with no TUI (scaffold the test repo fi
   ratchet reply <task> "<text>"       Reply in a task's thread (to the spec agent in spec, else the orchestrator)
   ratchet wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
   ratchet stop                        Stop ratchet serve
+  ratchet reload                      Let running steps finish, then start ratchet serve again on the code on disk
   Add --json to any of these for JSON. say and reply also take --timeout (default 600).
 `;
 
@@ -98,6 +99,7 @@ if (cmd === "serve") {
     console.log(`Ratchet is serving on ${s.socket} (pid ${process.pid}). The log is .ratchet/state/log.jsonl. Stop it with: ratchet stop`);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void s.stop());
     await s.stopped;
+    if (s.reloaded()) { const { relaunch } = await import("./reload.ts"); await relaunch(); }
     process.exit(0);
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
@@ -105,7 +107,7 @@ if (cmd === "serve") {
   }
 }
 
-if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "wait", "stop"].includes(cmd)) {
+if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "wait", "stop", "reload"].includes(cmd)) {
   const { remote } = await import("./commands/remote.ts");
   const r = await remote(process.cwd(), cmd, rest);
   (r.code === 1 ? console.error : console.log)(r.out);

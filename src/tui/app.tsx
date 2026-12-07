@@ -32,7 +32,25 @@ export type AppProps = {
   agent?: string;
   /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
+  /** A slash command typed in the chat, by name: reload, halt, summary or quit. keys is handled here. */
+  onCommand?: (name: string) => void;
 };
+
+/** What / offers in the chat's input. */
+export const SLASH_COMMANDS: { name: string; desc: string }[] = [
+  { name: "reload", desc: "start again on the code on disk; tasks carry on" },
+  { name: "halt", desc: "stop every agent and merging, or lift a halt" },
+  { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
+  { name: "keys", desc: "the key list" },
+  { name: "quit", desc: "quit Ratchet" },
+];
+
+/** The commands a line starting with / could mean, while it's one word. Anything else is a message. */
+export function slashMatches(text: string): { name: string; desc: string }[] {
+  if (!text.startsWith("/") || /\s/.test(text.trim())) return [];
+  const word = text.trim().slice(1);
+  return SLASH_COMMANDS.filter((c) => c.name.startsWith(word));
+}
 
 
 /** Key hints: the key in the terminal's text colour, its label dimmed. With `dim`, both are dim, so they never read as text above them. */
@@ -368,9 +386,21 @@ export function App(props: AppProps) {
   const [inputLines, setInputLines] = createSignal(1);
   /** The line starts with !, so it's a shell command and the rule says so. */
   const [bang, setBang] = createSignal(false);
+  /** The slash commands the input could mean, shown above it. */
+  const [slash, setSlash] = createSignal<{ name: string; desc: string }[]>([]);
   const send = () => {
     const text = input?.plainText.trim() ?? "";
     if (!text) return;
+    const cmd = s.screen === "chat" ? slashMatches(text)[0] : undefined;
+    if (cmd) {
+      input?.setText("");
+      setInputLines(1);
+      setSlash([]);
+      log("tui", "slash", { name: cmd.name });
+      if (cmd.name === "keys") setHelp(true);
+      else props.onCommand?.(cmd.name);
+      return;
+    }
     if (s.screen === "chat" && text.startsWith("!")) {
       const command = text.slice(1).trim();
       if (!command) return;
@@ -402,6 +432,7 @@ export function App(props: AppProps) {
   let threadScroll: ScrollBoxRenderable | undefined;
   const measureInput = () => {
     setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
+    setSlash(s.screen === "chat" ? slashMatches(input?.plainText ?? "") : []);
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
@@ -604,6 +635,18 @@ export function App(props: AppProps) {
               </Index>
               <Show when={s.busy}><Spinner label="thinking" /></Show>
             </scrollbox>
+          </Show>
+          <Show when={slash().length}>
+            <box flexDirection="column" flexShrink={0} paddingLeft={1}>
+              <Index each={slash()}>
+                {(c, i) => (
+                  <text wrapMode="none" fg={i === 0 ? colour.text : colour.dim}>
+                    <span style={{ fg: i === 0 ? tint() : colour.dim, attributes: TextAttributes.BOLD }}>{("/" + c().name).padEnd(10)}</span>
+                    <span style={{ fg: colour.dim }}>{c().desc.slice(0, Math.max(0, chatWidth() - 12))}</span>
+                  </text>
+                )}
+              </Index>
+            </box>
           </Show>
           <box border={["top"]} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} borderColor={!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint()} height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexShrink={0}
             onMouseDown={() => { if (s.screen === "chat") m.setFocus("input"); else void reply(); }}>

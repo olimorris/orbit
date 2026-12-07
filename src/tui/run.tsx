@@ -7,6 +7,9 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
+import { relaunch } from "../reload.ts";
+import { haltCommand } from "../commands/halt.ts";
+import { summary } from "../commands/summary.ts";
 
 export async function run(opts: { cwd: string; demo: boolean }) {
   const rt = await startRuntime(opts);
@@ -21,7 +24,8 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     busy: model.state.busy, working: model.state.tasks.filter(beingWorked).length, waiting: model.waiting().length,
   }))));
   let quitting = false;
-  const quit = async () => {
+  let reloading = false;
+  const quit = async (reload = false) => {
     if (quitting) return;
     quitting = true;
     rt.stop();
@@ -30,7 +34,25 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     renderer.destroy();
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
+    if (reload) await relaunch();
     process.exit(0);
+  };
+  /** /reload: let running steps finish, then start again on the code on disk. Tasks carry on in the new Ratchet. */
+  const reload = async () => {
+    if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
+    reloading = true;
+    log("tui", "reload");
+    model.notice("Reloading. Nothing new starts, and running steps finish first.");
+    await rt.reload();
+    await quit(true);
+  };
+  /** A slash command from the chat's input. */
+  const command = async (name: string) => {
+    log("tui", "slash", { name });
+    if (name === "reload") return reload();
+    if (name === "quit") return quit();
+    if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));
+    if (name === "summary") return model.shell("ratchet summary", await summary(opts.cwd).catch((e) => String(e)), 0);
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => void quit());
 
@@ -38,6 +60,7 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     <App
       model={model}
       onQuit={() => void quit()}
+      onCommand={(name) => void command(name)}
       agent={rt.orchestratorName}
       // The host clipboard when Ratchet runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}

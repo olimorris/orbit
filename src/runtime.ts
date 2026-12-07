@@ -9,6 +9,7 @@ import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
+import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
@@ -70,10 +71,13 @@ export async function startRuntime(opts: {
   let pending = 0;
   // One orchestrator turn at a time: your messages and wake-ups queue behind each other. Each resolves to what the orchestrator said.
   let queue: Promise<string> = Promise.resolve("");
+  // Set by reload(): no new orchestrator turn starts, so the new Ratchet's orchestrator hears the news instead.
+  let reloading = false;
   const turn = (userText?: string, thread?: string) => {
     pending++;
     return (queue = queue.then(async () => {
       try {
+        if (reloading) return "";
         const news = updates.splice(0);
         if (!userText && news.length === 0) return "";
         await ready;
@@ -98,9 +102,9 @@ export async function startRuntime(opts: {
       } finally { pending--; }
     }));
   };
-  // The rule's token count is the counted total (input, cache writes, output): the tasks' plus the orchestrator's.
-  // The orchestrator's tokens are saved in .ratchet/state/orchestrator.json, and Engine.usage() counts them.
-  const showTokens = () => void engine.usage().then((u) => model.setTokens(u.tokens)).catch(() => {});
+  // The rule's token count is the orchestrator's own counted tokens (input, cache writes, output), saved in
+  // .ratchet/state/orchestrator.json. The tasks' tokens are in ratchet summary and each task's record.
+  const showTokens = () => void store.orchestratorTokens().then((t) => model.setTokens(counted(t))).catch(() => {});
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   const launch = opts.agents?.start ?? startAgent;
@@ -118,6 +122,7 @@ export async function startRuntime(opts: {
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   const mcp = opts.demo ? undefined : serveMcp(engine, store);
   knowledgeUrl = mcp?.agentUrl;
+  if (!opts.demo && takeReloaded(opts.cwd)) { log("engine", "reloaded"); model.notice("Reloaded on the code on disk."); }
   if (!opts.demo) { void engine.resume(); showTokens(); }
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
@@ -175,6 +180,7 @@ export async function startRuntime(opts: {
 
   /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
   const say = (text: string) => {
+    if (reloading) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     model.say(text);
     model.setBusy(true);
     return turn(model.withShell(text));
@@ -228,6 +234,27 @@ export async function startRuntime(opts: {
      */
     async userReply(taskId: string, text: string): Promise<Routed> {
       return reply(taskId, text, recordReply(model, taskId, text));
+    },
+    /**
+     * Gets ready to relaunch on new code: no task or orchestrator turn starts, running agent turns and build steps
+     * finish, and every task still working is marked to carry on. Then the caller stops Ratchet and starts it again.
+     */
+    async reload() {
+      if (reloading) return;
+      reloading = true;
+      log("engine", "reload_requested");
+      const drained = engine.drain();
+      const tell = () => {
+        const tasks = engine.waitingFor;
+        const what = [...tasks, ...(inTurn ? ["the orchestrator"] : [])];
+        if (what.length) model.notice(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
+      };
+      tell();
+      await drained;
+      while (inTurn) await Bun.sleep(100);
+      await engine.park();
+      markReloaded(opts.cwd);
+      log("engine", "reload_ready");
     },
     /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
