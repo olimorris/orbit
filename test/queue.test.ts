@@ -290,17 +290,22 @@ test("tasks that share only SPEC.md run at once", () => {
   expect(overlaps(["SPEC.md"], ["SPEC.md"])).toBe(true);
 });
 
-async function docsConflict(files: { t1: Record<string, string>; t2: Record<string, string> }, resolve: Record<string, string>, onMain: Record<string, string> = {}) {
+type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; land?: (repo: string) => Promise<void> };
+
+/** T1 and T2 build at once. T1 lands on main first, so T2's rebase meets it. resolve and fix are what T2's worker writes. */
+async function docsConflict(files: { t1: Record<string, string>; t2: Record<string, string> }, resolve: Record<string, string>, o: Conflict = {}) {
   const repo = await repoWith(true);
+  for (const [p, text] of Object.entries(o.seed ?? {})) await Bun.write(join(repo, p), text);
+  if (o.seed) await $`git commit -qam seed && git push -q origin main`.cwd(repo).quiet();
   const t2 = gate();
   const f = fakeForge();
   const h = harness(repo, {
     hold: { T2: t2.p },
     work: async ({ task, prompt, cwd }) => {
-      const edits = prompt.includes("Ratchet is rebasing") ? resolve : files[task === "T1" ? "t1" : "t2"];
+      const edits = prompt.includes("Ratchet is rebasing") ? resolve : prompt.includes("Ratchet rebased") ? o.fix ?? {} : files[task === "T1" ? "t1" : "t2"];
       for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
     },
-  }, { forge: f.forge });
+  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] } } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: [...Object.keys(files.t2)] });
   // Both own SPEC.md, and both build at once.
@@ -309,8 +314,9 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
   const t1 = (await h.store.load("T1"))!;
   await $`git merge -q --squash ${t1.branch} && git commit -qm "feat: one"`.cwd(repo).quiet();
   // Someone else's change lands on main too.
-  for (const [p, text] of Object.entries(onMain)) await Bun.write(join(repo, p), text);
-  if (Object.keys(onMain).length) await $`git commit -qam "fix: elsewhere"`.cwd(repo).quiet();
+  for (const [p, text] of Object.entries(o.onMain ?? {})) await Bun.write(join(repo, p), text);
+  if (o.onMain) await $`git commit -qam "fix: elsewhere"`.cwd(repo).quiet();
+  await o.land?.(repo);
   await $`git push -q origin main`.cwd(repo).quiet();
   t2.open();
   await until(() => h.cards.some((c) => c.id.startsWith("T2-")));
@@ -330,18 +336,82 @@ test("a rebase that conflicts only in SPEC.md goes to the worker, and the PR ope
   expect(worker.prompts.at(-1)).toContain("conflict markers: SPEC.md");
 });
 
-test("a rebase that conflicts in code blocks the task with a clear note", async () => {
-  const { h } = await docsConflict(
-    { t1: { "SPEC.md": "spec\none\n", "src/x.ts": "one\n" }, t2: { "SPEC.md": "spec\ntwo\n", "README.md": "two\n" } },
-    {},
-    { "README.md": "main\n" },
-  );
+const code = { t1: { "a.txt": "a\n" }, t2: { "README.md": "two\n" } };
+const onMain = { "README.md": "main\n" };
+const markers = "<<<<<<< HEAD\nmain\n=======\ntwo\n>>>>>>> two\n";
+const workerPrompts = (h: ReturnType<typeof harness>) => h.seen.filter((s) => s.role === "worker" && s.task === "T2").flatMap((s) => s.prompts);
+
+test("a rebase that conflicts in code goes to the worker, and the PR opens with the resolved file", async () => {
+  const { repo, h, f } = await docsConflict(code, { "README.md": "main\ntwo\n" }, { onMain });
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2.status).not.toBe("blocked");
+  expect(t2.sentBack ?? 0).toBe(0);
+  expect(f.opened.find((o) => o.branch === t2.branch)?.base).toBe("main");
+  expect(await $`git show ${t2.branch}:README.md`.cwd(repo).text()).toBe("main\ntwo\n");
+  const prompt = workerPrompts(h).at(-1)!;
+  expect(prompt).toContain("rebasing your branch onto origin/main");
+  expect(prompt).toContain("conflict markers: README.md");
+  expect(prompt).toContain("keep the intent of both sides");
+  expect(prompt).toContain("Don't run git");
+  expect(prompt).toContain("submit_build");
+});
+
+test("checks that fail after the rebase get a worker fix turn, then the PR opens", async () => {
+  const { repo, h, f } = await docsConflict(code, { "README.md": "broken\n" }, { onMain, fix: { "README.md": "fixed\n" }, checks: ["! grep broken README.md"] });
+  const t2 = (await h.store.load("T2"))!;
+  expect(workerPrompts(h).at(-1)).toContain("`! grep broken README.md` failed");
+  expect(f.opened.some((o) => o.branch === t2.branch)).toBe(true);
+  expect(await $`git show ${t2.branch}:README.md`.cwd(repo).text()).toBe("fixed\n");
+  expect(t2.sentBack ?? 0).toBe(0);
+  expect(t2.rounds ?? 0).toBe(0);
+});
+
+test("checks still failing after the fix rounds block the task at merge, and a retry runs them again", async () => {
+  const { h, f } = await docsConflict(code, { "README.md": "broken\n" }, { onMain, checks: ["! grep broken README.md"] });
+  const t2 = (await h.store.load("T2"))!;
+  expect(t2).toMatchObject({ stage: "merge", status: "blocked" });
+  expect(t2.note).toContain("`! grep broken README.md` failed");
+  expect(workerPrompts(h).filter((p) => p.includes("its checks now fail")).length).toBe(2);
+  const cards = () => h.cards.filter((c) => c.id.startsWith("T2-blocked-"));
+  await h.engine.sendBack("T2", "Mind the checks.");
+  await until(() => workerPrompts(h).filter((p) => p.includes("its checks now fail")).length === 4 && h.status("T2") === "blocked");
+  expect(cards().length).toBeGreaterThan(0);
+  expect(workerPrompts(h).at(-1)).toContain("Mind the checks.");
+  expect(f.opened.some((o) => o.branch === t2.branch)).toBe(false);
+  expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
+});
+
+test("leftover markers block the task with the branch as it was, and a send-back's note reaches the worker", async () => {
+  const resolve = { "README.md": markers };
+  const { repo, h, f } = await docsConflict(code, resolve, { onMain });
   const t2 = (await h.store.load("T2"))!;
   expect(t2.status).toBe("blocked");
-  expect(t2.note).toContain("conflicts in README.md");
-  expect(t2.note).not.toContain("SPEC.md");
-  // The branch is left as it was, with no rebase in progress.
+  expect(t2.note).toContain("conflict markers in README.md");
   expect(await $`git status --porcelain`.cwd(t2.worktree!).text()).toBe("");
+  expect(await $`git show ${t2.branch}:README.md`.cwd(repo).text()).toBe("two\n");
+  resolve["README.md"] = "both\n";
+  await h.engine.sendBack("T2", "Keep both lines.");
+  await until(() => f.opened.some((o) => o.branch === t2.branch));
+  expect(workerPrompts(h).at(-1)).toContain("## From the orchestrator\nKeep both lines.");
+  expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
+});
+
+test("a conflicted file outside the owned paths isn't reverted", async () => {
+  // Main renames the file T2 changed and edits the same line, so the conflict lands on a path T2 doesn't own.
+  const lines = (first: string) => [first, "b", "c", "d", "e", "f", "g", "h", ""].join("\n");
+  const { repo, h, f } = await docsConflict({ t1: code.t1, t2: { "README.md": lines("two") } }, { "GUIDE.md": lines("main two") }, {
+    seed: { "README.md": lines("a") },
+    land: async (repo) => {
+      await $`git mv README.md GUIDE.md`.cwd(repo).quiet();
+      await Bun.write(join(repo, "GUIDE.md"), lines("main"));
+      await $`git commit -qam "refactor: rename"`.cwd(repo).quiet();
+    },
+  });
+  const t2 = (await h.store.load("T2"))!;
+  expect(workerPrompts(h).at(-1)).toContain("conflict markers: GUIDE.md");
+  expect(workerPrompts(h).at(-1)).toContain("you may also edit: GUIDE.md");
+  expect(f.opened.some((o) => o.branch === t2.branch)).toBe(true);
+  expect(await $`git show ${t2.branch}:GUIDE.md`.cwd(repo).text()).toBe(lines("main two"));
 });
 
 // review.maxReviews caps the reviews. Past the last one, the worker fixes once and the PR waits for you.

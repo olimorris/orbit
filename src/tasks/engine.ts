@@ -77,8 +77,12 @@ export const MAX_ROUNDS = 2;
  * Moves tasks through the lifecycle. This is code, not a model: the orchestrator proposes tasks,
  * and the engine decides what runs next and what comes to you.
  */
+/** The task file naming what a worker resolved in a rebase, until the checks pass. */
+const UNCHECKED = "rebase.json";
+const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
+
 export class Engine {
-  private workers = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task; agent: AgentKind }>();
+  private workers = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task; agent: AgentKind; extra: string[] }>();
   /** Tasks whose fix rounds run on the implement step's escalate agent. */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
@@ -388,8 +392,8 @@ export class Engine {
     }
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
-    if (task.stage === "merge") { void this.merge(task); return task; }
     this.feedback.set(id, note);
+    if (task.stage === "merge") { void this.merge(task); return task; }
     await this.queue(task, `The orchestrator sent ${id} back.`);
     return task;
   }
@@ -588,8 +592,9 @@ export class Engine {
    * Sends the worker one message and returns the summary it hands in with submit_build. Then Ratchet checks the turn,
    * whichever agent the worker is: files changed outside the owned paths are put back, and the worker gets one prompt
    * naming them. A second time blocks the task. A Codex worker's branch must also be where Ratchet left it.
+   * extra names files outside the owned paths that this turn may change, such as ones a rebase conflicted in.
    */
-  private async turn(task: Task, text: string): Promise<string> {
+  private async turn(task: Task, text: string, extra: string[] = []): Promise<string> {
     const w = this.workers.get(task.id)!;
     w.task = task;
     this.on.feed(task.id, { kind: "text", text: "\n" });
@@ -597,20 +602,20 @@ export class Engine {
     const before = codex ? { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) } : undefined;
     let reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
-    const outside = await this.revertOutside(task);
+    const outside = await this.revertOutside(task, extra);
     if (!outside.length) return reply;
     this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
     reply = String((await this.submission(task, "worker", w, `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`)).summary);
     if (before) await this.unmoved(task, before);
-    const again = await this.revertOutside(task);
+    const again = await this.revertOutside(task, extra);
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
   }
 
   /** Puts back every uncommitted change outside the task's owned paths, and returns the files it put back. */
-  private async revertOutside(task: Task): Promise<string[]> {
+  private async revertOutside(task: Task, extra: string[]): Promise<string[]> {
     const wt = task.worktree!;
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned));
+    const outside = (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !extra.includes(f));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
@@ -707,7 +712,7 @@ export class Engine {
    * the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context for a
    * worker that's new to it, else "". needsWorker: start a worker if none is running (a retry that resumed at review).
    */
-  private async escalate(task: Task, needsWorker = false): Promise<string> {
+  private async escalate(task: Task, needsWorker = false, extra: string[] = []): Promise<string> {
     const ref = this.workflow.implement.escalate;
     const first = ref && !this.escalated.has(task.id);
     if (!first && this.workers.has(task.id)) return "";
@@ -715,7 +720,7 @@ export class Engine {
       this.workers.get(task.id)?.session.close();
       this.workers.delete(task.id);
     } else if (!needsWorker) return "";
-    await this.startWorker(task, first ? ref : undefined);
+    await this.startWorker(task, first ? ref : undefined, extra);
     if (first) {
       // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
       this.escalated.add(task.id);
@@ -727,17 +732,17 @@ export class Engine {
   }
 
   /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
-  private async startWorker(task: Task, escalateTo?: AgentRef) {
+  private async startWorker(task: Task, escalateTo?: AgentRef, extra: string[] = []) {
     const impl = this.workflow.implement;
     const ref = escalateTo ?? ((this.escalated.has(task.id) && impl.escalate) || impl);
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", task.owned),
+      ...this.role(ref, "workspace-write", [...task.owned, ...extra]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
     });
-    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent });
+    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra });
   }
 
   /**
@@ -859,10 +864,10 @@ export class Engine {
   }
 
   /** The diff check backstop and the done checks. Returns what failed. */
-  private async check(task: Task): Promise<string[]> {
+  private async check(task: Task, extra: string[] = []): Promise<string[]> {
     const problems: string[] = [];
     const changed = await git.changedFiles(task.worktree!, this.base.get(task.id)!);
-    const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned));
+    const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned) && !extra.includes(f));
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
     for (const c of this.workflow.done.checks) {
       const r = await git.runCheck(task.worktree!, c, task.id);
@@ -876,8 +881,8 @@ export class Engine {
    * don't commit: the user's own Claude Code rules can deny `git commit`, so Ratchet's code does it. Changes outside
    * owned paths never get here, since check() fails the step first.
    */
-  private async commit(task: Task) {
-    const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned));
+  private async commit(task: Task, extra: string[] = []) {
+    const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned) || extra.includes(f));
     const message = git.commitMessage(task.title);
     if (await git.commitFiles(task.worktree!, files, message)) log("engine", "commit", { message, files }, task.id);
   }
@@ -995,6 +1000,9 @@ export class Engine {
     // Waiting on CI can take minutes, and a merge picks up safely after a reload, so a reload doesn't wait for it.
     this.busy.delete(task.id); this.checkDrained();
     await this.update(task, { stage: "merge", status: "working" });
+    // A send-back's note, for the worker if the rebase needs it.
+    const note = this.feedback.get(task.id);
+    this.feedback.delete(task.id);
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
     const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
@@ -1002,7 +1010,11 @@ export class Engine {
     const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
     try {
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
-      if (task.worktree) await this.commit(task);
+      if (task.worktree) {
+        // A rebase Ratchet closed during is dropped first, so conflict markers are never committed.
+        await git.rebaseAbort(task.worktree);
+        await this.commit(task, await this.unchecked(task));
+      }
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
       if (!(await git.hasRemote(task.worktree!))) {
         await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
@@ -1013,7 +1025,8 @@ export class Engine {
       if (!task.pr) {
         const target = await this.prTarget(task);
         // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
-        const base = target.rebase && !(await this.rebase(task, target.branch)) ? undefined : target.branch;
+        const base = target.rebase && !(await this.rebase(task, target.branch, note)) ? undefined : target.branch;
+        await this.checkRebased(task, note);
         const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
         await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
@@ -1052,43 +1065,109 @@ export class Engine {
   }
 
   /**
-   * Rebases the task's own commits onto origin's base branch before its PR opens. A conflict only in shared docs (SPEC.md,
-   * GLOSSARY.md) goes to the worker, in its session, to resolve. Any other conflict stops the rebase and throws, so the
+   * Rebases the task's own commits onto origin's base branch before its PR opens. A conflict in any file goes to the
+   * worker to resolve, and Ratchet carries the rebase on. If that fails, the rebase is aborted and this throws, so the
    * task blocks with the branch as it was.
    */
-  private async rebase(task: Task, branch: string): Promise<boolean> {
+  private async rebase(task: Task, branch: string, note?: string): Promise<boolean> {
     const wt = task.worktree!;
     const onto = "origin/" + branch;
     // Without origin's base branch there's nothing to rebase onto. The PR opens as it is, and GitHub says what's wrong.
     if (!(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
-    let r = await git.rebaseOnto(wt, onto, task.base!);
-    for (let round = 0; r.conflicts.length; round++) {
-      const other = r.conflicts.filter((f) => !this.workflow.shared?.includes(f));
-      if (other.length) {
-        await git.rebaseAbort(wt);
+    const resolved = new Set(await this.unchecked(task));
+    let conflicted = false;
+    try {
+      let r = await git.rebaseOnto(wt, onto, task.base!);
+      for (let round = 0; r.conflicts.length; round++) {
+        if (round >= 10) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`);
         log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
-        throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${other.join(", ")}, so Ratchet left the branch as it was. Resolve it on the branch, or send the task back to rework it on top of ${branch}, then retry.`);
+        conflicted = true;
+        for (const f of r.conflicts) resolved.add(f);
+        const edited = await this.resolveConflicts(task, onto, r.conflicts, note);
+        const left = await git.withMarkers(wt, r.conflicts);
+        if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
+        r = await git.rebaseContinue(wt, [...new Set([...r.conflicts, ...edited])]);
       }
-      if (round >= 10) { await git.rebaseAbort(wt); throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`); }
-      log("engine", "rebase_docs", { onto, files: r.conflicts }, task.id);
-      await this.resolveDocs(task, onto, r.conflicts);
-      const left = await git.withMarkers(wt, r.conflicts);
-      if (left.length) { await git.rebaseAbort(wt); throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`); }
-      r = await git.rebaseContinue(wt, r.conflicts);
+    } catch (e) {
+      await git.rebaseAbort(wt);
+      throw e;
     }
     const base = await git.revParse(wt, onto);
     this.base.set(task.id, base);
     await this.update(task, { base });
+    // Kept on disk until the checks pass, so a retry or a reload still runs them.
+    if (conflicted) await this.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
     log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
     return true;
   }
 
-  /** The worker resolves conflict markers in shared docs, in its own session, or a new one after a restart. */
-  private async resolveDocs(task: Task, onto: string, files: string[]) {
-    const intro = this.workers.has(task.id) ? "" : await (async () => { await this.startWorker(task); return `# Task ${task.id}: ${task.title}\n\nYou own: ${task.owned.join(", ")}\n\n`; })();
+  /** The files the worker resolved in a rebase whose checks haven't passed yet. Empty when none are waiting. */
+  private async unchecked(task: Task): Promise<string[]> {
+    return JSON.parse((await this.store.read(task.id, UNCHECKED)) || "[]");
+  }
+
+  /**
+   * The worker for a turn during merge: its own session, or a new one after a restart. A new one also starts when a
+   * conflicted file is outside what the session's guard lets it edit. Returns the task's context for a new session.
+   */
+  private async mergeWorker(task: Task, files: string[]): Promise<string> {
+    const w = this.workers.get(task.id);
+    const outside = files.filter((f) => !isOwned(task.worktree!, f, task.owned));
+    if (w && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
+    w?.session.close();
+    this.workers.delete(task.id);
+    await this.startWorker(task, undefined, outside);
+    return await this.context(task, outside);
+  }
+
+  /** What a worker that's new to a task needs to know about it. */
+  private async context(task: Task, extra: string[] = []): Promise<string> {
+    const also = extra.length ? `\nFor this rebase you may also edit: ${extra.join(", ")}` : "";
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}${also}\n\n`;
+  }
+
+  /**
+   * The worker resolves the conflict markers of a stopped rebase. Returns the other files it changed that it may, to go
+   * into the same commit. Changes anywhere else are put back.
+   */
+  private async resolveConflicts(task: Task, onto: string, files: string[], note?: string): Promise<string[]> {
+    const wt = task.worktree!;
+    const intro = await this.mergeWorker(task, files);
     const w = this.workers.get(task.id)!;
-    w.task = task;
-    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other tasks changed the same docs, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep both sides' changes, and remove every <<<<<<<, ======= and >>>>>>> line. Edit nothing else, and don't run git. Finish with submit_build.`);
+    // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
+    const dirty = new Set(await git.dirtyFiles(wt));
+    const codex = w.agent === "codex";
+    const before = codex ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
+    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Don't run git: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
+    if (before) await this.unmoved(task, before);
+    const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
+    const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
+    if (outside.length) {
+      await git.revertPaths(wt, outside);
+      log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
+    }
+    return (await git.unstagedFiles(wt)).filter(allowed);
+  }
+
+  /**
+   * After a rebase the worker had to resolve, runs the checks. Failures go back to the worker, at most MAX_ROUNDS times.
+   * These turns aren't the task's rounds or send-backs.
+   */
+  private async checkRebased(task: Task, note?: string) {
+    const extra = await this.unchecked(task);
+    if (!extra.length) return;
+    this.base.set(task.id, task.base!);
+    for (let round = 0; ; round++) {
+      const problems = await this.check(task, extra);
+      await this.commit(task, extra);
+      if (!problems.length) break;
+      if (round >= MAX_ROUNDS) throw new Error(`Checks still fail after rebasing ${task.branch} and ${MAX_ROUNDS} fix rounds:\n${problems.join("\n\n")}`);
+      const outside = extra.filter((f) => !isOwned(task.worktree!, f, task.owned));
+      const escalated = await this.escalate(task, false, outside);
+      const intro = escalated || (await this.mergeWorker(task, extra));
+      await this.turn(task, intro + "Ratchet rebased your branch, and its checks now fail. Fix these. Don't run git: Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n") + fromOrchestrator(note), extra);
+    }
+    await this.store.write(task.id, UNCHECKED, "[]");
   }
 
   /** You approved a held PR. */
