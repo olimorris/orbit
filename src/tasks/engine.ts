@@ -475,7 +475,7 @@ export class Engine {
    * calling submit_spec: it's stored as spec.md, and comes to the user as a new message. The session stays open for
    * the user's next reply.
    */
-  private async draftSpec(task: Task, reply?: string, images?: Image[]) {
+  private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void) {
     this.hold(task.id);
     try {
       const spec = this.workflow.spec;
@@ -484,7 +484,7 @@ export class Engine {
       let prompt: string;
       if (w) {
         w.task = task;
-        if (images?.length && !w.session.images) return await this.noImages(task, "spec agent");
+        if (images?.length && !w.session.images) { checked?.(false); return await this.noImages(task, "spec agent"); }
         prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
@@ -499,13 +499,14 @@ export class Engine {
         this.specs.set(task.id, holder);
         w = holder;
         // The check is the session's: an agent that can't take images fails closed, and the spec stays waiting for a reply.
-        if (images?.length && !holder.session.images) return await this.noImages(task, "spec agent");
+        if (images?.length && !holder.session.images) { checked?.(false); return await this.noImages(task, "spec agent"); }
         const brief = (await this.store.read(task.id, "brief.md")) ?? "";
         const current = reply === undefined ? undefined : await this.store.read(task.id, "spec.md");
         prompt = specPrompt(task, brief, template);
         // A new session after a restart knows nothing, so it gets the spec so far and the user's reply too.
         if (reply !== undefined) prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}\n\nThe user replied:\n\n${reply}\n\nSubmit the whole revised spec with submit_spec.`;
       }
+      checked?.(true);
       for (let round = 0; ; round++) {
         const { markdown } = await this.submission(task, "spec agent", w, prompt, round === 0 ? images : undefined);
         if ((await this.store.load(task.id))?.status === "dropped") return;
@@ -533,7 +534,7 @@ export class Engine {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
       logError("engine", "spec_failed", e, task.id);
       await this.blocked(task, String(e instanceof Error ? e.message : e));
-    } finally { this.unhold(task.id); }
+    } finally { checked?.(true); this.unhold(task.id); }
   }
 
   private postSpec(task: Task, spec: string, revised: boolean) {
@@ -547,8 +548,10 @@ export class Engine {
     if (!task || task.stage !== "spec" || task.status !== "needs-you") return false;
     // A spec agent already running that can't take images never gets the reply: nothing starts.
     if (images?.length && this.specs.get(id) && !this.specs.get(id)!.session.images) { this.noImagesNotice(task, "spec agent"); return "no-images"; }
-    void this.draftSpec(task, text, images);
-    return true;
+    // With images, wait until the spec agent's session is known to take them: a session opened now is checked in draftSpec.
+    if (!images?.length) { void this.draftSpec(task, text); return true; }
+    const taken = new Promise<boolean>((resolve) => void this.draftSpec(task, text, images, resolve));
+    return (await taken) ? true : "no-images";
   }
 
   private noImagesNotice(task: Task, who: string) {

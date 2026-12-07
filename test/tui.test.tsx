@@ -1026,3 +1026,43 @@ test("pasting an image in a thread reply sends it with the reply", async () => {
   await settle(t);
   expect(t.replies).toEqual([{ text: "[Image 1]", images: [img(1)] }]);
 });
+
+/** An app whose clipboard read finishes only when the test says so. */
+async function slowPaste() {
+  const model = createModel();
+  const sent: { text: string; images?: unknown[] }[] = [];
+  let finish = () => {};
+  const t = await testRender(() => (
+    <App model={model} onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })}
+      pasteImage={() => new Promise((resolve) => { finish = () => resolve(img(1)); })} />
+  ), { width: 100, height: 24 });
+  await t.renderOnce();
+  return { sent, finish: () => finish(), ...t };
+}
+
+test("a slow paste lands where the cursor was, and typing carries on after it", async () => {
+  const t = await slowPaste();
+  await t.mockInput.typeText("a ");
+  await t.mockInput.pasteBracketedText("");
+  await t.mockInput.typeText(" b");
+  t.finish();
+  await settle(t);
+  await t.mockInput.typeText("c");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "a [Image 1] bc", images: [img(1)] }]);
+});
+
+test("a paste that finishes after its message was sent is dropped", async () => {
+  const t = await slowPaste();
+  await t.mockInput.typeText("first");
+  await t.mockInput.pasteBracketedText("");
+  t.mockInput.pressEnter();
+  await settle(t);
+  t.finish();
+  await settle(t);
+  await t.mockInput.typeText("second");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "first", images: undefined }, { text: "second", images: undefined }]);
+});

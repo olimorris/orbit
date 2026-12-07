@@ -395,7 +395,9 @@ export function App(props: AppProps) {
   const [slash, setSlash] = createSignal<{ name: string; desc: string }[]>([]);
   // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
   let pasted: Image[] = [];
-  const clearInput = () => { input?.setText(""); pasted = []; };
+  // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
+  let draft = 0;
+  const clearInput = () => { draft++; input?.setText(""); pasted = []; };
   /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
     const used = new Map<number, number>();
@@ -410,12 +412,21 @@ export function App(props: AppProps) {
   };
   /** A paste, or ctrl+v (no text): an image from the file it names or the clipboard goes in as [Image N]. Otherwise the text goes in as typed. */
   const pasteInto = async (text: string) => {
+    const mine = draft;
+    const at = input?.cursorOffset ?? 0;
+    /** Puts it where the cursor was when you pasted, and leaves a cursor you've since moved with the text it was beside. */
+    const insert = (s: string) => {
+      const now = input!.cursorOffset;
+      input!.cursorOffset = at;
+      input!.insertText(s);
+      if (now !== at) input!.cursorOffset = now > at ? now + s.length : now;
+    };
     const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
-    if (!input || input.isDestroyed) return;
-    if (!image) { if (text) input.insertText(text); return; }
+    if (!input || input.isDestroyed || mine !== draft) return;
+    if (!image) { if (text) insert(text); return; }
     pasted.push(image);
     log("tui", "paste_image", { n: pasted.length, mimeType: image.mimeType, bytes: image.data.length });
-    input.insertText(`[Image ${pasted.length}]`);
+    insert(`[Image ${pasted.length}]`);
   };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
     const text = new TextDecoder().decode(e.bytes);
@@ -467,8 +478,12 @@ export function App(props: AppProps) {
   // The wrapped count is known only after layout, so measure again once the frame has drawn.
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let threadScroll: ScrollBoxRenderable | undefined;
+  /** An input you emptied is a new draft. */
+  const onEdit = () => {
+    if (!input?.plainText) { pasted = []; draft++; }
+    measureInput();
+  };
   const measureInput = () => {
-    if (!input?.plainText) pasted = [];
     setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
     setSlash(s.screen === "chat" ? slashMatches(input?.plainText ?? "") : []);
     setInputLines(lines());
@@ -540,6 +555,7 @@ export function App(props: AppProps) {
   createEffect(on(() => s.items.filter((x) => x.kind === "you").length, () => chat?.scrollTo(Infinity), { defer: true }));
 
   createEffect(on(() => s.thread, () => threadScroll?.scrollTo(Infinity), { defer: true }));
+  createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying;
@@ -708,7 +724,7 @@ export function App(props: AppProps) {
                 ? ""
                 : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
               onPaste={onPaste}
-              onContentChange={measureInput}
+              onContentChange={onEdit}
               onSizeChange={measureInput}
               onSubmit={send}
             />
