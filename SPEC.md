@@ -4,7 +4,7 @@ The package and the command are both `ratchet`. It isn't published to npm.
 
 Ratchet runs coding agents through a development lifecycle that you define. You plan a roadmap with an orchestrator agent. Ratchet then builds, reviews and delivers each feature while you're away. Agents do the work inside each stage. Code decides whether a task moves on.
 
-It replaces Foreman. Foreman showed that one orchestrator plus code gates beats a single Claude Code session. But it's tied to Claude Code and to terminal tabs. Ratchet drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), so you can review with Codex and build with Claude in the same run. You watch it all in one TUI.
+Ratchet drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), so you can review with Codex and build with Claude in the same run. You watch it all in one TUI.
 
 ## Vision
 
@@ -247,7 +247,7 @@ Code runs the commands. Reviewers judge the written criteria.
 
 ## Merging
 
-Ratchet ports Foreman's merge gate and policy. A task PR opens as a draft, titled with the task's conventional commit message (`feat: add truncate(s, n)`), so the squash-merge commit on the base branch is conventional too. It merges only when:
+Ratchet's merge gate applies the merge policy. A task PR opens as a draft, titled with the task's conventional commit message (`feat: add truncate(s, n)`), so the squash-merge commit on the base branch is conventional too. It merges only when:
 
 - its required checks pass
 - its risk is at or below `merge.maxRisk`
@@ -410,13 +410,7 @@ ROADMAP.md                 committed, owned by you
     halt.json
 ```
 
-## From Foreman
-
-Ratchet starts in a fresh repo. Each module brought over from Foreman comes with its tests.
-
-**Brought over:** the merge gate and policy, budgets (reworked for tokens), `halt` and the summary.
-
-**Left out of v1:**
+## Not in v1
 
 - terminal integrations: Rex, Orca, Ghostty and Herdr
 - Telegram
@@ -426,14 +420,12 @@ Ratchet starts in a fresh repo. Each module brought over from Foreman comes with
 - the interview
 - waiting out usage limits
 
-Foreman keeps running and builds Ratchet. Once Ratchet can run its own backlog, Foreman's repo is archived with a pointer to Ratchet.
-
 ## Milestones
 
 1. **One task end to end.** Plan with a Claude orchestrator in the TUI. A Claude worker builds with only `implement`, with edits blocked outside its owned paths. Two Claude reviewers on different models run side by side. Ratchet opens a PR. No merging, budgets, Codex or `research` and `design` steps. Everything is Claude, so this milestone proves ACP and the TUI, not mixing agents.
 2. **A whole roadmap.** Several tasks in parallel, with dependencies, all three build steps, the Inbox, token budgets and a Codex reviewer.
 3. **Unattended runs.** The merge gate and policy, `halt`, the morning summary and the shared knowledge folder.
-4. **Ratchet builds Ratchet.** Then Foreman is archived.
+4. **Ratchet builds Ratchet.**
 5. **Later:** a Claude Code plugin where your own `claude` session is the orchestrator, and the read-shunt setting.
 
 ## Progress
@@ -494,7 +486,7 @@ Done:
 - `ratchet summary`: plain text, no colour unless a TTY. PRs in review order (lowest risk, then fewest changed lines, first; a stacked PR right after the one it builds on), what's blocked and why, what waits on you, what's still going, and counted tokens per task and step and for the run, with cache reads shown apart. The orchestrator is its own row, counted in the run total, and its cache reads in the run's
 - The knowledge folder, `.ratchet/state/knowledge/`: plain markdown notes of kind research, finding, decision or flaky-test. Ratchet's MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`. Every stage session gets them on its own link (`/stage/<token>`), and `/knowledge` has them alone; only the orchestrator gets the task tools. Ratchet saves each research step's notes there itself, and logs every write as `knowledge_add`. The prompts in `prompts/` tell agents about it. Not checked in a live session: whether Claude Code allows these MCP tools in read-only sessions without a prompt, and whether Codex reviewers can call them
 - Test coverage: `src/acp/session.ts` (21% to 100% of lines) is tested against a fake ACP agent (`test/fixtures/fake-agent.ts`, run through `SessionOptions.command`): prompt success and error, usage with cache and thought tokens, permission decisions for Claude and read-only Codex, tool updates, cancel and close mid-prompt. The MCP server and `git.ts` are at 100% of lines (`test/git.test.ts`). `src/tui/panel.tsx` is still at 87%. Tests no longer print git output
-- The merge gate and policy, ported from Foreman. `merge:` in `.ratchet/workflow.yaml` takes `maxRisk` (none, low, medium, high; default none, so you merge every PR), `protect`, `maxLines`, `maxFiles`, `perRun` (default 3), `cooldown` (minutes) and `required` (check names; unset, Ratchet reads GitHub's required checks for the base branch). `withoutChecks: true` lets a repo with no CI merge on the reviewers' word. A `merge:` block that doesn't read turns merging off. A task PR opens as a draft, titled with the task's conventional commit message, so the squash-merge commit is conventional too. The task's risk is the highest reviewer risk. Ratchet waits up to 15 minutes for pending checks, then its code merges the PR only when every rule holds, with the head commit it checked. Otherwise the PR waits on you: a message in the task's thread names each rule that held it, and `a` merges it (`r` leaves it open). A PR you opened past failing reviewers is always held. `perRun` counts the gate's merges since Ratchet opened, never ones you approved. Every merge goes in `.ratchet/state/merges.jsonl`, and holds and merges are in the debug log (`gate_hold`, `merged`). A repo with no remote still ends with the work on its branch. Tested with a fake forge only, not against GitHub
+- The merge gate and policy. `merge:` in `.ratchet/workflow.yaml` takes `maxRisk` (none, low, medium, high; default none, so you merge every PR), `protect`, `maxLines`, `maxFiles`, `perRun` (default 3), `cooldown` (minutes) and `required` (check names; unset, Ratchet reads GitHub's required checks for the base branch). `withoutChecks: true` lets a repo with no CI merge on the reviewers' word. A `merge:` block that doesn't read turns merging off. A task PR opens as a draft, titled with the task's conventional commit message, so the squash-merge commit is conventional too. The task's risk is the highest reviewer risk. Ratchet waits up to 15 minutes for pending checks, then its code merges the PR only when every rule holds, with the head commit it checked. Otherwise the PR waits on you: a message in the task's thread names each rule that held it, and `a` merges it (`r` leaves it open). A PR you opened past failing reviewers is always held. `perRun` counts the gate's merges since Ratchet opened, never ones you approved. Every merge goes in `.ratchet/state/merges.jsonl`, and holds and merges are in the debug log (`gate_hold`, `merged`). A repo with no remote still ends with the work on its branch. Tested with a fake forge only, not against GitHub
 - `ratchet halt` writes `.ratchet/state/halt.json`; `ratchet halt --lift` removes it. A running Ratchet sees the file within 2 seconds, stops every agent, blocks their tasks with a note, starts nothing and merges nothing (not even a PR you approve). The header shows `halted`. After a lift, retry the stopped tasks in their threads. Not checked in a live session
 - The guard (ADR 0011): no agent session merges, pushes, pulls, commits or approves PRs. The PreToolUse hook now covers Bash for every Claude session, and Codex permission requests with a command get the same check. A worker can't write outside its worktree. The orchestrator is read-only (git and gh reads only; it writes `ROADMAP.md` through `update_roadmap`), and its prompt says merging is Ratchet's job. Not checked against a live orchestrator
 - The orchestrator's four moves when reviewers disagree, on a task waiting at review: `send_back`, `overrule` (task, reviewer, reason), `ask_user` (puts the question in the task's thread) and `drop_task`. Code records each in the task's `events.jsonl` (`type: choice`) and as an answer in its thread. An overrule sets the task's `overruled` (and `overruledReviewers`), so the gate holds the PR for you; if another reviewer still wants changes, the task keeps waiting. Code enforces the round limit: after two orchestrator send-backs from review, `send_back` is refused. `prompts/orchestrator.md` lists the four. Tested with fakes only, not with a live orchestrator
