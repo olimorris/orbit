@@ -249,14 +249,13 @@ export async function trackedChanges(cwd: string): Promise<string> {
 
 export type FastForward =
   | { from: string; to: string; files: string[] }
-  | { skipped: "fetch failed" | "diverged" | "merge failed"; error?: string };
+  | { skipped: "diverged" | "merge failed"; error?: string };
 
 /**
- * Moves the checked-out branch up to origin/<base>, only as a pure fast-forward. Git refuses rather than overwrite an
+ * Moves the checked-out branch up to the fetched origin/<base>, only as a pure fast-forward. Git refuses rather than overwrite an
  * untracked or ignored file, and nothing changes then. files are what differs between the old and new commit.
  */
 export async function fastForward(cwd: string, base: string): Promise<FastForward> {
-  if (!(await fetchBranch(cwd, base))) return { skipped: "fetch failed" };
   const onto = `refs/remotes/origin/${base}`;
   const ancestor = await logged(cwd, `git merge-base --is-ancestor HEAD origin/${base}`, $`git merge-base --is-ancestor HEAD ${onto}`.cwd(cwd).quiet().nothrow());
   if (ancestor.exitCode !== 0) return { skipped: "diverged" };

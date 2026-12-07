@@ -20,6 +20,8 @@ export async function syncBase(repo: string, base: string, task?: string): Promi
     return { moved: false, skipped: reason };
   };
   if (!(await git.hasRemote(repo))) return skip("no remote");
+  // The slow part comes first, so a checkout or an edit you make during it is seen by the checks below.
+  if (!(await git.fetchBranch(repo, base))) return skip("fetch failed");
   if ((await git.currentBranch(repo)) !== base) return skip("other branch");
   if (await git.trackedChanges(repo)) return skip("dirty tree");
   const r = await git.fastForward(repo, base);

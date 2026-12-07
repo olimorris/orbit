@@ -424,6 +424,17 @@ test.each([
   if (reason === "merge failed") expect(await Bun.file(join(dir, "src/a.ts")).text()).toBe("mine\n");
 });
 
+test.each([
+  ["other branch", "checkout -qb mine"],
+  ["dirty tree", "rm -q README.md"],
+] as const)("syncBase sees what changed while it fetched (%s)", async (reason, during) => {
+  const { dir, tip } = await behind();
+  // Runs as part of the fetch, like you doing it in another terminal.
+  await $`git config remote.origin.uploadpack ${`git -C '${dir}' ${during} && git-upload-pack`}`.cwd(dir).quiet();
+  expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: reason });
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).not.toBe(tip);
+});
+
 test("only a change under the running Ratchet's src/ counts as its own source", async () => {
   const repo = await remoteRepo();
   await $`mkdir src`.cwd(repo).quiet();

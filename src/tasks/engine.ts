@@ -1303,10 +1303,13 @@ export class Engine {
       await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
       this.on.notice(`${task.id} merged: ${task.pr}`, "good");
       this.stopped(task, `${task.id} passed review and Ratchet merged its PR: ${task.pr}${reviewed}`);
-      // Before cleanUp, so a task it lets start builds on the updated branch.
-      const reload = await this.sync(task, result.base);
-      await this.cleanUp(task);
-      if (reload) this.on.reload?.();
+      // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
+      this.inflight++;
+      try {
+        // Both before cleanUp lets the next task start: it builds on the updated branch, or waits for the new Ratchet.
+        if (await this.sync(task, result.base)) this.on.reload?.();
+        await this.cleanUp(task);
+      } finally { this.inflight--; this.checkDrained(); }
       return;
     }
     this.release(task.id);
@@ -1318,10 +1321,9 @@ export class Engine {
 
   /**
    * Updates your local base branch after a merge. Returns whether that changed Ratchet's own source. It never fails the
-   * task, which is already done. A reload waits for it.
+   * task, which is already done.
    */
   private async sync(task: Task, base: string): Promise<boolean> {
-    this.inflight++;
     const next = this.syncing.then(async () => {
       const r = await syncBase(this.repo, base, task.id);
       if (!r.moved) return false;
@@ -1329,7 +1331,7 @@ export class Engine {
       return changedSource(this.repo, r.files, this.source);
     }).catch((e) => { logError("engine", "base_sync", e, task.id); return false; });
     this.syncing = next;
-    try { return await next; } finally { this.inflight--; this.checkDrained(); }
+    return next;
   }
 
   private postHeld(task: Task, text: string) {

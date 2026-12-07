@@ -475,18 +475,27 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
       return undefined;
     };
     const store = new TaskStore(repo);
+    const seen: Seen[] = [];
+    const second = gate();
     const notices: string[] = [];
     const tasks = new Map<string, Task>();
     let reloaded = 0;
     const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, merge: { ...defaultMerge, maxRisk: "low" } };
-    const engine = new Engine(repo, workflow, store, agentsFor({}, []),
-      { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: (n) => notices.push(n), reload: () => { reloaded++; } },
+    const engine: Engine = new Engine(repo, workflow, store, agentsFor({ hold: { T1: second.p } }, seen),
+      { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: (n) => notices.push(n), reload: () => { reloaded++; void engine.drain(); } },
       { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
       { workers: 1, checkWait: { total: 0, every: 1 } }, f.forge, join(repo, "src"));
     servers.push(serveMcp(engine, store));
     const t = await engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+    // T2 waits for T1, so only T1's cleanup can let it start.
+    await engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt"], after: [t.id] });
+    await until(() => tasks.get("T2")?.status === "queued");
+    second.open();
     await until(() => tasks.get(t.id)?.status === "done" && !tasks.get(t.id)?.worktree);
-    await Bun.sleep(50);
+    // With a reload, T2 is left for the new Ratchet. Without one, it starts.
+    if (reloads) await Bun.sleep(300);
+    else await until(() => seen.some((s) => s.task === "T2"));
+    expect(seen.some((s) => s.task === "T2")).toBe(!reloads);
     expect(notices).toContain("Updated local main to origin.");
     expect(await $`git rev-parse HEAD`.cwd(repo).text()).toBe(await $`git rev-parse refs/heads/main`.cwd(origin).text());
     expect(reloaded).toBe(reloads ? 1 : 0);
