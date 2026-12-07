@@ -1,10 +1,10 @@
 import { log } from "../log.ts";
 import { haltRefusal } from "../halt/state.ts";
-import type { Forge } from "./forge.ts";
+import type { Forge, PrView } from "./forge.ts";
 import { mergeGate, reasonText, type Change, type MergeConfig, type Reason, type Risk } from "./gate.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
-export type Attempt = { merged: true; sha: string } | { merged: false; reasons: Reason[] } | { error: string };
+export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[] } | { error: string };
 
 export type AttemptInput = {
   repo: string;
@@ -38,7 +38,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   let view = await o.forge.view(o.repo, o.pr);
   if (!view) return { error: "Couldn't read the PR from GitHub. Check that gh auth status works in this repo." };
   if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Ratchet left it alone.` };
-  if (o.byUser) return finish(o, view.sha, "user");
+  if (o.byUser) return finish(o, view, "user");
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
   if (o.merge.maxRisk === "none" || o.merge.problem) {
     const g = mergeGate({ merge: o.merge, risk: o.risk, overruled: o.overruled, checks: [], now: now() });
@@ -60,7 +60,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     merges: runMerges(o.repo, o.runStart), now: now(),
   });
   if (gate.verdict === "hold") return hold(o, gate.reasons);
-  return finish(o, view.sha, "gate");
+  return finish(o, view, "gate");
 }
 
 function hold(o: AttemptInput, reasons: Reason[]): Attempt {
@@ -68,12 +68,13 @@ function hold(o: AttemptInput, reasons: Reason[]): Attempt {
   return { merged: false, reasons };
 }
 
-async function finish(o: AttemptInput, sha: string | undefined, by: "gate" | "user"): Promise<Attempt> {
+async function finish(o: AttemptInput, view: PrView, by: "gate" | "user"): Promise<Attempt> {
+  const sha = view.sha;
   if (!sha) return { error: "Couldn't read the PR's head commit from GitHub, so Ratchet didn't merge it." };
   const err = await o.forge.merge(o.repo, o.pr, sha);
   if (err) { log("engine", "merge_failed", { pr: o.pr, by, error: err }, o.task); return { error: err }; }
   recordMerge(o.repo, { task: o.task, pr: o.pr, sha, by }, (o.now ?? Date.now)());
   log("engine", by === "gate" ? "gate_allow" : "merge_by_user", { pr: o.pr, sha, risk: o.risk }, o.task);
   log("engine", "merged", { pr: o.pr, sha, by }, o.task);
-  return { merged: true, sha };
+  return { merged: true, sha, base: view.base ?? o.base ?? "main" };
 }

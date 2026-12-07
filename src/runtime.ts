@@ -112,6 +112,9 @@ export async function startRuntime(opts: {
   let knowledgeUrl: string | undefined;
   const launch = opts.agents?.start ?? startAgent;
   const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "ratchet") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "ratchet", url: knowledgeUrl }] : [])] });
+  // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
+  let reloader: (() => void) | undefined;
+  let reloadWanted = false;
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
     task: (t) => { model.upsertTask(t); showTokens(); },
     card: (c) => model.message(c),
@@ -120,6 +123,7 @@ export async function startRuntime(opts: {
     answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
     feed: (id, item) => model.feed(id, item),
     notice: (text, tone) => model.notice(text, tone),
+    reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); },
   }, { worker, reviewer, spec }, { workers: settings.workers.max });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
@@ -233,6 +237,8 @@ export async function startRuntime(opts: {
     engine,
     orchestratorName,
     agentFor,
+    /** Sets what runs when a merge changes Ratchet's own source: the same path as /reload. */
+    onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
     /** Resolves once the orchestrator has no turn running or queued, and isn't busy. */
     async idle() { while (!isIdle()) await Bun.sleep(50); },

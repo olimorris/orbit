@@ -12,6 +12,7 @@ import { Stages, type GrantContext, type Grant, type Handoff, type StageRole } f
 import { counted, spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
+import { changedSource, SOURCE, syncBase } from "../merge/sync.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { holdText, reasonText } from "../merge/gate.ts";
 
@@ -32,6 +33,8 @@ export type Listener = {
   feed(taskId: string, item: FeedItem): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
+  /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
+  reload?(): void;
   /** The orchestrator dealt with a task, so anything waiting on you about it is answered. */
   answered?(taskId: string, text: string): void;
   /**
@@ -133,6 +136,8 @@ export class Engine {
     private limits: { workers: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
+    /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
+    private source: string = SOURCE,
   ) {
     // Every session is tracked, so ratchet halt can stop them all.
     const start = this.startAgent;
@@ -148,6 +153,8 @@ export class Engine {
   private runStart = Date.now();
   /** Merges run one at a time, so two PRs finishing together can't both pass the quota. */
   private merging: Promise<unknown> = Promise.resolve();
+  /** Base branch syncs run one at a time, so two can't fight over git's index. */
+  private syncing: Promise<unknown> = Promise.resolve();
 
   /** ratchet halt was run: every agent stops. Their tasks block with a note saying why, and nothing starts or merges until it's lifted. */
   halt() {
@@ -1296,13 +1303,33 @@ export class Engine {
       await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
       this.on.notice(`${task.id} merged: ${task.pr}`, "good");
       this.stopped(task, `${task.id} passed review and Ratchet merged its PR: ${task.pr}${reviewed}`);
-      return this.cleanUp(task);
+      // Before cleanUp, so a task it lets start builds on the updated branch.
+      const reload = await this.sync(task, result.base);
+      await this.cleanUp(task);
+      if (reload) this.on.reload?.();
+      return;
     }
     this.release(task.id);
     const why = result.reasons.map(reasonText).join("; ");
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200) });
     this.postHeld(task, holdText(result.reasons));
     this.stopped(task, `${task.id} passed review and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+  }
+
+  /**
+   * Updates your local base branch after a merge. Returns whether that changed Ratchet's own source. It never fails the
+   * task, which is already done. A reload waits for it.
+   */
+  private async sync(task: Task, base: string): Promise<boolean> {
+    this.inflight++;
+    const next = this.syncing.then(async () => {
+      const r = await syncBase(this.repo, base, task.id);
+      if (!r.moved) return false;
+      this.on.notice(`Updated local ${base} to origin.`);
+      return changedSource(this.repo, r.files, this.source);
+    }).catch((e) => { logError("engine", "base_sync", e, task.id); return false; });
+    this.syncing = next;
+    try { return await next; } finally { this.inflight--; this.checkDrained(); }
   }
 
   private postHeld(task: Task, text: string) {

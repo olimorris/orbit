@@ -112,6 +112,9 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
     return stopped;
   };
 
+  // Running steps finish first, then this serve stops and a new one starts on the code on disk.
+  const reload = () => { if (!reloaded) { reloaded = true; void rt.reload().then(() => stop()); } };
+
   const server = Bun.serve({
     unix: socket,
     async fetch(req) {
@@ -171,8 +174,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         }
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
         if (route === "POST /reload") {
-          // Running steps finish first, then this serve stops and a new one starts on the code on disk.
-          if (!reloaded) { reloaded = true; void rt.reload().then(() => stop()); }
+          reload();
           return Response.json({ reloading: true, waitingFor: rt.engine.waitingFor });
         }
       } catch (e) {
@@ -184,5 +186,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   writeFileSync(info, JSON.stringify({ pid: process.pid, socket }));
   // A signal that exits at once (the agent sessions' SIGTERM handler does) still leaves no socket behind.
   process.on("exit", cleanup);
+  // Last, so the server and its files exist for stop() to take down.
+  rt.onReload(reload);
   return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket), reloaded: () => reloaded };
 }
