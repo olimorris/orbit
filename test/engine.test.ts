@@ -848,12 +848,13 @@ test("the merge block is read under stages, as SPEC shows it, and at the top lev
 });
 
 async function atReview(repo: string, extra: Partial<Task> = {}) {
+  // The worktree is the temp repo. Without one, an overrule's PR step runs git where `bun test` was started.
   const h = harness(repo, fakeAgents({ write: [] }));
   const verdicts = [
     { reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] },
     { reviewer: "codex/gpt", verdict: "approve", risk: "low", summary: "ok", findings: [] },
   ];
-  await h.store.save({ id: "T1", title: "a", stage: "review", status: "needs-you", owned: ["src"], ...extra });
+  await h.store.save({ id: "T1", title: "a", stage: "review", status: "needs-you", owned: ["src"], worktree: repo, ...extra });
   await h.store.write("T1", "review.json", JSON.stringify(verdicts));
   return h;
 }
