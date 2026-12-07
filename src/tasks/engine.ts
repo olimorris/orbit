@@ -408,8 +408,29 @@ export class Engine {
     return task;
   }
 
+  /**
+   * The orchestrator's move for a blocked task whose worker needs more files. The task stays blocked until send_back.
+   * A running worker's edit guard holds the old paths, so its session closes and the next round starts a new one.
+   */
+  async addOwnedPaths(id: string, paths: string[], reason: string): Promise<Task> {
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (task.status !== "blocked") throw new Error(`${id} is ${task.status}. Only a blocked task's owned paths can be widened.`);
+    const asked = paths.map((p) => p.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean);
+    if (!asked.length) throw new Error("paths needs at least one path.");
+    if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
+    const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
+    const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
+    await this.update(task, { owned: [...task.owned, ...added], status: task.status });
+    this.workers.get(id)?.session.close();
+    this.workers.delete(id);
+    await this.choice(task, "add_owned_paths", reason, { paths: added });
+    this.on.answered?.(id, text);
+    return task;
+  }
+
   /** Records one of the orchestrator's choices on a task, in its events. */
-  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise", text: string, extra: Record<string, unknown> = {}) {
+  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise" | "add_owned_paths", text: string, extra: Record<string, unknown> = {}) {
     log("engine", "choice", { move, text, ...extra }, task.id);
     return this.store.event(task.id, { type: "choice", move, text, ...extra });
   }

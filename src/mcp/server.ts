@@ -67,6 +67,20 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
       },
     },
     {
+      name: "add_owned_paths",
+      description: "Add paths to a blocked task's owned paths, such as when its worker needs a file outside them. The reason goes in the task's thread. The task stays blocked, so call send_back next.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        paths: { type: "array", description: "Paths or globs to add, relative to the repo root, like 'src/status.ts' or 'docs/'" },
+        reason: { type: "string", description: "Why the task needs them, in a short sentence the user will see" },
+      },
+      required: ["id", "paths", "reason"],
+      async run(args) {
+        const t = await engine.addOwnedPaths(args.id as string, args.paths as string[], args.reason as string);
+        return `${t.id} now owns: ${t.owned.join(", ")}. It's still blocked: send_back it so its worker carries on.`;
+      },
+    },
+    {
       name: "overrule",
       description: "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Ratchet opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Ratchet tells you when the task next stops.",
       properties: {
