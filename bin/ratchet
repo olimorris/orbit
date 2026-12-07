@@ -10,4 +10,11 @@ if ! [ "$named" -ef "$bun" ] && ! [ "$named" -nt "$bun" ]; then
   mkdir -p "$(dirname "$named")"
   ln -f "$bun" "$named" 2>/dev/null || cp "$bun" "$named"
 fi
-exec "$named" "$root/src/cli.ts" "$@"
+# /reload exits with 75: start Ratchet again on the code on disk. Any other exit ends the loop.
+export RATCHET_SUPERVISED=1
+set +e
+while :; do
+  "$named" "$root/src/cli.ts" "$@"
+  code=$?
+  [ "$code" -eq 75 ] || exit "$code"
+done

@@ -6,7 +6,7 @@ import { KeyCodes } from "@opentui/core/testing";
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
-import { App } from "../src/tui/app.tsx";
+import { App, slashMatches } from "../src/tui/app.tsx";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { chipRows } from "../src/tui/panel.tsx";
@@ -897,4 +897,32 @@ test("clip never splits a grapheme such as a flag or a family emoji", async () =
     expect(Bun.stringWidth(c)).toBeLessThanOrEqual(n);
     expect(c.replace(/…$/, "")).toMatch(/^((🇬🇧)|(👨‍👩‍👧‍👦)| )*$/u);
   }
+});
+
+test("/ lists the commands, and a one-word match runs the first; anything else is a message", async () => {
+  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "halt", "summary", "keys", "quit"]);
+  expect(slashMatches("/re").map((c) => c.name)).toEqual(["reload"]);
+  expect(slashMatches("/reload now")).toEqual([]);
+  expect(slashMatches("/src/app.tsx")).toEqual([]);
+  expect(slashMatches("hi")).toEqual([]);
+
+  const model = createModel();
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  await t.mockInput.typeText("/re");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("/reload");
+  expect(f).not.toContain("/summary");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(commands).toEqual(["reload"]);
+  expect(sent).toEqual([]);
+  expect(t.captureCharFrame()).not.toContain("/reload");
+  await t.mockInput.typeText("/nope is a message");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual(["/nope is a message"]);
 });

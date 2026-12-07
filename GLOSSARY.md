@@ -72,6 +72,17 @@ _Avoid_: urgent, high priority
 One more turn for a **Worker** to fix failed checks or review findings. A **Task**'s rounds are capped for its whole life, send-backs included.
 _Avoid_: iteration, retry (a retry is the **User**'s)
 
+**Review cap**:
+The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**.
+_Avoid_: max rounds
+
+**Reload**:
+Starting Ratchet again on the code on disk, with `/reload`. Running turns finish first, and working **Tasks** carry on in the new Ratchet.
+_Avoid_: restart (that loses nothing only by luck), hot reload
+
+**Slash command**:
+A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

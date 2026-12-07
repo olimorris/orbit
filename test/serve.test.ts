@@ -1,3 +1,4 @@
+import { TaskStore } from "../src/tasks/store.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
@@ -182,7 +183,7 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
   expect(pickChoice({}, "approve")).toBe("approve");
 });
 
-test("orchestrator tokens are saved, add up across restarts, and show once on the rule", async () => {
+test("orchestrator tokens are saved, add up across restarts, and the rule shows only the orchestrator's", async () => {
   const dir = await tempRepo();
   const spends: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
   const file = join(dir, ".ratchet/state/orchestrator.json");
@@ -192,6 +193,8 @@ test("orchestrator tokens are saved, add up across restarts, and show once on th
   await until(() => s1.runtime.model.state.tokens === 175);
   expect(await Bun.file(file).json()).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
   await s1.stop();
+  // A task's tokens stay out of the rule's count: ratchet summary has them.
+  await new TaskStore(dir).save({ id: "T9", title: "x", stage: "merge", status: "done", owned: [], tokens: { implement: { input: 5000, output: 500, cacheRead: 0 } } });
 
   const s2 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   running.push(s2);
@@ -202,4 +205,17 @@ test("orchestrator tokens are saved, add up across restarts, and show once on th
   await until(() => s2.runtime.model.state.tokens === 350);
   expect(s2.runtime.model.state.tokens).toBe(350);
   expect(await Bun.file(file).json()).toEqual({ input: 200, output: 100, cacheRead: 2000, cacheWrite: 50 });
+});
+
+test("ratchet reload stops serve once nothing runs, and the next Ratchet says it reloaded", async () => {
+  const dir = await tempRepo();
+  const s1 = await serve(dir, { agents: { start: drafts, orchestrator: drafts } });
+  const r = await remote(dir, "reload", []);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("Reloading");
+  await s1.stopped;
+  expect(s1.reloaded()).toBe(true);
+  const s2 = await serve(dir, { agents: { start: drafts, orchestrator: drafts } });
+  running.push(s2);
+  expect(s2.runtime.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Reloaded"))).toBe(true);
 });

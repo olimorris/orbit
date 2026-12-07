@@ -158,6 +158,11 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       const why = reason === "needs-you" ? `Needs you: ${s.waiting.length} waiting.` : reason === "settled" ? "Settled: nothing is running and nothing needs you." : `Timed out after ${limit} seconds: work is still going and nothing needs you yet.`;
       return { out: show({ reason, ...s }, why + "\n\n" + formatStatus(s)), code: reason === "timeout" ? 2 : 0 };
     }
+    if (cmd === "reload") {
+      const r = await call<{ waitingFor: string[] }>(repo, "POST", "/reload");
+      const wait = r.waitingFor.length ? ` It waits for ${r.waitingFor.join(", ")} to finish the step in hand.` : "";
+      return { out: show(r, `Reloading. Nothing new starts.${wait} Then ratchet serve starts again on the code on disk, and working tasks carry on.`), code: 0 };
+    }
     if (cmd === "stop") {
       await call(repo, "POST", "/stop");
       // The server answers, then shuts down. Wait for its pid to go so the next serve can start.

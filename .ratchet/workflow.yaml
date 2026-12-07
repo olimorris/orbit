@@ -25,10 +25,12 @@ stages:
           always: [Follow AGENTS.md]
           never: [Weaken or delete a test to make it pass]
   review:
+    # One review. If it wants changes, the worker fixes them once and the PR waits for you.
+    maxReviews: 1
     # Two different agents, for a real second opinion.
     reviewers:
       - agent: claude
-        model: opus
+        model: sonnet
       - agent: codex
 
 # Ratchet merges low-risk PRs itself once CI's check passes.

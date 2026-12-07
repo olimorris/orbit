@@ -90,6 +90,8 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   const since = (url: URL) => { const s = url.searchParams.get("since"); return s ? Date.parse(s) : undefined; };
 
   let stopping = false;
+  // Set by POST /reload: the caller starts Ratchet again once this one has stopped.
+  let reloaded = false;
   let done!: () => void;
   const stopped = new Promise<void>((r) => (done = r));
   const cleanup = () => { rmSync(socket, { force: true }); rmSync(info, { force: true }); };
@@ -162,6 +164,11 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           return Response.json({ to: "orchestrator", sent: true, turn: startTurn(routed.then((r) => r.text)) });
         }
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
+        if (route === "POST /reload") {
+          // Running steps finish first, then this serve stops and a new one starts on the code on disk.
+          if (!reloaded) { reloaded = true; void rt.reload().then(() => stop()); }
+          return Response.json({ reloading: true, waitingFor: rt.engine.waitingFor });
+        }
       } catch (e) {
         return fail(String(e instanceof Error ? e.message : e), 500);
       }
@@ -171,5 +178,5 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   writeFileSync(info, JSON.stringify({ pid: process.pid, socket }));
   // A signal that exits at once (the agent sessions' SIGTERM handler does) still leaves no socket behind.
   process.on("exit", cleanup);
-  return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket) };
+  return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket), reloaded: () => reloaded };
 }

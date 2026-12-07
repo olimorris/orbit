@@ -252,21 +252,19 @@ test("a re-review resumes each reviewer's session and sends only what changed", 
   }
 });
 
-test("the round cap holds across send-backs, so a task can't loop", async () => {
-  const repo = await repoWith();
+test("the review cap holds across send-backs, so a task can't loop", async () => {
+  const repo = await repoWith(true);
   const h = harness(repo, { verdict: () => "changes" });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.status("T1") === "needs-you");
   const reviews = () => h.seen.filter((s) => s.role === "reviewer").reduce((n, s) => n + s.prompts.length, 0) / 2;
+  // The default maxReviews is 3, and the fix rounds ran out with it.
   expect(reviews()).toBe(3);
-  for (const n of [1, 2]) {
-    await h.engine.sendBack("T1", "Try again.");
-    await until(() => reviews() === 3 + n && h.status("T1") === "needs-you");
-  }
-  // Each send-back got one worker turn and one review, not a fresh set of rounds.
-  expect(reviews()).toBe(5);
-  await expect(h.engine.sendBack("T1", "Again.")).rejects.toThrow("sent back 2 times");
-  expect((await h.store.load("T1"))!).toMatchObject({ rounds: 2, sentBack: 2 });
+  await h.engine.sendBack("T1", "Try again.");
+  // The send-back gets one worker turn and no fourth review: the PR opens for you.
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+  expect(reviews()).toBe(3);
+  expect((await h.store.load("T1"))!).toMatchObject({ rounds: 2, sentBack: 1, reviews: 3 });
 });
 
 test("thought tokens aren't counted twice when output already includes them", () => {
@@ -344,4 +342,55 @@ test("a rebase that conflicts in code blocks the task with a clear note", async 
   expect(t2.note).not.toContain("SPEC.md");
   // The branch is left as it was, with no rebase in progress.
   expect(await $`git status --porcelain`.cwd(t2.worktree!).text()).toBe("");
+});
+
+// review.maxReviews caps the reviews. Past the last one, the worker fixes once and the PR waits for you.
+
+test("with maxReviews 1, changes on the one review get one fix round, then the PR opens for you", async () => {
+  const repo = await repoWith(true);
+  const h = harness(repo, { verdict: () => "changes" }, { workflow: { maxReviews: 1 } });
+  const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+  const reviewers = h.seen.filter((s) => s.role === "reviewer");
+  expect(reviewers.length).toBe(2);
+  for (const r of reviewers) expect(r.prompts.length).toBe(1);
+  expect(h.seen.filter((s) => s.role === "worker").flatMap((s) => s.prompts).length).toBe(2);
+  const saved = (await h.store.load(t.id))!;
+  expect(saved.reviews).toBe(1);
+  expect(saved.overruled).toContain("maxReviews is 1");
+});
+
+// /reload: drain, park, and the next Ratchet carries the task on.
+
+test("a reload waits for the running turn, starts nothing new, and the next Ratchet carries the task on", async () => {
+  const repo = await repoWith(true);
+  const held = gate();
+  const h = harness(repo, { hold: { T1: held.p } }, { workers: 1 });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.seen.some((s) => s.task === "T1" && s.role === "worker"));
+  await h.engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt"] });
+  await until(() => h.status("T2") === "queued");
+  let drained = false;
+  const d = h.engine.drain().then(() => (drained = true));
+  await Bun.sleep(100);
+  expect(drained).toBe(false);
+  held.open();
+  await d;
+  // T1's build turn finished. Its review never started, and T2 never started.
+  expect(h.seen.some((s) => s.role === "reviewer")).toBe(false);
+  expect(h.seen.some((s) => s.task === "T2")).toBe(false);
+  await h.engine.park();
+  h.engine.closeAll();
+  const t1 = (await h.store.load("T1"))!;
+  expect(t1).toMatchObject({ status: "working", parked: true, step: "review" });
+  expect((await h.store.load("T2"))!.status).toBe("queued");
+
+  // The new Ratchet: T1 goes on to review and its PR, with no retry from you, and T2 runs too.
+  const next = harness(repo, {});
+  await next.engine.resume();
+  await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")) && next.cards.some((c) => c.id.startsWith("T2-merge-")));
+  expect(next.seen.some((s) => s.role === "reviewer" && s.task === "T1")).toBe(true);
+  // T1's build isn't done again.
+  expect(next.seen.some((s) => s.role === "worker" && s.task === "T1")).toBe(false);
+  expect((await next.store.load("T1"))!.parked).toBeUndefined();
 });
