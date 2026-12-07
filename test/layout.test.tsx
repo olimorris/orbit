@@ -92,6 +92,12 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   thread: { setup: (m) => m.openThread("T2") },
+  // Enough rounds that the status line is wider than any thread.
+  history: { setup: (m) => {
+    for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
+    m.setTasks(tasks.map((t) => ({ ...t, status: t.id === "T2" ? "needs-you" : t.status })));
+    m.openThread("T2");
+  } },
   folded: { setup: (m) => m.openThread("T2") },
   expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
@@ -130,6 +136,8 @@ for (const width of [80, 100, 130, 170]) {
         if (width < 100) expect(f).toMatch(/claude\/claude-opus-5-5, codex\/\S*…/);
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
+      // The history is cut with "…" and where the task stands stays whole.
+      if (name === "history") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ \S+ → .*… · waiting on you/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {
