@@ -12,7 +12,7 @@ import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
-import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
 export const PANEL_WIDTH = 40;
 /** Below this width the task panel collapses so the chat keeps its room. */
@@ -232,6 +232,24 @@ export function groupItems(kinds: string[]): { activity: boolean; items: number[
     else groups.push({ activity: background(k), items: [i] });
   });
   return groups;
+}
+
+/** One thing the chat draws: an item, by its index, or a turn's folded tool calls. */
+export type ChatEntry = { kind: ChatItem["kind"]; at: number; folded?: number };
+
+/** The chat as drawn. Folded, each turn's tool calls are one entry, where its first call was. */
+export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] {
+  const out: ChatEntry[] = [];
+  const folds = new Map<number | undefined, ChatEntry>();
+  items.forEach((item, at) => {
+    if (item.kind !== "tool" || showTools) { out.push({ kind: item.kind, at }); return; }
+    const fold = folds.get(item.turn);
+    if (fold) { fold.folded!++; return; }
+    const first: ChatEntry = { kind: "tool", at, folded: 1 };
+    folds.set(item.turn, first);
+    out.push(first);
+  });
+  return out;
 }
 
 /** The last lines of a command's output, which is all the chat shows. */
@@ -519,8 +537,11 @@ export function App(props: AppProps) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   });
-  // Only the kinds decide the grouping, so streamed text doesn't rebuild it.
-  const groups = createMemo(() => groupItems(s.items.map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  // Only the kinds and fold counts decide the grouping, so streamed text doesn't rebuild it.
+  const groups = createMemo(() => {
+    const entries = chatEntries(s.items, s.showTools);
+    return groupItems(entries.map((x) => x.kind)).map((g) => ({ activity: g.activity, entries: g.items.map((i) => entries[i]!) }));
+  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const showPanel = () => dims().width >= PANEL_MIN_COLUMNS;
   const chatWidth = () => dims().width - (showPanel() ? PANEL_WIDTH : 0) - 2;
   const panelFocused = () => s.screen === "chat" && s.focus === "panel" && showPanel();
@@ -611,6 +632,7 @@ export function App(props: AppProps) {
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Task panel" },
       { key: "space", cmd: openCurrent },
       { key: "v", cmd: () => m.toggleView(), desc: "factory ⇄ dashboard", group: "Task panel" },
+      { key: "t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Task panel" },
       { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Task panel" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Task panel" },
     ] },
@@ -699,9 +721,15 @@ export function App(props: AppProps) {
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
               <Index each={groups()}>
                 {(g) => (
-                  <Show when={g().activity} fallback={<Item item={s.items[g().items[0]!]!} model={m} youBg={colour.you} last={g().items[0] === s.items.length - 1} />}>
+                  <Show when={g().activity} fallback={<Item item={s.items[g().entries[0]!.at]!} model={m} youBg={colour.you} last={g().entries[0]!.at === s.items.length - 1} />}>
                     <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
-                      <Index each={g().items}>{(i) => <ActivityLine item={s.items[i()]!} width={s.items[i()]!.kind === "tool" ? chatWidth() - 2 : undefined} />}</Index>
+                      <Index each={g().entries}>
+                        {(e) => (
+                          <Show when={e().folded} fallback={<ActivityLine item={s.items[e().at]!} width={s.items[e().at]!.kind === "tool" ? chatWidth() - 2 : undefined} />}>
+                            {(n) => <ActivityLine item={{ kind: "notice", text: foldedTools(n()) }} width={chatWidth() - 4} />}
+                          </Show>
+                        )}
+                      </Index>
                     </box>
                   </Show>
                 )}

@@ -18,7 +18,7 @@ Numbers shorten too: `950`, `45k`, `1.2M`.
 
 ## Prose wraps
 
-Orchestrator replies and message bodies wrap. A thread's dimmed lines (stage dividers, answered messages, tool calls, the key row) stay one line each, cut with `…`. So does what you type.
+Orchestrator replies and message bodies wrap. A thread's dimmed lines (stage dividers, answered messages, tool calls, the key row) stay one line each, cut with `…`. So does what you type. So does the chat's fold line for a turn's tool calls.
 
 ## Things stay put
 

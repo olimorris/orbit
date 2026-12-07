@@ -11,7 +11,8 @@ export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
 export type ChatItem =
   | { kind: "you"; text: string }
   | { kind: "orchestrator"; text: string }
-  | { kind: "tool"; id: string; title: string; status?: string }
+  /** turn counts the orchestrator's turns, so each one's tool calls fold on their own. */
+  | { kind: "tool"; id: string; title: string; status?: string; turn?: number }
   /** A one-line record of an answer in a thread, so the chat stays the record. */
   | { kind: "record"; answer: Answer["kind"]; text: string }
   /** A shell command you ran with !, and what it printed. */
@@ -50,7 +51,7 @@ export type State = {
   selectedTask: string | null;
   /** What each task's current agent is doing now: its tool calls. Not saved. */
   feeds: Record<string, FeedItem[]>;
-  /** Whether threads list their tool calls, or fold them into one line. Not saved. */
+  /** Whether the chat and threads list their tool calls, or fold them into one line. Not saved. */
   showTools: boolean;
   /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
   breakdown: boolean;
@@ -114,6 +115,8 @@ export function createModel(init: Partial<State> = {}) {
     persist?.(taskId, event);
   };
   const latest = (taskId: string) => waiting().filter((x) => x.taskId === taskId).at(-1);
+  /** The orchestrator's turn now, or its last one. */
+  let turn = 0;
   /** Commands you ran with !, for the orchestrator's next turn. */
   const ran: { command: string; output: string }[] = [];
   /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
@@ -141,7 +144,8 @@ export function createModel(init: Partial<State> = {}) {
     /** c: the open thread's tokens and models by stage, and back. */
     toggleBreakdown() { set("breakdown", !state.breakdown); },
     toggleView() { set("view", (v) => (v === "factory" ? "dashboard" : "factory")); },
-    setBusy(b: boolean) { set("busy", b); },
+    /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
+    setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
     setContext(percent: number) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
@@ -177,7 +181,7 @@ export function createModel(init: Partial<State> = {}) {
       set(produce((s) => {
         const t = s.items.find((x) => x.kind === "tool" && x.id === id);
         if (t && t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
-        else s.items.push({ kind: "tool", id, title, status });
+        else s.items.push({ kind: "tool", id, title, status, turn });
       }));
       touched();
     },
@@ -199,7 +203,7 @@ export function createModel(init: Partial<State> = {}) {
       set("focus", "input");
       if (!same) enter();
     },
-    /** t: fold or show the tool calls in every thread. */
+    /** t: fold or show the tool calls in the chat and every thread. */
     toggleTools() { set("showTools", !state.showTools); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen() {
