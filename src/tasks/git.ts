@@ -202,10 +202,14 @@ export async function prChanges(repo: string, base: string, branch: string): Pro
   return r.exitCode === 0 ? parseNumstat(r.stdout.toString()) : undefined;
 }
 
+/** Pushes the task's branch. It's Ratchet's own and may have been rebased since an earlier push, which this replaces. */
+export async function push(worktree: string, branch: string): Promise<void> {
+  await logged(worktree, `git push --force-with-lease -u origin ${branch}`, $`git push --force-with-lease -u origin ${branch}`.cwd(worktree).quiet());
+}
+
 /** Pushes the branch and opens a draft PR with gh. Ratchet's code merges it once the gate allows. */
 export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
-  // The branch is Ratchet's own and may have been rebased since an earlier push that never became a PR.
-  await logged(worktree, `git push --force-with-lease -u origin ${branch}`, $`git push --force-with-lease -u origin ${branch}`.cwd(worktree).quiet());
+  await push(worktree, branch);
   const base = baseBranch ? ["--base", baseBranch] : [];
   // Squash-merge makes the PR title the commit subject, so it is the conventional message.
   const prTitle = commitMessage(title);

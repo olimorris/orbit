@@ -17,6 +17,12 @@ export type Forge = {
   merge(cwd: string, pr: string, sha: string): Promise<string | undefined>;
 };
 
+/**
+ * Whether a failed merge says the PR conflicts with its base. Other "not mergeable" answers, such as a branch policy,
+ * don't count: a rebase wouldn't help them.
+ */
+export const isConflict = (error: string) => /cannot be cleanly created|merge conflicts?\b/i.test(error);
+
 type Rollup = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
 const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
 
