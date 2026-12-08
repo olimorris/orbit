@@ -13,6 +13,7 @@ import { counted, spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
 import { changedSource, SOURCE, syncBase } from "../merge/sync.ts";
+import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { holdText, reasonText } from "../merge/gate.ts";
 
@@ -156,8 +157,8 @@ export class Engine {
   private runStart = Date.now();
   /** Merges run one at a time, so two PRs finishing together can't both pass the quota. */
   private merging: Promise<unknown> = Promise.resolve();
-  /** Base branch syncs run one at a time, so two can't fight over git's index. */
-  private syncing: Promise<unknown> = Promise.resolve();
+  /** Hooks run one at a time, the default postMerge included, so two syncs can't fight over git's index. */
+  private hooking: Promise<unknown> = Promise.resolve();
 
   /** ratchet halt was run: every agent stops. Their tasks block with a note saying why, and nothing starts or merges until it's lifted. */
   halt() {
@@ -308,6 +309,7 @@ export class Engine {
         await this.update(task, { status: "done", note: `PR left open for you to merge: ${task.pr}` });
         this.on.notice(`Left ${task.id}'s PR open for you.`);
         this.stopped(task, `The user left ${task.id}'s PR open to merge by hand: ${task.pr}`);
+        this.taskDone(task);
         await this.cleanUp(task);
       }
     }
@@ -887,6 +889,7 @@ export class Engine {
       summary: note + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
     this.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
     this.stopped(task, `${task.id} is blocked at ${task.stage}: ${note}`, wake);
+    void this.hook("taskBlocked", task);
   }
 
   /**
@@ -1110,6 +1113,7 @@ export class Engine {
         await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
         this.on.notice(`${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`, "good");
         this.stopped(task, `${task.id} passed review. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`);
+        this.taskDone(task);
         return this.cleanUp(task);
       }
       if (!task.pr) {
@@ -1313,7 +1317,10 @@ export class Engine {
       this.inflight++;
       try {
         // Both before cleanUp lets the next task start: it builds on the updated branch, or waits for the new Ratchet.
-        if (await this.sync(task, result.base)) this.on.reload?.();
+        const merged = this.postMerge(task, result.base, result.sha);
+        // Queued behind postMerge, and not waited for.
+        this.taskDone(task);
+        if (await merged) this.on.reload?.();
         await this.cleanUp(task);
       } finally { this.inflight--; this.checkDrained(); }
       return;
@@ -1325,20 +1332,46 @@ export class Engine {
     this.stopped(task, `${task.id} passed review and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
   }
 
+  /** Runs after whatever hook is running. An error is logged and never reaches the task. */
+  private serial<T>(task: Task, run: () => Promise<T>, otherwise: T): Promise<T> {
+    const next = this.hooking.then(run).catch((e) => { logError("engine", "hook", e, task.id); return otherwise; });
+    this.hooking = next;
+    return next;
+  }
+
+  /** Queues your commands for an event, with the task as it is now. */
+  private hook(event: HookEvent, task: Task, extra: Partial<HookVars> = {}): Promise<void> {
+    const commands = this.workflow.hooks[event];
+    if (!commands?.length) return Promise.resolve();
+    const vars: HookVars = { task: task.id, title: task.title, branch: task.branch, pr: task.pr, note: task.note, ...extra };
+    return this.serial(task, () => runHooks(this.repo, event, commands, vars, (text) => this.on.notice(text, "bad")), undefined);
+  }
+
+  private taskDone(task: Task) {
+    // A dropped task's update is refused, so it never became done.
+    if (task.status === "done") void this.hook("taskDone", task);
+  }
+
   /**
-   * Updates your local base branch after a merge. Returns whether that changed Ratchet's own source. It never fails the
-   * task, which is already done.
+   * After Ratchet's own merge. Your postMerge commands run if you set any, even none. Otherwise the default does:
+   * update your local base branch. Returns whether the default changed Ratchet's own source. It never fails the task,
+   * which is already done.
    */
-  private async sync(task: Task, base: string): Promise<boolean> {
-    const next = this.syncing.then(async () => {
+  private async postMerge(task: Task, base: string, sha: string): Promise<boolean> {
+    if (this.workflow.hooks.postMerge) {
+      await this.hook("postMerge", task, { base, sha });
+      return false;
+    }
+    return this.serial(task, async () => {
       const r = await syncBase(this.repo, base, task.id);
       if (!r.moved) return false;
       this.on.notice(`Updated local ${base} to origin.`);
       return changedSource(this.repo, r.files, this.source);
-    }).catch((e) => { logError("engine", "base_sync", e, task.id); return false; });
-    this.syncing = next;
-    return next;
+    }, false);
   }
+
+  /** Resolves once every hook queued so far has run. */
+  async hooksIdle(): Promise<void> { await this.hooking; }
 
   private postHeld(task: Task, text: string) {
     this.on.card({ id: `${task.id}-merge-${fresh()}`, taskId: task.id, stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,

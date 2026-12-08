@@ -18,6 +18,7 @@
 - :speech_balloon: Gives every task its own thread in the Tasks tab
 - :raising_hand: Brings you the decisions that need you
 - :shield: Holds risky PRs for you with a merge policy
+- :hook: Runs your own commands after a merge, and when a task is done or blocked
 - :twisted_rightwards_arrows: Branches each task from `origin/main` and hands merge conflicts to its worker
 - :bar_chart: Shows tokens, context use and each task's cost by stage
 - :framed_picture: Takes pasted images in the chat and thread replies
@@ -97,6 +98,18 @@ Every PR opens as a draft. The `merge:` policy in `workflow.yaml` decides which 
 - it changes anything under `src/acp/`
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.
+
+### Hooks
+
+Run your own commands from `workflow.yaml`:
+
+```yaml
+hooks:
+  postMerge: ./scripts/deploy.sh
+  taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
+```
+
+The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet updates your local base branch after it merges. Setting `postMerge` replaces that. See [Hooks](SPEC.md#hooks) for the variables each command gets.
 
 ### Keys
 
