@@ -756,6 +756,31 @@ test("a retry after a budget block in review resumes at review without re-runnin
   expect(started.filter((r) => r === "implement")).toHaveLength(1);
 });
 
+test("a budget block in review waits for the other reviewer, so its late turn can't undo a retry", async () => {
+  const repo = await tempRepo();
+  const budget: { task?: number } = { task: 2500 };
+  const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
+  let release!: () => void;
+  const hold = new Promise<void>((r) => (release = r));
+  const agents: StartAgent = async (o) => {
+    const s = await inner(o);
+    // The sonnet reviewer is still mid-turn when opus's turn spends the budget.
+    return o.role === "review" && o.model === "sonnet" ? { ...s, prompt: async (text: string) => { await hold; await s.prompt(text); } } : s;
+  };
+  const h = harness(repo, agents, 3, budget);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => (h.tasks.get(t.id)?.tokens?.review?.input ?? 0) > 0);
+  // The grace is for what must not happen: the block, with a reviewer still working.
+  await Bun.sleep(200);
+  expect(h.tasks.get(t.id)?.status).toBe("working");
+  release();
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  budget.task = 100_000;
+  await h.engine.decide(h.cards.at(-1)!.id, "approve");
+  await until(() => h.tasks.get(t.id)?.status === "done");
+});
+
 test("a config that fails to parse keeps the last good budgets and posts one notice naming the file", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }));

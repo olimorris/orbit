@@ -1358,8 +1358,9 @@ export class Engine {
     });
     try { return await Promise.all(runs); }
     catch (e) {
-      // A handover waits for the other reviewers' own work too.
-      if (this.handingOver) await Promise.allSettled(runs);
+      // The other reviewers finish first. A turn still running could save over the block or a retry, or be prompted again
+      // by the retry. A handover waits for their own work too. Quitting waits for nobody.
+      if (!this.closing) await Promise.allSettled(runs);
       throw e;
     }
   }
