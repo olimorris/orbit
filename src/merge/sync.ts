@@ -4,15 +4,18 @@ import { join, relative, sep } from "node:path";
 import { log } from "../log.ts";
 import * as git from "../tasks/git.ts";
 
-export type SkipReason = "no remote" | "other branch" | "dirty tree" | "diverged" | "fetch failed" | "merge failed";
-export type Synced = { moved: true; files: string[] } | { moved: false; skipped?: SkipReason };
+export type SkipReason = "no remote" | "other branch" | "diverged" | "fetch failed" | "merge failed";
+/** A stash left behind because your changes conflicted when Ratchet put them back. */
+export type Kept = { ref: string; message: string };
+export type Synced = ({ moved: true; files: string[] } | { moved: false; skipped?: SkipReason }) & { kept?: Kept };
 
 /** The src/ folder of the Ratchet that's running. */
 export const SOURCE = join(import.meta.dir, "..");
 
 /**
- * Brings your local copy of a merged PR's base branch up to origin. It only fast-forwards the checked-out branch, with
- * no changes to tracked files. Otherwise the repo stays as it was, and the log says why.
+ * Brings your local copy of a merged PR's base branch up to origin. It only fast-forwards the checked-out branch.
+ * Changes to tracked files are stashed first and put back after. When it skips, the repo stays as it was, and the log
+ * says why.
  */
 export async function syncBase(repo: string, base: string, task?: string): Promise<Synced> {
   const skip = (reason: SkipReason, error?: string): Synced => {
@@ -23,13 +26,33 @@ export async function syncBase(repo: string, base: string, task?: string): Promi
   // The slow part comes first, so a checkout or an edit you make during it is seen by the checks below.
   if (!(await git.fetchBranch(repo, base))) return skip("fetch failed");
   if ((await git.currentBranch(repo)) !== base) return skip("other branch");
-  if (await git.trackedChanges(repo)) return skip("dirty tree");
-  const r = await git.fastForward(repo, base);
-  if ("skipped" in r) return skip(r.skipped, r.error);
-  // Already there, such as when you updated it yourself.
-  if (r.from === r.to) return { moved: false };
-  log("engine", "base_synced", { base, from: r.from, to: r.to }, task);
-  return { moved: true, files: r.files };
+
+  const forward = async (): Promise<Synced> => {
+    const r = await git.fastForward(repo, base);
+    if ("skipped" in r) return skip(r.skipped, r.error);
+    // Already there, such as when you updated it yourself.
+    if (r.from === r.to) return { moved: false };
+    log("engine", "base_synced", { base, from: r.from, to: r.to }, task);
+    return { moved: true, files: r.files };
+  };
+  if (!(await git.trackedChanges(repo))) return forward();
+  // Nothing to update, so your files aren't touched.
+  if ((await git.revParse(repo, "HEAD")) === (await git.revParse(repo, `refs/remotes/origin/${base}`))) return { moved: false };
+  if (await git.midOperation(repo)) return skip("merge failed", "a merge, cherry-pick or revert is in progress");
+
+  const message = `ratchet: your changes, set aside to update ${base} (${[task, Date.now()].filter(Boolean).join(" ")})`;
+  const stash = await git.stashTracked(repo, message);
+  if (stash.error) return skip("merge failed", stash.error);
+  if (!stash.sha) return forward();
+  let synced: Synced;
+  let kept: string | undefined;
+  try {
+    synced = await forward();
+  } finally {
+    kept = (await git.restoreStash(repo, stash.sha)).kept;
+    if (kept) log("engine", "base_sync_stash_kept", { base, ref: kept, message }, task);
+  }
+  return kept ? { ...synced, kept: { ref: kept, message } } : synced;
 }
 
 /** Whether any of these files, named from the repo's top folder, is under the running Ratchet's src/. */
