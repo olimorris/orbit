@@ -1104,8 +1104,8 @@ export class Engine {
       const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
       if (task.worktree) {
-        // A rebase Ratchet closed during is dropped first, so nothing from it is committed. An open PR's isn't Ratchet's.
-        if (!task.pr) await this.dropRebase(task);
+        // A rebase Ratchet closed during is dropped first, so nothing from it is committed. With a PR open, one Ratchet didn't start is left alone.
+        if (!task.pr || (await this.store.read(task.id, REBASING))) await this.dropRebase(task);
         await this.commit(task, await this.unchecked(task));
       }
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
@@ -1126,7 +1126,7 @@ export class Engine {
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       }
       this.opened(task.id);
-      await this.gate(task, reviewed);
+      await this.gate(task, reviewed, false, note);
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "open_pr", e, task.id);
@@ -1164,7 +1164,7 @@ export class Engine {
   }
 
   /**
-   * Rebases the task's own commits onto origin's base branch before its PR opens. A conflict in any file goes to the
+   * Rebases the task's own commits onto origin's base branch, before its PR opens or when it won't merge. A conflict in any file goes to the
    * worker to resolve, and Ratchet carries the rebase on. If that fails, the rebase is aborted and this throws, so the
    * task blocks with the branch as it was.
    */
@@ -1250,7 +1250,7 @@ export class Engine {
     const dirty = new Set(await git.dirtyFiles(wt));
     const codex = w.agent === "codex";
     const before = codex ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
-    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
+    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} ${task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
     const ended = !(await git.rebasing(wt));
     if (before) await this.unmoved(task, ended ? { pushed: before.pushed } : before);
@@ -1291,6 +1291,7 @@ export class Engine {
       await this.update(task, { stage: "merge", status: "working" });
       await this.gate(task, "", true);
     } catch (e) {
+      if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "merge_held", e, task.id);
       await this.blocked(task, "Couldn't merge the PR. " + String(e instanceof Error ? e.message : e));
     }
@@ -1299,15 +1300,28 @@ export class Engine {
   /**
    * Runs the merge gate on the task's draft PR. Ratchet's code merges it when the gate allows. Otherwise the PR waits
    * on you, with a message in the task's thread naming each rule that held it. `byUser` skips the gate: you said merge it.
+   * A PR that conflicts with its base is rebased and tried once more. note is a send-back's, for the worker.
    */
-  private async gate(task: Task, reviewed: string, byUser = false) {
-    const run = () => attemptMerge({
-      repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
-      changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
-    });
-    const next = this.merging.then(run, run);
-    this.merging = next.catch(() => {});
-    const result = await next;
+  private async gate(task: Task, reviewed: string, byUser = false, note?: string) {
+    const attempt = (head?: string) => {
+      const run = () => attemptMerge({
+        repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
+        changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
+      });
+      const next = this.merging.then(run, run);
+      this.merging = next.catch(() => {});
+      return next;
+    };
+    let result = await attempt();
+    if ("error" in result && result.conflict) {
+      let head: string | undefined;
+      try { head = await this.unconflict(task, result.conflict.base, note); } catch (e) {
+        if (e instanceof Paused) throw e;
+        logError("engine", "merge_conflict", e, task.id);
+        return this.blocked(task, "Couldn't merge the PR. " + String(e instanceof Error ? e.message : e));
+      }
+      if (head) result = await attempt(head);
+    }
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {
       await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
@@ -1330,6 +1344,32 @@ export class Engine {
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200) });
     this.postHeld(task, holdText(result.reasons));
     this.stopped(task, `${task.id} passed review and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+  }
+
+  /**
+   * Rebases a PR that conflicts with its base, runs the checks if the worker had to resolve anything, and updates the PR.
+   * Returns its new head, or undefined when Ratchet can't rebase this branch. Throws when the rebase or the checks fail.
+   */
+  private async unconflict(task: Task, base: string | undefined, note?: string): Promise<string | undefined> {
+    // Without a worktree git would run in whatever folder Ratchet is in.
+    if (!task.worktree || !task.base || !task.branch) return undefined;
+    // Left for the next Ratchet, which tries the merge again.
+    if (this.draining) throw new Paused("Ratchet is reloading");
+    // A reload waits for this, as it does for a PR opening.
+    this.opening.add(task.id);
+    try {
+      const branch = base ?? (await git.defaultBranch(task.worktree));
+      // With one of several parents unmerged, its commits are only on this branch, and a rebase would drop them.
+      const target = await this.prTarget(task);
+      if (!target.rebase && !(task.after?.length === 1 && target.branch === branch)) return undefined;
+      this.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
+      await this.dropRebase(task);
+      await this.commit(task, await this.unchecked(task));
+      if (!(await this.rebase(task, branch, note))) return undefined;
+      await this.checkRebased(task, note);
+      await git.push(task.worktree, task.branch);
+      return await git.headSha(task.worktree);
+    } finally { this.opened(task.id); }
   }
 
   /** Runs after whatever hook is running. An error is logged and never reaches the task. */
