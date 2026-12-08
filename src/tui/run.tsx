@@ -47,8 +47,10 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     await quit(true);
   };
   /** A slash command from the chat's input. */
-  const command = async (name: string) => {
+  const command = async (name: string, args?: string) => {
+    // The arguments aren't logged: a server's URL or args can hold secrets.
     log("tui", "slash", { name });
+    if (name === "mcp") return rt.mcpCommand(args);
     if (name === "reload") return reload();
     if (name === "quit") return quit();
     if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));
@@ -61,7 +63,7 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     <App
       model={model}
       onQuit={() => void quit()}
-      onCommand={(name) => void command(name)}
+      onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
       // The host clipboard when Ratchet runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}

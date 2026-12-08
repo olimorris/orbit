@@ -1207,7 +1207,7 @@ test("clip never splits a grapheme such as a flag or a family emoji", async () =
 });
 
 test("/ lists the commands, and a one-word match runs the first; anything else is a message", async () => {
-  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "halt", "summary", "keys", "quit"]);
+  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "halt", "summary", "mcp", "keys", "quit"]);
   expect(slashMatches("/re").map((c) => c.name)).toEqual(["reload"]);
   expect(slashMatches("/reload now")).toEqual([]);
   expect(slashMatches("/src/app.tsx")).toEqual([]);
@@ -1246,6 +1246,29 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   t.mockInput.pressEnter();
   await settle(t);
   expect(sent).toEqual(["/nope is a message"]);
+});
+
+test("/mcp with arguments is a command, never a message, and / lists it", async () => {
+  const model = createModel();
+  const sent: string[] = [];
+  const commands: [string, string | undefined][] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  await t.mockInput.typeText("/");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("list or add the orchestrator's MCP servers");
+  await t.mockInput.typeText("mcp add docs https://example.com/mcp");
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.mockInput.typeText("/mcp");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(commands).toEqual([["mcp", "add docs https://example.com/mcp"], ["mcp", undefined]]);
+  expect(sent).toEqual([]);
+  await t.mockInput.typeText("/quit now");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual(["/quit now"]);
 });
 
 /** An app whose pastes read from `queue`, one image per paste with no text (what a terminal sends for an image), and that records what it's sent. */
@@ -1632,11 +1655,11 @@ test("/ lists Ratchet's commands then the agent's, and a later list replaces it"
   const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
 
   await type("/");
-  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit"]);
+  expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit"]);
   // The list arrives while you're typing.
   model.setCommands([{ name: "review", desc: "review\na PR" }, { name: "halt", desc: "the agent's halt" }, { name: "re", desc: "short" }]);
   await settle(t);
-  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit", "review", "re"]);
+  expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit", "review", "re"]);
   expect(t.captureCharFrame()).toContain("review a PR");
   expect(t.captureCharFrame()).not.toContain("the agent's halt");
   await type("rel");
@@ -1670,7 +1693,7 @@ test("/ lists Ratchet's commands then the agent's, and a later list replaces it"
 
   model.setCommands([{ name: "compact", desc: "shrink" }]);
   await type("/");
-  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit", "compact"]);
+  expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit", "compact"]);
 });
 
 test("a long / list is capped and cut to fit", async () => {
@@ -1681,7 +1704,7 @@ test("a long / list is capped and cut to fit", async () => {
   await t.mockInput.typeText("/");
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("… 33 more, type to narrow");
+  expect(f).toContain("… 34 more, type to narrow");
   expect(f).toMatch(/\/plugin-name:a-very-long\S*… +long/);
 });
 

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
@@ -23,6 +24,27 @@ export type AgentEvent =
 export type AgentCommand = { name: string; desc: string };
 
 export type AgentKind = "claude" | "codex";
+
+/** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
+export type McpServer =
+  | { name: string; url: string; headers?: Record<string, string>; command?: undefined }
+  | { name: string; command: string; args?: string[]; env?: Record<string, string>; url?: undefined };
+
+/** The absolute path of an MCP server's command, which ACP requires. Undefined when there's no such command. */
+export function findCommand(command: string, cwd: string, path = process.env.PATH): string | undefined {
+  if (command.includes("/")) return resolve(cwd, command);
+  return Bun.which(command, { PATH: path ?? "" }) ?? undefined;
+}
+
+const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
+
+function acpServer(s: McpServer, cwd: string, path?: string) {
+  if (s.url !== undefined && s.url !== "") return { type: "http" as const, name: s.name, url: s.url, headers: pairs(s.headers) };
+  const { name, command = "", args, env } = s as Extract<McpServer, { command: string }>;
+  const found = findCommand(command, cwd, path);
+  if (!found) throw new Error(`MCP server "${name}": there's no command "${command}".`);
+  return { type: "stdio" as const, name, command: found, args: args ?? [], env: pairs(env) };
+}
 
 export type SessionOptions = {
   cwd: string;
@@ -52,8 +74,8 @@ export type SessionOptions = {
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
    */
   lean?: boolean;
-  /** MCP servers the agent can call, served over HTTP. */
-  mcp?: { name: string; url: string }[];
+  /** MCP servers the agent can call. */
+  mcp?: McpServer[];
   /** Run without the terminal's identity, so the agent can't act on the tab Ratchet runs in. Workers and reviewers are headless. */
   headless?: boolean;
   /** Extra environment for the agent process. */
@@ -181,7 +203,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // The packages export only their library, so run the bin installed beside Ratchet, whatever the cwd.
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
   // A lean Claude session leaves out the claude.ai connectors too.
-  const env = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
+  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
   const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: opts.cwd, env });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
@@ -211,7 +233,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   try {
     const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
     images = !!init.capabilities?.session?.prompt?.image;
-    const mcpServers = (opts.mcp ?? []).map((s) => ({ type: "http" as const, name: s.name, url: s.url, headers: [] }));
+    const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (kind === "claude") {
       // Claude's adapter reads its own system prompt and options from _meta, so Claude Code's prompt stays and the instructions are appended.

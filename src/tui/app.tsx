@@ -9,7 +9,7 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
 import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
@@ -37,11 +37,13 @@ export type AppProps = {
   agent?: string;
   /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
-  /** A slash command typed in the chat, by name: reload, halt, summary or quit. keys is handled here. */
-  onCommand?: (name: string) => void;
+  /** A slash command typed in the chat, by name: reload, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
+  onCommand?: (name: string, args?: string) => void;
 };
 
-export { SLASH_COMMANDS };
+/** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
+const keys = BASE_COMMANDS.findIndex((c) => c.name === "keys");
+export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keys, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers" });
 
 type SlashMatch = SlashCommand & { agent?: boolean };
 
@@ -463,8 +465,10 @@ export function App(props: AppProps) {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
     const { text, images } = imagesIn(typed);
-    const matches = s.screen === "chat" ? slashMatches(text, s.commands) : [];
-    const cmd = matches[picked(text, matches)];
+    // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
+    const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
+    const matches = s.screen === "chat" && mcpArgs === undefined ? slashMatches(text, s.commands) : [];
+    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : matches[picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
       const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
@@ -481,6 +485,7 @@ export function App(props: AppProps) {
       setLine("");
       log("tui", "slash", { name: cmd.name });
       if (cmd.name === "keys") setHelp(true);
+      else if (mcpArgs !== undefined) props.onCommand?.(cmd.name, mcpArgs);
       else props.onCommand?.(cmd.name);
       return;
     }
