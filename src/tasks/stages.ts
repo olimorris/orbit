@@ -3,6 +3,7 @@ import { log } from "../log.ts";
 import { checkSpec } from "./spec.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { NewThreadEvent } from "./thread.ts";
+import type { SessionMeta } from "../supervisor/wire.ts";
 
 /**
  * How a stage agent hands its work to Ratchet: by calling a tool, never by what it says. Each stage agent session
@@ -114,9 +115,8 @@ export class Grant {
   /** The tool that finishes this session's step. */
   readonly tool: SubmitTool;
   private got?: Handoff;
-  private waiting = false;
 
-  constructor(readonly token: string, readonly task: string, readonly role: StageRole, /** Names the session in the log, such as the reviewer. */ readonly session: string, readonly context: GrantContext, private stages: Stages) {
+  constructor(readonly token: string, readonly task: string, readonly role: StageRole, /** Names the session in the log, such as the reviewer. */ readonly session: string, readonly context: GrantContext, private stages: Stages, private waiting = false) {
     this.tool = ROLE_TOOL[role];
   }
 
@@ -136,6 +136,12 @@ export class Grant {
   }
 
   get url(): string { return this.stages.urlFor(this.token); }
+
+  /** This grant as plain JSON, in its session's meta. Stages.restore rebuilds it after a reload. A hand-in it already holds isn't in it. */
+  meta(): SessionMeta {
+    const { token, task, role, context, waiting } = this;
+    return { task, role, label: this.session, grant: { token, task, role, context, waiting } };
+  }
 
   /** Ratchet is about to prompt: the next submission counts, and an earlier one doesn't. */
   expect() { this.got = undefined; this.waiting = true; }
@@ -191,21 +197,42 @@ export class Stages {
   base?: string;
   /** Takes each progress line a session posts. */
   onProgress?: (task: string, event: StageEvent) => void;
+  /** Takes each path that opens, such as /stage/<token>, so the supervisor can serve it. */
+  onOpen?: (path: string) => void;
+  /** Takes each path that's revoked. */
+  onRevoke?: (path: string) => void;
   private grants = new Map<string, Grant>();
 
   /** Opens a session's grant. Its URL carries a token nobody can guess. */
   open(task: string, role: StageRole, session: string, context: GrantContext = {}): Grant {
     if (!this.base) throw new Error("Ratchet's MCP server isn't running, so stage agents have nowhere to hand in their work.");
     const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const grant = new Grant(token, task, role, session, context, this);
-    this.grants.set(token, grant);
+    const grant = this.add(new Grant(token, task, role, session, context, this));
     log("mcp", "stage_open", { role, session, tool: grant.tool }, task);
     return grant;
   }
 
+  /** Rebuilds a grant from its session's meta, with the same token, so its URL still works. Undefined when the meta has none. */
+  restore({ grant: saved, label }: SessionMeta): Grant | undefined {
+    if (!saved) return undefined;
+    if (!this.base) throw new Error("Ratchet's MCP server isn't running, so stage agents have nowhere to hand in their work.");
+    const { token, task, role, context, waiting } = saved;
+    const grant = this.add(new Grant(token, task, role, label, context, this, waiting));
+    log("mcp", "stage_restore", { role, session: label, waiting }, task);
+    return grant;
+  }
+
+  private add(grant: Grant): Grant {
+    this.grants.set(grant.token, grant);
+    this.onOpen?.(this.pathFor(grant.token));
+    return grant;
+  }
+
+  private pathFor(token: string): string { return `/stage/${token}`; }
+
   find(token: string): Grant | undefined { return this.grants.get(token); }
 
-  urlFor(token: string): string { return `${this.base}/stage/${token}`; }
+  urlFor(token: string): string { return this.base + this.pathFor(token); }
 
-  revoke(token: string) { this.grants.delete(token); }
+  revoke(token: string) { if (this.grants.delete(token)) this.onRevoke?.(this.pathFor(token)); }
 }
