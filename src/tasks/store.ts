@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { ThreadEvent } from "./thread.ts";
+import type { StepState } from "./live.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
 /** Tokens a stage or build step used. Cache reads are kept apart and don't count against budgets. */
@@ -147,6 +148,36 @@ export class TaskStore {
   async read(id: string, name: string): Promise<string | undefined> {
     const f = Bun.file(join(this.dir(id), name));
     return (await f.exists()) ? f.text() : undefined;
+  }
+  /** A task's saved step state. Missing or unreadable counts as empty. Synchronous, like the writes, so none is lost between two. */
+  state(id: string): StepState {
+    try { return JSON.parse(readFileSync(join(this.dir(id), "step.json"), "utf8")); } catch { return {}; }
+  }
+  patchState(id: string, change: (s: StepState) => void) {
+    const s = this.state(id);
+    const was = JSON.stringify(s);
+    change(s);
+    if (JSON.stringify(s) !== was) this.replace(id, "step.json", JSON.stringify(s));
+  }
+  /** Saves a task's token counts at once, leaving the rest of what's saved alone. */
+  keepTokens(task: Task) {
+    let saved: Task;
+    try { saved = JSON.parse(readFileSync(join(this.dir(task.id), "task.json"), "utf8")); } catch { return; }
+    for (const [step, t] of Object.entries(task.tokens ?? {})) {
+      const had = ((saved.tokens ??= {})[step] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+      had.input = Math.max(had.input, t.input);
+      had.output = Math.max(had.output, t.output);
+      had.cacheRead = Math.max(had.cacheRead, t.cacheRead);
+      had.cacheWrite = Math.max(had.cacheWrite ?? 0, t.cacheWrite ?? 0);
+    }
+    this.replace(task.id, "task.json", JSON.stringify(saved, null, 2) + "\n");
+  }
+  private replace(id: string, name: string, text: string) {
+    mkdirSync(this.dir(id), { recursive: true });
+    const file = join(this.dir(id), name);
+    const tmp = `${file}.${process.pid}.${++saves}.tmp`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, file);
   }
   /** Adds one event to a task's thread. The file is the task's audit trail. */
   thread(id: string, e: ThreadEvent): Promise<void> {
