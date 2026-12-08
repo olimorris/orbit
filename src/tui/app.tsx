@@ -372,8 +372,9 @@ export function Item(props: { item: ChatItem; model: Model; youBg?: string; last
     <Switch>
       <Match when={props.item.kind === "you" && props.item}>
         {(it) => (
-          <box marginTop={1} backgroundColor={props.youBg} paddingLeft={1} paddingRight={1}>
-            <text fg={colour.text} attributes={TextAttributes.BOLD}>{"› " + it().text}</text>
+          <box flexDirection="row" marginTop={1} backgroundColor={props.youBg} paddingLeft={1} paddingRight={1}>
+            <text fg={colour.text} attributes={TextAttributes.BOLD} flexShrink={0}>{"› "}</text>
+            <text fg={colour.text} attributes={TextAttributes.BOLD} flexGrow={1} flexShrink={1}>{it().text}</text>
           </box>
         )}
       </Match>
