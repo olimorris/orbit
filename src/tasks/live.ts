@@ -1,0 +1,76 @@
+// What a reload needs to carry a step on (ADR 0019): the sessions that outlived it, and what the engine saves for them.
+import type { AgentEvent, AgentKind, AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import type { SessionMeta } from "../supervisor/wire.ts";
+import type { Verdict } from "./review.ts";
+import type { Handoff } from "./stages.ts";
+
+/** A stage session. setMeta is there when something else keeps the session, and needs its meta kept current. */
+export type StageSession = AgentSession & { setMeta?(meta: SessionMeta): unknown };
+
+/** What the engine gives StartAgent: the session's options, and the meta that lets a later engine take it over. */
+export type StageSessionOptions = SessionOptions & { meta?: SessionMeta };
+
+/** An event of a taken-over session. seen: the old engine already counted and saved it. */
+export type LiveEvent = AgentEvent & { seen?: true };
+
+/** A session that outlived a reload, for Engine.resume. */
+export type LiveSession = {
+  meta: SessionMeta;
+  /**
+   * Takes the session over, sending its events to onEvent, replayed ones first. turn is the running turn, or one that
+   * ended while Ratchet was down: it resolves at the turn's end and rejects with its error.
+   */
+  attach(onEvent: (e: LiveEvent) => void): { session: StageSession; turn?: Promise<void> };
+};
+
+/** How a merge got to a worker's turn, so a rejoined one can finish it. path: opening the PR, updating it, or after the gate found a conflict. */
+export type MergeFlow = { path: "open" | "update" | "gate"; verdicts: Verdict[]; branch?: string };
+
+/** Which turn a worker is on, and what Ratchet compares against after it. */
+export type WorkerFlow = (
+  | { then: "build" }
+  | { then: "review" }
+  | { then: "conflict"; onto: string; files: string[]; dirty: string[]; round: number; merge: MergeFlow }
+  | { then: "rebaseCheck"; round: number; merge: MergeFlow }
+) & {
+  /** The turn is the one reminder after Ratchet put out-of-bounds edits back. */
+  putBack?: boolean;
+  /** A Codex worker's branch before the turn. */
+  codex?: { head?: string; pushed?: string };
+  /** Files outside the owned paths this turn may change. */
+  extra?: string[];
+};
+
+export type SpecFlow = { round: number; revised: boolean };
+export type StepFlow = { round: number };
+export type ReviewFlow = { attempt: number };
+
+/** A turn the engine hasn't finished with. */
+export type TurnRecord = {
+  /** 0 for the prompt, 1 for the reminder to hand in. */
+  attempt: number;
+  /** A read-only session's worktree before the turn. */
+  before?: { dirty: string[]; head?: string };
+  flow?: WorkerFlow | SpecFlow | StepFlow | ReviewFlow;
+  /** Set while the prompt hasn't been sent, since Ratchet was handing over. */
+  prompt?: string;
+  images?: Image[];
+  /** What the session handed in during the turn. */
+  got?: Handoff;
+  /** The turn ended while Ratchet was handing over. */
+  ended?: { error?: string };
+};
+
+export type SeatRecord = { agent?: AgentKind; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
+
+/** A task's step.json: what the engine otherwise holds only in memory. Read only when taking live sessions over. */
+export type StepState = {
+  /** The orchestrator's note for the worker's next turn. */
+  note?: string;
+  escalated?: boolean;
+  /** The draft on the newest spec card. */
+  draft?: string;
+  /** The review round in progress: the commit it judges, and the verdicts in so far. */
+  review?: { head: string; done: Record<string, Verdict> };
+  seats?: Record<string, SeatRecord>;
+};

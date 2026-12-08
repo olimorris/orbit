@@ -17,6 +17,8 @@ import { changedSource, SOURCE, syncBase } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { holdText, reasonText } from "../merge/gate.ts";
+import type { LiveEvent, LiveSession, MergeFlow, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
+export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 let sequence = 0;
 /** A fresh suffix, so every card has its own ID. A revised spec reusing the first card's ID once broke approval. */
@@ -60,7 +62,12 @@ const STEP_PROMPTS = {
 };
 
 /** A session Ratchet prompts for a stage. watch is set for a read-only one in the worktree: Ratchet checks afterwards that it left it alone. */
-type Seat = { session: AgentSession; grant: Grant; text: string; watch?: { cwd: string; agent: AgentKind }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; agent: AgentKind }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+/** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
+type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
+type Worker = Seat & { task: Task; agent: AgentKind; extra: string[] };
+/** A task whose step was part way through at a reload, and how to carry it on. */
+type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
 type Reviewer = { seat: Seat; head: string; task: Task };
 
@@ -92,7 +99,19 @@ const REBASING = "rebasing.json";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
-  private workers = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task; agent: AgentKind; extra: string[] }>();
+  private workers = new Map<string, Worker>();
+  /** Research and design sessions taken over from before a reload, until their step runs. */
+  private steps = new Map<string, Seat>();
+  /** Set by handOver(): turns aren't waited for, and no session closes. */
+  private handingOver = false;
+  private handedOver = Promise.withResolvers<never>();
+  /** Merged tasks still updating the base branch and cleaning up. */
+  private tidying = 0;
+  private owned: (() => void)[] = [];
+  /** Every copy of a task that tokens were counted on, so handOver() can save them. */
+  private counting = new Set<Task>();
+  /** How each task at merge got there, for a worker turn that outlives a reload. */
+  private merges = new Map<string, MergeFlow>();
   /** Tasks whose fix rounds run on the implement step's escalate agent. */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
@@ -122,8 +141,12 @@ export class Engine {
   private parkedAll = false;
   /** Tasks at merge opening their PR. drain() waits for them, so a rebase that fails is saved as blocked before a reload. */
   private opening = new Set<string>();
-  private checkDrained() { if (this.inflight === 0 && this.busy.size === 0 && this.opening.size === 0) for (const r of this.settled.splice(0)) r(); }
-  private specs = new Map<string, { session: AgentSession; grant: Grant; text: string; task: Task }>();
+  private checkDrained() {
+    if (this.busy.size || this.opening.size) return;
+    if (this.inflight === 0) for (const r of this.settled.splice(0)) r();
+    if (this.tidying === 0) for (const r of this.owned.splice(0)) r();
+  }
+  private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
   private drafts = new Map<string, string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
@@ -145,6 +168,8 @@ export class Engine {
     private source: string = SOURCE,
   ) {
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
+    this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
+    this.handedOver.promise.catch(() => {});
     // Every session is tracked, so ratchet halt can stop them all.
     const start = this.startAgent;
     this.startAgent = async (o) => {
@@ -205,9 +230,12 @@ export class Engine {
 
   /** Adds a turn's tokens to the task under a stage or build step. */
   private count(task: Task, step: string, e: AgentEvent) {
-    if (e.kind !== "tokens") return;
+    if (e.kind !== "tokens" || (e as LiveEvent).seen) return;
+    this.counting.add(task);
     const t = ((task.tokens ??= {})[step] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
     t.input += e.input; t.output += e.output; t.cacheRead += e.cacheRead; t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
+    // The old engine's acked events aren't sent again, so they're on disk at once.
+    if (this.handingOver) this.store.keepTokens(task);
   }
 
   /** Notes on the task which agent and model a step's session runs, and saves it. */
@@ -430,6 +458,7 @@ export class Engine {
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
+    this.store.patchState(id, (s) => { s.note = note; });
     await this.queue(task, `The orchestrator sent ${id} back.`);
     return task;
   }
@@ -539,24 +568,27 @@ export class Engine {
    * calling submit_spec: it's stored as spec.md, and comes to the user as a new message. The session stays open for
    * the user's next reply.
    */
-  private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void) {
+  private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void, joined?: SpecFlow) {
     this.hold(task.id);
     try {
       const spec = this.workflow.spec;
       await this.update(task, { status: "working", note: undefined });
       let w = this.specs.get(task.id);
       let prompt: string;
-      if (w) {
+      if (joined) {
+        w!.task = task;
+        prompt = "";
+      } else if (w) {
         w.task = task;
         if (images?.length && !w.session.images) { checked?.(false); return await this.noImages(task, "spec agent"); }
         prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
-        const holder: { session: AgentSession; grant: Grant; text: string; task: Task } = { session: undefined as never, grant: undefined as never, text: "", task };
+        const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task };
         const opened = await this.openSession(task, "spec", "spec agent", {
           cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, spec.instructions].filter(Boolean).join("\n\n"),
           headless: true,
-          onEvent: (e) => { this.count(holder.task, "spec", e); if (e.kind === "text") holder.text += e.text; },
+          onEvent: this.specEvents(holder),
         }, { template });
         holder.session = opened.session;
         holder.grant = opened.grant;
@@ -571,8 +603,10 @@ export class Engine {
         if (reply !== undefined) prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}\n\nThe user replied:\n\n${reply}\n\nSubmit the whole revised spec with submit_spec.`;
       }
       checked?.(true);
-      for (let round = 0; ; round++) {
-        const { markdown } = await this.submission(task, "spec agent", w, prompt, round === 0 ? images : undefined);
+      const revised = joined?.revised ?? reply !== undefined;
+      for (let round = joined?.round ?? 0; ; round++) {
+        w!.flow = { round, revised };
+        const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
         if (await this.pastSpec(task.id)) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems: string[] = [];
@@ -592,7 +626,7 @@ export class Engine {
       if (owned) await this.update(task, { owned });
       if (spec.advance === "approve") {
         await this.update(task, { status: "needs-you" });
-        this.postSpec(task, text, reply !== undefined);
+        this.postSpec(task, text, revised);
       } else {
         await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
       }
@@ -612,6 +646,7 @@ export class Engine {
 
   private postSpec(task: Task, spec: string, revised: boolean) {
     this.drafts.set(task.id, spec);
+    this.store.patchState(task.id, (s) => { s.draft = spec; });
     this.on.card({ id: `${task.id}-spec-${fresh()}`, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }
@@ -638,6 +673,19 @@ export class Engine {
     await this.update(task, { status: "needs-you" });
   }
 
+  private specEvents(holder: Seat & { task: Task }): (e: AgentEvent) => void {
+    return (e) => { this.count(holder.task, "spec", e); if (e.kind === "text") holder.text += e.text; };
+  }
+
+  private reviewEvents(holder: Reviewer): (e: AgentEvent) => void {
+    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, "review", e); };
+  }
+
+  private stepEvents(task: Task, name: "research" | "design", w: Seat): (e: AgentEvent) => void {
+    const feed = this.feed(task, name);
+    return (e) => { if (e.kind === "text") w.text += e.text; if (e.kind === "denied") (w.denied ??= []).push(e.title); feed(e); };
+  }
+
   private feed(task: Task, step: string): (e: AgentEvent) => void {
     const taskId = task.id;
     return (e) => {
@@ -645,7 +693,7 @@ export class Engine {
       // A task sent back is a fresh copy, so count on the one the worker's current turn belongs to.
       this.count(step === "implement" && w ? w.task : task, step, e);
       if (e.kind === "text") { if (w) w.text += e.text; this.on.feed(taskId, { kind: "text", text: e.text }); }
-      else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status }); void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
+      else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
     };
   }
 
@@ -663,19 +711,28 @@ export class Engine {
    * whichever agent the worker is: files changed outside the owned paths are put back, and the worker gets one prompt
    * naming them. A second time blocks the task. A Codex worker's branch must also be where Ratchet left it.
    * extra names files outside the owned paths that this turn may change, such as ones a rebase conflicted in.
+   * A rejoined turn is given the flow it was saved with, and its message isn't sent again.
    */
-  private async turn(task: Task, text: string, extra: string[] = []): Promise<string> {
+  private async turn(task: Task, text: string, flow: WorkerFlow, extra: string[] = []): Promise<string> {
     const w = this.workers.get(task.id)!;
     w.task = task;
+    const joined = w.join ? flow : undefined;
     this.on.feed(task.id, { kind: "text", text: "\n" });
-    const codex = w.agent === "codex";
-    const before = codex ? { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) } : undefined;
-    let reply = String((await this.submission(task, "worker", w, text)).summary);
-    if (before) await this.unmoved(task, before);
-    const outside = await this.revertOutside(task, extra);
-    if (!outside.length) return reply;
-    this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
-    reply = String((await this.submission(task, "worker", w, `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`)).summary);
+    const before = joined ? joined.codex : w.agent === "codex" ? { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) } : undefined;
+    w.flow = { ...flow, putBack: joined?.putBack ?? false, codex: before, extra };
+    // The note is in this turn's message now.
+    this.store.patchState(task.id, (s) => { delete s.note; });
+    let reply: string;
+    if (!joined?.putBack) {
+      reply = String((await this.submission(task, "worker", w, text)).summary);
+      if (before) await this.unmoved(task, before);
+      const outside = await this.revertOutside(task, extra);
+      if (!outside.length) return reply;
+      this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
+      w.flow = { ...w.flow as WorkerFlow, putBack: true };
+      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`;
+    }
+    reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
     const again = await this.revertOutside(task, extra);
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
@@ -725,7 +782,8 @@ export class Engine {
     if (before.head && head && head !== before.head) throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
   }
 
-  async build(task: Task) {
+  /** rejoined: a research or design session from before a reload is taken over, so no session closes first. */
+  async build(task: Task, rejoined = false) {
     this.hold(task.id);
     try {
       await this.update(task, { stage: "build", status: "working", note: undefined });
@@ -747,10 +805,12 @@ export class Engine {
       }
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
       if (note && this.workers.has(task.id)) {
-        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Ratchet commits for you. Finish with submit_build." + fromOrchestrator(note));
+        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Ratchet commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
         return await this.afterBuild(task, reply);
       }
-      this.finish(task.id);
+      // A handover closes no session, so the next engine starts this step.
+      if (this.handingOver) throw new Paused("Ratchet is reloading");
+      if (!rejoined) this.finish(task.id);
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
       // Research then design, when configured. Each hands the next a file in the task's folder. A retry keeps what's written.
       let handed = "";
@@ -770,7 +830,7 @@ export class Engine {
       }
       await this.update(task, { step: "implement" });
       await this.startWorker(task);
-      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\nYou own: ${task.owned.join(", ")}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.");
+      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\nYou own: ${task.owned.join(", ")}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
@@ -786,6 +846,7 @@ export class Engine {
     const ref = this.workflow.implement.escalate;
     const first = ref && !this.escalated.has(task.id);
     if (!first && this.workers.has(task.id)) return "";
+    if (this.handingOver && (first || needsWorker)) throw new Paused("Ratchet is reloading");
     if (first) {
       this.workers.get(task.id)?.session.close();
       this.workers.delete(task.id);
@@ -794,6 +855,7 @@ export class Engine {
     if (first) {
       // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
       this.escalated.add(task.id);
+      this.store.patchState(task.id, (s) => { s.escalated = true; });
       const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
       this.on.thread?.(task.id, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
@@ -813,6 +875,7 @@ export class Engine {
       onEvent: this.feed(task, "implement"),
     });
     this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra });
+    if (extra.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = extra; });
   }
 
   /**
@@ -820,18 +883,24 @@ export class Engine {
    * Its checks run in the worktree; on failure the same session gets MAX_ROUNDS to fix them.
    */
   private async runStep(task: Task, name: "research" | "design", step: Step, prompt: string): Promise<string> {
-    const w: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: step.agent } };
-    const feed = this.feed(task, name);
-    const opened = await this.openSession(task, name, `${name} agent`, {
-      cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], step.instructions].filter(Boolean).join("\n\n"),
-      headless: true,
-      onEvent: (e) => { if (e.kind === "text") w.text += e.text; if (e.kind === "denied") (w.denied ??= []).push(e.title); feed(e); },
-    });
-    const { session, grant } = opened;
-    w.session = session; w.grant = grant;
+    let w = this.steps.get(task.id);
+    const joined = w ? (w.flow as StepFlow) : undefined;
+    this.steps.delete(task.id);
+    if (!w) {
+      const seat: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: step.agent } };
+      const opened = await this.openSession(task, name, `${name} agent`, {
+        cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], step.instructions].filter(Boolean).join("\n\n"),
+        headless: true,
+        onEvent: this.stepEvents(task, name, seat),
+      });
+      seat.session = opened.session; seat.grant = opened.grant;
+      w = seat;
+    }
+    let keep = false;
     try {
-      for (let round = 0; ; round++) {
+      for (let round = joined?.round ?? 0; ; round++) {
         this.on.feed(task.id, { kind: "text", text: `\n[${name}]\n` });
+        w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(name === "research" ? v.notes : v.design).trim();
         const problems: string[] = [];
@@ -841,9 +910,12 @@ export class Engine {
         }
         if (!problems.length) return result;
         if (round >= MAX_ROUNDS) throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
-        prompt = `The checks on your ${name} failed. Fix these and call ${grant.tool} again with the full result:\n\n` + problems.join("\n\n");
+        prompt = `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` + problems.join("\n\n");
       }
-    } finally { session.close(); }
+    } catch (e) {
+      keep = this.handingOver && e instanceof Paused;
+      throw e;
+    } finally { if (!keep) w.session.close(); }
   }
 
   /** Runs the checks, gives the worker rounds to fix them, then moves on to review. */
@@ -857,7 +929,7 @@ export class Engine {
         if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
         await this.update(task, { rounds: (task.rounds ?? 0) + 1 });
         const intro = await this.escalate(task);
-        reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"));
+        reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), { then: "build" });
       }
       await this.store.write(task.id, "build.md", reply);
       await this.review(task);
@@ -887,6 +959,7 @@ export class Engine {
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     this.release(task.id);
+    this.forgetStep(task.id);
     await this.update(task, { status: "blocked", note });
     // While closing there's nobody to tell. The next Ratchet puts the card back.
     if (unchanged || this.closing) return;
@@ -900,11 +973,18 @@ export class Engine {
   /**
    * Picks up where the last run left off. Cards aren't saved, so anything waiting on you gets its card back.
    * A task that was running when Ratchet closed has no worker now, so it comes to you to retry or drop.
+   * live: the stage sessions that outlived a reload. They're taken over, and the step each one was on carries on from
+   * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
    */
-  async resume() {
+  async resume(live: LiveSession[] = []) {
+    const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
+    // Without a live session nothing saved is read, and what's left over would mislead a later reload.
+    if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
     const carried: Task[] = [];
     for (const task of await this.store.list()) {
-      if (task.status === "working" && task.parked) {
+      if (rejoining.has(task.id)) {
+        continue;
+      } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
@@ -915,7 +995,7 @@ export class Engine {
         this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
           summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
       } else if (task.status === "needs-you" && task.stage === "spec") {
-        const spec = (await this.store.read(task.id, "spec.md")) ?? "";
+        const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
       } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
         this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."));
@@ -927,6 +1007,15 @@ export class Engine {
     const open = (await this.store.list()).filter((t) => t.status === "blocked" || t.status === "needs-you");
     if (open.length) this.on.update?.(`Picked up from the last run: ${open.map((t) => `${t.id} is ${t.status} at ${t.stage}`).join("; ")}.`);
     await this.sweep();
+    // The copies their steps carry on with, so the next save doesn't mark one parked again.
+    const joined = [...rejoining.values()].map((r) => r.task);
+    // Their slots are taken before anything queued can start.
+    for (const task of joined) {
+      if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
+      await this.update(task, { parked: undefined });
+      log("engine", "rejoined", { stage: task.stage, step: task.step }, task.id);
+    }
+    for (const r of rejoining.values()) r.start();
     // Tasks a reload stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
     for (const task of carried) {
       await this.update(task, { parked: undefined });
@@ -935,8 +1024,136 @@ export class Engine {
       else if (task.stage === "merge") void this.merge(task);
       else await this.queue(task, false);
     }
-    if (carried.length) this.on.update?.(`Ratchet reloaded on new code. ${carried.map((t) => t.id).join(", ")} carried on from where they were.`);
+    const went = [...joined, ...carried];
+    if (went.length) this.on.update?.(`Ratchet reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
     await this.pump();
+  }
+
+  /**
+   * Takes over the sessions that outlived a reload, and closes any that no step can use. Returns, for each task whose
+   * step was part way through, how to carry it on.
+   */
+  private async takeOver(live: LiveSession[]): Promise<Map<string, Rejoin>> {
+    const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
+    for (const t of tasks.values()) {
+      const s = this.store.state(t.id);
+      if (s.note !== undefined) this.feedback.set(t.id, s.note);
+      if (s.escalated) this.escalated.add(t.id);
+      if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
+    }
+    const taken = new Set<string>();
+    for (const l of live) {
+      // The orchestrator's session is the runtime's.
+      if (l.meta.role === "orchestrator") continue;
+      const role: StageRole = l.meta.role;
+      const label = l.meta.label;
+      const task = l.meta.task ? tasks.get(l.meta.task) : undefined;
+      const seatOf = task && this.store.state(task.id).seats?.[label];
+      const turnOf = task?.status === "working" ? seatOf?.turn : undefined;
+      const key = `${task?.id} ${label}`;
+      const grant = this.stages.restore(l.meta);
+      const fits = !!task && !!grant && !!seatOf && !taken.has(key) && task.status !== "done" && task.status !== "dropped" && this.fits(task, role)
+        // A reviewer with no verdict and no turn to finish has nothing to carry on.
+        && (role !== "review" || !!seatOf.head || !!turnOf)
+        && ((role !== "research" && role !== "design") || !!turnOf);
+      if (!fits) {
+        log("engine", "session_closed_on_rejoin", { role, session: label }, l.meta.task);
+        l.attach(() => {}).session.close();
+        grant?.close();
+        continue;
+      }
+      taken.add(key);
+      const seat: Seat = { session: undefined as never, grant, text: "", flow: turnOf?.flow };
+      const agent = seatOf.agent ?? this.workflow.implement.agent;
+      let onEvent: (e: AgentEvent) => void;
+      if (role === "spec") {
+        const holder = Object.assign(seat, { task });
+        this.specs.set(task.id, holder);
+        onEvent = this.specEvents(holder);
+      } else if (role === "implement") {
+        this.workers.set(task.id, Object.assign(seat, { task, agent, extra: seatOf.extra ?? [] }));
+        onEvent = this.feed(task, "implement");
+      } else if (role === "review") {
+        seat.watch = { cwd: task.worktree!, agent };
+        const holder: Reviewer = { seat, head: seatOf.head!, task };
+        const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
+        this.reviewers.set(task.id, open.set(label, holder));
+        onEvent = this.reviewEvents(holder);
+      } else {
+        seat.watch = { cwd: task.worktree!, agent };
+        this.steps.set(task.id, seat);
+        onEvent = this.stepEvents(task, role, seat);
+      }
+      const { session, turn } = l.attach(onEvent);
+      turn?.catch(() => {});
+      this.live.add(session);
+      seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); } };
+      if (turnOf) {
+        const unsent = turnOf.prompt === undefined ? undefined : { text: turnOf.prompt, images: turnOf.images };
+        const error = turnOf.ended?.error;
+        seat.join = { attempt: turnOf.attempt, before: turnOf.before, unsent, run: turn ? () => turn : () => error === undefined ? Promise.resolve() : Promise.reject(new Error(error)) };
+        if (!unsent) grant.rejoin(turnOf.got);
+      } else if (turn) {
+        // Its task stopped, so nothing reads this turn.
+        void session.cancel().catch((e) => logError("engine", "cancel_on_rejoin", e, task.id));
+      }
+      log("engine", "session_rejoined", { role, session: label, turn: turnOf ? (seat.join!.unsent ? "unsent" : turn ? "running" : "ended") : "none" }, task.id);
+    }
+
+    const carry = new Map<string, Rejoin>();
+    for (const task of tasks.values()) {
+      if (task.status !== "working") continue;
+      const spec = this.specs.get(task.id);
+      const step = this.steps.get(task.id);
+      const worker = this.workers.get(task.id);
+      if (task.stage === "spec") {
+        if (spec?.join) carry.set(task.id, { task, start: () => void this.draftSpec(task, undefined, undefined, undefined, spec.flow as SpecFlow) });
+        continue;
+      }
+      this.base.set(task.id, task.base!);
+      if (step) carry.set(task.id, { task, start: () => void this.build(task, true) });
+      else if (worker?.join) carry.set(task.id, { task, start: () => void this.rejoinWorker(task, worker.flow as WorkerFlow) });
+      else if (task.stage === "review" && this.store.state(task.id).review) carry.set(task.id, { task, start: () => void this.rejoinReview(task) });
+    }
+    return carry;
+  }
+
+  /** Whether a session of this role still has a part in the task. */
+  private fits(task: Task, role: StageRole): boolean {
+    if (role === "spec") return task.stage === "spec";
+    if (task.stage === "spec" || !task.worktree) return false;
+    if (role === "research" || role === "design") return task.stage === "build" && task.step === role;
+    if (role === "review") return task.step === "review";
+    return task.step !== "research" && task.step !== "design";
+  }
+
+  /** Carries on from a worker's turn that outlived a reload. */
+  private async rejoinWorker(task: Task, flow: WorkerFlow) {
+    if (flow.then === "conflict" || flow.then === "rebaseCheck") return this.merge(task, flow.merge.verdicts, flow);
+    this.hold(task.id);
+    try {
+      if (flow.then === "build") await this.afterBuild(task, await this.turn(task, "", flow, flow.extra));
+      else if (await this.fixRound(task, "", flow)) await this.review(task);
+    } catch (e) {
+      await this.failed(task, e);
+    } finally { this.unhold(task.id); }
+  }
+
+  /** Carries on a review round that was part way through. */
+  private async rejoinReview(task: Task) {
+    this.hold(task.id);
+    try { await this.review(task, true); }
+    catch (e) { await this.failed(task, e); }
+    finally { this.unhold(task.id); }
+  }
+
+  /** A task stopped, so nothing of its turns is left to carry on. */
+  private forgetStep(id: string) {
+    this.store.patchState(id, (s) => {
+      delete s.note;
+      delete s.review;
+      for (const seat of Object.values(s.seats ?? {})) delete seat.turn;
+    });
   }
 
   /** The diff check backstop and the done checks. Returns what failed. */
@@ -966,16 +1183,22 @@ export class Engine {
     return committed;
   }
 
-  async review(task: Task) {
+  /** rejoined: the round already counted and was part way through when Ratchet reloaded. */
+  async review(task: Task, rejoined = false) {
     for (;;) {
-      // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
-      if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
-      await this.update(task, { stage: "review", status: "working", step: "review", reviews: (task.reviews ?? 0) + 1 });
-      // An earlier round's record says nothing about the fix for this review.
-      await this.forgetRound(task);
-      const verdicts = await this.runReviewers(task);
+      if (!rejoined) {
+        // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
+        if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
+        this.store.patchState(task.id, (s) => { delete s.review; });
+        await this.update(task, { stage: "review", status: "working", step: "review", reviews: (task.reviews ?? 0) + 1 });
+        // An earlier round's record says nothing about the fix for this review.
+        await this.forgetRound(task);
+      }
+      const verdicts = await this.runReviewers(task, rejoined);
+      rejoined = false;
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
+      this.store.patchState(task.id, (s) => { delete s.review; });
       if (pass) {
         this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
         await this.update(task, { risk, overruled: undefined });
@@ -989,12 +1212,19 @@ export class Engine {
       await this.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
       const intro = await this.escalate(task, true);
-      const fixed = await this.turn(task, intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings);
-      await this.store.write(task.id, "build.md", fixed);
-      const problems = await this.check(task);
-      if (problems.length) return this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
-      await this.commitRound(task);
+      const prompt = intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
+      if (!(await this.fixRound(task, prompt, { then: "review" }))) return;
     }
+  }
+
+  /** The worker's turn after a failed review, then the checks. False when the task stopped there. */
+  private async fixRound(task: Task, prompt: string, flow: WorkerFlow): Promise<boolean> {
+    const fixed = await this.turn(task, prompt, flow, flow.extra);
+    await this.store.write(task.id, "build.md", fixed);
+    const problems = await this.check(task);
+    if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
+    await this.commitRound(task);
+    return true;
   }
 
   /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */
@@ -1026,25 +1256,31 @@ export class Engine {
     return this.merge(task, verdicts);
   }
 
-  private async runReviewers(task: Task): Promise<Verdict[]> {
+  private async runReviewers(task: Task, rejoined = false): Promise<Verdict[]> {
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const base = this.base.get(task.id)!;
     const d = await git.diff(task.worktree!, base);
-    const head = (await git.headSha(task.worktree!))!;
+    const saved = rejoined ? this.store.state(task.id).review : undefined;
+    const head = saved?.head ?? (await git.headSha(task.worktree!))!;
+    this.store.patchState(task.id, (s) => { s.review = { head, done: saved?.done ?? {} }; });
     const summary = (await this.store.read(task.id, "build.md")) ?? "";
     const done = this.workflow.done.criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria";
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
-    return Promise.all(this.workflow.reviewers.map(async (r) => {
+    const runs = this.workflow.reviewers.map(async (r) => {
       const name = r.model ? `${r.agent}/${r.model}` : r.agent;
+      const judged = saved?.done[name];
+      if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name, status: "in_progress" });
       // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the task blocks.
       let failure = "";
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const first = open.get(name)?.seat;
+      for (let attempt = first?.join ? (first.flow as ReviewFlow).attempt : 0; attempt < 2; attempt++) {
         let seat = open.get(name);
         let prompt = full;
-        if (seat) {
+        if (seat?.seat.join) seat.task = task;
+        else if (seat) {
           // A re-review carries on in the reviewer's own session, so it gets only what changed since its last verdict.
           seat.task = task;
           const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
@@ -1056,15 +1292,17 @@ export class Engine {
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: r.agent } };
           const opened = await this.openSession(task, "review", name, {
             cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
-            onEvent: (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, "review", e); },
+            onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
           seat = holder;
           open.set(name, seat);
         }
         let got: Handoff;
+        seat.seat.flow = { attempt };
         try { got = await this.handoff(task, `reviewer ${name}`, seat.seat, prompt); }
         catch (e) {
+          if (this.handingOver && e instanceof Paused) throw e;
           open.delete(name); seat.seat.session.close();
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
           if (this.closing || e instanceof UsageLimitError || e instanceof BudgetError || e instanceof Paused) throw e;
@@ -1075,6 +1313,11 @@ export class Engine {
         if (got.kind === "submitted") {
           seat.head = head;
           const v: Verdict = { reviewer: name, verdict: got.value.verdict, risk: got.value.risk, summary: got.value.summary, findings: got.value.findings };
+          this.store.patchState(task.id, (s) => {
+            if (s.review) s.review.done[name] = v;
+            const at = s.seats?.[name];
+            if (at) at.head = head;
+          });
           this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk`, status: "completed" });
           return v;
         }
@@ -1084,17 +1327,25 @@ export class Engine {
       }
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed`, status: "failed" });
       throw new Error(`Reviewer ${name} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
-    }));
+    });
+    try { return await Promise.all(runs); }
+    catch (e) {
+      // A handover waits for the other reviewers' own work too.
+      if (this.handingOver) await Promise.allSettled(runs);
+      throw e;
+    }
   }
 
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
     this.release(task.id);
+    this.forgetStep(task.id);
     await this.update(task, { stage, status: "needs-you", note: title });
     this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary, actions: ["open PR anyway", "stop"] });
     this.stopped(task, `${task.id} needs the user: ${title}.\n\n${trim(forOrchestrator, 3000)}`);
   }
 
-  async merge(task: Task, verdicts: Verdict[] = []) {
+  /** joined: a worker's turn in this merge's rebase outlived a reload, so the merge picks up there. */
+  async merge(task: Task, verdicts: Verdict[] = [], joined?: WorkerFlow & { merge: MergeFlow }) {
     // Waiting on CI can take minutes, and a merge picks up safely after a reload, so a reload doesn't wait for it.
     // It does wait for the PR to open or be rebased, or for the rebase to fail.
     this.opening.add(task.id);
@@ -1107,7 +1358,7 @@ export class Engine {
       const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
       const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
-      if (task.worktree) {
+      if (task.worktree && !joined) {
         // A rebase Ratchet closed during is dropped first, so nothing from it is committed. With a PR open, only one Ratchet started.
         if (!task.pr || (await this.store.read(task.id, REBASING))) await this.dropRebase(task);
         await this.commit(task, await this.unchecked(task));
@@ -1121,11 +1372,18 @@ export class Engine {
         return this.cleanUp(task);
       }
       let head: string | undefined;
-      if (!task.pr) {
-        const target = await this.prTarget(task);
+      this.merges.set(task.id, joined?.merge ?? { path: task.pr ? "update" : "open", verdicts });
+      if (joined && joined.merge.path !== "open") {
+        try { head = await this.unconflict(task, joined.merge.branch, joined); } catch (e) {
+          if (e instanceof Paused || joined.merge.path !== "gate") throw e;
+          logError("engine", "merge_conflict", e, task.id);
+          return await this.blocked(task, "Couldn't merge the PR. " + String(e instanceof Error ? e.message : e));
+        }
+      } else if (!task.pr) {
+        const target = joined ? { branch: joined.merge.branch!, rebase: joined.then === "conflict" } : await this.prTarget(task);
         // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
-        const base = target.rebase && !(await this.rebase(task, target.branch)) ? undefined : target.branch;
-        await this.checkRebased(task);
+        const base = target.rebase && !(await this.rebase(task, target.branch, joined)) ? undefined : target.branch;
+        await this.checkRebased(task, joined);
         const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
         // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
         if ((await this.store.load(task.id))?.status === "dropped") return this.closePr({ ...task, pr });
@@ -1133,7 +1391,7 @@ export class Engine {
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       } else head = await this.updatePr(task);
       this.opened(task.id);
-      await this.gate(task, reviewed, task.approved, head);
+      await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "open_pr", e, task.id);
@@ -1209,30 +1467,35 @@ export class Engine {
    * worker to resolve, and Ratchet carries the rebase on. If that fails, the rebase is aborted and this throws, so the
    * task blocks with the branch as it was.
    */
-  private async rebase(task: Task, branch: string): Promise<boolean> {
+  private async rebase(task: Task, branch: string, joined?: WorkerFlow): Promise<boolean> {
     const wt = task.worktree!;
     const onto = "origin/" + branch;
+    const at = joined?.then === "conflict" ? joined : undefined;
+    const merge = this.merges.get(task.id);
+    if (merge) merge.branch = branch;
     // Without origin's base branch there's nothing to rebase onto. The PR opens as it is, and GitHub says what's wrong.
-    if (!(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
+    if (!at && !(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
     const resolved = new Set(await this.unchecked(task));
-    await this.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
+    if (!at) await this.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
     try {
-      let r = await git.rebaseOnto(wt, onto, task.base!);
-      for (let round = 0; r.conflicts.length; round++) {
+      let r = at ? { conflicts: at.files } : await git.rebaseOnto(wt, onto, task.base!);
+      for (let round = at?.round ?? 0; r.conflicts.length; round++) {
         if (round >= 10) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`);
         log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
         for (const f of r.conflicts) resolved.add(f);
         // Kept on disk until the checks pass, so a retry or a reload still runs them. Written before the rebase can finish.
         await this.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
         // No worker can take a turn now. The task blocks, so the next Ratchet doesn't run the rebase again by itself.
-        if (this.draining || this.closing) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Ratchet was stopping, so no worker could resolve it. Ratchet left the branch as it was.`);
-        const edited = await this.resolveConflicts(task, onto, r.conflicts);
+        const rejoined = at && round === at.round ? at : undefined;
+        if ((this.draining && !this.handingOver && !rejoined) || this.closing) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Ratchet was stopping, so no worker could resolve it. Ratchet left the branch as it was.`);
+        const edited = await this.resolveConflicts(task, onto, r.conflicts, round, rejoined);
         const left = await git.withMarkers(wt, r.conflicts);
         if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
         r = await git.rebaseContinue(wt, [...new Set([...r.conflicts, ...edited])]);
       }
     } catch (e) {
-      await this.dropRebase(task);
+      // A handover leaves the rebase stopped, for the next engine to carry on or drop.
+      if (!(this.handingOver && e instanceof Paused)) await this.dropRebase(task);
       throw e;
     }
     await this.store.write(task.id, REBASING, "");
@@ -1274,6 +1537,7 @@ export class Engine {
     const w = this.workers.get(task.id);
     const outside = files.filter((f) => !isOwned(task.worktree!, f, task.owned));
     if (w && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
+    if (this.handingOver) throw new Paused("Ratchet is reloading");
     w?.session.close();
     this.workers.delete(task.id);
     await this.startWorker(task, undefined, outside);
@@ -1290,14 +1554,14 @@ export class Engine {
    * The worker resolves the conflict markers of a stopped rebase. Returns the other files it changed that it may, to go
    * into the same commit. Changes anywhere else are put back.
    */
-  private async resolveConflicts(task: Task, onto: string, files: string[]): Promise<string[]> {
+  private async resolveConflicts(task: Task, onto: string, files: string[], round: number, joined?: Extract<WorkerFlow, { then: "conflict" }>): Promise<string[]> {
     const wt = task.worktree!;
-    const intro = await this.mergeWorker(task, files);
+    const intro = joined ? "" : await this.mergeWorker(task, files);
     const w = this.workers.get(task.id)!;
     // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
-    const dirty = new Set(await git.dirtyFiles(wt));
-    const codex = w.agent === "codex";
-    const before = codex ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
+    const dirty = new Set(joined ? joined.dirty : await git.dirtyFiles(wt));
+    const before = joined ? joined.codex : w.agent === "codex" ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
+    w.flow = { then: "conflict", onto, files, dirty: [...dirty], round, codex: before, merge: this.merges.get(task.id)! };
     await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} ${task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.`);
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
     const ended = !(await git.rebasing(wt));
@@ -1316,11 +1580,16 @@ export class Engine {
    * After a rebase the worker had to resolve, runs the checks. Failures go back to the worker, at most MAX_ROUNDS times.
    * These turns aren't the task's rounds or send-backs.
    */
-  private async checkRebased(task: Task) {
+  private async checkRebased(task: Task, joined?: WorkerFlow) {
     const extra = await this.unchecked(task);
     if (!extra.length) return;
     this.base.set(task.id, task.base!);
-    for (let round = 0; ; round++) {
+    let from = 0;
+    if (joined?.then === "rebaseCheck") {
+      await this.turn(task, "", joined, joined.extra);
+      from = joined.round + 1;
+    }
+    for (let round = from; ; round++) {
       const problems = await this.check(task, extra);
       await this.commit(task, extra);
       if (!problems.length) break;
@@ -1328,7 +1597,7 @@ export class Engine {
       const outside = extra.filter((f) => !isOwned(task.worktree!, f, task.owned));
       const escalated = await this.escalate(task, false, outside);
       const intro = escalated || (await this.mergeWorker(task, extra));
-      await this.turn(task, intro + "Ratchet rebased your branch, and its checks now fail. Fix these. Don't run git: Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), extra);
+      await this.turn(task, intro + "Ratchet rebased your branch, and its checks now fail. Fix these. Don't run git: Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), { then: "rebaseCheck", round, merge: this.merges.get(task.id)! }, extra);
     }
     await this.store.write(task.id, UNCHECKED, "[]");
   }
@@ -1337,6 +1606,7 @@ export class Engine {
   private async mergeHeld(task: Task) {
     try {
       await this.update(task, { stage: "merge", status: "working", approved: true });
+      this.merges.set(task.id, { path: "gate", verdicts: [] });
       await this.gate(task, "", true);
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
@@ -1350,7 +1620,7 @@ export class Engine {
    * on you, with a message in the task's thread naming each rule that held it. `byUser` skips the gate: you said merge it.
    * A PR that conflicts with its base is rebased and tried once more.
    */
-  private async gate(task: Task, reviewed: string, byUser = false, pushed?: string) {
+  private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
     const attempt = (head?: string) => attemptMerge({
       repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
       changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
@@ -1361,8 +1631,9 @@ export class Engine {
       },
     });
     let result = await attempt(pushed);
-    if ("error" in result && result.conflict) {
+    if ("error" in result && result.conflict && !rebased) {
       let head: string | undefined;
+      this.merges.set(task.id, { path: "gate", verdicts: this.merges.get(task.id)?.verdicts ?? [] });
       try { head = await this.unconflict(task, result.conflict.base); } catch (e) {
         if (e instanceof Paused) throw e;
         logError("engine", "merge_conflict", e, task.id);
@@ -1377,6 +1648,7 @@ export class Engine {
       this.stopped(task, `${task.id} passed review and Ratchet merged its PR: ${task.pr}${reviewed}`);
       // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
       this.inflight++;
+      this.tidying++;
       try {
         // Both before cleanUp lets the next task start: it builds on the updated branch, or waits for the new Ratchet.
         const merged = this.postMerge(task, result.base, result.sha);
@@ -1384,7 +1656,7 @@ export class Engine {
         this.taskDone(task);
         if (await merged) this.on.reload?.();
         await this.cleanUp(task);
-      } finally { this.inflight--; this.checkDrained(); }
+      } finally { this.inflight--; this.tidying--; this.checkDrained(); }
       return;
     }
     this.release(task.id);
@@ -1398,23 +1670,25 @@ export class Engine {
    * Rebases a PR that conflicts with its base, runs the checks if the worker had to resolve anything, and updates the PR.
    * Returns its new head, or undefined when Ratchet can't rebase this branch. Throws when the rebase or the checks fail.
    */
-  private async unconflict(task: Task, base: string | undefined): Promise<string | undefined> {
+  private async unconflict(task: Task, base: string | undefined, joined?: WorkerFlow): Promise<string | undefined> {
     // Without a worktree git would run in whatever folder Ratchet is in.
     if (!task.worktree || !task.base || !task.branch) return undefined;
     // Left for the next Ratchet, which tries the merge again.
-    if (this.draining) throw new Paused("Ratchet is reloading");
+    if (this.draining && !joined) throw new Paused("Ratchet is reloading");
     // A reload waits for this, as it does for a PR opening.
     this.opening.add(task.id);
     try {
       const branch = base ?? (await git.defaultBranch(task.worktree));
       // With one of several parents unmerged, its commits are only on this branch, and a rebase would drop them.
-      const target = await this.prTarget(task);
-      if (!target.rebase && !(task.after?.length === 1 && target.branch === branch)) return undefined;
-      this.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
-      await this.dropRebase(task);
-      await this.commit(task, await this.unchecked(task));
-      if (!(await this.rebase(task, branch))) return undefined;
-      await this.checkRebased(task);
+      if (!joined) {
+        const target = await this.prTarget(task);
+        if (!target.rebase && !(task.after?.length === 1 && target.branch === branch)) return undefined;
+        this.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
+        await this.dropRebase(task);
+        await this.commit(task, await this.unchecked(task));
+      }
+      if (joined?.then !== "rebaseCheck" && !(await this.rebase(task, branch, joined))) return undefined;
+      await this.checkRebased(task, joined);
       await git.push(task.worktree, task.branch);
       return await git.headSha(task.worktree);
     } finally { this.opened(task.id); }
@@ -1472,6 +1746,8 @@ export class Engine {
   }
 
   private finish(taskId: string) {
+    this.steps.get(taskId)?.session.close();
+    this.steps.delete(taskId);
     this.specs.get(taskId)?.session.close();
     this.specs.delete(taskId);
     this.workers.get(taskId)?.session.close();
@@ -1512,13 +1788,39 @@ export class Engine {
     else log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
   }
 
-  /** Sends the agent one prompt. It throws if the prompt errored or Ratchet is quitting, so the caller never uses a partial reply. */
-  private async ask(session: AgentSession, text: string, images?: Image[]) {
-    if (this.draining) throw new Paused("Ratchet is reloading");
+  /** Waits for one turn. It throws if the turn errored or Ratchet is quitting, so the caller never uses a partial reply. */
+  private async ask(grant: Grant, run: () => Promise<void>) {
     this.inflight++;
-    try { await session.prompt(text, images); } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
+    try {
+      const turn = run();
+      // One that ends during a handover is saved, since the next engine won't hear of it.
+      const ended = (error?: string) => {
+        if (this.handingOver) this.store.patchState(grant.task, (s) => { const t = s.seats?.[grant.session]?.turn; if (t) t.ended = { error }; });
+      };
+      turn.then(() => ended(), (e) => ended(String(e instanceof Error ? e.message : e)));
+      await Promise.race([turn, this.handedOver.promise]);
+    } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
     finally { this.inflight--; this.checkDrained(); }
     if (this.closing) throw new Error("Ratchet is closing");
+  }
+
+  /**
+   * For a reload that keeps the agents running (ADR 0019): starts no task or session and sends no new prompt, waits for
+   * no agent turn and closes no session. Resolves once Ratchet's own work in flight is done: git commands, checks, a PR
+   * opening or rebasing, and hooks. Call park() after it.
+   */
+  async handOver(): Promise<void> {
+    this.draining = true;
+    this.handingOver = true;
+    log("engine", "hand_over", { turns: this.inflight, busy: [...this.busy.keys()] });
+    for (const t of this.counting) this.store.keepTokens(t);
+    this.handedOver.reject(new Paused("Ratchet is reloading"));
+    await this.pumping;
+    const done = new Promise<void>((r) => this.owned.push(r));
+    this.checkDrained();
+    await done;
+    await this.merging;
+    await this.hooking;
   }
 
   /**
@@ -1551,7 +1853,9 @@ export class Engine {
     if (this.draining) throw new Paused("Ratchet is reloading");
     const grant = this.stages.open(task.id, role, label, context);
     try {
-      const session = await this.startAgent({ ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }] });
+      const options: StageSessionOptions = { ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
+      const session = await this.startAgent(options);
+      this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent }; });
       // The caller doesn't hold the session yet, so a failed save has to close it here.
       await this.ran(task, role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
@@ -1567,21 +1871,55 @@ export class Engine {
    * as a result, only for a usage limit. `who` names it in messages.
    */
   private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Handoff> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
-      w.text = "";
-      w.denied = [];
-      const before = w.watch ? await this.snapshot(w.watch) : undefined;
-      w.grant.expect();
-      try { await this.ask(w.session, attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, attempt === 0 ? images : undefined); }
-      catch (e) { w.grant.take(); throw e; }
-      const got = w.grant.take();
-      const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
-      if (result) this.on.report?.(task.id, result);
-      if (w.watch && before) await this.untouched(task, who, w.watch, before);
-      const limit = usageLimit(w.text);
-      if (limit) throw new UsageLimitError(limit);
-      await this.settle(task);
+    let join = w.join;
+    w.join = undefined;
+    const at = (change: (turn: TurnRecord | undefined) => TurnRecord | undefined) =>
+      this.store.patchState(w.grant.task, (s) => {
+        const seat = ((s.seats ??= {})[w.grant.session] ??= {});
+        seat.turn = change(seat.turn);
+      });
+    const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
+    for (let attempt = join?.attempt ?? 0; attempt < 2; attempt++) {
+      let before: Awaited<ReturnType<Engine["snapshot"]>> | undefined;
+      let run: () => Promise<void>;
+      if (join && !join.unsent) {
+        before = join.before && { dirty: new Set(join.before.dirty), head: join.before.head };
+        run = join.run;
+      } else {
+        const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
+        const send = join?.unsent ?? { text: attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, images: attempt === 0 ? images : undefined };
+        w.text = "";
+        w.denied = [];
+        before = w.watch ? await this.snapshot(w.watch) : undefined;
+        w.grant.expect();
+        const record: TurnRecord = { attempt, flow: w.flow, ...(before ? { before: { dirty: [...before.dirty], head: before.head } } : {}) };
+        // A handover sends nothing: the next engine gets the prompt to send.
+        if (this.handingOver) at(() => ({ ...record, prompt: send.text, images: send.images }));
+        if (this.draining) { if (!this.handingOver) w.grant.take(); throw new Paused("Ratchet is reloading"); }
+        at(() => record);
+        tell();
+        run = () => w.session.prompt(send.text, send.images);
+      }
+      join = undefined;
+      let got: Handoff | undefined;
+      try {
+        await this.ask(w.grant, run);
+        got = w.grant.take();
+        tell();
+        const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
+        if (result) this.on.report?.(task.id, result);
+        if (w.watch && before) await this.untouched(task, who, w.watch, before);
+        const limit = usageLimit(w.text);
+        if (limit) throw new UsageLimitError(limit);
+        await this.settle(task);
+      } catch (e) {
+        // A turn handed over is still running, so its grant and record stay.
+        if (this.handingOver && e instanceof Paused) throw e;
+        w.grant.take();
+        at(() => undefined);
+        throw e;
+      }
+      at(() => undefined);
       if (got) return got;
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
@@ -1599,7 +1937,7 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys()]) this.finish(id); }
+  closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like docs/GLOSSARY.md, never clash. */

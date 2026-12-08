@@ -146,6 +146,9 @@ export class Grant {
   /** Ratchet is about to prompt: the next submission counts, and an earlier one doesn't. */
   expect() { this.got = undefined; this.waiting = true; }
 
+  /** A turn sent before a reload is still being waited for. got is what it had handed in by then. */
+  rejoin(got?: Handoff) { this.got ??= got; this.waiting = true; }
+
   /** The turn ended. Returns what the session handed in during it, and stops taking submissions. */
   take(): Handoff | undefined {
     const got = this.got;
@@ -180,10 +183,12 @@ export class Grant {
     if (tool === BLOCKED_TOOL) {
       this.got = { kind: "blocked", reason: checked.value.reason };
       log("mcp", "stage_blocked", { ...at, reason: checked.value.reason }, this.task);
+      this.stages.onHandoff?.(this, this.got);
       return { ok: true, text: "Noted. The task stops here and the user sees your reason. End your turn." };
     }
     this.got = { kind: "submitted", tool: tool as SubmitTool, value: checked.value };
     log("mcp", "stage_submit", at, this.task);
+    this.stages.onHandoff?.(this, this.got);
     return { ok: true, text: `Received. Ratchet takes it from here, so end your turn without further tool calls.` };
   }
 
@@ -197,6 +202,8 @@ export class Stages {
   base?: string;
   /** Takes each progress line a session posts. */
   onProgress?: (task: string, event: StageEvent) => void;
+  /** Takes each hand-in as it arrives, so it can be saved before the turn ends. */
+  onHandoff?: (grant: Grant, got: Handoff) => void;
   /** Takes each path that opens, such as /stage/<token>, so the supervisor can serve it. */
   onOpen?: (path: string) => void;
   /** Takes each path that's revoked. */
