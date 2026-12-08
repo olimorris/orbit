@@ -292,7 +292,7 @@ test("tasks that share only SPEC.md run at once", () => {
   expect(overlaps(["SPEC.md"], ["SPEC.md"])).toBe(true);
 });
 
-type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; owned?: string[]; land?: (repo: string) => Promise<void> };
+type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; owned?: string[]; land?: (repo: string) => Promise<void>; during?: (cwd: string) => Promise<void>; worker?: Workflow["implement"] };
 
 /** T1 and T2 build at once. T1 lands on main first, so T2's rebase meets it. resolve and fix are what T2's worker writes. */
 async function docsConflict(files: { t1: Record<string, string>; t2: Record<string, string> }, resolve: Record<string, string>, o: Conflict = {}) {
@@ -306,8 +306,9 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
     work: async ({ task, prompt, cwd }) => {
       const edits = prompt.includes("Ratchet is rebasing") ? resolve : prompt.includes("Ratchet rebased") ? o.fix ?? {} : files[task === "T1" ? "t1" : "t2"];
       for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
+      if (prompt.includes("Ratchet is rebasing")) await o.during?.(cwd);
     },
-  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] } } });
+  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: o.owned ?? [...Object.keys(files.t2)] });
   // Both own SPEC.md, and both build at once.
@@ -354,7 +355,8 @@ test("a rebase that conflicts in code goes to the worker, and the PR opens with 
   expect(prompt).toContain("rebasing your branch onto origin/main");
   expect(prompt).toContain("conflict markers: README.md");
   expect(prompt).toContain("keep the intent of both sides");
-  expect(prompt).toContain("Don't run git");
+  expect(prompt).toContain("Edit the files only");
+  expect(prompt).toContain("Never run `git rebase`, `git merge`, `git reset` or `git checkout`");
   expect(prompt).toContain("submit_build");
 });
 
@@ -397,6 +399,22 @@ test("leftover markers block the task with the branch as it was, and a send-back
   expect(workerPrompts(h).at(-1)).toContain("## From the orchestrator\nKeep both lines.");
   expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
 });
+
+for (const agent of ["claude", "codex"] as const) {
+  test(`a ${agent} worker that ends the rebase blocks the task with a plain note`, async () => {
+    const { h, f } = await docsConflict(code, { "README.md": "main\ntwo\n" }, {
+      onMain,
+      worker: { agent },
+      during: async (cwd) => { await $`git rebase --abort`.cwd(cwd).quiet(); },
+    });
+    const t2 = (await h.store.load("T2"))!;
+    expect(t2).toMatchObject({ stage: "merge", status: "blocked" });
+    expect(t2.note).toContain("The worker ended the rebase");
+    expect(t2.note).not.toContain("no rebase in progress");
+    expect(await $`git status --porcelain`.cwd(t2.worktree!).text()).toBe("");
+    expect(f.opened.some((o) => o.branch === t2.branch)).toBe(false);
+  });
+}
 
 test("an aborted rebase leaves none of the worker's new files behind", async () => {
   const resolve: Record<string, string> = { "README.md": markers, "extra.txt": "left over\n" };

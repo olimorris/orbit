@@ -1243,9 +1243,12 @@ export class Engine {
     const dirty = new Set(await git.dirtyFiles(wt));
     const codex = w.agent === "codex";
     const before = codex ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
-    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Don't run git: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
-    if (before) await this.unmoved(task, before);
-    const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
+    await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} to open the PR. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.` + fromOrchestrator(note));
+    // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
+    const ended = !(await git.rebasing(wt));
+    if (before) await this.unmoved(task, ended ? { pushed: before.pushed } : before);
+    if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
+    const allowed =(f: string) => isOwned(wt, f, task.owned) || files.includes(f);
     const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
     if (outside.length) {
       await git.revertPaths(wt, outside);

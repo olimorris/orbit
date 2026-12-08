@@ -273,7 +273,7 @@ async function conflicted(cwd: string): Promise<string[]> {
 }
 
 /** Whether a rebase is stopped part way, such as after Ratchet closed during one. */
-async function rebasing(cwd: string): Promise<boolean> {
+export async function rebasing(cwd: string): Promise<boolean> {
   const dir = (await $`git rev-parse --git-dir`.cwd(cwd).quiet().text()).trim();
   const abs = dir.startsWith("/") ? dir : join(cwd, dir);
   return (await Bun.file(join(abs, "rebase-merge/head-name")).exists()) || (await Bun.file(join(abs, "rebase-apply/head-name")).exists());
