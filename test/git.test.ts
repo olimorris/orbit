@@ -31,6 +31,10 @@ test("slugs and conventional commit messages", () => {
   expect(commitMessage("fix(core)!: stop it")).toBe("fix(core)!: stop it");
 });
 
+test("commitMessage in the plain format is the title unchanged", () => {
+  expect(commitMessage("Add truncate(s, n)", "plain")).toBe("Add truncate(s, n)");
+});
+
 test("a task whose branch name is taken, here or on origin, gets the next free one", async () => {
   const origin = await repo();
   await $`git branch ratchet/t1-task-a`.cwd(origin).quiet();
