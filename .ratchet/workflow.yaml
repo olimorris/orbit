@@ -14,8 +14,8 @@ done:
 
 stages:
   spec:
-    # Every spec waits for your approval.
-    advance: approve
+    # Auto approve every spec
+    advance: auto
   build:
     implement:
       agent: claude
@@ -31,7 +31,8 @@ stages:
     reviewers:
       - agent: claude
         model: sonnet
-      - agent: codex
+      - agent: claude
+        model: opus
 
 # Ratchet merges low-risk PRs itself once CI's check passes.
 # Changes to how Ratchet guards, merges or prompts its agents always wait for you.
