@@ -1,5 +1,6 @@
 import { $ } from "bun";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
 
@@ -20,6 +21,20 @@ async function logged<T extends { exitCode: number; stderr?: unknown }>(cwd: str
 export function reason(output: string): string {
   const lines = output.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("hint:"));
   return lines.find((l) => l.startsWith("! ") || /^(error|fatal):/.test(l)) ?? lines.at(-1) ?? "no output";
+}
+
+const queues = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs commands that write or list .git/worktrees one at a time per repo, within this process. Git dies on a
+ * worktree another command is half-way through adding. cwd may be the repo or any of its worktrees.
+ */
+async function oneAtATime<T>(cwd: string, run: () => PromiseLike<T>): Promise<T> {
+  const r = await $`git rev-parse --git-common-dir`.cwd(cwd).quiet().nothrow();
+  const key = r.exitCode === 0 ? realpathSync(resolve(cwd, r.text().trim())) : cwd;
+  const next = (queues.get(key) ?? Promise.resolve()).then(run, run);
+  queues.set(key, next);
+  return next;
 }
 
 export async function headSha(repo: string): Promise<string | undefined> {
@@ -86,7 +101,7 @@ export async function addWorktree(repo: string, id: string, title: string, from:
   const branch = await freeBranch(repo, `ratchet/${id.toLowerCase()}-${slug(title)}`);
   const path = join(repo, ".ratchet/state/worktrees", id);
   const start = from[0] ?? (await freshBase(repo));
-  await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet());
+  await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, oneAtATime(repo, () => $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet()));
   for (const other of from.slice(1)) {
     const m = await logged(path, `git merge --no-edit ${other}`, $`git merge --no-edit ${other}`.cwd(path).quiet().nothrow());
     if (m.exitCode !== 0) {
@@ -188,7 +203,7 @@ export async function runCheck(cwd: string, command: string, task?: string): Pro
  * Without --force, so a worktree with uncommitted changes is left alone rather than lost.
  */
 export async function removeWorktree(repo: string, path: string): Promise<boolean> {
-  const r = await logged(repo, `git worktree remove ${path}`, $`git worktree remove ${path}`.cwd(repo).quiet().nothrow());
+  const r = await logged(repo, `git worktree remove ${path}`, oneAtATime(repo, () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow()));
   return r.exitCode === 0;
 }
 
@@ -232,7 +247,7 @@ export async function defaultBranch(cwd: string): Promise<string> {
 
 /** Fetches one branch from origin, so origin/<branch> is current. Returns false when origin hasn't got it or can't be reached. */
 export async function fetchBranch(cwd: string, branch: string): Promise<boolean> {
-  const r = await logged(cwd, `git fetch origin ${branch}`, $`git fetch -q origin +refs/heads/${branch}:refs/remotes/origin/${branch}`.cwd(cwd).quiet().nothrow());
+  const r = await logged(cwd, `git fetch origin ${branch}`, oneAtATime(cwd, () => $`git fetch -q origin +refs/heads/${branch}:refs/remotes/origin/${branch}`.cwd(cwd).quiet().nothrow()));
   return r.exitCode === 0;
 }
 

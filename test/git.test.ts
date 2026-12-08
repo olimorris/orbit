@@ -43,6 +43,26 @@ test("a task whose branch name is taken, here or on origin, gets the next free o
   expect((await addWorktree(dir, "T2", "Task A")).branch).toBe("ratchet/t2-task-a");
 });
 
+test("tasks starting and finishing at once in one repo each get their own worktree and branch", async () => {
+  const origin = await repo();
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  dirs.push(dir);
+  await $`git clone -q ${origin} ${dir}`.quiet();
+  const ids = Array.from({ length: 8 }, (_, i) => `T${i + 1}`);
+  const made = await Promise.all(ids.map((id) => addWorktree(dir, id, "Task")));
+  expect(made.map((w) => w.branch)).toEqual(ids.map((id) => `ratchet/${id.toLowerCase()}-task`));
+  for (const w of made) expect((await $`git branch --show-current`.cwd(w.path).quiet().text()).trim()).toBe(w.branch);
+  // Removals and adds share the queue, and a failed command doesn't hold up or skip the ones behind it.
+  const [bad, ...rest] = await Promise.all<Promise<boolean>[]>([
+    removeWorktree(dir, join(dir, "nowhere")),
+    ...made.map((w) => removeWorktree(dir, w.path)),
+    addWorktree(dir, "T9", "Task", ["no-such-ref"]).then(() => false, () => true),
+    addWorktree(dir, "T10", "Task").then(() => true),
+  ]);
+  expect(bad).toBe(false);
+  expect(rest).toEqual(Array(10).fill(true));
+}, 30_000);
+
 test("a failed git command's error names the command and git's reason, not the hints", () => {
   const out = "To https://github.com/o/r.git\n ! [rejected]        a -> a (non-fast-forward)\nerror: failed to push some refs\nhint: use git pull\n";
   expect(reason(out)).toBe("! [rejected]        a -> a (non-fast-forward)");
