@@ -1,13 +1,15 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
+import { realpathSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, overlaps, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { defaultWorkflow, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
+import { initLog, stopLog } from "../src/log.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { decidePermission, tokensOf } from "../src/acp/session.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
@@ -95,16 +97,17 @@ function fakeForge(o: { pending?: boolean } = {}) {
 function harness(repo: string, plan: Plan, o: { workers?: number; workflow?: Partial<Workflow>; forge?: Forge; checkWait?: { total: number; every: number } } = {}) {
   const seen: Seen[] = [];
   const cards: Card[] = [];
+  const notices: { text: string; tone?: string }[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...o.workflow };
   const engine = new Engine(repo, workflow, store, agentsFor(plan, seen),
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: (text, tone) => notices.push({ text, tone }) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: o.workers ?? 3, checkWait: o.checkWait ?? { total: 0, every: 1 } }, o.forge ?? fakeForge().forge);
   servers.push(serveMcp(engine, store));
   const status = (id: string) => tasks.get(id)?.status;
-  return { engine, store, seen, cards, tasks, status };
+  return { engine, store, seen, cards, notices, tasks, status };
 }
 
 const gate = () => { let open!: () => void; const p = new Promise<void>((r) => (open = r)); return { p, open }; };
@@ -572,4 +575,98 @@ test("a reload waits for the running turn, starts nothing new, and the next Ratc
   // T1's build isn't done again.
   expect(next.seen.some((s) => s.role === "worker" && s.task === "T1")).toBe(false);
   expect((await next.store.load("T1"))!.parked).toBeUndefined();
+});
+
+// Hooks: your own commands on Ratchet's events.
+
+const lines = async (file: string) => ((await Bun.file(file).exists()) ? (await Bun.file(file).text()).trim().split("\n") : []);
+/** A command that notes the event and its variables, one line per run. */
+const record = (file: string) => `echo "$RATCHET_EVENT|$RATCHET_TASK|$RATCHET_PR|$RATCHET_BASE|$RATCHET_SHA|$RATCHET_NOTE" >> ${file}`;
+
+test("loadWorkflow reads hooks as a command or a list, and tells an unset postMerge from an empty one", async () => {
+  const repo = await tmp();
+  const load = async (yaml: string) => {
+    await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml);
+    return (await loadWorkflow(repo)).hooks;
+  };
+  expect(await load("hooks:\n  postMerge: ./deploy.sh\n  taskDone:\n    - a\n    - b\n  taskBlocked: c\n"))
+    .toEqual({ postMerge: ["./deploy.sh"], taskDone: ["a", "b"], taskBlocked: ["c"] });
+  expect((await load("hooks:\n  postMerge: []\n")).postMerge).toEqual([]);
+  expect((await load("done:\n  checks: []\n")).postMerge).toBeUndefined();
+  expect(await load("hooks:\n  postMerge: 3\n  taskDone: [a, 1]\n  taskBlocked: { run: c }\n"))
+    .toEqual({ postMerge: undefined, taskDone: undefined, taskBlocked: undefined });
+});
+
+for (const empty of [false, true]) {
+  test(`a merge with postMerge ${empty ? "set to []" : "commands"} replaces the local base update`, async () => {
+    const repo = await repoWith(true);
+    const out = join(await tmp(), "out");
+    const origin = (await $`git remote get-url origin`.cwd(repo).text()).trim();
+    const before = await $`git rev-parse HEAD`.cwd(repo).text();
+    const f = fakeForge();
+    f.forge.merge = async () => {
+      const other = await tmp();
+      await $`git clone -q ${origin} ${other}`.quiet();
+      await $`git config user.email t@t && git config user.name t && git commit -qm landed --allow-empty && git push -q origin main`.cwd(other).quiet();
+      return undefined;
+    };
+    const postMerge = empty ? [] : [record(out), `pwd -P >> ${out}`];
+    const h = harness(repo, {}, { forge: f.forge, workflow: { hooks: { postMerge, taskDone: [record(out)] } } });
+    await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+    await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+    await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
+    await until(async () => h.status("T1") === "done" && !h.tasks.get("T1")?.worktree && (await lines(out)).length === (empty ? 1 : 3));
+    const pr = h.tasks.get("T1")!.pr!;
+    const done = `taskDone|T1|${pr}|||Merged by Ratchet, as you approved.`;
+    expect(await lines(out)).toEqual(empty ? [done] : [`postMerge|T1|${pr}|main|abc|Merged by Ratchet, as you approved.`, realpathSync(repo), done]);
+    expect(await $`git rev-parse HEAD`.cwd(repo).text()).toBe(before);
+    expect(h.notices.some((n) => n.text.startsWith("Updated local"))).toBe(false);
+  });
+}
+
+test("a PR left open runs taskDone, and a merge you didn't ask Ratchet for runs no postMerge", async () => {
+  const repo = await repoWith(true);
+  const out = join(await tmp(), "out");
+  const h = harness(repo, {}, { workflow: { hooks: { postMerge: [record(out)], taskDone: [record(out)] } } });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+  await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "reject");
+  await h.engine.hooksIdle();
+  expect((await lines(out)).map((l) => l.split("|").slice(0, 2).join("|"))).toEqual(["taskDone|T1"]);
+});
+
+test("a failing hook leaves the task done, runs the rest, and reports the end of its output", async () => {
+  const repo = await repoWith();
+  const out = join(await tmp(), "out");
+  const logFile = join(await tmp(), "log.jsonl");
+  initLog(repo, {}, logFile);
+  const bad = "seq 1 12; echo oops >&2; exit 3";
+  const h = harness(repo, {}, { workflow: { hooks: { taskDone: [bad, record(out)] } } });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(async () => (await lines(out)).length === 1);
+  stopLog();
+  expect((await h.store.load("T1"))!.status).toBe("done");
+  expect(h.notices.filter((n) => n.tone === "bad")).toEqual([
+    { tone: "bad", text: `The taskDone hook failed: ${bad}\nExit code 3.\n4\n5\n6\n7\n8\n9\n10\n11\n12\noops` },
+  ]);
+  const logged = (await lines(logFile)).map((l) => JSON.parse(l)).find((e) => e.event === "hook_failed");
+  expect(logged).toMatchObject({ task: "T1", hook: "taskDone", command: bad, code: 3 });
+  expect(logged.output).toContain("oops");
+});
+
+test("taskBlocked runs when a block is announced, not when an unchanged one is restored", async () => {
+  const repo = await repoWith();
+  const out = join(await tmp(), "out");
+  const h = harness(repo, { work: async () => { throw new Error("boom"); } }, { workflow: { hooks: { taskBlocked: [record(out)] } } });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  await until(async () => (await lines(out)).length === 1);
+  const task = (await h.store.load("T1"))!;
+  expect((await lines(out))[0]).toBe(`taskBlocked|T1||||${task.note}`);
+  await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
+  // The retry works again before it blocks, so it's announced again. Restoring the same note directly isn't.
+  await until(async () => (await lines(out)).length === 2);
+  const again = (await h.store.load("T1"))!;
+  await (h.engine as any).blocked(again, again.note);
+  await h.engine.hooksIdle();
+  expect(await lines(out)).toHaveLength(2);
 });

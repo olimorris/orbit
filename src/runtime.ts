@@ -281,6 +281,8 @@ export async function startRuntime(opts: {
       tell();
       await drained;
       while (inTurn) await Bun.sleep(100);
+      // A merge that reloads has just queued taskDone, so give hooks a moment to finish. A hung one can't hold the reload.
+      await Promise.race([engine.hooksIdle(), Bun.sleep(10_000)]);
       await engine.park();
       markReloaded(opts.cwd);
       log("engine", "reload_ready");

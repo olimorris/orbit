@@ -264,7 +264,7 @@ Ratchet's merge gate applies the merge policy. A task PR opens as a draft, title
 
 `maxRisk: none` means you merge every PR. `ratchet halt` stops the run and turns merging off until you lift it.
 
-After Ratchet merges a PR, it brings your local copy of the PR's base branch up to origin and says so in the chat. It only fast-forwards, and only when:
+After Ratchet merges a PR, it runs the `postMerge` hook (see [Hooks](#hooks)). By default, when `hooks.postMerge` is unset, it brings your local copy of the PR's base branch up to origin and says so in the chat ([0018](docs/adr/0018-run-your-commands-on-ratchets-events.md)). It only fast-forwards, and only when:
 
 - that branch is the one checked out
 - no tracked file has staged or unstaged changes (untracked files are fine)
@@ -347,6 +347,12 @@ shared: [SPEC.md, GLOSSARY.md]   # docs any number of tasks may own at once (the
 
 escalate:
   releases: approve
+
+hooks:                       # your own commands (see Hooks)
+  postMerge: ./scripts/deploy.sh                 # one command
+  taskDone:                                      # or a list, run in order
+    - osascript -e "display notification \"$RATCHET_TASK done\""
+  taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
 ```
 
 ```json
@@ -366,6 +372,35 @@ How specs come out is yours to set. By default every task gets a spec sized to t
 - `stages.spec.instructions` adds rules for the spec agent, such as "Every spec lists the tests it needs".
 - `stages.spec.advance: auto` skips your approval.
 - `orchestrator.instructions` in `config.json` adds rules for the orchestrator, such as how much to put in a brief. It takes the same `skills`, `rules` and `prompt` as a stage's `instructions`.
+
+### Hooks
+
+`hooks:` in `workflow.yaml` runs your own shell commands. Each event takes one command or a list. Any other shape counts as unset.
+
+| Event | Runs |
+| --- | --- |
+| `postMerge` | After Ratchet merges a task's PR, whether the gate passed it or you approved it. Not when you merge it yourself |
+| `taskDone` | Each time a task becomes `done`: merged, its PR left open for you, or no remote |
+| `taskBlocked` | Each time Ratchet announces a block. Not when it restores an unchanged one |
+
+On a merge, `postMerge` runs first, then `taskDone`.
+
+`postMerge` has a default, the local base branch update and reload (see Merging). Setting `postMerge` to anything, `[]` included, replaces it. The other events have none.
+
+Each command runs with `sh -c` in the repo root, your own checkout, with no input. It gets Ratchet's environment plus these, each when it applies:
+
+- `RATCHET_EVENT`: the event
+- `RATCHET_TASK`: the task ID, like `T38`
+- `RATCHET_TITLE`: the task's title
+- `RATCHET_BRANCH`: its branch
+- `RATCHET_PR`: the PR's URL
+- `RATCHET_BASE`: the PR's base branch (`postMerge`)
+- `RATCHET_SHA`: the merged head sha (`postMerge`)
+- `RATCHET_NOTE`: the task's note, such as why it blocked
+
+Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, except that a reload gives queued hooks up to 10 seconds. Quitting doesn't wait, so hooks still queued don't run. There's no timeout: a hook that hangs holds the ones behind it.
+
+A hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `log.jsonl` records `hook_started`, then `hook_done` or `hook_failed` with the exit code and output.
 
 ## Commands
 
@@ -531,6 +566,7 @@ Done:
 - A merge conflict goes to the worker (7 Dec 2026). A conflict in any file at the pre-PR rebase is resolved by the task's worker, then the checks run, and failures get up to 2 fix turns. Before, a code conflict blocked the task and retrying only failed again. Tested with fakes (`test/queue.test.ts`). Not checked against a live agent
 - A live test before an `src/acp/` merge (7 Dec 2026). The gate holds any PR that changes a file under `src/acp/`, and any PR whose changes it can't list. You run the live test and merge it with `a`. Tested in `test/gate.test.ts`
 - Local base branch after a merge (7 Dec 2026). Ratchet fast-forwards your checked-out base branch after its own merges, and reloads when its own source changed. Tested with fakes and temp repos (`test/merge.test.ts`, `test/queue.test.ts`), not live against GitHub
+- Hooks (8 Dec 2026). `postMerge`, `taskDone` and `taskBlocked` in `workflow.yaml` run your commands, and the base branch update became `postMerge`'s default. Tested with fake agents, a fake forge and temp repos running real `sh` commands (`test/queue.test.ts`). Not checked live: a real GitHub merge, a live agent, a real deploy or notification command, or a hook running across a reload
 
 ### Open questions
 
