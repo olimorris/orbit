@@ -13,7 +13,7 @@ import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, ty
 import { spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
-import { changedSource, SOURCE, syncBase } from "../merge/sync.ts";
+import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { holdText, reasonText } from "../merge/gate.ts";
@@ -91,6 +91,17 @@ export const MAX_ROUNDS = 2;
  * Moves tasks through the lifecycle. This is code, not a model: the orchestrator proposes tasks,
  * and the engine decides what runs next and what comes to you.
  */
+/** Why your local base branch wasn't updated after a merge, and what to do about it. */
+function notSynced(reason: SkipReason, base: string): string {
+  return {
+    "no remote": `there's no origin remote. Add it back, then run \`git pull origin ${base}\` on ${base}.`,
+    "fetch failed": `fetching origin/${base} failed. Check your connection, then run \`git pull\` on ${base}.`,
+    "other branch": `you're on another branch. Switch to ${base} and run \`git pull\`.`,
+    diverged: `it has commits origin doesn't. On ${base}, run \`git pull --rebase\`, or move those commits to a branch.`,
+    "merge failed": `git couldn't apply the update. Finish any merge in progress, then run \`git pull\` on ${base}.`,
+  }[reason];
+}
+
 /** The task file naming what a worker resolved in a rebase, until the checks pass. */
 const UNCHECKED = "rebase.json";
 const RESOLVED = "resolved.json";
@@ -801,6 +812,7 @@ export class Engine {
         const from = deps.map((d) => d?.branch).filter((b): b is string => !!b);
         const wt = await git.addWorktree(this.repo, task.id, task.title, from);
         await this.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
+        if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Ratchet rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
       }
       this.base.set(task.id, task.base!);
       const note = this.feedback.get(task.id);
@@ -831,7 +843,10 @@ export class Engine {
           result = await this.runStep(task, name, step, `# Task ${task.id}: ${task.title}\n\n${spec}` + handed);
           await this.store.write(task.id, file, result);
           // Later tasks, and every agent, can search these notes.
-          if (name === "research") await new Knowledge(this.repo).add({ kind: "research", title: `${task.id}: ${task.title}`, body: result, by: task.id }).catch((e) => logError("engine", "knowledge_save", e, task.id));
+          if (name === "research") await new Knowledge(this.repo).add({ kind: "research", title: `${task.id}: ${task.title}`, body: result, by: task.id }).catch((e) => {
+            logError("engine", "knowledge_save", e, task.id);
+            this.on.thread?.(task.id, `Couldn't save the research notes to the repo's knowledge, so later tasks can't search them. The build carries on. ${e instanceof Error ? e.message : e}`);
+          });
         }
         handed += `\n\n## ${name === "research" ? "Research" : "Design"}\n${result}`;
       }
@@ -1493,7 +1508,11 @@ export class Engine {
     const merge = this.merges.get(task.id);
     if (merge) merge.branch = branch;
     // Without origin's base branch there's nothing to rebase onto. The PR opens as it is, and GitHub says what's wrong.
-    if (!at && !(await git.fetchBranch(wt, branch))) { log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id); return false; }
+    if (!at && !(await git.fetchBranch(wt, branch))) {
+      log("engine", "rebase_skipped", { onto, why: "fetch failed" }, task.id);
+      this.on.notice(`${task.id}'s branch wasn't rebased onto ${onto}, because fetching it failed. Its PR may conflict or include stale history, and GitHub will show it. Check the PR before you merge it.`, "bad");
+      return false;
+    }
     const resolved = new Set(await this.unchecked(task));
     if (!at) await this.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
     try {
@@ -1751,6 +1770,7 @@ export class Engine {
           + `They're safe in ${ref}, "${message}". Run \`git stash pop ${ref}\`, resolve the conflicts, then \`git stash drop ${ref}\`. `
           + `If you don't want them, just drop it.`, "bad");
       } else if (r.moved) this.on.notice(`Updated local ${base} to origin.`);
+      if (!r.moved && r.skipped) this.on.notice(`${task.id} merged, but local ${base} wasn't updated: ${notSynced(r.skipped, base)}`, "bad");
       if (!r.moved) return false;
       return changedSource(this.repo, r.files, this.source);
     }, false);
@@ -1777,7 +1797,7 @@ export class Engine {
 
   /** Removes worktrees left by tasks that finished before this run, such as from an older Ratchet. */
   async sweep() {
-    for (const t of await this.store.list()) if ((t.status === "done" || t.status === "dropped") && t.worktree) await this.cleanUp(t);
+    for (const t of await this.store.list()) if ((t.status === "done" || t.status === "dropped") && t.worktree) await this.cleanUp(t, true);
   }
 
   /** Closes a dropped task's open PR and deletes its remote branch. A failure is noted in its thread, never thrown. */
@@ -1796,15 +1816,16 @@ export class Engine {
     this.on.thread?.(task.id, `Dropped, but Ratchet ${why}`);
   }
 
-  /** A task that's done or dropped no longer needs its worktree. */
-  private async cleanUp(task: Task) {
+  /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
+  private async cleanUp(task: Task, quiet = false) {
     this.finish(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);
     void this.pump();
     if (!task.worktree) return;
-    if (await git.removeWorktree(this.repo, task.worktree)) await this.update(task, { worktree: undefined });
-    else log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
+    if (await git.removeWorktree(this.repo, task.worktree)) return this.update(task, { worktree: undefined });
+    log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
+    if (!quiet) this.on.notice(`Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`);
   }
 
   /** Waits for one turn. It throws if the turn errored or Ratchet is quitting, so the caller never uses a partial reply. */

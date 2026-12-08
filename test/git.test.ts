@@ -187,11 +187,15 @@ test("with no remote, or an origin that can't be reached, a task starts from loc
   const file = join(dir, ".ratchet/state/log.jsonl");
   initLog(dir, {}, file);
   try {
-    expect((await addWorktree(dir, "T1", "A")).base).toBe((await headSha(dir))!);
+    const alone = await addWorktree(dir, "T1", "A");
+    expect(alone.base).toBe((await headSha(dir))!);
+    expect(alone.missed).toBeUndefined();
     await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
     // Set at clone time, so the default branch is still known with origin out of reach.
     await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`.cwd(dir).quiet();
-    expect((await addWorktree(dir, "T2", "B")).base).toBe((await headSha(dir))!);
+    const cut = await addWorktree(dir, "T2", "B");
+    expect(cut.base).toBe((await headSha(dir))!);
+    expect(cut.missed).toEqual({ base: "main", from: "main" });
   } finally {
     stopLog();
   }

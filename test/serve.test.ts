@@ -262,3 +262,24 @@ test("an agent command is sent exactly as typed, and the news and shell output w
   await s.runtime.say("hello");
   expect(prompts[1]).toEqual({ text: "[The user ran these shell commands in the repo root]\n$ ls\na.ts\n\nhello", command: false });
 });
+
+test("after the orchestrator fails to start, every message gets the reason again", async () => {
+  let fail!: (e: Error) => void;
+  const broken: StartAgent = () => new Promise((_, reject) => { fail = reject; });
+  const dir = await tempRepo();
+  const s = await serve(dir, { agents: { start: drafts, orchestrator: broken } });
+  running.push(s);
+  // Sent while it's still starting: only the start's own notice follows.
+  const early = remote(dir, "say", ["early"]);
+  await until(() => s.runtime.model.state.busy);
+  fail(new Error("no such agent"));
+  await early;
+  const repeats = async () => (await remote(dir, "chat", [])).out.split("it didn't get your message: Error: no such agent").length - 1;
+  expect((await remote(dir, "chat", [])).out).toContain("Couldn't start the orchestrator: Error: no such agent");
+  expect(await repeats()).toBe(0);
+  await remote(dir, "say", ["one"]);
+  expect(await repeats()).toBe(1);
+  await remote(dir, "say", ["two"]);
+  expect(await repeats()).toBe(2);
+  expect((await remote(dir, "chat", [])).out).toContain("/reload or restart Ratchet");
+});

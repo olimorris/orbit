@@ -254,16 +254,8 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 
 ### Silent behaviour
 
-- **Medium** - `src/tasks/git.ts:75`: if the fetch fails (offline, no `origin`), a task starts from your local HEAD, whatever is checked out. Only the log says. Fix: post a notice.
-- **Medium** - `src/merge/sync.ts:22`: your local base isn't updated after a merge (other branch, diverged, fetch or merge failed), and only the log says. Fix: post the skip reason.
-- **Medium** - `src/tasks/engine.ts:1189` (and `:1126`): a failed fetch skips the rebase, and the PR opens against GitHub's default branch. Fix: post a notice.
-- **Low** - `src/tasks/engine.ts:1457`: a worktree with uncommitted changes is kept, logged only. Fix: say where it is.
-- **Low** - `src/tasks/engine.ts:765`: research notes that fail to save are logged only. Fix: add a thread line.
+Fixed since the audit: a failed fetch at task start or rebase, a local base not updated after a merge, a kept worktree and a failed orchestrator start are now said in the chat. Research notes that fail to save are said in the task's thread. The startup worktree sweep stays log-only. A dirty tree and a dropped task's open PR are handled too.
 - **Low** - `src/config/workflow.ts:82`, `:126`, `:129`, `:153`: a badly shaped hook, `maxReviews`, `shared` or MCP server is ignored. A bad `postMerge` runs the default instead. Fix: report each in `doctor` and at launch.
-- **Low** - `src/runtime.ts:94`: if the orchestrator failed to start, later messages get no answer after the first error notice. Fix: repeat the reason on each message.
-- **Known** - `src/merge/sync.ts:26`: a dirty tree skips the local base update. Fix: post a notice.
-- **Known** - `src/tasks/engine.ts:522` (and `:284`): dropped tasks leave their PRs open. Fix: close the PR, or say it's still open.
-
 ## Concurrent worktrees
 
 - Concurrent `git worktree add` in one repo races: one reads the other's half-written `.git/worktrees/<id>/` and dies with `failed to read .git/worktrees/T2/commondir`. The queue starts tasks in parallel, so it blocked real tasks and showed in CI as 15s test timeouts.

@@ -79,29 +79,32 @@ export async function freeBranch(repo: string, name: string): Promise<string> {
 /**
  * The commit a new task starts from: the base branch, just fetched from origin, since the local one trails it after
  * every merge. Local HEAD when there's no remote or the fetch fails. The local branch never moves.
+ * missed is set when the fetch failed: the base branch, if known, and the local branch (or commit) used instead.
  */
-async function freshBase(repo: string): Promise<string> {
+async function freshBase(repo: string): Promise<{ start: string; missed?: { base?: string; from: string } }> {
   let branch: string | undefined;
   const remote = await hasRemote(repo);
   if (remote) {
     branch = await defaultBranch(repo).catch(() => undefined);
     // A commit, not origin/<branch>, so git doesn't make the base branch the task branch's upstream.
-    if (branch && (await fetchBranch(repo, branch))) return revParse(repo, `refs/remotes/origin/${branch}`);
+    if (branch && (await fetchBranch(repo, branch))) return { start: await revParse(repo, `refs/remotes/origin/${branch}`) };
   }
   log("git", "base_fallback", { repo, branch, why: remote ? "fetch failed" : "no remote" });
-  return (await headSha(repo))!;
+  const start = (await headSha(repo))!;
+  return { start, missed: remote ? { base: branch, from: (await currentBranch(repo)) || start.slice(0, 7) } : undefined };
 }
 
 /**
  * Creates the task's worktree and branch. It starts from the base branch as origin has it (freshBase), or from the
  * branches of the tasks it builds on: the first one, with the rest merged in. base is where the task's own work starts.
+ * missed is freshBase's.
  */
 export async function addWorktree(repo: string, id: string, title: string, from: string[] = []) {
   if (!(await headSha(repo))) throw new Error("The repo has no commits yet. Commit once, then try again.");
   await ignoreState(repo);
   const branch = await freeBranch(repo, `ratchet/${id.toLowerCase()}-${slug(title)}`);
   const path = join(repo, ".ratchet/state/worktrees", id);
-  const start = from[0] ?? (await freshBase(repo));
+  const { start, missed } = from[0] ? { start: from[0], missed: undefined } : await freshBase(repo);
   await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, oneAtATime(repo, () => $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet()));
   for (const other of from.slice(1)) {
     const m = await logged(path, `git merge --no-edit ${other}`, $`git merge --no-edit ${other}`.cwd(path).quiet().nothrow());
@@ -110,7 +113,7 @@ export async function addWorktree(repo: string, id: string, title: string, from:
       throw new Error(`The branches this task builds on conflict: ${from[0]} and ${other}. Resolve that, then retry.`);
     }
   }
-  return { branch, path, base: (await headSha(path))! };
+  return { branch, path, base: (await headSha(path))!, missed };
 }
 
 /** Every file the branch changed since base, committed or not. */
