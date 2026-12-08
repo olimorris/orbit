@@ -66,6 +66,8 @@ type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this 
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
 type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
 type Worker = Seat & { task: Task; agent: AgentKind; extra: string[] };
+/** A task whose step was part way through at a reload, and how to carry it on. */
+type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
 type Reviewer = { seat: Seat; head: string; task: Task };
 
@@ -975,14 +977,13 @@ export class Engine {
    * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
    */
   async resume(live: LiveSession[] = []) {
-    const rejoining = live.length ? await this.takeOver(live) : new Map<string, () => void>();
+    const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
     const carried: Task[] = [];
-    const joined: Task[] = [];
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
-        joined.push(task);
+        continue;
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
@@ -1006,13 +1007,15 @@ export class Engine {
     const open = (await this.store.list()).filter((t) => t.status === "blocked" || t.status === "needs-you");
     if (open.length) this.on.update?.(`Picked up from the last run: ${open.map((t) => `${t.id} is ${t.status} at ${t.stage}`).join("; ")}.`);
     await this.sweep();
+    // The copies their steps carry on with, so the next save doesn't mark one parked again.
+    const joined = [...rejoining.values()].map((r) => r.task);
     // Their slots are taken before anything queued can start.
     for (const task of joined) {
       if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
       await this.update(task, { parked: undefined });
       log("engine", "rejoined", { stage: task.stage, step: task.step }, task.id);
     }
-    for (const start of rejoining.values()) start();
+    for (const r of rejoining.values()) r.start();
     // Tasks a reload stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
     for (const task of carried) {
       await this.update(task, { parked: undefined });
@@ -1030,7 +1033,7 @@ export class Engine {
    * Takes over the sessions that outlived a reload, and closes any that no step can use. Returns, for each task whose
    * step was part way through, how to carry it on.
    */
-  private async takeOver(live: LiveSession[]): Promise<Map<string, () => void>> {
+  private async takeOver(live: LiveSession[]): Promise<Map<string, Rejoin>> {
     const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
@@ -1097,20 +1100,20 @@ export class Engine {
       log("engine", "session_rejoined", { role, session: label, turn: turnOf ? (seat.join!.unsent ? "unsent" : turn ? "running" : "ended") : "none" }, task.id);
     }
 
-    const carry = new Map<string, () => void>();
+    const carry = new Map<string, Rejoin>();
     for (const task of tasks.values()) {
       if (task.status !== "working") continue;
       const spec = this.specs.get(task.id);
       const step = this.steps.get(task.id);
       const worker = this.workers.get(task.id);
       if (task.stage === "spec") {
-        if (spec?.join) carry.set(task.id, () => void this.draftSpec(task, undefined, undefined, undefined, spec.flow as SpecFlow));
+        if (spec?.join) carry.set(task.id, { task, start: () => void this.draftSpec(task, undefined, undefined, undefined, spec.flow as SpecFlow) });
         continue;
       }
       this.base.set(task.id, task.base!);
-      if (step) carry.set(task.id, () => void this.build(task, true));
-      else if (worker?.join) carry.set(task.id, () => void this.rejoinWorker(task, worker.flow as WorkerFlow));
-      else if (task.stage === "review" && this.store.state(task.id).review) carry.set(task.id, () => void this.rejoinReview(task));
+      if (step) carry.set(task.id, { task, start: () => void this.build(task, true) });
+      else if (worker?.join) carry.set(task.id, { task, start: () => void this.rejoinWorker(task, worker.flow as WorkerFlow) });
+      else if (task.stage === "review" && this.store.state(task.id).review) carry.set(task.id, { task, start: () => void this.rejoinReview(task) });
     }
     return carry;
   }

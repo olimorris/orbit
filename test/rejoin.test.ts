@@ -125,6 +125,7 @@ test("a spec agent mid-turn gets no new prompt, and its hand-in posts the card",
   await submitSpec(spec, spec.prompts[0]!);
   sup.end(spec);
   await until(() => next.cards.some((c) => c.id.includes("-spec-")));
+  expect((await next.store.load("T1"))!.parked).toBeUndefined();
   expect(spec.prompts).toHaveLength(1);
   expect(sup.held).toHaveLength(1);
 
@@ -179,6 +180,7 @@ test("a worker mid first build: replayed events aren't counted twice, and the pu
   sup.end(worker);
   await until(() => sup.held.some((h) => h.meta.role === "review"));
   const saved = (await next.store.load("T1"))!;
+  expect(saved.parked).toBeUndefined();
   expect(saved.tokens!.implement).toMatchObject({ input: 101, output: 20 });
   expect(await $`git show ${saved.branch}:a.txt`.cwd(repo).text()).toBe("2\n");
 });
@@ -222,6 +224,7 @@ test("two reviewers, one done and one mid-turn, then a review fix across a reloa
   await callTool(two.o, "submit_verdict", verdictArgs("changes"));
   sup.end(two);
   await until(() => worker.prompts.length === 2);
+  expect((await next.store.load("T1"))!.parked).toBeUndefined();
   expect(one.prompts).toHaveLength(1);
   expect(two.prompts).toHaveLength(1);
 
@@ -323,6 +326,8 @@ test("a worker resolving a rebase conflict: the merge picks up where the rebase 
   await callTool(worker.o, "submit_build", { summary: "Resolved." });
   sup.end(worker);
   await until(() => opened.length === 1);
+  await until(() => next.status("T1") !== "working");
+  expect((await next.store.load("T1"))!.parked).toBeUndefined();
   expect(worker.prompts).toHaveLength(2);
   const saved = (await next.store.load("T1"))!;
   expect(await $`git show ${saved.branch}:a.txt`.cwd(repo).text()).toBe("both\n");
