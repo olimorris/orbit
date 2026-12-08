@@ -253,7 +253,7 @@ test("while halted no queued task starts, and it says why", async () => {
   expect(h.tasks.get("T1")?.note).toContain("ratchet halt");
 });
 
-// A task blocked at merge stays blocked until a retry or a send-back.
+// A task blocked at merge stays blocked until a retry or a send-back. A send-back goes through the worker first.
 
 const note = "Couldn't open a PR. Rebasing ratchet/t1 onto origin/main conflicts in src.txt.";
 
@@ -331,6 +331,7 @@ for (const move of ["retry", "send_back"] as const) {
       expect(g.rebase).toHaveBeenCalledTimes(1);
     } finally { g.restore(); }
     expect(await next.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+    expect((await next.store.load("T1"))!.sentBack ?? 0).toBe(move === "send_back" ? 1 : 0);
   });
 }
 

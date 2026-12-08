@@ -383,10 +383,9 @@ test("checks still failing after the fix rounds block the task at merge, and a r
   expect(t2.note).toContain("`! grep broken README.md` failed");
   expect(workerPrompts(h).filter((p) => p.includes("its checks now fail")).length).toBe(2);
   const cards = () => h.cards.filter((c) => c.id.startsWith("T2-blocked-"));
-  await h.engine.sendBack("T2", "Mind the checks.");
+  await h.engine.decide(cards()[0]!.id, "approve");
   await until(() => workerPrompts(h).filter((p) => p.includes("its checks now fail")).length === 4 && h.status("T2") === "blocked");
   expect(cards().length).toBeGreaterThan(0);
-  expect(workerPrompts(h).at(-1)).toContain("Mind the checks.");
   expect(f.opened.some((o) => o.branch === t2.branch)).toBe(false);
   expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
 });
@@ -402,8 +401,8 @@ test("leftover markers block the task with the branch as it was, and a send-back
   resolve["README.md"] = "both\n";
   await h.engine.sendBack("T2", "Keep both lines.");
   await until(() => f.opened.some((o) => o.branch === t2.branch));
-  expect(workerPrompts(h).at(-1)).toContain("## From the orchestrator\nKeep both lines.");
-  expect((await h.store.load("T2"))!.sentBack ?? 0).toBe(0);
+  expect(workerPrompts(h).some((p) => p.includes("## From the orchestrator\nKeep both lines."))).toBe(true);
+  expect((await h.store.load("T2"))!.sentBack).toBe(1);
 });
 
 for (const agent of ["claude", "codex"] as const) {

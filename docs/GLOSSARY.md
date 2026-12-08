@@ -127,7 +127,7 @@ A **Task** going from one **Stage** to the next. A move is `auto` or `approve`.
 _Avoid_: transition, promotion
 
 **Send back**:
-A **Move** that returns a **Task** from **Review** to its **Worker**'s existing implement session, with findings.
+A **Move** that returns a stopped **Task**, at any stage after spec (merge included), to its **Worker** with a note. The **Worker** carries on in its existing implement session when it has one.
 _Avoid_: reject (that's the **User**'s answer), retry
 
 **Drop**:
