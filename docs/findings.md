@@ -256,7 +256,7 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 
 - **Medium** - `src/tasks/git.ts:75`: if the fetch fails (offline, no `origin`), a task starts from your local HEAD, whatever is checked out. Only the log says. Fix: post a notice.
 - **Medium** - `src/merge/sync.ts:22`: your local base isn't updated after a merge (other branch, diverged, fetch or merge failed), and only the log says. Fix: post the skip reason.
-- **Medium** - `src/tasks/engine.ts:1189` (and `:1126`): a failed fetch skips the rebase, and the PR opens against GitHub's default branch, even for a stacked task. Fix: post a notice.
+- **Medium** - `src/tasks/engine.ts:1189` (and `:1126`): a failed fetch skips the rebase, and the PR opens against GitHub's default branch. Fix: post a notice.
 - **Low** - `src/tasks/engine.ts:1457`: a worktree with uncommitted changes is kept, logged only. Fix: say where it is.
 - **Low** - `src/tasks/engine.ts:765`: research notes that fail to save are logged only. Fix: add a thread line.
 - **Low** - `src/config/workflow.ts:82`, `:126`, `:129`, `:153`: a badly shaped hook, `maxReviews`, `shared` or MCP server is ignored. A bad `postMerge` runs the default instead. Fix: report each in `doctor` and at launch.
