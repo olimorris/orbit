@@ -7,7 +7,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
-import { statusParts, taskStatus } from "../tasks/thread.ts";
+import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -31,6 +31,8 @@ export type ThreadItem =
   | { kind: "divider"; stage: Stage; label: string; at: number }
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
   | { kind: "new" }
+  | { kind: "result"; label: string; text: string }
+  | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string };
 
 /** What folded tool calls say, in a thread and in the chat. */
@@ -58,6 +60,8 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
       else add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + a.text + (/^(approved|rejected)$/.test(a.text) ? " the " + (messageNoun(e.id) ?? "message") : "") });
     }
     else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text });
+    else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else add(e.at, { kind: "divider", stage: e.stage, at: e.at, label: /^Moved to /.test(e.text) ? e.stage : e.text });
   }
   const tools = feed.filter((x) => x.kind === "tool");
@@ -219,6 +223,24 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
               {clip(a().text, props.width - 2 - 8) + " · " + clock(a().at)}
             </text>
           );
+        }}
+      </Match>
+      <Match when={props.item.kind === "result" && props.item}>
+        {(it) => {
+          const r = () => it() as { label: string; text: string };
+          return (
+            <box flexDirection="column" marginTop={1}>
+              <text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text>
+              <Md text={r().text} />
+            </box>
+          );
+        }}
+      </Match>
+      <Match when={props.item.kind === "progress" && props.item}>
+        {(it) => {
+          const p = () => it() as { text: string; at: number };
+          const rest = () => " · " + clock(p().at);
+          return <text fg={colour.dim} wrapMode="none">{"› " + clip(p().text, props.width - 2 - rest().length) + rest()}</text>;
         }}
       </Match>
       <Match when={props.item.kind === "new" && props.item}>

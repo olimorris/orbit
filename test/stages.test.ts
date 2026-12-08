@@ -9,6 +9,9 @@ import { defaultSpecTemplate, defaultWorkflow } from "../src/config/workflow.ts"
 import { serveMcp } from "../src/mcp/server.ts";
 import { checkSpec, requiredHeadings } from "../src/tasks/spec.ts";
 import { Stages, validate, type StageRole } from "../src/tasks/stages.ts";
+import { createModel } from "../src/tui/model.ts";
+import { formatThread } from "../src/commands/remote.ts";
+import { taskStatus } from "../src/tasks/thread.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 
 const servers: { stop(): void }[] = [];
@@ -96,7 +99,7 @@ test("a link works for one session only: wrong, closed or made-up tokens are ref
   const { open, mcp, engine } = await server();
   const grant = open("implement");
   const ok = await rpc(grant.url, "tools/list");
-  expect(names(ok)).toEqual(["submit_build", "report_blocked", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "knowledge_search", "knowledge_read", "knowledge_add"]);
   const wrong = await fetch(mcp.url.replace(/\/mcp$/, "/stage/not-a-token"), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
   expect(wrong.status).toBe(404);
   expect(((await wrong.json()) as any).error.message).toContain("isn't open");
@@ -112,11 +115,11 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   const { open, mcp } = await server();
   const tools = async (role: StageRole) => names(await rpc(open(role).url, "tools/list"));
   const knowledge = ["knowledge_search", "knowledge_read", "knowledge_add"];
-  expect(await tools("spec")).toEqual(["submit_spec", "report_blocked", ...knowledge]);
-  expect(await tools("research")).toEqual(["submit_research", "report_blocked", ...knowledge]);
-  expect(await tools("design")).toEqual(["submit_design", "report_blocked", ...knowledge]);
-  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", ...knowledge]);
-  expect(await tools("review")).toEqual(["submit_verdict", "report_blocked", ...knowledge]);
+  expect(await tools("spec")).toEqual(["submit_spec", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("research")).toEqual(["submit_research", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("design")).toEqual(["submit_design", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("review")).toEqual(["submit_verdict", "report_blocked", "report_progress", ...knowledge]);
   // Every tool carries alwaysLoad, so Claude Code doesn't defer its schema.
   const first = (await rpc(open("review").url, "tools/list")).result.tools[0];
   expect(first._meta["anthropic/alwaysLoad"]).toBe(true);
@@ -153,11 +156,14 @@ function harness(repo: string, agents: StartAgent, workflow = defaultWorkflow) {
   const tasks = new Map<string, Task>();
   const updates: string[] = [];
   const store = new TaskStore(repo);
+  const model = createModel();
+  const saves: Promise<unknown>[] = [];
+  model.onThread((id, e) => void saves.push(store.thread(id, e)));
   const engine = new Engine(repo, { ...workflow, spec: { ...workflow.spec, advance: "auto" } }, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, update: (u) => updates.push(u) },
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, update: (u) => updates.push(u), report: (id, e) => model.addThread(id, e) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
   servers.push(serveMcp(engine, store));
-  return { engine, store, cards, tasks, updates };
+  return { engine, store, cards, tasks, updates, saves };
 }
 
 type Script = { worker?: (n: number, o: Parameters<StartAgent>[0], text: string) => Promise<void>; reviewer?: (n: number, o: Parameters<StartAgent>[0]) => Promise<void> };
@@ -280,4 +286,52 @@ test("research and design hand in through their tools, and a missing hand-in aft
   expect(await h.store.read("T1", "research.md")).toBe("NOTES");
   expect(await h.store.read("T1", "design.md")).toBeUndefined();
   expect(h.tasks.get("T1")!.note).toContain("The design agent ended its turn without calling submit_design");
+});
+
+test("hand-ins and progress lines go in the thread, and come back after a restart", async () => {
+  const repo = await tempRepo();
+  const replies: string[] = [];
+  const h = harness(repo, scripted({
+    worker: async (_n, o) => {
+      await Bun.write(join(o.cwd, "src.txt"), "x");
+      replies.push((await callTool(o, "report_progress", { text: "Running\n\n  the   tests" })).text);
+      await callTool(o, "submit_build", { summary: "Built **it**." });
+    },
+    reviewer: async (_n, o) => { await callTool(o, "submit_verdict", verdictArgs("approve", { risk: "medium", summary: "Mostly fine.", findings: ["src.txt:1 first", "src.txt:2 second"] })); },
+  }));
+  await start(h);
+  await until(() => h.tasks.get("T1")?.status === "done");
+  await Promise.all(h.saves);
+
+  const again = createModel();
+  again.loadThreads(await h.store.threads());
+  const events = again.state.threads["T1"]!;
+  const results = events.filter((e) => e.kind === "result");
+  expect(results).toHaveLength(1 + defaultWorkflow.reviewers.length);
+  expect(results[0]).toMatchObject({ stage: "build", role: "implement", text: "Built **it**." });
+  expect(results[1]).toMatchObject({ stage: "review", role: "review", verdict: "approve", risk: "medium", text: "Mostly fine.\n\n- src.txt:1 first\n- src.txt:2 second" });
+  expect(events.filter((e) => e.kind === "progress").map((e) => [e.stage, e.text])).toEqual([["build", "Running the tests"]]);
+  expect(replies).toEqual(["Noted. Carry on."]);
+
+  const printed = formatThread("T1", events);
+  expect(printed).toContain("result (build): Built **it**.");
+  expect(printed).toContain(`result (review, ${results[1]!.reviewer}): approve, medium risk\nMostly fine.`);
+  expect(printed).toContain("progress (build): Running the tests");
+
+  const task = h.tasks.get("T1")!;
+  expect(taskStatus(task, events)).toBe(taskStatus(task, events.filter((e) => e.kind !== "result" && e.kind !== "progress")));
+});
+
+test("report_progress leaves the hand-in as it was, and refuses empty text", async () => {
+  const { open } = await server();
+  const grant = open("implement");
+  grant.submit("report_progress", { text: "Starting" });
+  expect(grant.take()).toBeUndefined();
+  grant.expect();
+  grant.submit("submit_build", { summary: "Done." });
+  grant.submit("report_progress", { text: "Tidying" });
+  expect(grant.take()).toEqual({ kind: "submitted", tool: "submit_build", value: { summary: "Done." } });
+  grant.expect();
+  const refused = grant.submit("report_progress", { text: " \n " });
+  expect(refused.ok ? "" : refused.error).toContain("text can't be empty");
 });

@@ -202,7 +202,7 @@ function knowledgeTools(repo: string): Tool[] {
   ];
 }
 
-/** What a stage session sees: its own submit tool, report_blocked, and the knowledge tools. */
+/** What a stage session sees: its own submit tool, report_blocked, report_progress and the knowledge tools. */
 function stageTools(grant: Grant): Tool[] {
   return grant.tools.map((name) => {
     const def = STAGE_TOOLS[name as keyof typeof STAGE_TOOLS];
@@ -236,7 +236,7 @@ function checkArgs(tool: Tool, args: unknown): Args {
 
 /**
  * "all" is the orchestrator's: task tools and knowledge tools. "knowledge" is knowledge tools alone. A stage agent's
- * Grant gives its own submit tool, report_blocked and the knowledge tools, and ties every call to its task and role.
+ * Grant gives its own submit tool, report_blocked, report_progress and the knowledge tools, and ties every call to its task and role.
  */
 export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all") {
   const grant = typeof scope === "object" ? scope : undefined;

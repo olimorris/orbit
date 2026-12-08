@@ -77,6 +77,11 @@ export function formatThread(task: string, events: ThreadEvent[]): string {
     if (e.kind === "message") return t + `message ${e.message.id} from ${e.message.from}: ${e.message.title}\n${e.message.summary}`;
     if (e.kind === "answer") return t + `answer to ${e.id}: ${e.answer.kind} - ${e.answer.text}`;
     if (e.kind === "say") return t + `${e.from}: ${e.text}`;
+    if (e.kind === "result" || e.kind === "progress") {
+      const who = e.reviewer ? `${e.stage}, ${e.reviewer}` : e.stage;
+      const verdict = e.kind === "result" && e.verdict ? `${e.verdict}, ${e.risk} risk\n` : "";
+      return t + `${e.kind} (${who}): ${verdict}${e.text}`;
+    }
     return t + "move: " + e.text;
   }).join("\n");
 }
