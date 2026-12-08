@@ -371,6 +371,38 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
 });
 
+/** Where each of the words starts on screen. */
+const columns = (frame: string, words: string[]) => words.map((w) => frame.split("\n").find((l) => l.includes(w))?.indexOf(w));
+
+test("every line of your multi-line message lines up under the first, in the chat and a thread", async () => {
+  const long = "wrapstart " + "word ".repeat(40) + "wrapend";
+  const t = await setup(100, 60);
+  t.model.say("first\nsecond\n\nthird");
+  t.model.say(long);
+  await settle(t);
+  const check = () => {
+    const f = t.captureCharFrame();
+    const [first, second, third] = columns(f, ["first", "second", "third"]);
+    expect(f).toContain("› first");
+    expect([second, third]).toEqual([first, first]);
+  };
+  check();
+  const rows = t.captureCharFrame().split("\n");
+  const start = rows.findIndex((l) => l.includes("wrapstart"));
+  const end = rows.findIndex((l) => l.includes("wrapend"));
+  expect(end).toBeGreaterThan(start);
+  for (const row of rows.slice(start + 1, end + 1)) expect(row.search(/\S/)).toBe(rows[start]!.indexOf("wrapstart"));
+
+  const thread = await setup(130, 60);
+  await toTasks(thread);
+  recordReply(thread.model, "T3", "alpha\nbravo\n\ncharlie");
+  await settle(thread);
+  const f = thread.captureCharFrame();
+  const [alpha, bravo, charlie] = columns(f, ["alpha", "bravo", "charlie"]);
+  expect(f).toContain("› alpha");
+  expect([bravo, charlie]).toEqual([alpha, alpha]);
+});
+
 test("markdown renders", async () => {
   const { model, renderOnce, captureCharFrame } = await setup(130);
   model.stream("\n\n**Bold** and `code`");
