@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
+import { flushLog } from "../src/log.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 
@@ -228,7 +229,7 @@ test("orchestrator tokens are saved, add up across restarts, and the rule shows 
   expect(await Bun.file(file).json()).toEqual({ input: 200, output: 100, cacheRead: 2000, cacheWrite: 50 });
 });
 
-test("ratchet reload stops serve once nothing runs, and the next Ratchet says it reloaded", async () => {
+test("ratchet reload stops serve once nothing runs, and the next Ratchet logs that it reloaded", async () => {
   const dir = await tempRepo();
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: drafts } });
   const r = await remote(dir, "reload", []);
@@ -238,7 +239,9 @@ test("ratchet reload stops serve once nothing runs, and the next Ratchet says it
   expect(s1.reloaded()).toBe(true);
   const s2 = await serve(dir, { agents: { start: drafts, orchestrator: drafts } });
   running.push(s2);
-  expect(s2.runtime.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Reloaded"))).toBe(true);
+  expect(s2.runtime.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Reloaded"))).toBe(false);
+  flushLog();
+  expect(await Bun.file(join(dir, ".ratchet/state/log.jsonl")).text()).toContain('"src":"engine","event":"reloaded"');
 });
 
 test("an agent command is sent exactly as typed, and the news and shell output wait for the next message", async () => {

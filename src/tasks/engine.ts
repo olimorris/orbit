@@ -324,11 +324,12 @@ export class Engine {
   }
 
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. */
-  private async queue(task: Task, said?: string) {
+  private async queue(task: Task, said?: string | false) {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
     const stage = task.step === "review" && !this.feedback.has(task.id) ? "review" : "build";
     await this.update(task, { stage, status: "queued", note: undefined });
     const started = await this.pump(task.id);
+    if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
     const why = started ? "A worker is starting." : `It's queued: ${note?.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`;
     this.on.notice(`${said ?? `Retrying ${task.id}.`} ${why}`);
@@ -928,7 +929,7 @@ export class Engine {
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
       else if (task.stage === "merge") void this.merge(task);
-      else await this.queue(task, `Carrying on with ${task.id} after the reload.`);
+      else await this.queue(task, false);
     }
     if (carried.length) this.on.update?.(`Ratchet reloaded on new code. ${carried.map((t) => t.id).join(", ")} carried on from where they were.`);
     await this.pump();
@@ -1440,7 +1441,7 @@ export class Engine {
     void this.pump();
     if (!task.worktree) return;
     if (await git.removeWorktree(this.repo, task.worktree)) await this.update(task, { worktree: undefined });
-    else this.on.notice(`Left ${task.id}'s worktree in place because it has uncommitted changes: ${task.worktree}`);
+    else log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
   }
 
   /** Sends the agent one prompt. It throws if the prompt errored or Ratchet is quitting, so the caller never uses a partial reply. */
