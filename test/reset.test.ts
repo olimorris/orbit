@@ -16,7 +16,7 @@ async function usedRepo() {
   const state = join(repo, ".ratchet/state");
   mkdirSync(join(state, "tasks/T1"), { recursive: true });
   mkdirSync(join(state, "knowledge"), { recursive: true });
-  for (const f of ["tasks/T1/task.json", "orchestrator.json", "log.jsonl", "merges.jsonl", "knowledge/note.md"]) writeFileSync(join(state, f), "{}");
+  for (const f of ["tasks/T1/task.json", "orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "knowledge/note.md"]) writeFileSync(join(state, f), "{}");
   writeFileSync(join(repo, "ROADMAP.md"), "# plan");
   return repo;
 }
@@ -26,7 +26,8 @@ test("reset lists what it removes, removes it, and keeps knowledge and the roadm
   const plan = await resetPlan(repo);
   expect(plan.worktrees.map((w) => w.split("/").pop())).toEqual(["T1"]);
   expect(plan.branches.sort()).toEqual(["ratchet/t1-add-a", "ratchet/t2-old"]);
-  expect(plan.files).toEqual([".ratchet/state/tasks", ".ratchet/state/worktrees", ".ratchet/state/orchestrator.json", ".ratchet/state/log.jsonl", ".ratchet/state/merges.jsonl"]);
+  expect(plan.files).toEqual([".ratchet/state/tasks", ".ratchet/state/worktrees", ".ratchet/state/orchestrator.json", ".ratchet/state/log.jsonl", ".ratchet/state/merges.jsonl", ".ratchet/state/budget.json"]);
+  expect(describe(repo, plan).join("\n")).toContain(".ratchet/state/budget.json");
   expect(describe(repo, plan).join("\n")).toContain("local branch ratchet/t2-old");
   await reset(repo, plan);
   expect(isEmpty(await resetPlan(repo))).toBe(true);

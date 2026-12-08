@@ -153,7 +153,7 @@ _Avoid_: merge gate (that's the code that applies the policy)
 Stopping the **Run** and turning merging off until the **User** lifts it.
 
 **Budget**:
-The most tokens a **Task** or **Run** may spend, counting input and output.
+The most tokens a **Task** or **Run** may spend, counting input and output. A **Run**'s count starts from the last budget reset.
 _Avoid_: cost, spend limit
 
 ## The TUI

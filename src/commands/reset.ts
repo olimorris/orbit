@@ -9,7 +9,7 @@ import { runningServe } from "./serve.ts";
  */
 
 /** The run's own state files, beside the tasks folder. */
-const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl"];
+const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json"];
 
 const pidFile = (repo: string) => join(repo, ".ratchet/state/ratchet.pid");
 

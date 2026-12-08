@@ -23,6 +23,8 @@ Usage:
   ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites)
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
+  ratchet budget reset
+                     Count the run budget (budget.run) from now. Keeps the token history
   ratchet summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
   ratchet reset      Remove task worktrees, ratchet/t* branches and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Ratchet runs here
@@ -83,6 +85,13 @@ if (cmd === "reset") {
     if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
   }
   try { console.log((await reset(repo, plan)).join("\n")); process.exit(0); }
+  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+}
+
+if (cmd === "budget") {
+  if (rest.length !== 1 || rest[0] !== "reset") { console.error("Usage: ratchet budget reset"); process.exit(1); }
+  const { budgetReset } = await import("./commands/budget.ts");
+  try { console.log(await budgetReset(process.cwd())); process.exit(0); }
   catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
 }
 

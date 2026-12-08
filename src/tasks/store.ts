@@ -115,6 +115,27 @@ export class TaskStore {
     renameSync(tmp, file);
     return next;
   }
+  /** Every counted token on record: all tasks' plus the orchestrator's saved total. A budget reset doesn't change it. */
+  async lifetimeTokens(all?: Task[]): Promise<number> {
+    return (all ?? await this.list()).reduce((n, t) => n + spent(t), 0) + counted(await this.orchestratorTokens());
+  }
+  /**
+   * The run budget's baseline, in .ratchet/state/budget.json: the lifetime total at the last budget reset.
+   * Missing or unreadable counts as zero.
+   */
+  baseline(): number {
+    try {
+      const n = JSON.parse(readFileSync(join(this.repo, ".ratchet/state/budget.json"), "utf8"))?.baseline;
+      return typeof n === "number" && Number.isFinite(n) ? n : 0;
+    } catch { return 0; }
+  }
+  saveBaseline(baseline: number) {
+    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
+    const file = join(this.repo, ".ratchet/state/budget.json");
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ baseline }, null, 2) + "\n");
+    renameSync(tmp, file);
+  }
   async nextId(): Promise<string> {
     const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);
     return "T" + (Math.max(0, ...n) + 1);

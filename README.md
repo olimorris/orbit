@@ -164,6 +164,7 @@ The line above the input shows the orchestrator's tokens and how full its contex
 | `ratchet doctor` | Check your agents, logins, `gh` and config |
 | `ratchet halt` | Stop the run and turn merging off. `--lift` undoes it |
 | `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm |
+| `ratchet budget reset` | Count the run budget from now. Token history stays |
 | `ratchet summary` | Print the morning summary |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk |
 
