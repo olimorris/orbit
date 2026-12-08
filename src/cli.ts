@@ -116,6 +116,11 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
     const other = runningServe(process.cwd());
     if (other !== undefined) { console.error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`); process.exit(1); }
   }
+  // Refused here, since the supervisor would offer to try a child that didn't start again.
+  const { checkConfig } = await import("./config/workflow.ts");
+  const { homedir } = await import("node:os");
+  const { unknownAgents } = await checkConfig(process.cwd(), homedir());
+  if (unknownAgents.length) { console.error(unknownAgents.map((p) => p.message).join(" ")); process.exit(1); }
   const { supervise } = await import("./supervisor/main.ts");
   // The agent sessions' own handlers exit at once. The supervisor tidies up first.
   for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
@@ -137,7 +142,9 @@ async function joinSupervisor(path: string) {
 
 /** A start that fails exits, even with the runtime's crash handlers on, so the supervisor can try again. */
 const failed = (e: unknown) => {
-  console.error(e instanceof Error ? e.stack ?? e.message : e);
+  // A bad agent name, found by a reload, is the user's to fix, so it needs no stack.
+  const plain = e instanceof Error && e.constructor.name === "UnknownAgentError";
+  console.error(e instanceof Error ? (plain ? e.message : e.stack ?? e.message) : e);
   process.exit(1);
 };
 

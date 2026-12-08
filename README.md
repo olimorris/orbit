@@ -257,10 +257,16 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
-| `.ratchet/config.json` | The orchestrator's agent, model and effort, token budgets, the most workers and the roadmap's path |
+| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers and the roadmap's path |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
+
+`defaultAgent`, `"claude"` or `"codex"`, in either `config.json` picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
+
+Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
+
+Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared` that isn't a list of paths, or a bad MCP server. `ratchet doctor` warns about each, and the chat says so at launch.
 
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
 

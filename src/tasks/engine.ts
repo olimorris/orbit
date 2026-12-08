@@ -1273,8 +1273,11 @@ export class Engine {
     const done = this.workflow.done.criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria";
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
-    const runs = this.workflow.reviewers.map(async (r) => {
-      const name = r.model ? `${r.agent}/${r.model}` : r.agent;
+    // A reviewer's session, verdict and overrule are keyed by its name, so two on the same agent and model are numbered.
+    const names = this.workflow.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
+    const runs = this.workflow.reviewers.map(async (r, i) => {
+      const earlier = names.slice(0, i).filter((n) => n === names[i]).length;
+      const name = earlier ? `${names[i]}#${earlier + 1}` : names[i]!;
       const judged = saved?.done[name];
       if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checksText(this.workflow.done.checks)}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;

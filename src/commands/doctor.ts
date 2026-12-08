@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem } from "../tasks/git.ts";
 import type { AgentKind, OfferedOption, Probed } from "../acp/session.ts";
-import { loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -31,12 +31,13 @@ function rolesOf(w: Workflow, s: Settings): Role[] {
     ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const }] : []),
     ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const }] : []),
     { label: "Implement", ref: w.implement, access: "workspace-write" },
+    ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const }] : []),
     ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const })),
   ];
 }
 
 /** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir()): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
@@ -53,11 +54,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   group = "Agents";
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
-  try { roles = rolesOf(await loadWorkflow(repo), await loadSettings(repo)); } catch {}
+  try { roles = rolesOf(await loadWorkflow(repo, home), await loadSettings(repo, home)); } catch {}
   const claude = await exec(["claude", "auth", "status"], repo);
   let auth: { loggedIn?: boolean; authMethod?: string } = {};
   try { auth = JSON.parse(claude.out); } catch {}
-  add(!!auth.loggedIn, "Claude", auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in", auth.loggedIn ? undefined : "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.");
+  // Claude only fails the check when a role uses it, or when the config didn't read and nobody can tell.
+  const usesClaude = !roles.length || roles.some((r) => r.ref.agent === "claude");
+  add(auth.loggedIn ? true : usesClaude ? false : "warn", "Claude", auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in", auth.loggedIn ? undefined : "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.");
 
   const deps = (await Bun.file(new URL("../../package.json", import.meta.url)).json()).dependencies;
   const adapter = Bun.file(new URL("../../node_modules/@agentclientprotocol/claude-agent-acp/package.json", import.meta.url));
@@ -78,6 +81,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   }
 
   // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for Codex, the model and the effort.
+  // A role with an unknown agent has nothing to probe. It fails under Config below.
+  roles = roles.filter((r) => isAgent(r.ref.agent));
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();
     // Whether each agent takes pasted images. A probe that only lists options says nothing about it.
@@ -118,7 +123,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   }
 
   group = "Config";
-  const merge = parse(await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => ""))?.merge ?? {};
+  const problems = await checkConfig(repo, home);
+  const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
+  let y: any = {};
+  let invalid: string | undefined;
+  try { y = parse(await wf.text().catch(() => "")) ?? {}; } catch (e) { invalid = String(e instanceof Error ? e.message : e).split("\n")[0]; }
+  // Read as loadWorkflow does: stages.merge, else a top-level merge.
+  const merge = y.stages?.merge ?? y.merge ?? {};
   // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
   if (!origin && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
     const base = await defaultBranch(repo).catch((e: Error) => e);
@@ -128,16 +139,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
     else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
   }
-  const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
+  const labelOf = (file: string) => (file.endsWith(".yaml") ? "Workflow" : "Settings");
   if (!(await wf.exists())) add("warn", "workflow", "No .ratchet/workflow.yaml, so Ratchet uses its defaults. Run `ratchet init` to write one.");
-  else {
-    try {
-      const y = parse(await wf.text()) ?? {};
-      const named = [y.stages?.spec, y.stages?.build?.research, y.stages?.build?.design, y.stages?.build?.implement, ...(y.stages?.review?.reviewers ?? [])].map((s: any) => s?.agent).filter(Boolean);
-      const other = [...new Set(named.filter((a: string) => a !== "claude" && a !== "codex"))];
-      add(!other.length, "Workflow", other.length ? `uses ${other.join(", ")}` : ".ratchet/workflow.yaml", other.length ? `Claude and Codex can do any job. Not ${other.join(", ")}.` : undefined);
-    } catch (e) { add(false, "Workflow", "isn't valid YAML", String(e instanceof Error ? e.message : e).split("\n")[0]); }
-  }
+  else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
+  else if (!problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".ratchet/workflow.yaml");
+  for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `Claude and Codex can do any job. Not ${p.agent}.`);
+  for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
   const cfg = Bun.file(join(repo, ".ratchet/config.json"));
   if (await cfg.exists()) {
     try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }

@@ -213,7 +213,7 @@ afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
 test("the orchestrator starts on its configured agent, read-only, with its effort", async () => {
   const seen: SessionOptions[] = [];
   const spy: StartAgent = async (o) => { seen.push(o); return { async prompt() {}, async cancel() {}, close() {} }; };
-  for (const [config, expected] of [[{}, { agent: "claude", model: "opus" }], [{ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }, { agent: "codex", model: "gpt-x", effort: "high" }]] as const) {
+  for (const [config, expected] of [[{}, { agent: "claude", model: undefined }], [{ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }, { agent: "codex", model: "gpt-x", effort: "high" }]] as const) {
     seen.length = 0;
     const dir = await tempRepo();
     await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(config));

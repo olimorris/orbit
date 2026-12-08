@@ -41,18 +41,18 @@ export type Settings = {
   roadmap: string;
 };
 
-/** Defaults: everything is Claude. Any role can be Codex instead, in workflow.yaml and config.json. */
+/** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 export const defaultWorkflow: Workflow = {
   done: { checks: [], criteria: [] },
-  spec: { agent: "claude", model: "opus", advance: "approve", checks: [] },
-  implement: { agent: "claude", model: "sonnet" },
-  reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
+  spec: { agent: "claude", advance: "approve", checks: [] },
+  implement: { agent: "claude" },
+  reviewers: [{ agent: "claude" }, { agent: "claude" }],
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
   hooks: {},
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md" };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md" };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -69,14 +69,19 @@ function instructionsText(raw: any): string | undefined {
   return lines.join("\n") || undefined;
 }
 
-/** Every role may name claude or codex. Anything else, or nothing, is claude. `ratchet doctor` flags a name it doesn't know. */
-const agentOf = (raw: unknown): "claude" | "codex" => (raw === "codex" ? "codex" : "claude");
+type Agent = AgentRef["agent"];
+export const isAgent = (raw: unknown): raw is Agent => raw === "claude" || raw === "codex";
+/**
+ * A role that names no agent gets the fallback. An unknown name is kept as it is, never swapped for another agent:
+ * checkConfig reports it, and Ratchet refuses to launch.
+ */
+const agentOf = (raw: unknown, fallback: Agent): Agent => (raw ?? fallback) as Agent;
 const effortOf = (raw: unknown): string | undefined => (typeof raw === "string" && raw ? raw : undefined);
-const refOf = (raw: any): AgentRef => ({ agent: agentOf(raw?.agent), model: raw?.model, effort: effortOf(raw?.effort) });
+const refOf = (raw: any, fallback: Agent): AgentRef => ({ agent: agentOf(raw?.agent, fallback), model: raw?.model, effort: effortOf(raw?.effort) });
 
-function loadStep(raw: any): Step | undefined {
+function loadStep(raw: any, fallback: Agent): Step | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  return { ...refOf(raw), instructions: instructionsText(raw.instructions), checks: raw.checks ?? [] };
+  return { ...refOf(raw, fallback), instructions: instructionsText(raw.instructions), checks: raw.checks ?? [] };
 }
 
 /** A hook is one command or a list of them. Any other shape counts as unset. */
@@ -105,27 +110,30 @@ export async function loadSpecTemplate(repo: string, home = homedir()): Promise<
   return (await readIf(join(repo, ".ratchet/spec.md"))) ?? (await readIf(join(home, ".config/ratchet/spec.md"))) ?? defaultSpecTemplate;
 }
 
-export async function loadWorkflow(repo: string): Promise<Workflow> {
+const positive = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
+
+export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
   const text = await readIf(join(repo, ".ratchet/workflow.yaml"));
-  if (!text) return defaultWorkflow;
-  const y = parse(text) ?? {};
+  const y = (text ? parse(text) : undefined) ?? {};
+  const fallback = defaultAgentOf(teamSettings(repo), mySettings(home));
+  const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   return {
     done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [] },
     spec: {
-      ...refOf(y.stages?.spec),
+      ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? defaultWorkflow.spec.advance,
       instructions: instructionsText(y.stages?.spec?.instructions),
       checks: y.stages?.spec?.checks ?? [],
     },
-    research: loadStep(y.stages?.build?.research),
-    design: loadStep(y.stages?.build?.design),
+    research: loadStep(y.stages?.build?.research, fallback),
+    design: loadStep(y.stages?.build?.design, fallback),
     implement: {
-      ...refOf(implement), instructions: instructionsText(implement.instructions),
-      escalate: implement.escalate && typeof implement.escalate === "object" ? refOf(implement.escalate) : undefined,
+      ...ref(implement), instructions: instructionsText(implement.instructions),
+      escalate: implement.escalate && typeof implement.escalate === "object" ? ref(implement.escalate) : undefined,
     },
-    reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
-    maxReviews: Number.isInteger(y.stages?.review?.maxReviews) && y.stages.review.maxReviews > 0 ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
+    reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers.map(() => ({}))).map(ref),
+    maxReviews: positive(y.stages?.review?.maxReviews) ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
@@ -142,6 +150,9 @@ function readConfig(path: string, shown: string): any {
 }
 const teamSettings = (repo: string) => readConfig(join(repo, ".ratchet/config.json"), ".ratchet/config.json");
 const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/ratchet/config.json");
+
+/** defaultAgent from the config files, the personal one winning. Unset, claude. */
+const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, "claude");
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "ratchet" is Ratchet's own server, so no entry may take its name. */
@@ -181,11 +192,73 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     if (!layer || typeof layer !== "object") return acc;
     const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
-  }, { ...defaultSettings.orchestrator } as Record<string, any>);
+  }, { ...defaultSettings.orchestrator, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
   };
 }
+
+export type ConfigProblem = { file: string; message: string };
+/** unknownAgents stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
+export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; skipped: ConfigProblem[] };
+
+/** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
+export async function checkConfig(repo: string, home = homedir()): Promise<ConfigProblems> {
+  const found: ConfigProblems = { unknownAgents: [], skipped: [] };
+  const named = (file: string, role: string, raw: unknown) => {
+    if (raw === undefined || raw === null || isAgent(raw)) return;
+    const agent = typeof raw === "string" ? raw : JSON.stringify(raw);
+    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Ratchet runs claude or codex.` });
+  };
+  const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
+
+  const file = ".ratchet/workflow.yaml";
+  let y: any = {};
+  try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
+  const build = y.stages?.build;
+  const reviewers = y.stages?.review?.reviewers;
+  named(file, "spec", y.stages?.spec?.agent);
+  named(file, "research", build?.research?.agent);
+  named(file, "design", build?.design?.agent);
+  named(file, "implement", build?.implement?.agent);
+  named(file, "implement.escalate", build?.implement?.escalate?.agent);
+  if (Array.isArray(reviewers)) reviewers.forEach((r, i) => named(file, `reviewer ${i + 1}`, r?.agent));
+  for (const event of ["postMerge", "taskDone", "taskBlocked"]) {
+    const raw = y.hooks?.[event];
+    if (raw !== undefined && raw !== null && commandsOf(raw) === undefined)
+      skip(file, `hooks.${event} isn't a command or a list of commands, so it's skipped${event === "postMerge" ? " and postMerge falls back to its default" : ""}.`);
+  }
+  const maxReviews = y.stages?.review?.maxReviews;
+  if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
+    skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
+  if (y.shared !== undefined && y.shared !== null) {
+    if (!Array.isArray(y.shared)) skip(file, "shared isn't a list, so the default is used.");
+    else if (!y.shared.every((p: unknown) => typeof p === "string")) skip(file, "shared holds entries that aren't text, so they're skipped.");
+  }
+
+  const configs = [
+    [".ratchet/config.json", () => teamSettings(repo)],
+    ["~/.config/ratchet/config.json", () => mySettings(home)],
+  ] as const;
+  for (const [shown, read] of configs) {
+    let c: any = {};
+    try { c = read(); } catch {}
+    named(shown, "defaultAgent", c.defaultAgent);
+    named(shown, "orchestrator", c.orchestrator?.agent);
+    const list = c.orchestrator?.mcpServers;
+    if (list === undefined || list === null) continue;
+    if (!Array.isArray(list)) { skip(shown, "orchestrator.mcpServers isn't a list, so it's skipped."); continue; }
+    list.forEach((s, i) => {
+      if (isMcpServer(s)) return;
+      const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "ratchet" ? "the name ratchet is Ratchet's own" : "it has neither url nor command";
+      skip(shown, `orchestrator.mcpServers[${i}] is skipped: ${why}.`);
+    });
+  }
+  return found;
+}
+
+/** Ratchet won't launch with a role it can't run. The message is one plain line. */
+export class UnknownAgentError extends Error {}

@@ -132,7 +132,7 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
 test("research and design run first, each with its own model, and hand their results on", async () => {
   const repo = await tempRepo();
   const prompts: { model?: string; text: string }[] = [];
-  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] }, design: { agent: "claude", model: "opus", checks: [] } }, prompts);
+  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] }, design: { agent: "claude", model: "opus", checks: [] }, implement: { agent: "claude", model: "sonnet" } }, prompts);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => prompts.some((p) => p.text.includes("DESIGN PLAN")));
   expect(prompts.map((p) => p.model).slice(0, 3)).toEqual(["haiku", "opus", "sonnet"]);
@@ -154,7 +154,7 @@ test("the loader reads research and design, and leaves them off when absent", as
 test("steps not in workflow.yaml are skipped", async () => {
   const repo = await tempRepo();
   const prompts: { model?: string; text: string }[] = [];
-  const h = stepHarness(repo, {}, prompts);
+  const h = stepHarness(repo, { implement: { agent: "claude", model: "sonnet" } }, prompts);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => prompts.length > 0);
   expect(prompts[0]!.model).toBe("sonnet");
@@ -644,9 +644,9 @@ test("the spec template: the project's wins over the user's, else the built-in o
   expect(await loadSpecTemplate(repo, home)).toBe("PROJECT TEMPLATE");
 });
 
-test("the loader reads the spec stage, defaulting to claude opus", async () => {
+test("the loader reads the spec stage, defaulting to claude with no model", async () => {
   const repo = await tempRepo();
-  expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "claude", model: "opus", checks: [] });
+  expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "claude", model: undefined, checks: [] });
   await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n");
   expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "codex", model: "gpt-6.2", checks: ["true"], advance: "approve", instructions: "Use these skills: grill." });
 });
@@ -1028,4 +1028,15 @@ test("dropping a task with no PR makes no forge call", async () => {
   await h.specCard("T1");
   await h.engine.dropTask("T1", "Not needed");
   expect(calls).toEqual([]);
+});
+
+test("two reviewers on the same agent with no model are separate reviewers", async () => {
+  const repo = await tempRepo();
+  const prompts: { model?: string; text: string }[] = [];
+  const h = stepHarness(repo, {}, prompts);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  // The worker's prompt, then one per reviewer. The verdicts are saved once both are in.
+  await until(() => prompts.length >= 3);
+  for (let i = 0; i < 400 && !(await h.store.read(t.id, "review.json")); i++) await Bun.sleep(25);
+  expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual(["claude", "claude#2"]);
 });
