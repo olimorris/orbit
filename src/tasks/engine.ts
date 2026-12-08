@@ -1547,7 +1547,7 @@ export class Engine {
   closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys()]) this.finish(id); }
 }
 
-/** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like SPEC.md, never clash. */
+/** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like docs/GLOSSARY.md, never clash. */
 export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
   const norm = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
   const own = (l: string[]) => l.filter((p) => !shared.some((s) => norm(s) === norm(p)));

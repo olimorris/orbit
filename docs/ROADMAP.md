@@ -37,6 +37,9 @@ Fixes agents found while building. The orchestrator creates a task for each with
 ## Backlog
 
 - **Conventional commits in other repos.** `main` only gets a conventional commit if the repo allows squash merges. Should `ratchet doctor` warn when they're off?
+- **Global permission rules.** Should one set of rules apply the same way to every agent, instead of Claude's hook and Codex's sandbox?
+- **One agent for every stage.** Should one agent be able to do every stage, so a task never leaves the chat?
+- **Approve a spec in writing.** Should a reply that clearly says yes, like "This is fine", count as approval?
 
 ## Done
 

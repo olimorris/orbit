@@ -1,4 +1,4 @@
-# Ratchet's lifecycle for Ratchet's own repo (Milestone 4: Ratchet builds Ratchet).
+# Ratchet's lifecycle for Ratchet's own repo.
 # Stages run in order: plan -> spec -> build -> review -> merge.
 
 done:
@@ -8,7 +8,7 @@ done:
     - bun run typecheck
   # The reviewers judge every task against these, on top of its spec.
   criteria:
-    - SPEC.md changes in the same PR as any change in behaviour, as AGENTS.md says.
+    - README.md changes in the same PR as any change to what the user does or sees.
     - Docs, prompts and UI text are short and plain, with a plain dash, never an em dash.
     - New behaviour has a test, and nothing is checked against a live agent without saying so.
 
