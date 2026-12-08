@@ -27,6 +27,12 @@ test("an overruled reviewer holds the PR for you whatever the risk", () => {
   expect(why(ok({ overruled: "the finding was wrong" }, { maxRisk: "high" }))).toEqual(["overruled"]);
 });
 
+test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {
+  const cap = "the reviewers wanted changes on their last review (review.maxReviews is 1)";
+  expect(reasonText({ why: "overruled", note: cap })).toBe(cap);
+  expect(holdText([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toBe("Held for you: claude overruled: wrong about tabs.");
+});
+
 test("a protected path, too many lines and too many files each hold it", () => {
   const m = { protect: [".github/**", "**/package.json"], maxLines: 20, maxFiles: 2 };
   expect(why(ok({ changes: [{ file: ".github/workflows/ci.yml", lines: 1 }] }, m))).toEqual(["protect"]);

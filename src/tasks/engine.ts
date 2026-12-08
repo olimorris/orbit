@@ -1252,14 +1252,14 @@ export class Engine {
     return committed;
   }
 
-  /** rejoined: the round already counted and was part way through when Ratchet reloaded. */
+  /** rejoined: the round was part way through when Ratchet reloaded. A round counts only once its verdicts are in. */
   async review(task: Task, rejoined = false) {
     for (;;) {
       if (!rejoined) {
         // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
         if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
         this.store.patchState(task.id, (s) => { delete s.review; });
-        await this.update(task, { stage: "review", status: "working", step: "review", reviews: (task.reviews ?? 0) + 1 });
+        await this.update(task, { stage: "review", status: "working", step: "review" });
         // An earlier round's record says nothing about the fix for this review.
         await this.forgetRound(task);
       }
@@ -1268,6 +1268,8 @@ export class Engine {
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
       this.store.patchState(task.id, (s) => { delete s.review; });
+      // Counted after the round is forgotten, so a restart in between can't count it twice.
+      await this.update(task, { reviews: (task.reviews ?? 0) + 1 });
       if (pass) {
         this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
         await this.update(task, { risk, overruled: undefined });

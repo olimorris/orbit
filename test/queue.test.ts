@@ -479,6 +479,8 @@ for (const changes of [true, false]) {
     expect(saved.overruled).toContain(changes ? "the worker made changes without another review" : "the worker kept the code");
     expect(saved.overruled).not.toContain("fixed");
     expect(saved.overruled).toContain("The finding is wrong, because reasons.");
+    expect(saved.note).toContain("maxReviews is 1");
+    expect(saved.note).not.toContain("a reviewer was overruled");
   });
 }
 
@@ -534,7 +536,9 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
 test("a reload during the last review doesn't claim a fix round that never ran", async () => {
   const repo = await repoWith(true);
   let drained: Promise<void> | undefined;
-  const h: ReturnType<typeof harness> = harness(repo, { verdict: () => { drained ??= h.engine.drain(); return "changes"; } }, { workflow: { maxReviews: 1 } });
+  let verdicts = 0;
+  // The reload starts once both reviewers are judging, so the round finishes and counts.
+  const h: ReturnType<typeof harness> = harness(repo, { verdict: () => { if (++verdicts === 2) drained = h.engine.drain(); return "changes"; } }, { workflow: { maxReviews: 1 } });
   await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(() => !!drained);
   await drained;
@@ -548,7 +552,37 @@ test("a reload during the last review doesn't claim a fix round that never ran",
   expect(saved.overruled).toContain("maxReviews is 1");
   expect(saved.overruled).toContain("no record of a fix round");
   expect(saved.overruled).not.toContain("Done.");
+  expect(saved.reviews).toBe(1);
 });
+
+for (const verdict of ["approve", "changes"] as const) {
+  test(`a review queued before any verdict still runs with maxReviews 1, and its '${verdict}' decides`, async () => {
+    const repo = await repoWith(true);
+    const held = gate();
+    const h = harness(repo, { hold: { T1: held.p } }, { workflow: { maxReviews: 1 } });
+    await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+    await until(() => h.seen.some((s) => s.role === "worker" && s.prompts.length === 1));
+    // The task enters review while draining, so no reviewer starts.
+    const drained = h.engine.drain();
+    held.open();
+    await drained;
+    await h.engine.park();
+    h.engine.closeAll();
+    expect(h.seen.some((s) => s.role === "reviewer")).toBe(false);
+    const parked = (await h.store.load("T1"))!;
+    expect(parked).toMatchObject({ stage: "review", step: "review" });
+    expect(parked.reviews ?? 0).toBe(0);
+
+    const next = harness(repo, { verdict: () => verdict }, { workflow: { maxReviews: 1 } });
+    await next.engine.resume();
+    await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")));
+    expect(next.seen.some((s) => s.role === "reviewer")).toBe(true);
+    const saved = (await next.store.load("T1"))!;
+    expect(saved.reviews).toBe(1);
+    if (verdict === "approve") expect(saved.overruled).toBeUndefined();
+    else expect(saved.overruled).toContain("the worker");
+  });
+}
 
 test("a reload waits for the running turn, starts nothing new, and the next Ratchet carries the task on", async () => {
   const repo = await repoWith(true);

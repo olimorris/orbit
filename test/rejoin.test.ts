@@ -243,8 +243,17 @@ test("two reviewers, one done and one mid-turn, then a review fix across a reloa
   expect(one.prompts[1]).toContain("What changed since your last review");
   expect(two.prompts[1]).toContain("What changed since your last review");
   expect(worker.prompts).toHaveLength(2);
-  expect((await third.store.load("T1"))!.reviews).toBe(2);
+  expect((await third.store.load("T1"))!.reviews).toBe(1);
   expect(sup.held).toHaveLength(4);
+
+  // The second round counts once its verdicts are in.
+  for (const h of [one, two]) {
+    await callTool(h.o, "submit_verdict", verdictArgs());
+    sup.end(h);
+  }
+  await until(() => third.tasks.get("T1")?.reviews === 2);
+  await until(() => third.status("T1") !== "working");
+  expect((await third.store.load("T1"))!.reviews).toBe(2);
 });
 
 test("a read-only turn is checked against the snapshot taken before it", async () => {
