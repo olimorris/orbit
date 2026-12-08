@@ -191,3 +191,14 @@ test("with no orchestrator session, a fresh one gets what was saved, and a quit 
   expect(existsSync(file(dir))).toBe(false);
   expect(sup.isClosed()).toBe(true);
 });
+
+test("a restored wake-up with no news sends nothing and doesn't leave the chat busy", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{}], news: [] });
+  const sup = supervisor([orchestratorSession]);
+  const r = await start(dir, sup);
+  await until(() => saved(dir).turns.length === 0);
+  expect(r.model.state.busy).toBe(false);
+  expect(r.isIdle()).toBe(true);
+  expect(sup.prompts).toEqual([]);
+});

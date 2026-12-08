@@ -189,7 +189,8 @@ export async function startRuntime(opts: {
     pending++;
     queue = rejoined.promise.then(() => { try { return endTurn(); } finally { pending--; } });
   }
-  if (saved.turns.length) model.setBusy(true);
+  // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
+  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) model.setBusy(true);
   for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
   const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
