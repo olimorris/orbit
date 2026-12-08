@@ -108,7 +108,34 @@ hooks:
   taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
 ```
 
-The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet updates your local base branch after it merges. Setting `postMerge` replaces that. See [Hooks](SPEC.md#hooks) for the variables each command gets.
+Each event takes one command or a list. Any other shape counts as unset.
+
+| Event | Runs |
+| --- | --- |
+| `postMerge` | After Ratchet merges a task's PR, whether the merge policy passed it or you approved it. Not when you merge it yourself |
+| `taskDone` | Each time a task is done: merged, its PR left open for you, or no remote |
+| `taskBlocked` | Each time Ratchet announces a block. Not when it restores an unchanged one |
+
+On a merge, `postMerge` runs first, then `taskDone`.
+
+By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out, no tracked file has changes and it has no commits origin lacks. It says so in the chat, and reloads Ratchet if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
+
+Each command runs with `sh -c` in the repo root, with no input. It gets Ratchet's environment plus these, each when it applies:
+
+| Variable | Holds |
+| --- | --- |
+| `RATCHET_EVENT` | The event |
+| `RATCHET_TASK` | The task ID, like `T38` |
+| `RATCHET_TITLE` | The task's title |
+| `RATCHET_BRANCH` | The task's branch |
+| `RATCHET_PR` | The PR's URL |
+| `RATCHET_BASE` | The PR's base branch, on `postMerge` only |
+| `RATCHET_SHA` | The merged head sha, on `postMerge` only |
+| `RATCHET_NOTE` | The task's note, such as why it blocked |
+
+Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, except that a reload gives queued hooks up to 10 seconds. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it.
+
+A hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.ratchet/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
 
 ### Keys
 
@@ -121,6 +148,7 @@ The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet up
 | `i` / `enter` | Start a reply in Tasks |
 | `esc` | Stop a reply, or close what's open |
 | `j/k` | Move between tasks |
+| `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `c` | Show the open task's cost by stage |
@@ -146,6 +174,8 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 | `/keys` | Show every key |
 | `/quit` | Quit Ratchet |
 
+`/mcp add` takes an `http://` or `https://` URL, or else a stdio command with its arguments. Quotes keep an argument with spaces together. It saves the server to `orchestrator.mcpServers` in `~/.config/ratchet/config.json`, replacing one of the same name. It writes nothing when the line is incomplete, the name is `ratchet`, a URL has extra arguments, the command doesn't exist, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. To remove or edit a server, edit the file.
+
 Picking one of the orchestrator's sends `/name args` to it as your message. Ratchet's commands win a name clash.
 
 Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
@@ -156,20 +186,59 @@ Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clip
 
 The line above the input shows the orchestrator's tokens and how full its context is. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
+Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens.
+
+The run budget counts from the last `ratchet budget reset`. The baseline is kept in `.ratchet/state/budget.json`. Token history and task budgets stay as they were.
+
 ### Commands
 
 | Command | What it does |
 | --- | --- |
 | `ratchet` | Open the TUI |
 | `ratchet init` | Write a starting `workflow.yaml` and `config.json` |
-| `ratchet doctor` | Check your agents, logins, `gh` and config |
+| `ratchet doctor` | Check your agents, adapter versions, logins, `gh` and config. Says which agents can be workers and which take pasted images |
 | `ratchet halt` | Stop the run and turn merging off. `--lift` undoes it |
-| `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm |
-| `ratchet budget reset` | Count the run budget from now. Token history stays |
+| `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. See below |
+| `ratchet budget reset` | Count the run budget from now. See below |
 | `ratchet summary` | Print the morning summary |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk |
 
-To run with no TUI, use `ratchet serve` and drive it with `say`, `status`, `wait` and the rest - see [Headless](SPEC.md#headless).
+`ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, `ROADMAP.md`, the config and everything on the remote. It refuses while Ratchet runs in the repo.
+
+`ratchet budget reset` asks nothing. It prints the counted total before and after. It works while Ratchet runs: a running Ratchet picks up the new baseline within 2 seconds and starts the tasks that were waiting on the budget.
+
+### Headless
+
+Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet serve`, then use the other commands from the same repo. Each returns plain text, or JSON with `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `ratchet serve` | Run Ratchet with no screen |
+| `ratchet say "<text>"` | Chat with the orchestrator, wait for its turn to end and print its reply |
+| `ratchet status` | List every task and every message waiting on you, with its choices |
+| `ratchet thread <task> [--since <iso>]` | Print a task's thread |
+| `ratchet chat [--since <iso>]` | Print the chat |
+| `ratchet decide <message-id> <choice>` | Answer a message, like pressing its key |
+| `ratchet reply <task> "<text>"` | Reply in a task's thread |
+| `ratchet wait [--timeout <seconds>]` | Wait until something needs you or the run settles |
+| `ratchet stop` | Stop `ratchet serve` |
+| `ratchet reload` | Let running steps finish, then start `ratchet serve` again on the code on disk |
+
+- `serve` listens on `.ratchet/state/ratchet.sock` and writes `.ratchet/state/serve.json`. It clears a stale socket and refuses to start while another serve in the repo is alive. It prints one line, then stays quiet: read `.ratchet/state/log.jsonl`. `stop`, SIGINT or SIGTERM stop it cleanly.
+- A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, merge, leave it), or `a` or `r`.
+- `reply` goes to the spec agent in the spec stage. Otherwise it goes to the orchestrator, and its answer is printed. The message stays waiting, so answer it with `decide`.
+- `wait` returns when a message needs you, or when every task is done, dropped or blocked with nothing running and the orchestrator idle. A message you've replied to doesn't count as needing you, but the run isn't settled until you answer it. It prints why, then the same as `status`.
+- `say`, `reply` and `wait` take `--timeout <seconds>`, 600 by default.
+
+Exit codes:
+
+| Code | When |
+| --- | --- |
+| 0 | The command worked. For `wait`, something needs you or the run settled |
+| 1 | The command failed |
+| 2 | `say`, `reply` or `wait` timed out |
+
+With no serve running, every command in this table but `serve` exits 1 with `No ratchet serve running in this repo. Start one with: ratchet serve`.
 
 ### Config
 
@@ -180,6 +249,8 @@ To run with no TUI, use `ratchet serve` and drive it with `say`, `status`, `wait
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
+
+`orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
 
 A short `workflow.yaml`:
 
@@ -215,5 +286,3 @@ And a `config.json`:
   "workers": { "max": 3 }
 }
 ```
-
-[SPEC.md](SPEC.md) describes everything Ratchet does.
