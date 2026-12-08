@@ -77,7 +77,6 @@ export type Reason =
   | { why: "pending-checks"; checks: string[] }
   | { why: "failed-checks"; checks: string[] }
   | { why: "changes-unreadable" }
-  | { why: "live-test"; files: string[] }
   | { why: "protect"; files: string[] }
   | { why: "max-lines"; lines: number; max: number }
   | { why: "lines-uncounted"; files: string[]; max: number }
@@ -148,13 +147,10 @@ function checkReasons({ merge, required, checks }: GateInput): Reason[] {
 function changeReasons({ merge, changes }: GateInput): Reason[] {
   const { protect, maxLines, maxFiles } = merge;
   if (!changes) return [{ why: "changes-unreadable" }];
-  // Fake-agent tests can't show that a change to the ACP code works with a real agent.
-  const acp = changes.map((c) => c.file).filter((f) => f.startsWith("src/acp/"));
   const hits = changes.map((c) => c.file).filter((f) => isProtected(f, protect));
   const lines = changes.reduce((n, c) => n + (c.lines ?? 0), 0);
   const uncounted = changes.filter((c) => c.lines === undefined).map((c) => c.file);
   return [
-    ...(acp.length ? [{ why: "live-test" as const, files: acp }] : []),
     ...(hits.length ? [{ why: "protect" as const, files: hits }] : []),
     ...(maxLines !== undefined && lines > maxLines ? [{ why: "max-lines" as const, lines, max: maxLines }] : []),
     ...(maxLines !== undefined && uncounted.length ? [{ why: "lines-uncounted" as const, files: uncounted, max: maxLines }] : []),
@@ -189,7 +185,6 @@ export function reasonText(r: Reason): string {
     case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
     case "failed-checks": return checkList(r.checks, "failed", "failed");
     case "changes-unreadable": return "its changes couldn't be listed to check them against the merge rules";
-    case "live-test": return `it touches src/acp/ (${some(r.files)}), which hasn't been checked against a live agent: run a live headless test with Claude and Codex, then merge it yourself`;
     case "protect": return `it touches protected ${r.files.length > 1 ? "paths" : "path"} ${some(r.files)} (merge.protect)`;
     case "max-lines": return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
     case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;

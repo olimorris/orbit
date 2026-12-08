@@ -50,4 +50,5 @@ merge:
     - "prompts/**"
     - "src/guard/**"
     - "src/merge/**"
+    - "src/acp/**"
     - "docs/adr/**"

@@ -42,19 +42,10 @@ test("a protected folder holds every file under it", () => {
   expect(why(ok({ changes: [{ file: "migrations/001.sql", lines: 3 }] }, { protect: ["migrations/"] }))).toEqual(["protect"]);
 });
 
-test("a change under src/acp/ is held for a live test, with or without limits", () => {
-  const changes = [{ file: "src/a.ts", lines: 1 }, { file: "src/acp/session.ts", lines: 1 }];
-  expect(mergeGate(ok({ changes }))).toEqual({ verdict: "hold", reasons: [{ why: "live-test", files: ["src/acp/session.ts"] }] });
-  expect(why(ok({ changes }, { protect: ["docs/**"], maxLines: 100, maxFiles: 10 }))).toEqual(["live-test"]);
-  expect(why(ok({ changes: [{ file: "src/acp/deep/logo.png" }] }))).toEqual(["live-test"]);
-  expect(mergeGate(ok({ changes: [{ file: "src/acpx/a.ts", lines: 1 }, { file: "test/acp/a.ts", lines: 1 }] }))).toEqual({ verdict: "allow" });
-});
-
-test("the live-test reason names the files, capped, and asks for the test", () => {
-  expect(reasonText({ why: "live-test", files: ["src/acp/session.ts"] })).toBe(
-    "it touches src/acp/ (src/acp/session.ts), which hasn't been checked against a live agent: run a live headless test with Claude and Codex, then merge it yourself",
-  );
-  expect(reasonText({ why: "live-test", files: ["a", "b", "c", "d", "e"] })).toContain("(a, b, c and 2 more)");
+test("a change under src/acp/ merges like any other unless merge.protect lists it", () => {
+  const changes = [{ file: "src/acp/session.ts", lines: 1 }];
+  expect(mergeGate(ok({ changes }))).toEqual({ verdict: "allow" });
+  expect(mergeGate(ok({ changes }, { protect: ["src/acp/**"] }))).toEqual({ verdict: "hold", reasons: [{ why: "protect", files: ["src/acp/session.ts"] }] });
 });
 
 test("required checks must have run and passed", () => {

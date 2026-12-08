@@ -18,7 +18,7 @@ Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Ratchet wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `ratchet doctor` line.
-- After touching `src/acp/`, run a live headless test with Claude and Codex in different roles.
+- After touching `src/acp/`, run a live headless test with the agents you have, Claude at least, and say which you skipped.
 
 ## Verifying
 

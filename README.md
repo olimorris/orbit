@@ -95,7 +95,6 @@ Every PR opens as a draft. The `merge:` policy in `workflow.yaml` decides which 
 - it's too big
 - a required check doesn't pass
 - a reviewer was overruled
-- it changes anything under `src/acp/`
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.
 

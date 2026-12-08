@@ -261,7 +261,6 @@ Ratchet's merge gate applies the merge policy. A task PR opens as a draft, title
 - its required checks pass
 - its risk is at or below `merge.maxRisk`
 - it touches no protected path
-- it changes nothing under `src/acp/`, since those changes need a live agent test first
 - no reviewer was overruled
 - it stays within `maxLines`, `maxFiles`, `perRun` and the cooldown
 
@@ -579,7 +578,7 @@ Done:
 - Task status line (7 Dec 2026). A dim line under each thread's header says what has happened to the task and where it stands, from the task record and its moves only. Tested with fakes: the wording and cutting in `test/thread.test.ts`, the line staying put in `test/tui.test.tsx`, and its width at 80, 100, 130 and 170 columns in `test/layout.test.tsx`. Not checked against a live agent
 - A merge conflict goes to the worker (7 Dec 2026). A conflict in any file at the pre-PR rebase is resolved by the task's worker, then the checks run, and failures get up to 2 fix turns. Before, a code conflict blocked the task and retrying only failed again. Tested with fakes (`test/queue.test.ts`). Not checked against a live agent
 - A held PR that conflicts is rebased (8 Dec 2026). A merge refused for a conflict rebases the branch, updates the PR and merges once more. Tested with fake agents, a fake forge and temp repos with an origin (`test/held-rebase.test.ts`). Not checked live against GitHub, including the wording of its conflict error, or with a live agent
-- A live test before an `src/acp/` merge (7 Dec 2026). The gate holds any PR that changes a file under `src/acp/`, and any PR whose changes it can't list. You run the live test and merge it with `a`. Tested in `test/gate.test.ts`
+- A live test before an `src/acp/` merge (7 Dec 2026). The gate holds any PR that changes a file under `src/acp/`, and any PR whose changes it can't list. You run the live test and merge it with `a`. Tested in `test/gate.test.ts`. Since replaced: the gate has no hardcoded hold, and this repo lists `src/acp/**` in its `merge.protect`
 - Local base branch after a merge (7 Dec 2026). Ratchet fast-forwards your checked-out base branch after its own merges, and reloads when its own source changed. Tested with fakes and temp repos (`test/merge.test.ts`, `test/queue.test.ts`), not live against GitHub
 - Hooks (8 Dec 2026). `postMerge`, `taskDone` and `taskBlocked` in `workflow.yaml` run your commands, and the base branch update became `postMerge`'s default. Tested with fake agents, a fake forge and temp repos running real `sh` commands (`test/queue.test.ts`). Not checked live: a real GitHub merge, a live agent, a real deploy or notification command, or a hook running across a reload
 - The orchestrator's slash commands under `/` (8 Dec 2026). Tested with fakes (`test/session.test.ts`, `test/serve.test.ts`, `test/tui.test.tsx`). Checked live headless: as orchestrator, Claude sent 134 commands and Codex 49, and `ratchet say` ran `/context` on Claude and `/status` on Codex. Not checked live: the list and highlight in the real TUI, a command with arguments, and a Codex `$skill` command
