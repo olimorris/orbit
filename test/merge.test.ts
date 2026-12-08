@@ -34,6 +34,7 @@ function fakeForge(view: Partial<PrView> = {}, o: { mergeError?: string; views?:
     async view() { calls.push("view"); return o.views ? o.views[Math.min(n++, o.views.length - 1)] : base; },
     async required() { calls.push("required"); return ["ci"]; },
     async merge(_c, pr, sha) { calls.push(`merge ${pr} ${sha}`); return o.mergeError; },
+    async close(_c, pr) { calls.push("close " + pr); return undefined; },
   };
   return { forge, calls };
 }

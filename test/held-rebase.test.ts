@@ -51,6 +51,7 @@ function originForge(errors: (string | undefined)[]) {
     },
     async required() { return ["ci"]; },
     async merge(_cwd, _pr, sha) { merges.push(sha); return errors[merges.length - 1]; },
+    async close() { return undefined; },
   };
   return { forge, merges };
 }

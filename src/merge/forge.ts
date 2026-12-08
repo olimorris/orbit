@@ -16,6 +16,8 @@ export type Forge = {
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
   merge(cwd: string, pr: string, sha: string): Promise<string | undefined>;
+  /** Closes the PR and deletes its branch on the remote. The local branch stays. Returns what failed, or undefined. */
+  close(cwd: string, pr: string, branch: string): Promise<string | undefined>;
 };
 
 /**
@@ -80,5 +82,15 @@ export const ghForge: Forge = {
     // A push after the checks ran would otherwise merge code nobody checked.
     const r = await gh(cwd, ["pr", "merge", pr, `--${await mergeMethod(cwd)}`, "--match-head-commit", sha]);
     return r.exitCode === 0 ? undefined : (r.stderr.toString() || r.stdout.toString()).trim().split("\n")[0] || `gh pr merge exited with ${r.exitCode}`;
+  },
+  async close(cwd, pr, branch) {
+    // Not `gh pr close --delete-branch`, which deletes the local branch too.
+    const closed = await gh(cwd, ["pr", "close", pr]);
+    if (closed.exitCode !== 0) return "couldn't close the PR: " + (closed.stderr.toString().trim().split("\n")[0] || `gh pr close exited with ${closed.exitCode}`);
+    const r = await gh(cwd, ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${branch}`]);
+    const error = r.stderr.toString().trim();
+    // GitHub may have deleted it already.
+    if (r.exitCode === 0 || /reference does not exist/i.test(error)) return undefined;
+    return `couldn't delete the remote branch ${branch}: ` + (error.split("\n")[0] || `gh api exited with ${r.exitCode}`);
   },
 };

@@ -131,7 +131,7 @@ A **Move** that returns a **Task** from **Review** to its **Worker**'s existing 
 _Avoid_: reject (that's the **User**'s answer), retry
 
 **Drop**:
-Ending a **Task** without merging it.
+Ending a **Task** without merging it. Ratchet closes its open PR and deletes its remote branch. The local branch stays.
 _Avoid_: cancel, abandon
 
 **Blocked**:

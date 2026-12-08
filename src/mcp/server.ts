@@ -116,7 +116,7 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
     },
     {
       name: "drop_task",
-      description: "Stop a task for good, such as when the user says so in a reply. Its branch stays.",
+      description: "Stop a task for good, such as when the user says so in a reply. Ratchet closes the task's open PR and deletes its remote branch. Its local branch stays.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why, in a short sentence the user will see" },
