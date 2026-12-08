@@ -242,7 +242,7 @@ export function createModel(init: Partial<State> = {}) {
       set("focus", "input");
       if (!same) enter();
     },
-    /** t: fold or show the tool calls in the chat and every thread. */
+    /** ctrl+t: fold or show the tool calls in the chat and every thread. */
     toggleTools() { set("showTools", !state.showTools); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen() {

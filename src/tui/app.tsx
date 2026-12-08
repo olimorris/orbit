@@ -642,6 +642,7 @@ export function App(props: AppProps) {
         if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
         m.toggleScreen(); log("tui", "tab", { screen: s.screen });
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
+      { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
     ] },
     // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
@@ -667,7 +668,6 @@ export function App(props: AppProps) {
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Task panel" },
       { key: "space", cmd: openCurrent },
       { key: "v", cmd: () => m.toggleView(), desc: "factory ⇄ dashboard", group: "Task panel" },
-      { key: "t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Task panel" },
       { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Task panel" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Task panel" },
     ] },
@@ -678,7 +678,6 @@ export function App(props: AppProps) {
       { key: "up", cmd: () => moveThread(-1) },
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
-      { key: "t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Tasks" },
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
