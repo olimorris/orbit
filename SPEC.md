@@ -73,7 +73,7 @@ Every feature and fix is checked against this vision.
 - The reply box has no placeholder. Answered shows each task once, by its latest message, so a task retried many times doesn't grow the list. A revised spec's card can be approved the same as the first.
 - `!` at the start of the chat's input runs the rest as a shell command in the repo root. The chat shows the command and the last 20 lines of its output in the dimmed block, and the input's rule takes the needs-you colour while the line starts with `!`. The orchestrator gets the command and its output with your next message. `!` is in the `?` key list.
 - `/` at the start of the chat's input lists Ratchet's commands above it, narrowing as you type. Enter runs the first match, and tab completes it, ahead of tab's switch between the chat and the Tasks tab. A line that is more than one word, or matches no command, goes to the orchestrator as a message.
-  - `/reload`: start again on the code on disk, after a `git pull` or an update. Nothing new starts: no task, no agent and no orchestrator turn. Running agent turns finish, the chat says what it waits for, and a task waiting on CI at merge isn't waited for. Every task still working is marked `parked` in `task.json`. Then Ratchet stops and starts again. The new Ratchet says "Reloaded on the code on disk", and each parked task carries on from where it was: a spec is drafted again, build and review are queued again at their step, and a merge picks up its PR. A task blocked at merge stays blocked across a restart until a retry or `send_back`. A rebase that conflicts while Ratchet is stopping blocks the task. Ratchet doesn't pull: you update the code. `bin/ratchet` runs Ratchet in a loop that starts it again on exit code 75. Run any other way, Ratchet runs the new copy itself and waits for it.
+  - `/reload`: start again on the code on disk, after a `git pull` or an update. Nothing new starts: no task, no agent and no orchestrator turn. Running agent turns finish, the chat says what it waits for, and a task waiting on CI at merge isn't waited for. Every task still working is marked `parked` in `task.json`. Then Ratchet stops and starts again. The new Ratchet says "Reloaded on the code on disk", and each parked task carries on from where it was: a spec is drafted again, build and review are queued again at their step, and a merge picks up its PR. A task blocked at merge stays blocked across a restart until a retry or `send_back`. A rebase that conflicts while Ratchet is stopping blocks the task. After its own merges Ratchet updates the base branch itself (see Merging), and reloads this way when that changed its source. For any other change, you update the code. `bin/ratchet` runs Ratchet in a loop that starts it again on exit code 75. Run any other way, Ratchet runs the new copy itself and waits for it.
   - `/halt`: the same as `ratchet halt`, or `ratchet halt --lift` while halted.
   - `/summary`: the same as `ratchet summary`, shown in the chat.
   - `/keys`: the key list, the same as `?`.
@@ -262,6 +262,14 @@ Ratchet's merge gate applies the merge policy. A task PR opens as a draft, title
 - it stays within `maxLines`, `maxFiles`, `perRun` and the cooldown
 
 `maxRisk: none` means you merge every PR. `ratchet halt` stops the run and turns merging off until you lift it.
+
+After Ratchet merges a PR, it brings your local copy of the PR's base branch up to origin and says so in the chat. It only fast-forwards, and only when:
+
+- that branch is the one checked out
+- no tracked file has staged or unstaged changes (untracked files are fine)
+- it has no commits origin lacks
+
+Otherwise it leaves the repo as it was and logs `base_sync_skipped` with the reason. It never resets, stashes, forces or makes a merge commit. The task is merged either way. When the update changed files under the running Ratchet's own `src/`, as when Ratchet works on its own repo, it reloads as `/reload` does.
 
 ## Budgets
 
@@ -520,6 +528,7 @@ Done:
 - Task status line (7 Dec 2026). A dim line under each thread's header says what has happened to the task and where it stands, from the task record and its moves only. Tested with fakes: the wording and cutting in `test/thread.test.ts`, the line staying put in `test/tui.test.tsx`, and its width at 80, 100, 130 and 170 columns in `test/layout.test.tsx`. Not checked against a live agent
 - A merge conflict goes to the worker (7 Dec 2026). A conflict in any file at the pre-PR rebase is resolved by the task's worker, then the checks run, and failures get up to 2 fix turns. Before, a code conflict blocked the task and retrying only failed again. Tested with fakes (`test/queue.test.ts`). Not checked against a live agent
 - A live test before an `src/acp/` merge (7 Dec 2026). The gate holds any PR that changes a file under `src/acp/`, and any PR whose changes it can't list. You run the live test and merge it with `a`. Tested in `test/gate.test.ts`
+- Local base branch after a merge (7 Dec 2026). Ratchet fast-forwards your checked-out base branch after its own merges, and reloads when its own source changed. Tested with fakes and temp repos (`test/merge.test.ts`, `test/queue.test.ts`), not live against GitHub
 
 ### Open questions
 

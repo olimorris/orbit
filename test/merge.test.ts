@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { attemptMerge, type AttemptInput } from "../src/merge/deliver.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
 import { checksOf } from "../src/merge/forge.ts";
+import { changedSource, syncBase } from "../src/merge/sync.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
 import { halt } from "../src/halt/state.ts";
 import { mergesFile, recordMerge, runMerges } from "../src/merge/record.ts";
@@ -45,7 +46,7 @@ const input = (repo: string, forge: Forge, over: Partial<AttemptInput> = {}): At
 test("the gate merges a passing PR with the head it checked, and records it", async () => {
   const repo = await tmp();
   const f = fakeForge();
-  expect(await attemptMerge(input(repo, f.forge))).toEqual({ merged: true, sha: "abc123" });
+  expect(await attemptMerge(input(repo, f.forge))).toEqual({ merged: true, sha: "abc123", base: "main" });
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   const lines = (await Bun.file(mergesFile(repo)).text()).trim().split("\n").map((l) => JSON.parse(l));
   expect(lines).toMatchObject([{ task: "T1", pr: "https://example.test/pr/1", sha: "abc123", by: "gate" }]);
@@ -74,7 +75,7 @@ test("pending checks get waited for, then the PR merges", async () => {
   const done: PrView = { ...pending, checks: [{ name: "ci", state: "pass" }] };
   const f = fakeForge({}, { views: [pending, pending, done] });
   let slept = 0;
-  expect(await attemptMerge(input(repo, f.forge, { wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ merged: true, sha: "s1" });
+  expect(await attemptMerge(input(repo, f.forge, { wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ merged: true, sha: "s1", base: "main" });
   expect(slept).toBe(2);
 });
 
@@ -115,7 +116,7 @@ test("a halt stops every merge, even one you approved", async () => {
 test("approving a held PR merges it without the gate, and records who", async () => {
   const repo = await tmp();
   const f = fakeForge();
-  expect(await attemptMerge(input(repo, f.forge, { merge: defaultMerge, byUser: true }))).toEqual({ merged: true, sha: "abc123" });
+  expect(await attemptMerge(input(repo, f.forge, { merge: defaultMerge, byUser: true }))).toEqual({ merged: true, sha: "abc123", base: "main" });
   expect(JSON.parse((await Bun.file(mergesFile(repo)).text()).trim()).by).toBe("user");
 });
 
@@ -375,4 +376,71 @@ test("a merge whose first save fails doesn't keep a reload waiting", async () =>
   try { await h.engine.merge(task); } finally { save.mockRestore(); }
   await h.engine.drain();
   expect(await h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+});
+
+/** A repo on main, one commit behind its origin, which another clone moved on. */
+async function behind() {
+  const dir = await remoteRepo();
+  const url = (await $`git remote get-url origin`.cwd(dir).text()).trim();
+  await $`git push -q origin main`.cwd(dir).quiet();
+  const other = await tmp();
+  await $`git clone -q ${url} ${other}`.quiet();
+  await $`git config user.email t@t && git config user.name t && mkdir src && echo new > src/a.ts && echo more >> README.md && git add . && git commit -qm landed && git push -q origin main`.cwd(other).quiet();
+  return { dir, tip: (await $`git rev-parse HEAD`.cwd(other).text()).trim() };
+}
+const stateOf = async (dir: string) => ({
+  head: await $`git rev-parse HEAD`.cwd(dir).text(),
+  branch: await $`git branch --show-current`.cwd(dir).text(),
+  status: await $`git status --porcelain -uall`.cwd(dir).text(),
+  index: await $`git ls-files -s`.cwd(dir).text(),
+  readme: await Bun.file(join(dir, "README.md")).text(),
+});
+
+test("syncBase fast-forwards a clean base branch and leaves untracked files", async () => {
+  const { dir, tip } = await behind();
+  await Bun.write(join(dir, "notes.txt"), "mine\n");
+  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"] });
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
+  expect(await Bun.file(join(dir, "notes.txt")).text()).toBe("mine\n");
+  expect(await syncBase(dir, "main")).toEqual({ moved: false });
+});
+
+test.each([
+  ["other branch", "git checkout -qb mine"],
+  ["dirty tree", "echo edit >> README.md"],
+  ["dirty tree", "echo edit >> README.md && git add README.md"],
+  ["diverged", "git commit -q --allow-empty -m local"],
+  ["fetch failed", "git remote set-url origin /nowhere/at/all"],
+  ["no remote", "git remote remove origin"],
+  // An untracked or ignored file the update would overwrite: git refuses.
+  ["merge failed", "mkdir src && echo mine > src/a.ts"],
+  ["merge failed", "mkdir src && echo mine > src/a.ts && echo src/ >> .git/info/exclude"],
+] as const)("syncBase skips (%s) after `%s` and changes nothing", async (reason, setup) => {
+  const { dir } = await behind();
+  await $`sh -c ${setup}`.cwd(dir).quiet();
+  const before = await stateOf(dir);
+  expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: reason });
+  expect(await stateOf(dir)).toEqual(before);
+  if (reason === "merge failed") expect(await Bun.file(join(dir, "src/a.ts")).text()).toBe("mine\n");
+});
+
+test.each([
+  ["other branch", "checkout -qb mine"],
+  ["dirty tree", "rm -q README.md"],
+] as const)("syncBase sees what changed while it fetched (%s)", async (reason, during) => {
+  const { dir, tip } = await behind();
+  // Runs as part of the fetch, like you doing it in another terminal.
+  await $`git config remote.origin.uploadpack ${`git -C '${dir}' ${during} && git-upload-pack`}`.cwd(dir).quiet();
+  expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: reason });
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).not.toBe(tip);
+});
+
+test("only a change under the running Ratchet's src/ counts as its own source", async () => {
+  const repo = await remoteRepo();
+  await $`mkdir src`.cwd(repo).quiet();
+  const source = join(repo, "src");
+  expect(await changedSource(repo, ["src/a.ts"], source)).toBe(true);
+  expect(await changedSource(repo, ["README.md", "test/src/a.ts", "srcs/a.ts"], source)).toBe(false);
+  // Ratchet running from somewhere else.
+  expect(await changedSource(repo, ["src/a.ts"])).toBe(false);
 });

@@ -455,6 +455,53 @@ for (const changes of [true, false]) {
   });
 }
 
+// A merge updates the local base branch, and reloads Ratchet when that changed its own source.
+
+for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as const) {
+  test(`a merge that changes ${file} updates local main and ${reloads ? "reloads" : "doesn't reload"}`, async () => {
+    const repo = await repoWith(true);
+    await $`mkdir src`.cwd(repo).quiet();
+    const origin = (await $`git remote get-url origin`.cwd(repo).text()).trim();
+    const f = fakeForge();
+    // The gate needs a required check that passed.
+    f.forge.view = async () => ({ state: "OPEN", sha: "abc", base: "main", checks: [{ name: "ci", state: "pass" }] });
+    f.forge.required = async () => ["ci"];
+    // The fake merge lands the file on origin's main, as GitHub's squash merge would.
+    f.forge.merge = async () => {
+      const other = await tmp();
+      await $`git clone -q ${origin} ${other}`.quiet();
+      await Bun.write(join(other, file), "x\n");
+      await $`git config user.email t@t && git config user.name t && git add . && git commit -qm landed && git push -q origin main`.cwd(other).quiet();
+      return undefined;
+    };
+    const store = new TaskStore(repo);
+    const seen: Seen[] = [];
+    const second = gate();
+    const notices: string[] = [];
+    const tasks = new Map<string, Task>();
+    let reloaded = 0;
+    const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, merge: { ...defaultMerge, maxRisk: "low" } };
+    const engine: Engine = new Engine(repo, workflow, store, agentsFor({ hold: { T1: second.p } }, seen),
+      { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: (n) => notices.push(n), reload: () => { reloaded++; void engine.drain(); } },
+      { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+      { workers: 1, checkWait: { total: 0, every: 1 } }, f.forge, join(repo, "src"));
+    servers.push(serveMcp(engine, store));
+    const t = await engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+    // T2 waits for T1, so only T1's cleanup can let it start.
+    await engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt"], after: [t.id] });
+    await until(() => tasks.get("T2")?.status === "queued");
+    second.open();
+    await until(() => tasks.get(t.id)?.status === "done" && !tasks.get(t.id)?.worktree);
+    // With a reload, T2 is left for the new Ratchet. Without one, it starts.
+    if (reloads) await Bun.sleep(300);
+    else await until(() => seen.some((s) => s.task === "T2"));
+    expect(seen.some((s) => s.task === "T2")).toBe(!reloads);
+    expect(notices).toContain("Updated local main to origin.");
+    expect(await $`git rev-parse HEAD`.cwd(repo).text()).toBe(await $`git rev-parse refs/heads/main`.cwd(origin).text());
+    expect(reloaded).toBe(reloads ? 1 : 0);
+  });
+}
+
 // /reload: drain, park, and the next Ratchet carries the task on.
 
 test("a reload during the last review doesn't claim a fix round that never ran", async () => {

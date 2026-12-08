@@ -55,6 +55,7 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     if (name === "summary") return model.shell("ratchet summary", await summary(opts.cwd).catch((e) => String(e)), 0);
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => void quit());
+  rt.onReload(() => void reload());
 
   await render(() => (
     <App

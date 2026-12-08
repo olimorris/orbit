@@ -236,6 +236,37 @@ export async function revParse(cwd: string, ref: string): Promise<string> {
   return (await $`git rev-parse ${ref}`.cwd(cwd).quiet().text()).trim();
 }
 
+/** The checked-out branch, or undefined when HEAD is detached. */
+export async function currentBranch(cwd: string): Promise<string | undefined> {
+  const r = await $`git symbolic-ref --quiet --short HEAD`.cwd(cwd).quiet().nothrow();
+  return r.exitCode === 0 ? r.text().trim() : undefined;
+}
+
+/** Staged and unstaged changes to tracked files. Untracked files don't count. */
+export async function trackedChanges(cwd: string): Promise<string> {
+  return (await $`git status --porcelain --untracked-files=no`.cwd(cwd).quiet().text()).trim();
+}
+
+export type FastForward =
+  | { from: string; to: string; files: string[] }
+  | { skipped: "diverged" | "merge failed"; error?: string };
+
+/**
+ * Moves the checked-out branch up to the fetched origin/<base>, only as a pure fast-forward. Git refuses rather than overwrite an
+ * untracked or ignored file, and nothing changes then. files are what differs between the old and new commit.
+ */
+export async function fastForward(cwd: string, base: string): Promise<FastForward> {
+  const onto = `refs/remotes/origin/${base}`;
+  const ancestor = await logged(cwd, `git merge-base --is-ancestor HEAD origin/${base}`, $`git merge-base --is-ancestor HEAD ${onto}`.cwd(cwd).quiet().nothrow());
+  if (ancestor.exitCode !== 0) return { skipped: "diverged" };
+  const from = await revParse(cwd, "HEAD");
+  const r = await logged(cwd, `git merge --ff-only origin/${base}`, $`git merge -q --ff-only --no-autostash --no-overwrite-ignore ${onto}`.cwd(cwd).quiet().nothrow());
+  if (r.exitCode !== 0) return { skipped: "merge failed", error: reason(r.stderr.toString() + r.stdout.toString()) };
+  const to = await revParse(cwd, "HEAD");
+  const files = (await $`git diff --name-only --no-renames -z ${from} ${to}`.cwd(cwd).quiet().text()).split("\0").filter(Boolean);
+  return { from, to, files };
+}
+
 /** Files with unresolved conflicts in a rebase or merge. */
 async function conflicted(cwd: string): Promise<string[]> {
   return (await $`git diff --name-only --diff-filter=U`.cwd(cwd).quiet().nothrow().text()).split("\n").map((f) => f.trim()).filter(Boolean);
