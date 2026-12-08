@@ -93,6 +93,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   chat: {},
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
+  "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   thread: { setup: (m) => m.openThread("T2") },
   // Enough rounds that the status line is wider than any thread.
   history: { setup: (m) => {

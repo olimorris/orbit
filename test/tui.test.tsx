@@ -1709,3 +1709,70 @@ test("the rule's tokens are the latest context reading, not the run's total", as
     expect(await rule()).toContain("12k tokens · 5% context");
   } finally { r.stop(); }
 });
+
+const doneSetup = async () => {
+  const model = createModel();
+  const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
+  model.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "queued"), T("T4", "dropped")]);
+  model.toggleScreen();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  return { model, press, ...t };
+};
+
+test("done and dropped tasks fold into their header, and d shows and folds them", async () => {
+  const t = await doneSetup();
+  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+  expect(t.captureCharFrame()).not.toContain("task T1");
+  expect(t.captureCharFrame()).not.toContain("task T4");
+  await t.press("d");
+  expect(t.captureCharFrame()).toContain("Done  2 · d to hide");
+  expect(t.captureCharFrame()).toContain("task T1");
+  expect(t.captureCharFrame()).toContain("task T4");
+  await t.press("d");
+  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+  expect(t.captureCharFrame()).not.toContain("task T1");
+});
+
+test("d in a reply types a d", async () => {
+  const t = await doneSetup();
+  await t.press("i");
+  await t.press("d");
+  expect(t.model.state.showDone).toBe(false);
+  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+});
+
+test("j and k skip folded tasks, and a folded open thread stays open", async () => {
+  const t = await doneSetup();
+  for (const key of ["j", "j", "j"]) await t.press(key);
+  expect(t.model.state.thread).toBe("T3");
+  await t.press("d");
+  await t.press("j");
+  await t.press("j");
+  expect(t.model.state.thread).toBe("T4");
+  await t.press("d");
+  expect(t.model.state.thread).toBe("T4");
+  expect(t.captureCharFrame()).toContain("T4 task T4");
+  // Tab away and back keeps it.
+  t.model.toggleScreen();
+  t.model.toggleScreen();
+  expect(t.model.state.thread).toBe("T4");
+  await t.press("k");
+  expect(t.model.state.thread).toBe("T3");
+  t.model.openThread("T4");
+  await t.press("j");
+  expect(t.model.state.thread).toBe("T2");
+});
+
+test("a folded open task has no position, never 0", async () => {
+  const t = await doneSetup();
+  t.model.openThread("T1");
+  t.renderer.resize(100, 30);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("T1 task T1");
+  expect(t.captureCharFrame()).not.toMatch(/\d\/2/);
+  t.model.openThread("T2");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("1/2");
+});
