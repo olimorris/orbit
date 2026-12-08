@@ -113,6 +113,8 @@ export async function startRuntime(opts: {
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
   let orchestrator: AgentSession | undefined;
+  // Why the orchestrator didn't start, repeated on each message you send after.
+  let startError: string | undefined;
   let orchestratorTurn = "";
   // True while a turn is running. Every turn is Ratchet's: your messages, thread replies, and wake-ups when a task stops.
   let inTurn = false;
@@ -162,6 +164,8 @@ export async function startRuntime(opts: {
     save();
     /** Takes this turn off the saved queue: it's being sent, or never will be. */
     const leave = () => { waiting.splice(waiting.indexOf(queued), 1); taken = []; };
+    // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
+    const failed = userText ? startError : undefined;
     return (queue = queue.then(async () => {
       try {
         if (reloading) return "";
@@ -171,7 +175,13 @@ export async function startRuntime(opts: {
         await ready;
         // The next runtime sends it, since this one no longer waits for the turn to end.
         if (supervisor && reloading) { updates.unshift(...taken.splice(0)); return ""; }
-        if (!orchestrator) { leave(); save(); model.setBusy(false); return ""; }
+        if (!orchestrator) {
+          leave();
+          save();
+          if (failed) model.notice(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
+          model.setBusy(false);
+          return "";
+        }
         // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
         if (images?.length && !orchestrator.images) { leave(); save(); noImages(); model.setBusy(false); return ""; }
         model.setBusy(true);
@@ -310,7 +320,7 @@ export async function startRuntime(opts: {
     else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
     else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
   };
-  const startOrchestrator = () => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+  const startOrchestrator = () => (startError = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
     cwd: opts.cwd,
     agent: settings.orchestrator.agent,
     model: settings.orchestrator.model,
@@ -324,7 +334,7 @@ export async function startRuntime(opts: {
     headless: true,
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
     onEvent,
-  }).then((s) => { if (stopped) s.close(); else orchestrator = s; }).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
+  }).then((s) => { if (stopped) s.close(); else orchestrator = s; }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });

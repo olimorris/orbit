@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -11,9 +11,10 @@ import { combine } from "../src/tasks/review.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
+import * as sync from "../src/merge/sync.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { skipOriginCheck } from "./fixtures/origin.ts";
+import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 
 // A task's life runs many git commands, which can be slow on a busy machine. Tests wait on conditions, not fixed sleeps.
 setDefaultTimeout(30_000);
@@ -109,7 +110,7 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   return { engine, store, cards, notices, tasks, updates, woke, briefs, specCard };
 }
 
-function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>()) {
+function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>(), thread: string[] = []) {
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
       if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
@@ -124,7 +125,7 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
   });
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
   serve(engine, store);
   return { engine, store, tasks };
 }
@@ -755,6 +756,32 @@ test("a retry after a budget block in review resumes at review without re-runnin
   expect(started.filter((r) => r === "implement")).toHaveLength(1);
 });
 
+test("a budget block in review waits for the other reviewer, so its late turn can't undo a retry", async () => {
+  const repo = await tempRepo();
+  const budget: { task?: number } = { task: 2500 };
+  const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
+  let release!: () => void;
+  const hold = new Promise<void>((r) => (release = r));
+  let reviewing = 0;
+  const agents: StartAgent = async (o) => {
+    const s = await inner(o);
+    // The second reviewer is still mid-turn when the first one's turn spends the budget.
+    return o.role === "review" && ++reviewing === 2 ? { ...s, prompt: async (text: string) => { await hold; await s.prompt(text); } } : s;
+  };
+  const h = harness(repo, agents, 3, budget);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => (h.tasks.get(t.id)?.tokens?.review?.input ?? 0) > 0);
+  // The grace is for what must not happen: the block, with a reviewer still working.
+  await Bun.sleep(200);
+  expect(h.tasks.get(t.id)?.status).toBe("working");
+  release();
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  budget.task = 100_000;
+  await h.engine.decide(h.cards.at(-1)!.id, "approve");
+  await until(() => h.tasks.get(t.id)?.status === "done");
+});
+
 test("a config that fails to parse keeps the last good budgets and posts one notice naming the file", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }));
@@ -1039,4 +1066,73 @@ test("two reviewers on the same agent with no model are separate reviewers", asy
   await until(() => prompts.length >= 3);
   for (let i = 0; i < 400 && !(await h.store.read(t.id, "review.json")); i++) await Bun.sleep(25);
   expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual(["claude", "claude#2"]);
+});
+
+// What Ratchet skips or works around is said where you'll see it, not just logged.
+
+test("a failed fetch is said in the chat: once when the task starts, and once when its rebase is skipped", async () => {
+  const repo = await tempRepo();
+  await githubOrigin(repo, join(repo, "nowhere"));
+  // Set at clone time, so the default branch is still known with origin out of reach.
+  await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`.cwd(repo).quiet();
+  const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"] }), 3, undefined, { advance: "auto" }, forge);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.notices.some((n) => n.includes("draft PR opened")));
+  const started = h.notices.filter((n) => n.includes("started from your local"));
+  expect(started).toEqual([expect.stringContaining("T1 started from your local main, because fetching origin/main failed.")]);
+  expect(h.notices.filter((n) => n.includes("rebased onto"))).toEqual([expect.stringContaining("T1's branch wasn't rebased onto origin/main")]);
+});
+
+test("a task in a repo with no remote starts from local HEAD without a notice", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: ["src/a.ts"] }), 3, undefined, { advance: "auto" });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.notices.some((n) => n.includes("T1 is done")));
+  expect(h.notices.some((n) => n.includes("started from") || n.includes("rebased"))).toBe(false);
+});
+
+test("each reason local main wasn't updated after a merge is said once, and up to date is silent", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const task: Task = { id: "T1", title: "a", stage: "merge", status: "done", owned: [] };
+  const merged = () => (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(task, "main", "abc");
+  const spy = spyOn(sync, "syncBase");
+  try {
+    const reasons: [sync.SkipReason, string][] = [["fetch failed", "fetching origin/main failed"], ["other branch", "you're on another branch"], ["diverged", "commits origin doesn't"], ["merge failed", "couldn't apply the update"], ["no remote", "no origin remote"]];
+    for (const [skipped, says] of reasons) {
+      h.notices.length = 0;
+      spy.mockResolvedValue({ moved: false, skipped });
+      await merged();
+      expect(h.notices).toEqual([expect.stringContaining(says)]);
+      expect(h.notices[0]).toContain("T1 merged, but local main wasn't updated");
+      expect(h.notices[0]).toContain("git pull");
+    }
+    h.notices.length = 0;
+    spy.mockResolvedValue({ moved: false });
+    await merged();
+    expect(h.notices).toEqual([]);
+  } finally { spy.mockRestore(); }
+});
+
+test("a dropped task whose worktree is kept says where it is, once", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.specCard("T1");
+  const worktree = join(repo, ".ratchet/state/worktrees/T1");
+  await $`git worktree add -b ratchet/t1 ${worktree}`.cwd(repo).quiet();
+  await Bun.write(join(worktree, "left.txt"), "x");
+  await h.store.save({ ...(await h.store.load("T1"))!, worktree, branch: "ratchet/t1" });
+  await h.engine.dropTask("T1", "Not needed");
+  expect(h.notices.filter((n) => n.includes("Kept T1's worktree"))).toEqual([expect.stringContaining(worktree)]);
+});
+
+test("research notes that can't be saved are said in the task's thread, and the task goes on", async () => {
+  const repo = await tempRepo();
+  // A file where the knowledge folder goes, so saving a note fails.
+  await Bun.write(join(repo, ".ratchet/state/knowledge"), "x");
+  const prompts: { model?: string; text: string }[] = [], thread: string[] = [];
+  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] } }, prompts, new Map(), thread);
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => prompts.some((p) => p.text.includes("You own:")));
+  expect(thread.filter((l) => l.includes("research notes"))).toEqual([expect.stringContaining("T1: Couldn't save the research notes")]);
 });
