@@ -109,7 +109,22 @@ hooks:
   taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
 ```
 
-The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet updates your local base branch after it merges. Setting `postMerge` replaces that. See [Hooks](SPEC.md#hooks) for the variables each command gets.
+The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet updates your local base branch after it merges. Setting `postMerge` replaces that.
+
+Each command runs with `sh -c` in the repo root. Commands run one at a time. On a merge, `postMerge` runs before `taskDone`. A failing hook shows a red line in the chat, but never fails or blocks a task.
+
+Each command gets these variables, each when it applies:
+
+| Variable | Holds |
+| --- | --- |
+| `RATCHET_EVENT` | The event |
+| `RATCHET_TASK` | The task ID, like `T38` |
+| `RATCHET_TITLE` | The task's title |
+| `RATCHET_BRANCH` | The task's branch |
+| `RATCHET_PR` | The PR's URL |
+| `RATCHET_BASE` | The PR's base branch, on `postMerge` only |
+| `RATCHET_SHA` | The merged head sha, on `postMerge` only |
+| `RATCHET_NOTE` | The task's note, such as why it blocked |
 
 ### Keys
 
@@ -122,6 +137,7 @@ The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet up
 | `i` / `enter` | Start a reply in Tasks |
 | `esc` | Stop a reply, or close what's open |
 | `j/k` | Move between tasks |
+| `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `c` | Show the open task's cost by stage |
@@ -167,7 +183,21 @@ The line above the input shows the orchestrator's tokens and how full its contex
 | `ratchet summary` | Print the morning summary |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk |
 
-To run with no TUI, use `ratchet serve` and drive it with `say`, `status`, `wait` and the rest - see [Headless](SPEC.md#headless).
+### Headless
+
+Run Ratchet with no TUI, so a script or an agent can drive it. Every command prints plain text, or JSON with `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `ratchet serve` | Run Ratchet with no screen |
+| `ratchet say "<text>"` | Chat with the orchestrator and print its reply |
+| `ratchet status` | List every task and every message waiting on you |
+| `ratchet thread <task>` | Print a task's thread. `--since <iso>` narrows it |
+| `ratchet chat` | Print the chat. `--since <iso>` narrows it |
+| `ratchet decide <message-id> <choice>` | Answer a message, such as `approve` or `reject` |
+| `ratchet reply <task> "<text>"` | Reply in a task's thread |
+| `ratchet wait` | Wait until something needs you or the run settles. Exits 0, or 2 on timeout (`--timeout <seconds>`, default 600) |
+| `ratchet stop` | Stop `ratchet serve` |
 
 ### Config
 
@@ -213,5 +243,3 @@ And a `config.json`:
   "workers": { "max": 3 }
 }
 ```
-
-[SPEC.md](SPEC.md) describes everything Ratchet does.

@@ -24,7 +24,7 @@ export type Workflow = {
   maxReviews: number;
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
-  /** Docs any number of tasks may own at once, such as SPEC.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
+  /** Docs any number of tasks may own at once, such as docs/GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[] };
@@ -45,7 +45,7 @@ export const defaultWorkflow: Workflow = {
   reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
   maxReviews: 3,
   merge: defaultMerge,
-  shared: ["SPEC.md", "GLOSSARY.md"],
+  shared: ["docs/GLOSSARY.md"],
   hooks: {},
 };
 export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {} };
@@ -122,7 +122,7 @@ export async function loadWorkflow(repo: string): Promise<Workflow> {
     },
     reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers).map(refOf),
     maxReviews: Number.isInteger(y.stages?.review?.maxReviews) && y.stages.review.maxReviews > 0 ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
-    // SPEC puts merge under stages. A top-level merge: block is read too.
+    // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked) },

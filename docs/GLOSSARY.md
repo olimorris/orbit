@@ -61,7 +61,7 @@ The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them
 _Avoid_: scope, allowed files
 
 **Shared docs**:
-Files any number of **Tasks** may own at once without waiting on each other, `SPEC.md` and `GLOSSARY.md` by default. A rebase conflict in one goes to the **Worker** to resolve.
+Files any number of **Tasks** may own at once without waiting on each other, `docs/GLOSSARY.md` by default. A rebase conflict in one goes to the **Worker** to resolve.
 _Avoid_: common files
 
 **First in line**:

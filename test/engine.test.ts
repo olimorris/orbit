@@ -866,7 +866,7 @@ test("a reviewer's model is optional", async () => {
   expect(w.spec.model).toBeUndefined();
 });
 
-test("the merge block is read under stages, as SPEC shows it, and at the top level", async () => {
+test("the merge block is read under stages and at the top level", async () => {
   const repo = await tempRepo();
   await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n    maxLines: 200\n");
   expect((await loadWorkflow(repo)).merge).toMatchObject({ maxRisk: "low", maxLines: 200 });
