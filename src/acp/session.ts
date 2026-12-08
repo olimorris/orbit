@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
+import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
 
 export type AgentEvent =
@@ -91,7 +92,7 @@ export type Image = { data: string; mimeType: string };
 export type AgentSession = {
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
-  /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection. One turn at a time: callers queue. */
+  /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection, and with UsageLimitError when the agent hit its usage limit or quota. One turn at a time: callers queue. */
   /** command: the text is one of the agent's slash commands, so nothing goes in front of it. */
   prompt(text: string, images?: Image[], opts?: { command?: boolean }): Promise<void>;
   cancel(): Promise<void>;
@@ -281,7 +282,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
 
   // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
-  type Turn = { accepted: boolean; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
+  type Turn = { /** What the agent has said in this turn. */ reply: string; accepted: boolean; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
   let turn: Turn | undefined;
   let closed = false;
   // The agent's last reported state, and whether anything happened since the last idle that counted. An idle with
@@ -327,7 +328,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         }
       }
       else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") active = true;
-      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; opts.onEvent({ kind: "text", text: u.content.text }); }
+      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) turn.reply += u.content.text; opts.onEvent({ kind: "text", text: u.content.text }); }
       else if (u.sessionUpdate === "tool_call_update") {
         active = true;
         // A tool call arrives as upserts: the first one for an ID is the call, the rest update it.
@@ -359,7 +360,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (!how?.command) preface = "";
       note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
       const ended = new Promise<void>((resolve, reject) => {
-        const t: Turn = { accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };
+        const t: Turn = { reply: "", accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };
         turn = t;
       });
       ended.catch(() => {});
@@ -372,9 +373,16 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
         await ended;
         flushText();
+        // Claude sends no error for a limit: its turn ends normally, and the whole reply is the limit message.
+        const limit = kind === "claude" ? usageLimit(mine.reply) : undefined;
+        if (limit) throw new UsageLimitError(kind, limit);
       } catch (e) {
         if (turn === mine) turn = undefined;
         flushText(); logError("acp", "prompt", e, opts.task);
+        const message = e instanceof Error ? e.message : String(e);
+        // A limit isn't reported as an error event: the caller says what it means.
+        if (e instanceof UsageLimitError) throw e;
+        if (limitError(message)) throw new UsageLimitError(kind, message);
         opts.onEvent({ kind: "error", message: String(e) });
         throw e;
       }

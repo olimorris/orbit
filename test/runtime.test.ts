@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
+import { UsageLimitError } from "../src/acp/limits.ts";
 import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
@@ -214,4 +215,11 @@ test("changed supervisor files are said in red, and nothing is said without any"
   expect(await notices(["bun.lock", "src/log.ts"])).toEqual([
     { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Quit and start Ratchet again to use it.", tone: "bad" },
   ]);
+});
+
+test("a turn that hits the usage limit shows the orchestrator's warning", async () => {
+  const dir = await repo();
+  const r = await start(dir, undefined, async () => ({ images: true, async prompt() { throw new UsageLimitError("claude", "You've hit your 5-hour limit"); }, async cancel() {}, close() {} }));
+  await r.say("hi");
+  expect(JSON.stringify(r.model.state)).toContain("The orchestrator's usage limit is reached, so it can't answer until it resets. You've hit your 5-hour limit");
 });

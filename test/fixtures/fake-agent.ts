@@ -63,6 +63,8 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     return idle(sessionId);
   }
   if (text === "hang") return;
+  if (text === "quota") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "Quota exceeded. Check your plan and billing details." } });
+  if (text.startsWith("reply:")) { say(sessionId, text.slice(6)); return idle(sessionId); }
   if (text === "fail-idle") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "model overloaded" } });
   if (text === "ok" || text === "no-usage" || text === "no-reason") {
     say(sessionId, "hello ");

@@ -186,12 +186,12 @@ function scripted(s: Script, prompts: string[] = []): StartAgent {
     };
   };
 }
-const commit = (o: { cwd: string }) => $`echo x >> src.txt && git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
+const edit = (o: { cwd: string }) => $`echo x >> src.txt`.cwd(o.cwd).quiet();
 const start = async (h: ReturnType<typeof harness>) => { await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] }); await until(() => { const t = h.tasks.get("T1"); return !!t && (!["plan", "spec"].includes(t.stage) || t.status === "blocked"); }); };
 
 test("the results are saved as files, and every session's link is closed when the task is done", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, scripted({ worker: async (_n, o) => { await commit(o); await callTool(o, "submit_build", { summary: "Built it." }); } }));
+  const h = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "Built it." }); } }));
   await start(h);
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(await h.store.read("T1", "spec.md")).toContain("## Owned paths");
@@ -205,7 +205,7 @@ test("the results are saved as files, and every session's link is closed when th
 test("a worker that ends without calling submit_build gets one reminder in the same session, then the task goes on", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];
-  const h = harness(repo, scripted({ worker: async (n, o) => { await commit(o); if (n === 1) await callTool(o, "submit_build", { summary: "Built it, late." }); } }, prompts));
+  const h = harness(repo, scripted({ worker: async (n, o) => { await edit(o); if (n === 1) await callTool(o, "submit_build", { summary: "Built it, late." }); } }, prompts));
   await start(h);
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(prompts.filter((p) => p === "You ended without calling submit_build. Call it now.")).toHaveLength(1);
@@ -215,7 +215,7 @@ test("a worker that ends without calling submit_build gets one reminder in the s
 test("a worker that still hasn't called submit_build after the reminder blocks the task, naming the tool", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];
-  const h = harness(repo, scripted({ worker: async (_n, o) => { await commit(o); o.onEvent({ kind: "text", text: "All done, honest." }); } }, prompts));
+  const h = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); o.onEvent({ kind: "text", text: "All done, honest." }); } }, prompts));
   await start(h);
   await until(() => h.tasks.get("T1")?.status === "blocked");
   const note = h.tasks.get("T1")!.note!;
@@ -240,7 +240,7 @@ test("a stage agent that calls report_blocked stops the task with its reason in 
 
 test("a reviewer's refused verdict can be fixed in the same turn, and a reviewer that never submits fails the review after its retry", async () => {
   const repo = await tempRepo();
-  const fixed = harness(repo, scripted({ worker: async (_n, o) => { await commit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (_n, o) => {
+  const fixed = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (_n, o) => {
     expect((await callTool(o, "submit_verdict", verdictArgs("changes", { findings: [] }))).isError).toBe(true);
     await callTool(o, "submit_verdict", verdictArgs("approve", { summary: "fixed" }));
   } }));
@@ -249,7 +249,7 @@ test("a reviewer's refused verdict can be fixed in the same turn, and a reviewer
   expect(JSON.parse((await fixed.store.read("T1", "review.json"))!)[0]).toMatchObject({ verdict: "approve", summary: "fixed" });
 
   const sessions: number[] = [];
-  const failing = harness(await tempRepo(), scripted({ worker: async (_n, o) => { await commit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (n, o) => { sessions.push(n); o.onEvent({ kind: "text", text: "Looks good to me." }); } }));
+  const failing = harness(await tempRepo(), scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (n, o) => { sessions.push(n); o.onEvent({ kind: "text", text: "Looks good to me." }); } }));
   await start(failing);
   await until(() => failing.tasks.get("T1")?.status === "blocked");
   expect(failing.tasks.get("T1")!.stage).toBe("review");
@@ -266,7 +266,7 @@ test("a reviewer's refused verdict can be fixed in the same turn, and a reviewer
 
 test("a reviewer that calls report_blocked has failed its review, not asked for changes", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, scripted({ worker: async (_n, o) => { await commit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (_n, o) => { await callTool(o, "report_blocked", { reason: "The diff is empty." }); } }));
+  const h = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "ok" }); }, reviewer: async (_n, o) => { await callTool(o, "report_blocked", { reason: "The diff is empty." }); } }));
   await start(h);
   await until(() => h.tasks.get("T1")?.status === "blocked");
   expect(h.tasks.get("T1")!.note).toContain('It reported it can\'t review: "The diff is empty."');

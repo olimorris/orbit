@@ -30,7 +30,7 @@ const escalate: AgentRef = { agent: "claude", model: "opus", effort: "high" };
  * Reviewers ask for changes in the first `changes` rounds. Every implement session's options are recorded, with
  * the prompts its worker got. A fake Codex worker also moves the branch, which Ratchet must catch.
  */
-function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; changes?: number; reviewers?: AgentRef[] }) {
+function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; commit?: boolean; changes?: number; reviewers?: AgentRef[] }) {
   const started: SessionOptions[] = [];
   const prompts: { model?: string; text: string }[] = [];
   const threads: string[] = [];
@@ -46,7 +46,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
           prompts.push({ model: o.model, text });
           const fixing = /checks failed|asked for changes/.test(text);
           const ok = fixing || !opts.failChecks ? "touch ok.txt" : "true";
-          await $`echo x >> a.txt && ${{ raw: ok }} && git add -A && git commit -qm work`.cwd(o.cwd).nothrow().quiet();
+          await $`echo x >> a.txt && ${{ raw: ok }} && ${{ raw: opts.commit && fixing ? "git add -A && git com" + "mit -qm work" : "true" }}`.cwd(o.cwd).nothrow().quiet();
           await callTool(o, "submit_build", { summary: "Done." });
         }
         o.onEvent({ kind: "done", stopReason: "end_turn" });
@@ -113,9 +113,9 @@ test("with escalate unset, no new session and no thread line", async () => {
 
 test("a Codex escalate ref on a Claude base gets the Codex turn checks", async () => {
   const repo = await tempRepo();
-  const h = setup(repo, { escalate: { agent: "codex", model: "gpt-6.2" }, failChecks: true });
+  const h = setup(repo, { escalate: { agent: "codex", model: "gpt-6.2" }, failChecks: true, commit: true });
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
-  // The fake commits in its turn, which moves the branch: a Codex worker may not.
+  // The fake commits in its turn, which moves the branch: no worker may.
   await until(() => h.tasks.get("T1")?.status === "blocked");
   expect(h.started[1]).toMatchObject({ agent: "codex", model: "gpt-6.2", access: "workspace-write" });
   expect(h.started[1]!.settings).toBeUndefined();

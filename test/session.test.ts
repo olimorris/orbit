@@ -6,6 +6,7 @@ import { Engine } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
+import { UsageLimitError } from "../src/acp/limits.ts";
 import { decidePermission, headlessEnv, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
@@ -64,6 +65,22 @@ test("a prompt that ends in an error rejects and tells the caller", async () => 
   expect((events.find((e) => e.kind === "error") as { message: string }).message).toContain("boom");
   // The session is still usable afterwards.
   await session.prompt("hi");
+});
+
+test("a turn that stops on a quota rejects as a usage limit, naming the agent", async () => {
+  for (const agent of ["codex", "claude"] as const) {
+    const { session, events } = await start({ agent });
+    const error = await session.prompt("quota").then(() => undefined, (e) => e);
+    expect(error).toBeInstanceOf(UsageLimitError);
+    expect(error.message).toBe(`${agent === "codex" ? "Codex" : "Claude"} usage limit: Quota exceeded. Check your plan and billing details.`);
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+  }
+});
+
+test("a Claude turn whose whole reply is the limit message is a usage limit, and one that mentions it isn't", async () => {
+  const { session } = await start();
+  await expect(session.prompt("reply:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  await session.prompt("reply:Done. The test covers \"You've hit your 5-hour limit\".");
 });
 
 test("a Claude session is allowed what it asks for", async () => {

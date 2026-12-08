@@ -12,6 +12,7 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
 import * as sync from "../src/merge/sync.ts";
+import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
@@ -53,7 +54,7 @@ async function tempRepo() {
   return dir;
 }
 
-/** Workers write the given files and commit. Reviewers hand in the given verdict. Every stage agent hands in through its MCP tool. */
+/** Workers write the given files and leave them for Ratchet to commit. Reviewers hand in the given verdict. Every stage agent hands in through its MCP tool. */
 type Fake = { write: string[] | ((prompt: string) => string[]); verdict?: "approve" | "changes"; limited?: boolean; slow?: number; tokens?: number; peak?: { now: number; max: number } };
 function fakeAgents(opts: Fake): StartAgent {
   return async (o) => {
@@ -70,14 +71,13 @@ function fakeAgents(opts: Fake): StartAgent {
         if (o.instructions?.includes("You are a reviewer")) {
           await callTool(o, "submit_verdict", verdictArgs(opts.verdict));
         } else if (opts.limited) {
-          o.onEvent({ kind: "text", text: "You've hit your 5-hour limit · resets 12:40pm" });
+          throw new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm");
         } else {
           if (opts.peak) { opts.peak.now++; opts.peak.max = Math.max(opts.peak.max, opts.peak.now); }
           if (opts.slow) await Bun.sleep(opts.slow);
           if (opts.peak) opts.peak.now--;
           const files = typeof opts.write === "function" ? opts.write(text) : opts.write;
           for (const f of files) await $`mkdir -p ${join(o.cwd, f, "..")} && echo x >> ${join(o.cwd, f)}`;
-          await $`git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
           await callTool(o, "submit_build", { summary: "Done." });
         }
         o.onEvent({ kind: "done", stopReason: "end_turn" });
@@ -118,7 +118,7 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
       if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
       else if (o.instructions?.includes("researching")) await callTool(o, "submit_research", { notes: "RESEARCH NOTES" });
       else if (o.instructions?.includes("designing")) await callTool(o, "submit_design", { design: "DESIGN PLAN" });
-      else { await $`echo x >> a.txt && git add -A && git commit -qm work`.cwd(o.cwd).nothrow(); await callTool(o, "submit_build", { summary: "Done." }); }
+      else { await $`echo x >> a.txt`.cwd(o.cwd); await callTool(o, "submit_build", { summary: "Done." }); }
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
     async cancel() {}, close() {},
@@ -244,7 +244,7 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   await until(() => h.tasks.get("T1")?.worktree === undefined);
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
   expect(h.updates.join()).toContain("the work is on branch ratchet/t1-add-a");
-  expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("work");
+  expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("feat: add a");
   expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".ratchet/state/");
 });
 
@@ -254,7 +254,9 @@ test("an edit outside owned paths goes back to the worker, then to you", async (
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
-  expect(h.tasks.get("T1")?.status).toBe("needs-you");
+  // Put back and told once, then the second time it stops for you.
+  expect(h.tasks.get("T1")?.status).toBe("blocked");
+  expect(h.tasks.get("T1")?.note).toContain("outside its owned paths twice");
   expect(h.cards[1]!.summary).toContain("docs/b.md");
 });
 
@@ -316,7 +318,7 @@ test("a repo without a GitHub origin refuses the task, in the chat too", async (
 
 test("dropping a blocked task says so and wakes the orchestrator", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }));
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
@@ -372,6 +374,53 @@ test("a worker that hits the usage limit blocks the task and says why", async ()
   await until(() => h.tasks.get("T1")?.status === "blocked");
   expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
   expect(h.cards.at(-1)?.title).toContain("blocked");
+});
+
+test("a quota stop blocks the task as a usage limit, naming the agent, with no reminder", async () => {
+  let turns = 0;
+  const base = fakeAgents({ write: [] });
+  const agents: StartAgent = async (o) => o.role !== "implement" ? base(o) : { async prompt() { turns++; throw new UsageLimitError("codex", "Quota exceeded. Check your plan and billing details."); }, async cancel() {}, close() {} };
+  const h = harness(await tempRepo(), agents);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded. Check your plan and billing details.");
+  expect(turns).toBe(1);
+});
+
+test("a handed-in step goes through when the reply mentions a limit", async () => {
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => {
+    const s = await base(o);
+    return { ...s, async prompt(text: string) { o.onEvent({ kind: "text", text: "You've hit your 5-hour limit · resets 12:40pm" }); await s.prompt(text); } };
+  };
+  const h = harness(await tempRepo(), agents);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+});
+
+test("with a task budget, an agent that reports no usage gets one notice across its turns", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: ["src/a.ts"] }), 3, { task: 1_000_000 });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(h.notices.filter((n) => n.includes("no token usage"))).toEqual(["claude reports no token usage, so its tokens aren't counted and budgets can't stop it."]);
+});
+
+test("with no budget, or with usage reported, there's no notice about tokens", async () => {
+  for (const [tokens, budget] of [[0, {}], [5, { task: 1_000_000 }]] as const) {
+    const base = fakeAgents({ write: ["src/a.ts"] });
+    const agents: StartAgent = async (o) => {
+      const s = await base(o);
+      return { ...s, async prompt(text: string) { if (tokens) o.onEvent({ kind: "tokens", input: tokens, output: 1, cacheRead: 0, cacheWrite: 0 }); await s.prompt(text); } };
+    };
+    const h = harness(await tempRepo(), agents, 3, budget);
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await h.engine.decide(await h.specCard("T1"), "approve");
+    await until(() => h.tasks.get("T1")?.status === "done");
+    expect(h.notices.filter((n) => n.includes("no token usage"))).toEqual([]);
+  }
 });
 
 test("resume turns an interrupted task into a card, and brings back waiting cards", async () => {
@@ -1004,7 +1053,7 @@ async function taskWithPr(state: string, closeError?: string) {
     view: async () => { calls.push("view"); return { state, checks: [] }; },
     close: async (_cwd, pr, branch) => { calls.push(`close ${pr} ${branch}`); return closeError; },
   };
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, forge, thread);
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }), 3, undefined, {}, forge, thread);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);

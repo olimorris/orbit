@@ -1,6 +1,6 @@
 import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
 import { loadDemo } from "./tui/demo.ts";
-import { usageLimit } from "./acp/limits.ts";
+import { limitOf } from "./acp/limits.ts";
 import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
@@ -143,6 +143,13 @@ export async function startRuntime(opts: {
       renameSync(file + ".tmp", file);
     } catch (e) { logError("engine", "save_orchestrator_queue", e); }
   };
+  /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
+  const warnLimit = (error: unknown) => {
+    const limit = limitOf(error);
+    if (limit) model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
+  };
+  // Whether the turn in hand reported its tokens.
+  let metered = false;
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
   const endTurn = () => {
     inTurn = false;
@@ -151,8 +158,6 @@ export async function startRuntime(opts: {
     if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
     routed = undefined;
     model.setBusy(false);
-    const limit = usageLimit(orchestratorTurn);
-    if (limit) model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
     save();
     return said;
   };
@@ -195,7 +200,10 @@ export async function startRuntime(opts: {
         const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
-        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images, { command }).catch(() => {});
+        metered = false;
+        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images, { command })
+          // A slash command may run no model, so it has no tokens to report.
+          .then(() => (metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run")), warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
         return endTurn();
@@ -300,6 +308,7 @@ export async function startRuntime(opts: {
     if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
     else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
     else if (e.kind === "tokens") {
+      metered = true;
       // A replay of one already counted.
       if (opts.demo || e.seen) return;
       try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
@@ -339,7 +348,7 @@ export async function startRuntime(opts: {
   const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
-    orchestrator = supervisor!.attach(session, onEvent, (ended) => { if (ended === live) rejoined.resolve(); });
+    orchestrator = supervisor!.attach(session, onEvent, (ended, error) => { if (ended === live) { warnLimit(error); rejoined.resolve(); } });
     log("engine", "orchestrator_rejoined", { session, turn: live });
     try {
       // The answer comes after everything the supervisor kept, so a turn that ended while Ratchet was down has all arrived.

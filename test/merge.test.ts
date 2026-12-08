@@ -180,7 +180,7 @@ const agents: StartAgent = async (o) => ({
     if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(["src.txt"], "SPEC DRAFT") });
     else if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
     else {
-      await $`echo x >> src.txt && git add -A && git commit -qm work`.cwd(o.cwd).quiet().nothrow();
+      await $`echo x >> src.txt`.cwd(o.cwd).quiet();
       await callTool(o, "submit_build", { summary: "Done." });
     }
     o.onEvent({ kind: "done", stopReason: "end_turn" });

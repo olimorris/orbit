@@ -39,7 +39,7 @@ export function guardSettings(owned: string[], role: Role = "agent") {
     hooks: {
       PreToolUse: [{
         matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
-        hooks: [{ type: "command", command: `bun ${JSON.stringify(cli)} hook pre-tool-use --owned ${JSON.stringify(owned.join(","))}${role === "orchestrator" ? " --role orchestrator" : ""}` }],
+        hooks: [{ type: "command", command: `${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} hook pre-tool-use --owned ${JSON.stringify(owned.join(","))}${role === "orchestrator" ? " --role orchestrator" : ""}` }],
       }],
     },
   };
