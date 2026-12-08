@@ -263,3 +263,9 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 - **Low** - `src/runtime.ts:94`: if the orchestrator failed to start, later messages get no answer after the first error notice. Fix: repeat the reason on each message.
 - **Known** - `src/merge/sync.ts:26`: a dirty tree skips the local base update. Fix: post a notice.
 - **Known** - `src/tasks/engine.ts:522` (and `:284`): dropped tasks leave their PRs open. Fix: close the PR, or say it's still open.
+
+## Concurrent worktrees
+
+- Concurrent `git worktree add` in one repo races: one reads the other's half-written `.git/worktrees/<id>/` and dies with `failed to read .git/worktrees/T2/commondir`. The queue starts tasks in parallel, so it blocked real tasks and showed in CI as 15s test timeouts.
+- `git fetch` and `git branch` die on a half-written entry too. A failed fetch would start a task from local HEAD.
+- Ratchet runs `worktree add`, `worktree remove` and `fetchBranch` one at a time per repo (`oneAtATime` in `src/tasks/git.ts`). The queue is in-process, so two Ratchet processes on one repo can still race.
