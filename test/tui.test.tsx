@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
 
@@ -508,6 +509,22 @@ test("the orchestrator's answer streams into the thread, and is saved when the t
   expect(m.state.items).toEqual([]);
   m.threadStream("T2", "Next.");
   expect(m.state.threads["T2"]).toHaveLength(2);
+});
+
+test("a reply split by another event is saved whole, and loads in the order it showed", () => {
+  const m = createModel();
+  const saved: ThreadEvent[] = [];
+  m.onThread((_, e) => saved.push(JSON.parse(JSON.stringify(e))));
+  m.threadStream("T2", "A");
+  m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review" });
+  m.threadStream("T2", "B");
+  expect(saved.map((e) => e.kind)).toEqual(["move"]);
+  m.threadEnd("T2");
+  const read = (events: ThreadEvent[]) => events.map((e) => (e.kind === "say" || e.kind === "move" ? e.text : e.kind));
+  expect(read(m.state.threads["T2"]!)).toEqual(["A", "Moved to review", "B"]);
+  const second = createModel();
+  second.loadThreads({ T2: saved });
+  expect(read(second.state.threads["T2"]!)).toEqual(["A", "Moved to review", "B"]);
 });
 
 test("threads saved on disk come back, with the messages that were answered but not the ones still waiting", () => {

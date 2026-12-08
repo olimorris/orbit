@@ -67,6 +67,20 @@ export const past: Record<string, string> = { approve: "approved", reject: "reje
 /** What the chat's one-line record says about an answer. */
 const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
 
+/**
+ * A reply is saved when its turn ends, so it's on disk after anything that landed while it streamed. This moves each
+ * part back to where its time says it was. Everything else stays in the order it was saved.
+ */
+function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
+  const events: ThreadEvent[] = [];
+  for (const e of saved) {
+    let i = events.length;
+    if (e.kind === "say" && e.from === "orchestrator") while (i > 0 && events[i - 1]!.at > e.at) i--;
+    events.splice(i, 0, e);
+  }
+  return events;
+}
+
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
     view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, breakdown: false, seen: {}, since: {}, ...init,
@@ -107,10 +121,13 @@ export function createModel(init: Partial<State> = {}) {
   };
   /** Saves each thread event, so a task's record survives a restart. Set by the app that owns the files. */
   let persist: ((taskId: string, e: ThreadEvent) => void) | undefined;
-  /** The orchestrator's reply being streamed into a thread: the index of its event. */
-  const streaming = new Map<string, number>();
+  /** The orchestrator's reply being streamed into a thread: the indexes of its events. Another event mid-reply splits it. */
+  const streaming = new Map<string, number[]>();
   const addThread = (taskId: string, e: NewThreadEvent) => {
-    const event = { ...e, at: e.at ?? Date.now() } as ThreadEvent;
+    // The reply is saved after this event, so only a later time puts it back in front on load.
+    const part = streaming.get(taskId)?.at(-1);
+    const after = part === undefined ? 0 : state.threads[taskId]![part]!.at + 1;
+    const event = { ...e, at: Math.max(e.at ?? Date.now(), after) } as ThreadEvent;
     set("threads", taskId, (xs = []) => [...xs, event]);
     persist?.(taskId, event);
   };
@@ -261,18 +278,21 @@ export function createModel(init: Partial<State> = {}) {
     threadStream(taskId: string, text: string) {
       set(produce((s) => {
         const events = (s.threads[taskId] ??= []);
-        const at = streaming.get(taskId);
+        const parts = streaming.get(taskId) ?? [];
         const last = events[events.length - 1];
-        if (at === events.length - 1 && last?.kind === "say") last.text += text;
-        else { events.push({ kind: "say", from: "orchestrator", text, at: Date.now() }); streaming.set(taskId, events.length - 1); }
+        if (parts.at(-1) === events.length - 1 && last?.kind === "say") last.text += text;
+        else {
+          // Never earlier than the event it follows, or loading would move it in front of that.
+          events.push({ kind: "say", from: "orchestrator", text, at: Math.max(Date.now(), parts.length ? last!.at : 0) });
+          streaming.set(taskId, [...parts, events.length - 1]);
+        }
       }));
     },
-    /** The orchestrator's turn ended, so its reply in the thread is saved. */
+    /** The orchestrator's turn ended, so its reply in the thread is saved, every part of it. */
     threadEnd(taskId: string) {
-      const at = streaming.get(taskId);
+      const parts = streaming.get(taskId) ?? [];
       streaming.delete(taskId);
-      const e = at === undefined ? undefined : state.threads[taskId]?.[at];
-      if (e) persist?.(taskId, { ...e } as ThreadEvent);
+      for (const i of parts) persist?.(taskId, { ...state.threads[taskId]![i]! });
     },
     /** The thread's recent history as plain text, for the orchestrator to read with your reply. */
     history(taskId: string, n = 12): string {
@@ -289,7 +309,8 @@ export function createModel(init: Partial<State> = {}) {
     /** Puts the threads saved on disk back, with the messages that were answered. Waiting ones come back from the engine. */
     loadThreads(all: Record<string, ThreadEvent[]>) {
       const answered: Message[] = [];
-      for (const events of Object.values(all)) {
+      const threads = Object.fromEntries(Object.entries(all).map(([id, saved]) => [id, inOrder(saved)]));
+      for (const events of Object.values(threads)) {
         const byId = new Map<string, Message>();
         for (const e of events) {
           if (e.kind === "message") byId.set(e.message.id, { ...e.message });
@@ -297,7 +318,7 @@ export function createModel(init: Partial<State> = {}) {
         }
         answered.push(...[...byId.values()].filter((x) => x.answer));
       }
-      set("threads", all);
+      set("threads", threads);
       set("messages", (xs) => [...answered.sort((a, b) => a.at - b.at), ...xs]);
     },
     /** The orchestrator dealt with a task, so anything still waiting about it is answered. */
