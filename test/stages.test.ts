@@ -13,6 +13,9 @@ import { createModel } from "../src/tui/model.ts";
 import { formatThread } from "../src/commands/remote.ts";
 import { taskStatus } from "../src/tasks/thread.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

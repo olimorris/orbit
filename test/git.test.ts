@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
+import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
@@ -189,6 +189,8 @@ test("with no remote, or an origin that can't be reached, a task starts from loc
   try {
     expect((await addWorktree(dir, "T1", "A")).base).toBe((await headSha(dir))!);
     await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
+    // Set at clone time, so the default branch is still known with origin out of reach.
+    await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`.cwd(dir).quiet();
     expect((await addWorktree(dir, "T2", "B")).base).toBe((await headSha(dir))!);
   } finally {
     stopLog();
@@ -254,4 +256,74 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
   expect(await Bun.file(join(bin, "gh.args")).text()).toContain("--base other");
   expect(await openPr(w.path, w.branch, "Title", "Body")).toBe("https://example.test/pr/1");
   expect(await Bun.file(join(bin, "gh.args")).text()).not.toContain("--base");
+});
+
+/** A stand-in gh that records each call, and refuses --draft with the given words. */
+async function ghRefusing(words: string) {
+  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  dirs.push(bin);
+  await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in *--draft*) echo "${words}" >&2; exit 1;; esac\necho https://example.test/pr/2\n`);
+  await chmod(join(bin, "gh"), 0o755);
+  process.env.PATH = `${bin}:${path}`;
+  return async () => (await Bun.file(join(bin, "gh.args")).text()).split("\n").filter((l) => l.startsWith("pr create"));
+}
+
+async function pushable() {
+  const dir = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  dirs.push(remote);
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await $`git remote add origin ${remote}`.cwd(dir).quiet();
+  return dir;
+}
+
+test("openPr tries once more without --draft when GitHub refuses a draft, and logs both", async () => {
+  const dir = await pushable();
+  const calls = await ghRefusing("pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)");
+  const file = join(dir, ".ratchet/state/log.jsonl");
+  initLog(dir, {}, file);
+  try { expect(await openPr(dir, "main", "Title", "Body")).toBe("https://example.test/pr/2"); }
+  finally { stopLog(); }
+  const made = await calls();
+  expect(made).toHaveLength(2);
+  expect(made[1]).not.toContain("--draft");
+  expect((await Bun.file(file).text()).split("\n").filter((l) => l.includes("gh pr create"))).toHaveLength(2);
+});
+
+test("openPr throws any other gh failure without a second try", async () => {
+  const dir = await pushable();
+  const calls = await ghRefusing("pull request create failed: a pull request already exists");
+  await expect(openPr(dir, "main", "Title", "Body")).rejects.toThrow("already exists");
+  expect(await calls()).toHaveLength(1);
+});
+
+test("the default branch comes from origin/HEAD or gh when origin can't be asked, and is never guessed", async () => {
+  const dir = await repo();
+  await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
+  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  dirs.push(bin);
+  const gh = async (script: string) => { await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`); await chmod(join(bin, "gh"), 0o755); };
+  process.env.PATH = `${bin}:${path}`;
+  await gh("exit 1");
+  await expect(defaultBranch(dir)).rejects.toThrow("default branch");
+  await gh("echo develop");
+  expect(await defaultBranch(dir)).toBe("develop");
+  await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk`.cwd(dir).quiet();
+  expect(await defaultBranch(dir)).toBe("trunk");
+});
+
+test("origin must exist and be on GitHub", async () => {
+  const dir = await repo();
+  expect((await originProblem(dir))?.problem).toContain("no remote named origin");
+  await $`git remote add upstream https://github.com/o/r.git`.cwd(dir).quiet();
+  expect((await originProblem(dir))?.fix).toContain("git remote add origin");
+  await $`git remote add origin https://gitlab.com/o/r.git`.cwd(dir).quiet();
+  for (const url of ["https://gitlab.com/o/r.git", "git@gitlab.com:o/r.git", "https://github.com.example.com/o/r", "/srv/github.com/r.git"]) {
+    await $`git remote set-url origin ${url}`.cwd(dir).quiet();
+    expect((await originProblem(dir))?.problem).toContain("isn't on GitHub");
+  }
+  for (const url of ["https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r.git"]) {
+    await $`git remote set-url origin ${url}`.cwd(dir).quiet();
+    expect(await originProblem(dir)).toBeUndefined();
+  }
 });

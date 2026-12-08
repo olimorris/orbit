@@ -19,7 +19,7 @@
 - :raising_hand: Brings you the decisions that need you
 - :shield: Holds risky PRs for you with a merge policy
 - :hook: Runs your own commands after a merge, and when a task is done or blocked
-- :twisted_rightwards_arrows: Branches each task from `origin/main` and hands merge conflicts to its worker
+- :twisted_rightwards_arrows: Branches each task from `origin`'s default branch and hands merge conflicts to its worker
 - :bar_chart: Shows tokens, context use and each task's cost by stage
 - :framed_picture: Takes pasted images in the chat and thread replies
 - :zap: Runs slash commands and `!` shell commands from the chat
@@ -45,6 +45,8 @@ cd ratchet
 bun install
 ln -s "$PWD/bin/ratchet" ~/.local/bin/ratchet
 ```
+
+Each repo needs a remote named `origin` that's on GitHub. `ratchet doctor` checks it. Without it, Ratchet refuses to start tasks.
 
 Then check your setup from inside a repo:
 
@@ -82,13 +84,13 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
 
-A task starts from `origin/main`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it.
+A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it.
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back.
 
 ### Merging
 
-Every PR opens as a draft. The `merge:` policy in `workflow.yaml` decides which ones Ratchet merges by itself. A PR waits for you when it breaks a rule, such as:
+Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `merge:` policy in `workflow.yaml` decides which ones Ratchet merges by itself. A PR waits for you when it breaks a rule, such as:
 
 - its risk is above `maxRisk`
 - it touches a protected path

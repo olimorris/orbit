@@ -82,12 +82,13 @@ export async function freeBranch(repo: string, name: string): Promise<string> {
  */
 async function freshBase(repo: string): Promise<string> {
   let branch: string | undefined;
-  if (await hasRemote(repo)) {
-    branch = await defaultBranch(repo);
+  const remote = await hasRemote(repo);
+  if (remote) {
+    branch = await defaultBranch(repo).catch(() => undefined);
     // A commit, not origin/<branch>, so git doesn't make the base branch the task branch's upstream.
-    if (await fetchBranch(repo, branch)) return revParse(repo, `refs/remotes/origin/${branch}`);
+    if (branch && (await fetchBranch(repo, branch))) return revParse(repo, `refs/remotes/origin/${branch}`);
   }
-  log("git", "base_fallback", { repo, branch, why: branch ? "fetch failed" : "no remote" });
+  log("git", "base_fallback", { repo, branch, why: remote ? "fetch failed" : "no remote" });
   return (await headSha(repo))!;
 }
 
@@ -211,6 +212,20 @@ export async function hasRemote(cwd: string) {
   return (await $`git remote`.cwd(cwd).quiet().text()).trim() !== "";
 }
 
+const ON_GITHUB = /^(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?(?:ssh\.|www\.)?github\.com(?::\d+)?\/|(?:[^/@:]+@)?github\.com:)/i;
+
+/**
+ * Why Ratchet can't push and open PRs here, and how to fix it, or undefined when origin is on GitHub. The URL counts
+ * as written in git's config or as git rewrites it with url.<base>.insteadOf, so a shorthand like gh:o/r passes.
+ */
+export async function originProblem(repo: string): Promise<{ problem: string; fix: string } | undefined> {
+  const url = (await $`git config --get remote.origin.url`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
+  if (!url) return { problem: "This repo has no remote named origin.", fix: "Add one with `git remote add origin https://github.com/<owner>/<repo>.git`." };
+  const used = (await $`git remote get-url origin`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
+  if (ON_GITHUB.test(url) || ON_GITHUB.test(used)) return undefined;
+  return { problem: "The remote origin isn't on GitHub.", fix: "Point it at GitHub with `git remote set-url origin https://github.com/<owner>/<repo>.git`." };
+}
+
 /** Every file the branch changes against its base, with lines added plus removed. Undefined when git can't say. */
 export async function prChanges(repo: string, base: string, branch: string): Promise<Change[] | undefined> {
   const r = await logged(repo, `git diff --numstat ${base}...${branch}`, $`git diff -z --numstat --no-renames --no-ext-diff --no-textconv ${base}...${branch}`.cwd(repo).quiet().nothrow());
@@ -228,21 +243,34 @@ export async function openPr(worktree: string, branch: string, title: string, bo
   const base = baseBranch ? ["--base", baseBranch] : [];
   // Squash-merge makes the PR title the commit subject, so it is the conventional message.
   const prTitle = commitMessage(title);
-  const r = await logged(worktree, `gh pr create --draft --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create --draft --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
-  return r.text().trim();
+  const create = async (draft: string[]) => {
+    const r = await logged(worktree, `gh pr create ${draft.join(" ")} --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create ${draft} --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
+    return r.text().trim();
+  };
+  try {
+    return await create(["--draft"]);
+  } catch (e) {
+    // Some plans don't allow drafts on private repos. This wording hasn't been checked against live GitHub.
+    const stderr = String((e as { cause?: { stderr?: unknown } }).cause?.stderr ?? "");
+    if (!/draft pull requests are not supported/i.test(stderr)) throw e;
+    return create([]);
+  }
 }
-
 
 /**
  * The branch origin's HEAD points at, like "main". Origin is asked first: the local origin/HEAD is set at clone time and
- * can name a branch deleted long ago. Falls back to the local one, then "main".
+ * can name a branch deleted long ago. Falls back to the local one, then asks gh. Throws when none of them knows.
  */
 export async function defaultBranch(cwd: string): Promise<string> {
   const r = await logged(cwd, "git ls-remote --symref origin HEAD", $`git ls-remote --symref origin HEAD`.cwd(cwd).quiet().nothrow());
   const remote = r.stdout.toString().match(/ref: refs\/heads\/(\S+)\s+HEAD/)?.[1];
   if (remote) return remote;
   const local = await $`git symbolic-ref --short refs/remotes/origin/HEAD`.cwd(cwd).quiet().nothrow();
-  return local.exitCode === 0 && local.text().trim() ? local.text().trim().replace(/^origin\//, "") : "main";
+  if (local.exitCode === 0 && local.text().trim()) return local.text().trim().replace(/^origin\//, "");
+  const gh = await logged(cwd, "gh repo view --json defaultBranchRef", $`gh repo view --json defaultBranchRef -q .defaultBranchRef.name`.cwd(cwd).quiet().nothrow());
+  const named = gh.exitCode === 0 ? gh.stdout.toString().trim() : "";
+  if (named) return named;
+  throw new Error("Can't find the repo's default branch. Check that origin can be reached, or run `git remote set-head origin --auto`.");
 }
 
 /** Fetches one branch from origin, so origin/<branch> is current. Returns false when origin hasn't got it or can't be reached. */

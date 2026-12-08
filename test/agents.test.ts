@@ -13,6 +13,9 @@ import { serve } from "../src/commands/serve.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 // Every role runs on its own agent. These tests use fake agents that call Ratchet's tools like a real one, and check what Ratchet asks of each session and what it does after each turn.
 
@@ -25,7 +28,7 @@ async function tempRepo(remote = false) {
   if (remote) {
     const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
     await $`git init -q --bare`.cwd(bare);
-    await $`git remote add origin ${bare}`.cwd(dir);
+    await githubOrigin(dir, bare);
   }
   return dir;
 }

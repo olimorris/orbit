@@ -8,6 +8,9 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { createRouter, createServer, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

@@ -10,6 +10,9 @@ import { remote } from "../src/commands/remote.ts";
 import { flushLog } from "../src/log.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 // A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
 const drafts: StartAgent = async (o) => ({ async prompt() { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });

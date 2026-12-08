@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
 import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
 import { loadWorkflow } from "../src/config/workflow.ts";
+import { githubOrigin } from "./fixtures/origin.ts";
 
 // Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
 setDefaultTimeout(30_000);
@@ -44,7 +45,7 @@ test("doctor flags a repo with no commits and a workflow with an unsupported age
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: gemini\n        model: gpt\n");
   const checks = await doctor(dir);
   expect(checks.find((c) => c.label === "Git")?.ok).toBe(false);
-  expect(checks.find((c) => c.label === "Remote")?.ok).toBe("warn");
+  expect(checks.find((c) => c.label === "Remote")).toMatchObject({ ok: false, group: "Repo" });
   expect(checks.find((c) => c.label === "Workflow")?.fix).toContain("Not gemini");
   const out = formatChecks(checks, { colour: false, repo: "~/x" });
   expect(out).toContain("Ratchet doctor ~/x");
@@ -63,11 +64,16 @@ const offline: Exec = async (cmd, cwd) => {
 
 test("doctor warns when GitHub's required checks can't be read, and says what the gate does", async () => {
   const dir = await repo();
-  await $`git remote add origin https://example.com/x.git`.cwd(dir);
+  // origin's default branch is trunk, while the checkout is on another.
+  const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b trunk`.cwd(bare).quiet();
+  await $`git checkout -qb mine && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`.cwd(dir).quiet();
+  await githubOrigin(dir, bare);
+  await $`git push -q origin mine:trunk`.cwd(dir).quiet();
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "merge:\n  maxRisk: low\n");
   const find = async (required: string[] | undefined, yaml?: string) => {
     if (yaml) await Bun.write(join(dir, ".ratchet/workflow.yaml"), yaml);
-    return (await doctor(dir, { required: async () => required }, undefined, offline)).find((c) => c.label === "Required checks");
+    return (await doctor(dir, { required: async (_, base) => { expect(base).toBe("trunk"); return required; } }, undefined, offline)).find((c) => c.label === "Required checks");
   };
   const c = await find(undefined);
   expect(c?.ok).toBe("warn");
@@ -76,6 +82,21 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   expect(await find(["ci"])).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: low\n  required: [ci]\n")).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: none\n")).toBeUndefined();
+});
+
+test("doctor fails without an origin on GitHub, and says how to fix it", async () => {
+  const dir = await repo();
+  const remote = async () => (await doctor(dir, { required: async () => ["ci"] }, undefined, offline)).find((c) => c.label === "Remote")!;
+  const none = { ok: false, group: "Repo", detail: expect.stringContaining("no remote named origin"), fix: expect.stringContaining("git remote add origin") };
+  expect(await remote()).toMatchObject(none);
+  await $`git remote add upstream https://github.com/o/r.git`.cwd(dir);
+  expect(await remote()).toMatchObject(none);
+  await $`git remote add origin https://gitlab.com/o/r.git`.cwd(dir);
+  expect(await remote()).toMatchObject({ ok: false, detail: expect.stringContaining("isn't on GitHub") });
+  for (const url of ["https://github.com/o/r.git", "git@github.com:o/r.git"]) {
+    await $`git remote set-url origin ${url}`.cwd(dir);
+    expect((await remote()).ok).toBe(true);
+  }
 });
 
 test("doctor says per agent whether it takes pasted images, and a missing capability is a warning", async () => {

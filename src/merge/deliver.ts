@@ -1,4 +1,5 @@
 import { log } from "../log.ts";
+import { defaultBranch } from "../tasks/git.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { isConflict, type Forge, type PrView } from "./forge.ts";
 import { mergeGate, reasonText, type Change, type MergeConfig, type Reason, type Risk } from "./gate.ts";
@@ -61,7 +62,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (o.byUser) {
     // A new head's required checks start again, and GitHub refuses the merge until they finish.
     if (o.head) {
-      const required = o.merge.required ?? (await o.forge.required(o.repo, view.base ?? o.base ?? "main")) ?? [];
+      const required = o.merge.required ?? (await o.forge.required(o.repo, await baseOf(o, view))) ?? [];
       for (let waited = 0; waited < wait.total; waited += wait.every) {
         const unsettled = required.filter((n) => (view!.checks.find((c) => c.name === n)?.state ?? "pending") === "pending");
         if (!unsettled.length) break;
@@ -79,7 +80,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     const g = mergeGate({ merge: o.merge, risk: o.risk, overruled: o.overruled, checks: [], now: now() });
     return hold(o, g.verdict === "hold" ? g.reasons : []);
   }
-  const base = view.base ?? o.base ?? "main";
+  const base = await baseOf(o, view);
   const required = o.merge.required ?? (await o.forge.required(o.repo, base));
   // Checks that haven't started or finished get time, so a PR isn't held only because CI is slow.
   for (let waited = 0; ; waited += wait.every) {
@@ -107,9 +108,12 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
 
 const conflicts = (view: PrView) => view.mergeable === "CONFLICTING";
 
-function conflicted(o: AttemptInput, view: PrView): Attempt {
-  const base = view.base ?? o.base;
-  const error = `The PR conflicts with ${base ?? "main"}, so GitHub can't merge it.`;
+/** The branch the PR targets: GitHub's answer, else the caller's, else the repo's default branch. */
+const baseOf = async (o: AttemptInput, view: PrView) => view.base ?? o.base ?? (await defaultBranch(o.repo));
+
+async function conflicted(o: AttemptInput, view: PrView): Promise<Attempt> {
+  const base = await baseOf(o, view).catch(() => undefined);
+  const error = `The PR conflicts with ${base ?? "its base branch"}, so GitHub can't merge it.`;
   log("engine", "merge_conflict", { pr: o.pr, error }, o.task);
   return { error, conflict: { base } };
 }
@@ -122,10 +126,12 @@ function hold(o: AttemptInput, reasons: Reason[]): Attempt {
 async function finish(o: AttemptInput, view: PrView, by: "gate" | "user"): Promise<Attempt> {
   const sha = view.sha;
   if (!sha) return { error: "Couldn't read the PR's head commit from GitHub, so Ratchet didn't merge it." };
+  // Found before merging, so a failure here can't lose track of a merge that happened.
+  const base = await baseOf(o, view);
   const err = await o.forge.merge(o.repo, o.pr, sha);
   if (err) { log("engine", "merge_failed", { pr: o.pr, by, error: err }, o.task); return { error: err, ...(isConflict(err) ? { conflict: { base: view.base ?? o.base } } : {}) }; }
   recordMerge(o.repo, { task: o.task, pr: o.pr, sha, by }, (o.now ?? Date.now)());
   log("engine", by === "gate" ? "gate_allow" : "merge_by_user", { pr: o.pr, sha, risk: o.risk }, o.task);
   log("engine", "merged", { pr: o.pr, sha, by }, o.task);
-  return { merged: true, sha, base: view.base ?? o.base ?? "main" };
+  return { merged: true, sha, base };
 }
