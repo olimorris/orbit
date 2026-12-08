@@ -13,7 +13,7 @@ import { KeyCodes } from "@opentui/core/testing";
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
-import { App, slashMatches } from "../src/tui/app.tsx";
+import { App, PANEL_WIDTH, slashMatches } from "../src/tui/app.tsx";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { chipRows } from "../src/tui/panel.tsx";
@@ -338,6 +338,9 @@ test("the chat stays put while you're scrolled up, and follows again at the bott
   await settle(t);
   const read = t.captureCharFrame();
   expect(read).not.toContain("line 29");
+  // The panel and the input's rule carry spinners, so only the chat's scrolled rows are compared.
+  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 130 - PANEL_WIDTH)).filter((l) => /line \d+/.test(l));
+  expect(rows(read)).not.toEqual([]);
   t.model.notice("a new notice");
   t.model.stream("streamed reply");
   t.model.stream("\n\nand more of it");
@@ -345,7 +348,7 @@ test("the chat stays put while you're scrolled up, and follows again at the bott
   t.model.warn("a warning");
   await settle(t);
   await settle(t);
-  expect(t.captureCharFrame()).toBe(read);
+  expect(rows(t.captureCharFrame())).toEqual(rows(read));
   for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 5, "down");
   await settle(t);
   expect(t.captureCharFrame()).toContain("a warning");
