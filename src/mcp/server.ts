@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
+import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
@@ -34,7 +35,7 @@ export class RpcError extends Error {
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
-function tools(engine: Engine, store: TaskStore): Tool[] {
+function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
   return [
     {
       name: "create_task",
@@ -126,14 +127,14 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
     },
     {
       name: "update_roadmap",
-      description: "Write ROADMAP.md in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. It's the only way you change a file. Call it when the plan changes, after the user agrees.",
+      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. It's the only way you change a file. Call it when the plan changes, after the user agrees.`,
       properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
       required: ["markdown"],
       async run(args) {
         const markdown = (args.markdown as string).trim();
         if (!markdown) throw new RpcError(-32602, "markdown can't be empty.");
-        await Bun.write(join(store.repo, "ROADMAP.md"), markdown + "\n");
-        return `Wrote ROADMAP.md (${markdown.split("\n").length} lines).`;
+        await Bun.write(join(store.repo, roadmap), markdown + "\n");
+        return `Wrote ${roadmap} (${markdown.split("\n").length} lines).`;
       },
     },
     {
@@ -238,9 +239,9 @@ function checkArgs(tool: Tool, args: unknown): Args {
  * "all" is the orchestrator's: task tools and knowledge tools. "knowledge" is knowledge tools alone. A stage agent's
  * Grant gives its own submit tool, report_blocked, report_progress and the knowledge tools, and ties every call to its task and role.
  */
-export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all") {
+export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap) {
   const grant = typeof scope === "object" ? scope : undefined;
-  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store), ...knowledgeTools(store.repo)] : knowledgeTools(store.repo);
+  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap), ...knowledgeTools(store.repo)] : knowledgeTools(store.repo);
   const info = { name: "ratchet", version: "0.0.0" };
   const capabilities = { tools: {} };
 
@@ -310,8 +311,8 @@ export function createServer(engine: Engine, store: TaskStore, scope: "all" | "k
  * that grant's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
  * tool. No body means the message takes no answer, which is a 202.
  */
-export function createRouter(engine: Engine, store: TaskStore) {
-  const server = createServer(engine, store);
+export function createRouter(engine: Engine, store: TaskStore, roadmap?: string) {
+  const server = createServer(engine, store, "all", roadmap);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
   async function handle(path: string, message: any): Promise<{ status: number; body?: object }> {
@@ -337,8 +338,8 @@ export function createRouter(engine: Engine, store: TaskStore) {
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
-export function serveMcp(engine: Engine, store: TaskStore): { url: string; agentUrl: string; stop(): void } {
-  const router = createRouter(engine, store);
+export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string): { url: string; agentUrl: string; stop(): void } {
+  const router = createRouter(engine, store, roadmap);
   const http = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
