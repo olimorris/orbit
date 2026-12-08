@@ -1,0 +1,204 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SessionOptions } from "../src/acp/session.ts";
+import { startRuntime, type Runtime } from "../src/runtime.ts";
+import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
+import type { SessionInfo } from "../src/supervisor/wire.ts";
+import type { StartAgent } from "../src/tasks/engine.ts";
+
+setDefaultTimeout(30_000);
+
+const running: Runtime[] = [];
+afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+
+async function repo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-rt-"));
+  await $`git init -q -b main`.cwd(dir);
+  return dir;
+}
+const file = (dir: string) => join(dir, ".ratchet/state/orchestrator-queue.json");
+const saved = (dir: string) => JSON.parse(readFileSync(file(dir), "utf8"));
+const seed = (dir: string, queue: object) => Bun.write(file(dir), JSON.stringify(queue));
+
+const orchestratorSession: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, images: true };
+
+/** An agent session that records its prompts. end finishes the oldest one still running. */
+function agent() {
+  const prompts: string[] = [];
+  const ends: (() => void)[] = [];
+  let closed = false;
+  const session = {
+    images: true,
+    prompt(text: string) { prompts.push(text); return new Promise<void>((r) => ends.push(r)); },
+    async cancel() {},
+    close() { closed = true; },
+  };
+  return { session, prompts, end: () => ends.shift()!(), isClosed: () => closed };
+}
+
+/** A fake supervisor client. replay is what it kept: sent on attach, as the client does with held messages. */
+function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: string })[] = []) {
+  const a = agent();
+  const starts: SessionOptions[] = [];
+  let onEvent: (e: ClientEvent) => void = () => {};
+  let onEnd: (turn: string, error: string | undefined) => void = () => {};
+  const client: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> = {
+    welcome: { protocol: 1, mcp: "", changed: [], sessions },
+    async start(o) { starts.push(o); onEvent = o.onEvent; return { id: "new", ...a.session }; },
+    attach(id, event, end) {
+      onEvent = event;
+      onEnd = end ?? onEnd;
+      for (const m of replay) "end" in m ? onEnd(m.end, undefined) : onEvent(m);
+      return { id, ...a.session };
+    },
+    async setMeta() {},
+  };
+  return { ...a, client, starts, event: (e: ClientEvent) => onEvent(e), turnEnd: (turn: string) => onEnd(turn, undefined) };
+}
+
+async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestrator?: StartAgent) {
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup?.client, agents: orchestrator && { orchestrator } });
+  running.push(r);
+  await r.ready;
+  return r;
+}
+
+async function until(check: () => unknown) {
+  for (let i = 0; i < 400; i++) {
+    if (check()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error("timed out");
+}
+
+const chat = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "orchestrator" ? [i.text] : i.kind === "tool" ? [`tool ${i.title} ${i.status}`] : []));
+const tokens = (input: number) => ({ kind: "tokens" as const, input, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+test("without a supervisor nothing is saved, and reload waits for the turn and refuses messages", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  let reloaded = false;
+  const reload = r.reload().then(() => { reloaded = true; });
+  await r.say("two");
+  expect(r.model.state.items.some((i) => i.kind === "notice" && i.text.includes("didn't get that"))).toBe(true);
+  await Bun.sleep(200);
+  expect(reloaded).toBe(false);
+  a.end();
+  await reload;
+  expect(a.prompts).toEqual(["one"]);
+  expect(existsSync(file(dir))).toBe(false);
+});
+
+test("a running turn is taken over, rebuilt in the chat and ended", async () => {
+  const dir = await repo();
+  const sup = supervisor([{ ...orchestratorSession, turn: "t1" }], [
+    { kind: "text", text: "Look", seen: true },
+    { kind: "tool", id: "a", title: "Read", status: "completed", seen: true },
+    { ...tokens(100), seen: true },
+    { kind: "text", text: "ing. " },
+    tokens(7),
+  ]);
+  const r = await start(dir, sup);
+  expect(sup.starts).toEqual([]);
+  expect(r.model.state.busy).toBe(true);
+  sup.event({ kind: "text", text: "Done." });
+  expect(chat(r)).toEqual(["Look", "tool Read completed", "ing. Done."]);
+  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator.json"), "utf8")).input).toBe(7);
+  sup.turnEnd("t1");
+  await r.idle();
+  expect(r.model.state.busy).toBe(false);
+  expect(sup.prompts).toEqual([]);
+});
+
+test("a thread reply's turn rebuilds in its thread and is saved once", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [], news: [], running: { thread: "T1" } });
+  const sup = supervisor([{ ...orchestratorSession, turn: "t1" }], [{ kind: "text", text: "It's ", seen: true }]);
+  const r = await start(dir, sup);
+  sup.event({ kind: "text", text: "fine." });
+  sup.turnEnd("t1");
+  await r.idle();
+  expect(chat(r)).toEqual([]);
+  const thread = join(dir, ".ratchet/state/tasks/T1/thread.jsonl");
+  await until(() => existsSync(thread));
+  await Bun.sleep(50);
+  const lines = readFileSync(thread, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  expect(lines.map((l) => l.text)).toEqual(["It's fine."]);
+  expect(saved(dir).running).toBeUndefined();
+});
+
+test("a turn that ended while Ratchet was down is closed, then the next message goes", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{ text: "next" }], news: [], running: {} });
+  const sup = supervisor([orchestratorSession], [{ kind: "text", text: "All done." }, { end: "t1" }]);
+  const r = await start(dir, sup);
+  await until(() => sup.prompts.length === 1);
+  expect(sup.prompts).toEqual(["next"]);
+  sup.event({ kind: "text", text: "On it." });
+  sup.end();
+  await r.idle();
+  expect(chat(r)).toEqual(["All done.On it."]);
+});
+
+test("queued messages and news survive a reload and go in order after the rejoined turn", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [], news: [{ text: "T1 merged" }], running: {} });
+  const first = supervisor([{ ...orchestratorSession, turn: "t1" }]);
+  const a = await start(dir, first);
+  void a.say("two");
+  // The turn is still running, and reload doesn't wait for it.
+  await a.reload();
+  void a.say("three");
+  expect(a.model.state.items.some((i) => i.kind === "notice" && i.text.includes("didn't get that"))).toBe(false);
+  expect(saved(dir)).toMatchObject({ turns: [{ text: "two" }, { text: "three" }], news: [{ text: "T1 merged" }], running: {} });
+  a.stop();
+  running.splice(0);
+  expect(first.isClosed()).toBe(false);
+
+  const second = supervisor([{ ...orchestratorSession, turn: "t1" }]);
+  const b = await start(dir, second);
+  await Bun.sleep(50);
+  expect(second.prompts).toEqual([]);
+  second.turnEnd("t1");
+  await until(() => second.prompts.length === 1);
+  second.end();
+  await until(() => second.prompts.length === 2);
+  second.end();
+  await b.idle();
+  expect(second.prompts).toEqual(["[Ratchet updates]\n- T1 merged\n\ntwo", "three"]);
+  expect(saved(dir)).toEqual({ turns: [], news: [] });
+});
+
+test("with no orchestrator session, a fresh one gets what was saved, and a quit clears the file", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{ text: "hello" }], news: [{ text: "T2 blocked" }], running: {} });
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  await until(() => sup.prompts.length === 1);
+  expect(sup.starts.map((o) => o.role)).toEqual(["orchestrator"]);
+  expect(sup.prompts).toEqual(["[Ratchet updates]\n- T2 blocked\n\nhello"]);
+  sup.end();
+  await r.idle();
+  r.stop();
+  running.splice(0);
+  expect(existsSync(file(dir))).toBe(false);
+  expect(sup.isClosed()).toBe(true);
+});
+
+test("a restored wake-up with no news sends nothing and doesn't leave the chat busy", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{}], news: [] });
+  const sup = supervisor([orchestratorSession]);
+  const r = await start(dir, sup);
+  await until(() => saved(dir).turns.length === 0);
+  expect(r.model.state.busy).toBe(false);
+  expect(r.isIdle()).toBe(true);
+  expect(sup.prompts).toEqual([]);
+});
