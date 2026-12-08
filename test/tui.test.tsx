@@ -325,6 +325,67 @@ test("a full chat still shows the Tasks count, and your message brings you back 
   expect(captureCharFrame()).toContain("my question");
 });
 
+test("the chat stays put while you're scrolled up, and follows again at the bottom", async () => {
+  const t = await setup(130, 20);
+  for (let i = 0; i < 30; i++) t.model.notice("line " + i);
+  await settle(t);
+  for (let i = 0; i < 3; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const read = t.captureCharFrame();
+  expect(read).not.toContain("line 29");
+  t.model.notice("a new notice");
+  t.model.stream("streamed reply");
+  t.model.stream("\n\nand more of it");
+  t.model.tool("x1", "ls", "pending");
+  t.model.warn("a warning");
+  await settle(t);
+  await settle(t);
+  expect(t.captureCharFrame()).toBe(read);
+  for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 5, "down");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("a warning");
+  t.model.notice("followed again");
+  await settle(t);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("followed again");
+});
+
+for (const how of ["ctrl+u", "the mouse wheel"] as const) {
+  test(`a thread scrolled up with ${how} stays put, follows again at the bottom, and your reply jumps there`, async () => {
+    const t = await setup(130);
+    const add = (text: string) => t.model.addThread("T3", { kind: "say", from: "orchestrator", text });
+    const shown = async () => { await settle(t); await settle(t); return t.captureCharFrame(); };
+    const up = async () => {
+      if (how === "ctrl+u") t.mockInput.pressKey("u", { ctrl: true });
+      else for (let i = 0; i < 10; i++) await t.mockMouse.scroll(20, 8, "up");
+      return shown();
+    };
+    for (let i = 0; i < 60; i++) add("line " + i);
+    t.model.loadSeen({ T3: Date.now() + 1000 });
+    await toTasks(t);
+    const read = await up();
+    expect(read).not.toContain("line 59");
+    add("a new event");
+    // The status line above the thread may change, so only the scrolled rows are compared.
+    const rows = (f: string) => f.split("\n").filter((l) => /line \d+|a new event/.test(l));
+    expect(rows(await shown())).toEqual(rows(read));
+    for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
+    expect(await shown()).toContain("a new event");
+    add("followed again");
+    expect(await shown()).toContain("followed again");
+    expect(await up()).not.toContain("followed again");
+    t.mockInput.pressKey("i");
+    await settle(t);
+    await t.mockInput.typeText("my reply");
+    t.mockInput.pressEnter();
+    const replied = await shown();
+    expect(t.replies).toEqual(["T3: my reply"]);
+    expect(replied).toContain("my reply");
+    add("after the reply");
+    expect(await shown()).toContain("after the reply");
+  });
+}
+
 test("background steps share one block, apart from what you read", async () => {
   const { groupItems } = await import("../src/tui/app.tsx");
   expect(groupItems(["you", "tool", "notice", "record", "orchestrator", "notice", "warning"]))

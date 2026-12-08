@@ -571,7 +571,9 @@ export function App(props: AppProps) {
   // The chat follows new messages while you're at the bottom (sticky scroll). Scroll up and it stays where you put
   // it, until you send something.
   let chat: ScrollBoxRenderable | undefined;
-  createEffect(on(() => s.items.filter((x) => x.kind === "you").length, () => chat?.scrollTo(Infinity), { defer: true }));
+  // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
+  const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
+  createEffect(on(sentCount, () => chat?.scrollTo(Infinity), { defer: true }));
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
   // opens it too, so the screen is watched as well. The marker has a position only after layout.

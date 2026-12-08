@@ -131,6 +131,8 @@ The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet up
 
 On the chat, keys type into the input. Click the task panel to use keys there.
 
+Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
+
 ### In the chat
 
 Type `/` for Ratchet's commands:
