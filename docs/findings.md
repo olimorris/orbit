@@ -56,6 +56,7 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - A `wrapMode="none"` line that's too wide clips with no `…`, so a one-line element needs its own truncation.
 - `renderer.getPalette()` gives the terminal's own background and text colour. Don't hard-code a darker band for dark themes: a light theme needs it darker too, so step the background toward the text colour instead.
 - A revised spec's card reuses the first card's ID (`T1-spec`). Anything that finds a message by ID must skip answered ones, or it answers the old card and the new one stays waiting.
+- A column that's taller than its space shrinks its one-line texts to height 0. Rows vanish, and headers turn into the blank line of their margin, which looks like a Solid insert bug. Put a list that can grow in a `<scrollbox>` with `minHeight={0}`.
 
 ## Threads
 
