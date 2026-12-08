@@ -209,12 +209,12 @@ export const clip = (s: string, n: number) => {
 };
 
 /**
- * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens spent, and how full its context
- * is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
+ * What sits on the input's rule: tasks working, the orchestrator's adapter and model, the tokens in its context now, and how full that
+ * context is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
  */
 export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋", context?: number): string {
   const parts = (withW: boolean, withAgent: boolean, withContext: boolean) =>
-    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " spent", withContext && context !== undefined ? context + "% of context" : ""].filter(Boolean).join(" · ");
+    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
   const fits = [parts(true, true, true), parts(false, true, true), parts(false, false, true)].find((p) => p.length + 2 <= room);
   return fits ?? parts(false, false, false);
 }

@@ -49,6 +49,7 @@ export type State = {
   view: PanelView;
   planning: boolean;
   busy: boolean;
+  /** The tokens in the orchestrator's context window now. 0 until its agent reports them. Not saved. */
   tokens: number;
   /** How full the orchestrator's context window is, as a whole percent. Unset until its agent reports it. Not saved. */
   context?: number;

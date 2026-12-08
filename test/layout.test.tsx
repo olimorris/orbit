@@ -124,7 +124,7 @@ for (const width of [80, 100, 130, 170]) {
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // The reply label and the status share the rule, and neither is dropped.
-      if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M spent ─/);
+      if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
       // The thread's header carries the task's total, on its one line. A task with none has no token part.
       if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*  spec.* {2,}(\d+\/\d+ · )?3\.4M tokens/);
@@ -172,6 +172,6 @@ for (const width of [80, 100, 130, 170]) {
     open.push(t);
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
-    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M spent( · 100% of context)? ─/);
+    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( · 100% context)? ─/);
   });
 }

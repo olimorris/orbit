@@ -205,27 +205,24 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
   expect(pickChoice({}, "approve")).toBe("approve");
 });
 
-test("orchestrator tokens are saved, add up across restarts, and the rule shows only the orchestrator's", async () => {
+test("orchestrator tokens are saved, add up across restarts, and stay off the rule", async () => {
   const dir = await tempRepo();
   const spends: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
   const file = join(dir, ".ratchet/state/orchestrator.json");
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   await remote(dir, "say", ["hi"]);
   await s1.runtime.idle();
-  await until(() => s1.runtime.model.state.tokens === 175);
+  expect(s1.runtime.model.state.tokens).toBe(0);
   expect(await Bun.file(file).json()).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
   await s1.stop();
-  // A task's tokens stay out of the rule's count: ratchet summary has them.
+  // The rule shows context tokens, so neither the saved total nor a task's tokens reach it.
   await new TaskStore(dir).save({ id: "T9", title: "x", stage: "merge", status: "done", owned: [], tokens: { implement: { input: 5000, output: 500, cacheRead: 0 } } });
 
   const s2 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   running.push(s2);
-  await until(() => s2.runtime.model.state.tokens === 175);
-  expect(s2.runtime.model.state.tokens).toBe(175);
   await remote(dir, "say", ["again"]);
   await s2.runtime.idle();
-  await until(() => s2.runtime.model.state.tokens === 350);
-  expect(s2.runtime.model.state.tokens).toBe(350);
+  expect(s2.runtime.model.state.tokens).toBe(0);
   expect(await Bun.file(file).json()).toEqual({ input: 200, output: 100, cacheRead: 2000, cacheWrite: 50 });
 });
 
