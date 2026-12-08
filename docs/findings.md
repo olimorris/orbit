@@ -207,3 +207,59 @@ From `scripts/spike/` (ADR 0019). Bun 1.4.5, claude-agent-acp 0.114.0, codex-acp
 - Claude Code refuses a bare `sleep 25` from its shell tool and ends the turn asking what to do. A test that needs a long command should use something like `bun -e "await Bun.sleep(25000)"`.
 - A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then idle with `stopReason: "error"`. The session still starts, so a login check doesn't catch it. So the Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
 - Not checked: the Codex mid-turn kill, because the API key was out of quota. The build tasks must check it before relying on it. Also not checked: a permission request or MCP call held across one, and how long either agent waits on a slow MCP call.
+
+## Repo- and agent-specific rules
+
+Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reproduced live. The `src/acp/` merge hold is already gone. Line numbers are as of this audit.
+
+### Repo assumptions
+
+- **High** - `src/mcp/server.ts:135` (told to by `prompts/orchestrator.md:7`): `update_roadmap` replaces the repo's own `ROADMAP.md` in your checkout. A tracked one is left dirty, which also stops the local base update. Fix: keep the roadmap under `.ratchet/`, or make the path a setting.
+- **Medium** - `src/tasks/git.ts:89`: a new worktree has no untracked setup (`.env`, virtualenv, submodules, installed packages), so checks can fail for reasons the worker can't fix. Fix: add a worktree setup hook.
+- **Medium** - `src/tasks/engine.ts:944` and `:686`: output a check or tool writes that isn't gitignored counts as an edit outside owned paths. It fails later checks, or is deleted after a worker turn. Fix: count only what the worker's turn changed, not what checks made.
+- **Medium** - `src/config/workflow.ts:50`: `SPEC.md` and `GLOSSARY.md` are shared by default. A repo using those names for something else gets parallel edits and conflicts. Fix: default `shared` to `[]` and set it in this repo's `workflow.yaml`.
+- **Medium** - `prompts/orchestrator.md:8`: the orchestrator is told `SPEC.md` and `GLOSSARY.md` never make tasks wait, whatever `shared` says. Fix: build the sentence from `workflow.shared`.
+- **Medium** - `src/commands/init.ts:15` and `:23`: only `package.json` scripts become checks. Other repos get none, and `init` doesn't say so. Fix: say no checks were found, and add a `doctor` warning.
+- **Medium** - `prompts/reviewer.md:3`: reviewers are told the checks ran and passed, even when `done.checks` is empty. Fix: say which checks ran, or that none did.
+- **Medium** - `src/tasks/git.ts:158` and `:164`: commits and PR titles are forced to conventional commits, and your commit hooks run on them. A repo with another convention blocks the task or gets wrong titles. Fix: make the message format a setting.
+- **Low** - `prompts/orchestrator.md:10`: every repo's orchestrator is told about tasks that change Ratchet itself. Fix: add the line only when the repo is Ratchet's.
+- **Low** - `src/cli.ts:32`: help says to "scaffold the test repo first", which only exists in Ratchet's repo. Fix: drop the clause.
+
+### Agent assumptions
+
+- **Medium** - `src/config/workflow.ts:45` and `:53`: with no config, every role is Claude (`opus`, `sonnet`). A Codex-only user can't run anything until each role is set. Fix: one default-agent setting, with no model names.
+- **Medium** - `src/commands/doctor.ts:61`: a missing Claude login is a failure even when no role uses Claude. Fix: warn only, as for Codex.
+- **Medium** - `src/config/workflow.ts:71` (and `src/commands/doctor.ts:136`): an unknown agent name silently runs Claude. `doctor` misses it for the orchestrator and `escalate`. Fix: refuse unknown names.
+- **Medium** - `src/tasks/engine.ts:669` and `:1265`: only a Codex worker is checked for moving or pushing its branch. A Claude worker has just the command scan, which misses scripts and aliases. Fix: check every agent.
+- **Medium** - `src/tasks/engine.ts:554` (with `:656`): the spec agent runs in your checkout with no after-turn check. Codex has its sandbox, but a Claude one can still write files there through Bash. Fix: give it a `watch`, or limit its Bash as the orchestrator's is.
+- **Medium** - `src/acp/limits.ts:6`, used at `src/tasks/engine.ts:1527`: the usage-limit match is on agent text. Codex's "Quota exceeded" isn't matched, and any reply that says "usage limit ... reset" blocks a finished step, labelled "Claude usage limit". Fix: detect limits in `session.ts` from the stop error.
+- **Medium** - `src/tasks/engine.ts:206`: an agent that reports no token usage never trips a budget, and nothing says so. Fix: warn once, and add a `doctor` line.
+- **Low** - `src/guard/owned.ts:42`: owned paths for Claude rest on a `bun` hook command. If it can't run, Claude Code lets the edit through, and only the after-turn revert remains. Fix: use `process.execPath`.
+- **Low** - `src/mcp/server.ts:88`: `overrule` gives `claude-opus` as a reviewer name, but names are `claude/opus`. Fix: correct the example.
+- **Known** - `src/tasks/engine.ts:711` (and `:722`): only a Codex read-only session is checked for moving the branch. Fix: check every agent.
+
+### Setup assumptions
+
+- **High** - `src/tasks/git.ts:195`, `:207`, `:226`: any remote counts, but everything uses `origin`. With a remote of another name, every PR blocks. Fix: use the branch's configured remote, or check for `origin` in `doctor`.
+- **High** - `src/tasks/git.ts:216` and `src/commands/doctor.ts:50`: PRs need GitHub. With a GitLab or other remote, `doctor` can pass and every task then blocks at merge. Fix: have `doctor` check the remote is GitHub, and finish on the branch otherwise.
+- **Medium** - `src/tasks/git.ts:216`: PRs always open as drafts. Some GitHub plans refuse drafts on private repos, so the task blocks. Fix: retry without `--draft` and keep the merge gate.
+- **Medium** - `src/merge/forge.ts:54`: with `maxRisk` set, a repo whose rules API can't be read has every PR held, and the reason blames `gh auth status`. Fix: name permission and plan limits, and `merge.required`, in the reason (`src/merge/gate.ts:182`).
+- **Medium** - `src/commands/doctor.ts:122`: only a top-level `merge:` is read, so the required-checks warning never shows for `stages.merge`. Fix: use `loadWorkflow`.
+- **Low** - `src/tasks/git.ts:230`: the default branch falls back to `main` when origin can't be asked and `origin/HEAD` is unset. A `master` or `trunk` repo offline targets the wrong branch. Fix: fail with a message.
+- **Low** - `src/merge/deliver.ts:64`, `:82`, `:112`, `:130`: `main` is assumed when neither GitHub nor the task names a base. Rare. Fix: use `defaultBranch`.
+- **Low** - `src/commands/doctor.ts:125`: required checks are read for the checked-out branch, else `main`. Fix: use `defaultBranch`.
+- **Low** - `src/commands/serve.ts:85`: a deep repo path can't run `ratchet serve` (socket path limit). The error is clear. Fix: put the socket in a short temp path.
+- **Low** - `src/tasks/git.ts:180` and `src/hooks.ts:36`: checks and hooks need `sh`, so plain Windows fails. Fix: say macOS and Linux only, or check in `doctor`.
+- **Low** - `src/tui/clipboard.ts:28`: pasting a clipboard image works only on macOS, and elsewhere does nothing (`src/tui/app.tsx:452`). Fix: show a notice.
+
+### Silent behaviour
+
+- **Medium** - `src/tasks/git.ts:75`: if the fetch fails (offline, no `origin`), a task starts from your local HEAD, whatever is checked out. Only the log says. Fix: post a notice.
+- **Medium** - `src/merge/sync.ts:22`: your local base isn't updated after a merge (other branch, diverged, fetch or merge failed), and only the log says. Fix: post the skip reason.
+- **Medium** - `src/tasks/engine.ts:1189` (and `:1126`): a failed fetch skips the rebase, and the PR opens against GitHub's default branch, even for a stacked task. Fix: post a notice.
+- **Low** - `src/tasks/engine.ts:1457`: a worktree with uncommitted changes is kept, logged only. Fix: say where it is.
+- **Low** - `src/tasks/engine.ts:765`: research notes that fail to save are logged only. Fix: add a thread line.
+- **Low** - `src/config/workflow.ts:82`, `:126`, `:129`, `:153`: a badly shaped hook, `maxReviews`, `shared` or MCP server is ignored. A bad `postMerge` runs the default instead. Fix: report each in `doctor` and at launch.
+- **Low** - `src/runtime.ts:94`: if the orchestrator failed to start, later messages get no answer after the first error notice. Fix: repeat the reason on each message.
+- **Known** - `src/merge/sync.ts:26`: a dirty tree skips the local base update. Fix: post a notice.
+- **Known** - `src/tasks/engine.ts:522` (and `:284`): dropped tasks leave their PRs open. Fix: close the PR, or say it's still open.
