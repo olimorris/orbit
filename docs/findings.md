@@ -195,3 +195,15 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - It only bites in a linked worktree. There `git rev-parse --git-dir` is absolute. In a plain clone it's `.git`, and `join(undefined, ".git")` throws first, so a clone can't reproduce it.
 - The test log goes elsewhere, so `.ratchet/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
 - Rule for tests: never run git code where the cwd could fall through to the enclosing repo. Give every task that can reach a git step a `worktree` in a repo the test made.
+
+## Supervisor spike (8 Dec 2026)
+
+From `scripts/spike/` (ADR 0019). Bun 1.4.5, claude-agent-acp 0.114.0, codex-acp 2.13.0.
+
+- Bun's `socket.write` on a unix socket takes only what fits: 8192 bytes of a 4 MB write. The rest is gone unless you keep it and send it on `drain`. It doesn't throw.
+- `Bun.listen({ unix })` fails with `EADDRINUSE` when any file is at the path, live socket or not. `stop(true)` removes the socket file, but a killed process leaves it.
+- Both adapters exit on their own when their parent is SIGKILLed, since their stdin closes. Not checked: whether a command an agent is running dies with them.
+- An agent keeps working with nobody listening. Claude ran two more commands while the client was down, and the SDK's `nextUpdate` delivered every update.
+- Claude Code refuses a bare `sleep 25` from its shell tool and ends the turn asking what to do. A test that needs a long command should use something like `bun -e "await Bun.sleep(25000)"`.
+- A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then idle with `stopReason: "error"`. The session still starts, so a login check doesn't catch it. So the Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
+- Not checked: the Codex mid-turn kill, because the API key was out of quota. The build tasks must check it before relying on it. Also not checked: a permission request or MCP call held across one, and how long either agent waits on a slow MCP call.
