@@ -142,6 +142,8 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 | `/reload` | Start Ratchet again on the code on disk. Working tasks carry on |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
+| `/mcp` | List the MCP servers you've added to the orchestrator |
+| `/mcp add <name> <url or command>` | Add an MCP server. The orchestrator starts a fresh conversation |
 | `/keys` | Show every key |
 | `/quit` | Quit Ratchet |
 

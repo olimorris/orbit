@@ -1,8 +1,9 @@
 import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
 import { loadDemo } from "./tui/demo.ts";
 import { usageLimit } from "./acp/limits.ts";
-import { killAgents, startAgent, type AgentSession, type Image } from "./acp/session.ts";
-import { loadSettings, loadWorkflow } from "./config/workflow.ts";
+import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
+import { addMcpServer, loadSettings, loadWorkflow } from "./config/workflow.ts";
+import { homedir } from "node:os";
 import { Engine } from "./tasks/engine.ts";
 import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
@@ -21,6 +22,11 @@ const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, impor
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent. */
 export type Routed = { to: "spec agent" | "orchestrator"; sent: boolean; text: string };
 
+/** The words of a command line. Quotes keep a word with spaces together. */
+const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["'])+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a ?? b));
+
+const MCP_USAGE = "Usage: /mcp add <name> <url>, or /mcp add <name> <command> [args...]. /mcp lists them.";
+
 /**
  * Everything Ratchet does that isn't drawing: config, log, model, engine, MCP server, halt watcher and the
  * orchestrator. The TUI draws it, and `ratchet serve` lets an agent drive it with no screen.
@@ -30,13 +36,16 @@ export async function startRuntime(opts: {
   demo: boolean;
   /** Replaces the agent processes. Tests pass fakes. `start` runs workers, reviewers and spec agents, `orchestrator` the orchestrator. */
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
+  /** Where the personal config lives. Tests pass a temp directory. */
+  home?: string;
 }) {
+  const home = opts.home ?? homedir();
   const model = createModel();
   if (opts.demo) loadDemo(model);
   let releaseRepo = () => {};
 
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
-    loadWorkflow(opts.cwd), loadSettings(opts.cwd), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
+    loadWorkflow(opts.cwd), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
@@ -44,7 +53,7 @@ export async function startRuntime(opts: {
   ] as const;
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
-    initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: settings, workflow });
+    initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
     // ratchet reset refuses while this file names a live process.
     releaseRepo = claimRepo(opts.cwd);
     for (const [event, fn] of onCrash) process.on(event, fn);
@@ -145,7 +154,10 @@ export async function startRuntime(opts: {
 
   // Whether the orchestrator's session has reported its context size, and whether the chat has said it doesn't.
   let sized = false, toldUnsized = false;
-  const ready = (opts.agents?.orchestrator ?? startAgent)({
+  // The servers you added. ACP takes them only when a session starts, so adding one starts a new session.
+  let servers: McpServer[] = settings.orchestrator.mcpServers ?? [];
+  let stopped = false;
+  const startOrchestrator = () => (opts.agents?.orchestrator ?? startAgent)({
     cwd: opts.cwd,
     agent: settings.orchestrator.agent,
     model: settings.orchestrator.model,
@@ -157,7 +169,7 @@ export async function startRuntime(opts: {
     settings: guardSettings([], "orchestrator"),
     // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.
     headless: true,
-    mcp: mcp ? [{ name: "ratchet", url: mcp.url }] : [],
+    mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
     onEvent(e) {
       // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
       if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
@@ -179,10 +191,11 @@ export async function startRuntime(opts: {
         // Fails closed: no size, no context part on the rule, and the chat says why.
         if (!opts.demo && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
       }
-      else if (e.kind === "commands") model.setCommands(e.commands);
+      else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
       else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
     },
-  }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
+  }).then((s) => { if (stopped) s.close(); else orchestrator = s; }).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
+  let ready = startOrchestrator();
 
   /** The agent and model on a task now, for its thread's header. */
   const name = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
@@ -236,8 +249,43 @@ export async function startRuntime(opts: {
   /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
   const decide = async (id: string, choice: "approve" | "reject") => { if (!opts.demo) await engine.decide(id, choice); };
 
+  /**
+   * /mcp in the chat. args is what follows it: nothing lists the added servers, and "add <name> <target...>" saves one
+   * and starts a fresh orchestrator session that has it. It runs without a pause up to the restart, so no turn can start in between.
+   */
+  const mcpCommand = (args = "") => {
+    const [verb, serverName, target, ...rest] = words(args);
+    const refuse = (why: string) => model.notice(why, "bad");
+    if (!verb) {
+      if (!servers.length) return model.notice("No MCP servers added. " + MCP_USAGE);
+      for (const s of servers) model.notice(`MCP server ${s.name}: ${s.url || [s.command, ...((s as { args?: string[] }).args ?? [])].join(" ")}`);
+      return;
+    }
+    if (verb !== "add" || !serverName || !target) return refuse(MCP_USAGE);
+    if (serverName.toLowerCase() === "ratchet") return refuse(`The name "${serverName}" is Ratchet's own server. Pick another.`);
+    const isUrl = /^https?:\/\//i.test(target);
+    if (isUrl && rest.length) return refuse(MCP_USAGE);
+    if (opts.demo) return refuse("The demo can't add MCP servers.");
+    if (reloading) return refuse("Ratchet is reloading. Add the server once it's back.");
+    if (!isIdle()) return refuse(`The orchestrator is busy, so ${serverName} wasn't added. Try again when it's idle.`);
+    // A command that isn't there would stop the orchestrator starting, now and on every later launch.
+    if (!isUrl && !findCommand(target, opts.cwd)) return refuse(`There's no command "${target}", so ${serverName} wasn't added.`);
+    const server: McpServer = isUrl ? { name: serverName, url: target } : { name: serverName, command: target, args: rest };
+    try { servers = addMcpServer(opts.cwd, server, home); }
+    catch (e) { logError("engine", "mcp_add", e); return refuse(`Couldn't add ${serverName}: ${e instanceof Error ? e.message : e}`); }
+    log("engine", "mcp_added", { name: serverName });
+    model.notice(`Added the MCP server ${serverName}. The orchestrator starts a fresh conversation to get it.`);
+    // Turns wait on ready, so a message sent now goes to the new session.
+    ready = ready.then(async () => {
+      orchestrator?.close();
+      orchestrator = undefined;
+      if (!stopped) await startOrchestrator();
+    });
+  };
+
   return {
     model,
+    mcpCommand,
     engine,
     orchestratorName,
     agentFor,
@@ -248,7 +296,7 @@ export async function startRuntime(opts: {
     async idle() { while (!isIdle()) await Bun.sleep(50); },
     isIdle,
     /** Resolves when the orchestrator session has started, or failed to. */
-    ready,
+    get ready() { return ready; },
     /**
      * Answers a waiting message, for the a and r keys and for `ratchet decide` alike: the thread and the chat record it,
      * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
@@ -292,6 +340,7 @@ export async function startRuntime(opts: {
     },
     /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
+      stopped = true;
       clearInterval(watcher);
       for (const [event, fn] of onCrash) process.off(event, fn);
       engine.closeAll(); orchestrator?.close(); killAgents(); mcp?.stop();
