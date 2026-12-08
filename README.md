@@ -135,7 +135,7 @@ Each command runs with `sh -c` in the repo root, with no input. It gets Ratchet'
 | `RATCHET_SHA` | The merged head sha, on `postMerge` only |
 | `RATCHET_NOTE` | The task's note, such as why it blocked |
 
-Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, except that a reload gives queued hooks up to 10 seconds. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it.
+Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, but a reload waits for every queued hook. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it, and a reload. Quit to get out.
 
 A hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.ratchet/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
 
@@ -168,7 +168,7 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 
 | Command | What it does |
 | --- | --- |
-| `/reload` | Start Ratchet again on the code on disk. Working tasks carry on |
+| `/reload` | Start Ratchet again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
 | `/mcp` | List the MCP servers you've added to the orchestrator |
@@ -183,6 +183,16 @@ Picking one of the orchestrator's sends `/name args` to it as your message. Ratc
 Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
 
 Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images.
+
+### Reload
+
+`ratchet` and `ratchet serve` start a small supervisor. It holds the agents, and runs the rest of Ratchet as its child.
+
+`/reload` and `ratchet reload` replace only that child, so a reload takes seconds. It doesn't wait for agent turns. Agents keep running with their context, and the new Ratchet picks up their turns. It does wait for Ratchet's own work in hand: git commands, checks, opening a PR and hooks. `ratchet serve`'s commands fail for the moment it's down.
+
+If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
+
+A change to the supervisor's own code takes effect only after you quit and start Ratchet again. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
 ### Tokens
 
@@ -224,7 +234,7 @@ Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet se
 | `ratchet reply <task> "<text>"` | Reply in a task's thread |
 | `ratchet wait [--timeout <seconds>]` | Wait until something needs you or the run settles |
 | `ratchet stop` | Stop `ratchet serve` |
-| `ratchet reload` | Let running steps finish, then start `ratchet serve` again on the code on disk |
+| `ratchet reload` | Start `ratchet serve` again on the code on disk. Agents keep working |
 
 - `serve` listens on `.ratchet/state/ratchet.sock` and writes `.ratchet/state/serve.json`. It clears a stale socket and refuses to start while another serve in the repo is alive. It prints one line, then stays quiet: read `.ratchet/state/log.jsonl`. `stop`, SIGINT or SIGTERM stop it cleanly.
 - A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, merge, leave it), or `a` or `r`.

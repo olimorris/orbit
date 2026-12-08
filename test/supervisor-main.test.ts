@@ -1,0 +1,181 @@
+// The supervisor running the real `ratchet serve` as its child, with fake agents (ADR 0019).
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { SessionOptions } from "../src/acp/session.ts";
+import { remote } from "../src/commands/remote.ts";
+import { runningRatchet } from "../src/commands/reset.ts";
+import { halt } from "../src/halt/state.ts";
+import { runningServe } from "../src/reload.ts";
+import { supervise } from "../src/supervisor/main.ts";
+import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
+import { rpc, specMarkdown } from "./fixtures/stage.ts";
+
+setDefaultTimeout(60_000);
+
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(!!f()).toBe(true); };
+
+async function tempRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
+  await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
+  return dir;
+}
+
+type Fake = { options: SessionOptions; prompts: string[]; closed: boolean; end(text: string): void };
+
+/** Fake agents, held by the supervisor. A prompt runs until the test ends it. */
+function agents() {
+  const sessions: Fake[] = [];
+  const start = async (options: SessionOptions) => {
+    let finish = () => {};
+    const fake: Fake = {
+      options, prompts: [], closed: false,
+      end(text) { options.onEvent({ kind: "text", text }); options.onEvent({ kind: "done", stopReason: "end_turn" }); finish(); },
+    };
+    sessions.push(fake);
+    return {
+      prompt: (text: string) => { fake.prompts.push(text); return new Promise<void>((r) => (finish = r)); },
+      async cancel() {},
+      close() { fake.closed = true; },
+    };
+  };
+  return { sessions, start };
+}
+
+const repos: { dir: string; done: Promise<number> }[] = [];
+afterEach(async () => {
+  for (const { dir, done } of repos.splice(0)) {
+    rmSync(join(dir, "broken"), { force: true });
+    // A child may still be starting.
+    let over = false;
+    void done.then(() => { over = true; });
+    while (!over) { await remote(dir, "stop", []); await Bun.sleep(100); }
+  }
+});
+
+/** `ratchet serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. */
+async function serve() {
+  const dir = await tempRepo();
+  const a = agents();
+  const done = supervise({
+    repo: dir, args: ["serve"], start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
+    command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, cli, "serve"],
+  });
+  repos.push({ dir, done });
+  await until(() => runningServe(dir) !== undefined && a.sessions.length);
+  return { dir, done, ...a };
+}
+
+const pid = (dir: string) => readFileSync(join(dir, ".ratchet/state/ratchet.pid"), "utf8");
+/** Asks for a reload, and waits for the new part to be serving. */
+async function reload(dir: string) {
+  const first = runningServe(dir);
+  expect((await remote(dir, "reload", [])).out).toContain("Reloading. Agents keep working");
+  await until(() => ![undefined, first].includes(runningServe(dir)));
+}
+
+test("a reload mid-turn keeps the agent's session, and the new part finishes the turn", async () => {
+  const { dir, sessions } = await serve();
+  const orchestrator = sessions[0]!;
+  const url = orchestrator.options.mcp![0]!.url!;
+  void remote(dir, "say", ["hello", "--timeout", "1"]);
+  await until(() => orchestrator.prompts.length === 1);
+  expect(pid(dir)).toBe(String(process.pid));
+
+  await reload(dir);
+  expect(pid(dir)).toBe(String(process.pid));
+
+  orchestrator.end("Still here.");
+  await until(() => readFileSync(join(dir, ".ratchet/state/orchestrator-queue.json"), "utf8") === '{"turns":[],"news":[]}');
+  expect((await remote(dir, "chat", [])).out).toContain("Still here.");
+  expect(sessions).toHaveLength(1);
+  expect(orchestrator.closed).toBe(false);
+  // The MCP URL it was given still works.
+  expect((await rpc(url, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toContain("create_task");
+});
+
+test("a stage agent hands in after a reload, to the same link", async () => {
+  const { dir, sessions } = await serve();
+  const url = sessions[0]!.options.mcp![0]!.url!;
+  await rpc(url, "tools/call", { name: "create_task", arguments: { title: "Add a", brief: "Make a", owned: ["src/a.ts"] } });
+  const found = () => sessions.find((s) => s.options.role === "spec");
+  await until(() => found()?.prompts.length);
+  const spec = found()!;
+  await reload(dir);
+  const link = spec.options.mcp!.find((s) => s.name === "ratchet")!.url!;
+  expect((await rpc(link, "tools/call", { name: "submit_spec", arguments: { markdown: specMarkdown(["src/a.ts"], "SPEC") } })).result.isError).toBeFalsy();
+  spec.end("Done.");
+  expect((await remote(dir, "wait", ["--timeout", "20"])).out).toContain("  | SPEC");
+  expect(spec.prompts).toHaveLength(1);
+  expect(spec.closed).toBe(false);
+});
+
+test("a failed start keeps the agents and tries again", async () => {
+  const { dir, sessions, done } = await serve();
+  writeFileSync(join(dir, "broken"), "");
+  await remote(dir, "reload", []);
+  await until(() => existsSync(join(dir, "tries")) && readFileSync(join(dir, "tries"), "utf8").length >= 2);
+  expect(sessions[0]!.closed).toBe(false);
+  // ratchet reset still refuses with no reloadable part running.
+  expect(pid(dir)).toBe(String(process.pid));
+  rmSync(join(dir, "broken"));
+  await until(() => runningServe(dir) !== undefined);
+  expect((await remote(dir, "status", [])).code).toBe(0);
+  expect(sessions).toHaveLength(1);
+
+  // A quit stops every session and clears up.
+  await remote(dir, "stop", []);
+  expect(await done).toBe(0);
+  expect(sessions[0]!.closed).toBe(true);
+  expect(runningRatchet(dir)).toBeUndefined();
+  expect(existsSync(join(dir, ".ratchet/state/ratchet.pid"))).toBe(false);
+});
+
+test("a halt while the reloadable part is down stops every session", async () => {
+  const { dir, sessions } = await serve();
+  writeFileSync(join(dir, "broken"), "");
+  await remote(dir, "reload", []);
+  await until(() => existsSync(join(dir, "tries")));
+  expect(sessions[0]!.closed).toBe(false);
+  halt(dir);
+  await until(() => sessions[0]!.closed);
+});
+
+test("a child that exits 76 stops the supervisor with 76, and its socket folder goes", async () => {
+  const dir = await tempRepo();
+  expect(await supervise({ repo: dir, args: [], command: ["sh", "-c", 'echo "$RATCHET_SUPERVISOR" > socket; exit 76'] })).toBe(76);
+  const path = readFileSync(join(dir, "socket"), "utf8").trim();
+  expect(path).toStartWith("/tmp/ratchet-");
+  expect(existsSync(join(path, ".."))).toBe(false);
+});
+
+test("a supervisor with another protocol makes the reloadable part say why and exit 76", async () => {
+  const dir = await tempRepo();
+  const path = `/tmp/rsm-${process.pid}`;
+  let out: ReturnType<typeof sender<SupervisorMessage>>;
+  const receive = receiver<ClientMessage>(() => out.send({ kind: "refused", reason: "The supervisor speaks protocol 99, not 1." }));
+  const server = Bun.listen<undefined>({ unix: path, socket: { open: (s) => { out = sender<SupervisorMessage>(s); }, data: (_, c) => receive(c) } });
+  try {
+    const child = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, RATCHET_SUPERVISOR: path }, stderr: "pipe" });
+    expect(await child.exited).toBe(76);
+    expect(await new Response(child.stderr).text()).toContain("protocol 99, not 1. Ratchet has to start again in full.");
+  } finally {
+    server.stop(true);
+    rmSync(path, { force: true });
+  }
+});
+
+test("a ratchet that only inherited the supervisor's variables doesn't join it", async () => {
+  const { dir, sessions } = await serve();
+  const nested = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, RATCHET_SUPERVISOR: "/tmp/nowhere", RATCHET_SUPERVISOR_PID: "1" }, stderr: "pipe" });
+  expect(await nested.exited).toBe(1);
+  expect(await new Response(nested.stderr).text()).toContain("already running");
+  expect(sessions[0]!.closed).toBe(false);
+});

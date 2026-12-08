@@ -39,7 +39,7 @@ Headless, for an agent to run a live test with no TUI:
   ratchet reply <task> "<text>"       Reply in a task's thread (to the spec agent in spec, else the orchestrator)
   ratchet wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
   ratchet stop                        Stop ratchet serve
-  ratchet reload                      Let running steps finish, then start ratchet serve again on the code on disk
+  ratchet reload                      Start ratchet serve again on the code on disk. Agents keep working
   Add --json to any of these for JSON. say and reply also take --timeout (default 600).
 `;
 
@@ -101,18 +101,58 @@ if (cmd === "summary") {
   process.exit(0);
 }
 
+// ratchet and ratchet serve run twice: as the supervisor, which holds the agents, and as its child, the reloadable part
+// (ADR 0019). RATCHET_SUPERVISOR says which, and where the supervisor listens.
+// A ratchet run from inside Ratchet, such as by a ! command, can inherit it. Its parent isn't that supervisor.
+const parent = process.env.RATCHET_SUPERVISOR_PID;
+const socket = parent && Number(parent) !== process.ppid ? undefined : process.env.RATCHET_SUPERVISOR;
+delete process.env.RATCHET_SUPERVISOR;
+delete process.env.RATCHET_SUPERVISOR_PID;
+delete process.env.RATCHET_RESTARTS;
+
+if ((cmd === undefined || cmd === "serve") && !socket) {
+  if (cmd === "serve") {
+    const { runningServe } = await import("./reload.ts");
+    const other = runningServe(process.cwd());
+    if (other !== undefined) { console.error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`); process.exit(1); }
+  }
+  const { supervise } = await import("./supervisor/main.ts");
+  // The agent sessions' own handlers exit at once. The supervisor tidies up first.
+  for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
+  process.exit(await supervise({ repo: process.cwd(), args: Bun.argv.slice(2) }));
+}
+
+/** Connects to the supervisor. Exits when the two can't talk, so Ratchet starts again in full. */
+async function joinSupervisor(path: string) {
+  const { connect } = await import("./supervisor/client.ts");
+  try { return await connect(path); }
+  catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    if (!why.includes("speaks protocol")) throw e;
+    const { RESTART_EXIT } = await import("./reload.ts");
+    console.error(`${why} Ratchet has to start again in full.`);
+    process.exit(RESTART_EXIT);
+  }
+}
+
+/** A start that fails exits, even with the runtime's crash handlers on, so the supervisor can try again. */
+const failed = (e: unknown) => {
+  console.error(e instanceof Error ? e.stack ?? e.message : e);
+  process.exit(1);
+};
+
 if (cmd === "serve") {
-  const { serve } = await import("./commands/serve.ts");
   try {
-    const s = await serve(process.cwd());
+    const supervisor = await joinSupervisor(socket!);
+    const { serve } = await import("./commands/serve.ts");
+    const { RELOAD_EXIT } = await import("./reload.ts");
+    const s = await serve(process.cwd(), { supervisor });
     console.log(`Ratchet is serving on ${s.socket} (pid ${process.pid}). The log is .ratchet/state/log.jsonl. Stop it with: ratchet stop`);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void s.stop());
     await s.stopped;
-    if (s.reloaded()) { const { relaunch } = await import("./reload.ts"); await relaunch(); }
-    process.exit(0);
+    process.exit(s.reloaded() ? RELOAD_EXIT : 0);
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
+    failed(e);
   }
 }
 
@@ -124,10 +164,15 @@ if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "wait", "stop"
 }
 
 if (cmd === undefined || cmd === "--demo") {
-  // bunfig.toml's preload only applies when Bun runs from this folder, so load the JSX transform here.
-  await import("@opentui/solid/preload");
-  const { run } = await import("./tui/run.tsx");
-  await run({ cwd: process.cwd(), demo: cmd === "--demo" });
+  try {
+    const supervisor = cmd === undefined ? await joinSupervisor(socket!) : undefined;
+    // bunfig.toml's preload only applies when Bun runs from this folder, so load the JSX transform here.
+    await import("@opentui/solid/preload");
+    const { run } = await import("./tui/run.tsx");
+    await run({ cwd: process.cwd(), demo: cmd === "--demo", supervisor });
+  } catch (e) {
+    failed(e);
+  }
 } else {
   console.error(`Unknown command: ${cmd}.\n\n${help}`);
   process.exit(1);

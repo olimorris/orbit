@@ -77,8 +77,16 @@ The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it
 _Avoid_: max rounds
 
 **Reload**:
-Starting Ratchet again on the code on disk, with `/reload`. Running turns finish first, and working **Tasks** carry on in the new Ratchet.
+Starting the **Reloadable part** again on the code on disk, with `/reload`. **Agents** keep running in the **Supervisor**, and working **Tasks** carry on in the new part.
 _Avoid_: restart (that loses nothing only by luck), hot reload
+
+**Supervisor**:
+The small process you start. It holds every **Agent** session and the MCP listener, runs the **Reloadable part** as its child, and decides nothing about **Tasks**.
+_Avoid_: daemon, server, parent
+
+**Reloadable part**:
+Everything else of Ratchet, such as the engine and the TUI or `ratchet serve`. A **Reload** replaces it while the **Supervisor** keeps running.
+_Avoid_: client (only in the wire code), child
 
 **Slash command**:
 A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
