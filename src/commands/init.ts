@@ -75,7 +75,8 @@ export const configJson = JSON.stringify({ orchestrator: { agent: "claude", mode
 
 /** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. Returns lines to print. */
 export async function init(repo: string, force = false): Promise<{ ok: boolean; lines: string[] }> {
-  const files = { "workflow.yaml": workflowYaml(await detectChecks(repo)), "config.json": configJson };
+  const checks = await detectChecks(repo);
+  const files = { "workflow.yaml": workflowYaml(checks), "config.json": configJson };
   const existing: string[] = [];
   for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".ratchet", name)).exists()) existing.push(".ratchet/" + name);
   if (existing.length && !force) {
@@ -86,6 +87,7 @@ export async function init(repo: string, force = false): Promise<{ ok: boolean; 
   return { ok: true, lines: [
     "Wrote .ratchet/workflow.yaml: the lifecycle and its gates.",
     "Wrote .ratchet/config.json: the orchestrator's model and how many workers run at once.",
+    ...(checks.length ? [] : ["No checks found. Add them under `done.checks` in .ratchet/workflow.yaml."]),
     "Commit both, then run `ratchet doctor`.",
   ] };
 }

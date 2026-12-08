@@ -23,6 +23,14 @@ import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
 
+/** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Ratchet's own repo. */
+async function fitRepo(text: string, cwd: string, shared: string[]) {
+  // Ratchet's own repo is the one whose package.json is named ratchet.
+  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "ratchet", () => false);
+  const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Ratchet sorts out their merge conflicts.` : "";
+  return text.replace("{{shared}}", () => docs).replace(/^\{\{ratchet-repo\}\}(.*\n)/m, own ? "$1" : "");
+}
+
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent. */
 export type Routed = { to: "spec agent" | "orchestrator"; sent: boolean; text: string };
 
@@ -72,6 +80,7 @@ export async function startRuntime(opts: {
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
     loadWorkflow(opts.cwd), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
+  const instructions = (await fitRepo(orchestratorPrompt, opts.cwd, workflow.shared)).replaceAll("{{roadmap}}", () => settings.roadmap);
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
@@ -273,7 +282,7 @@ export async function startRuntime(opts: {
     model: settings.orchestrator.model,
     effort: settings.orchestrator.effort,
     role: "orchestrator",
-    instructions: [orchestratorPrompt.replaceAll("{{roadmap}}", () => settings.roadmap), settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
+    instructions: [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
     // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
     access: "read-only",
     settings: guardSettings([], "orchestrator"),

@@ -29,7 +29,7 @@ Usage:
   ratchet reset      Remove task worktrees, ratchet/t* branches and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Ratchet runs here
 
-Headless, for an agent to run a live test with no TUI (scaffold the test repo first):
+Headless, for an agent to run a live test with no TUI:
   ratchet serve                       Run Ratchet with no screen, in this repo. Leave it running
   ratchet say "<text>"                Chat with the orchestrator, and print its reply
   ratchet status                      Every task, and what waits on you, with the choices each offers
