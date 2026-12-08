@@ -13,7 +13,7 @@ import { mergesFile, recordMerge, runMerges } from "../src/merge/record.ts";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import * as git from "../src/tasks/git.ts";
-import { defaultWorkflow } from "../src/config/workflow.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
@@ -188,9 +188,9 @@ const agents: StartAgent = async (o) => ({
   async cancel() {}, close() {},
 });
 
-function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Forge, start: StartAgent = agents) {
+function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Forge, start: StartAgent = agents, workflow: Partial<Workflow> = {}) {
   const cards: Card[] = [], notices: string[] = [], updates: string[] = [], wakes: string[] = [], tasks = new Map<string, Task>();
-  const wf = { ...defaultWorkflow, merge: { ...defaultMerge, ...merge } };
+  const wf = { ...defaultWorkflow, ...workflow, merge: { ...defaultMerge, ...merge } };
   const store = new TaskStore(repo);
   const engine = new Engine(repo, wf, store, start, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u, wake) => { updates.push(u); if (wake) wakes.push(u); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
@@ -216,7 +216,7 @@ test("a task PR opens as a draft and Ratchet's code merges it when the gate pass
   expect(f.calls.filter((c) => c.startsWith("open")).length).toBe(1);
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   expect(h.cards.some((c) => c.id.includes("-merge-"))).toBe(false);
-  expect(h.updates.join("\n")).toContain("Ratchet merged its PR");
+  expect(h.updates.join("\n")).toContain("T1 passed review and Ratchet merged its PR");
 });
 
 test("with maxRisk none the PR waits on you with the rule in its thread, and a merges it", async () => {
@@ -231,11 +231,38 @@ test("with maxRisk none the PR waits on you with the rule in its thread, and a m
   expect(card.actions).toEqual(["merge", "leave it"]);
   expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  expect(h.updates.join("\n")).toContain("T1 passed review and its draft PR is open");
   await h.engine.decide(card.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   expect(h.tasks.get("T1")?.note).toContain("as you approved");
   expect(JSON.parse((await Bun.file(mergesFile(repo)).text()).trim()).by).toBe("user");
+});
+
+// The held and merged notes say what review the task got.
+for (const [name, maxReviews, opening] of [["no review ran", 0, "T1 had no review"], ["the reviewers wanted changes", 1, "T1's reviewers wanted changes"]] as const) {
+  test(`when ${name}, the held and merged notes say so`, async () => {
+    const wanting: StartAgent = async (o) => {
+      if (!o.instructions?.includes("You are a reviewer")) return agents(o);
+      return { async prompt() { await callTool(o, "submit_verdict", verdictArgs("changes")); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+    };
+    const h = engineWith(await remoteRepo(), {}, fakeForge().forge, wanting, { maxReviews });
+    await approvedTask(h);
+    await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+    expect(h.updates.join("\n")).toContain(`${opening} and its draft PR is open`);
+    await h.engine.decide(h.cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
+    await until(() => h.tasks.get("T1")?.status === "done");
+    expect(h.updates.join("\n")).toContain(`${opening} and Ratchet merged its PR`);
+    expect(h.updates.join("\n")).not.toContain("passed review");
+  });
+}
+
+test("changes made after a passing review are reported as unreviewed", async () => {
+  const h = engineWith(await remoteRepo(), {}, fakeForge().forge, agents, { maxReviews: 1 });
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  await h.engine.sendBack("T1", "One more thing.");
+  await until(() => h.updates.some((u) => u.startsWith("T1's last changes had no review and its draft PR is open")));
 });
 
 test("leaving a held PR open finishes the task without merging", async () => {

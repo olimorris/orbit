@@ -243,7 +243,7 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   expect(h.notices).toContain("Approved T1's spec. A worker is starting.");
   await until(() => h.tasks.get("T1")?.worktree === undefined);
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
-  expect(h.updates.join()).toContain("the work is on branch ratchet/t1-add-a");
+  expect(h.updates.join()).toContain("T1 passed review. The repo has no remote, so the work is on branch ratchet/t1-add-a");
   expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("feat: add a");
   expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".ratchet/state/");
 });
