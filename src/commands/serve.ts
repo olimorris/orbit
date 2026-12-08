@@ -23,6 +23,8 @@ export type Status = {
   needsYou: boolean;
   /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
   settled: boolean;
+  /** Set while the supervisor's own files have changed: quit and start Ratchet again. */
+  notice?: string;
 };
 
 /** What a waiting message offers: the labels the a and r keys show in the TUI. */
@@ -41,6 +43,7 @@ export function status(rt: Runtime): Status {
     return events.slice(at + 1).some((e) => e.kind === "say" && e.from === "you");
   };
   return {
+    notice: rt.restartNotice,
     tasks,
     waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",

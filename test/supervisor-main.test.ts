@@ -1,7 +1,7 @@
 // The supervisor running the real `ratchet serve` as its child, with fake agents (ADR 0019).
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,11 +61,11 @@ afterEach(async () => {
 });
 
 /** `ratchet serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. */
-async function serve() {
+async function serve(source?: string) {
   const dir = await tempRepo();
   const a = agents();
   const done = supervise({
-    repo: dir, args: ["serve"], start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
+    repo: dir, args: ["serve"], source, start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
     command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, cli, "serve"],
   });
   repos.push({ dir, done });
@@ -178,4 +178,24 @@ test("a ratchet that only inherited the supervisor's variables doesn't join it",
   expect(await nested.exited).toBe(1);
   expect(await new Response(nested.stderr).text()).toContain("already running");
   expect(sessions[0]!.closed).toBe(false);
+});
+
+test("a reload after a supervisor file changed says to restart, in the chat and in status", async () => {
+  // A copy to hash and edit. The code that runs is still this checkout's.
+  const source = await mkdtemp(join(tmpdir(), "ratchet-src-"));
+  for (const path of ["src", "package.json", "bun.lock"]) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(source, path), { recursive: true });
+  const { dir } = await serve(source);
+  const notice = "Reloaded. The supervisor changed too (src/acp/session.ts). Quit and start Ratchet again to use it.";
+  const said = async () => [(await remote(dir, "status", [])).out, (await remote(dir, "chat", [])).out].map((out) => out.includes("The supervisor changed"));
+
+  appendFileSync(join(source, "src/tui/app.tsx"), "\n// edited\n");
+  await reload(dir);
+  expect(await said()).toEqual([false, false]);
+
+  appendFileSync(join(source, "src/acp/session.ts"), "\n// edited\n");
+  for (let i = 0; i < 2; i++) {
+    await reload(dir);
+    expect((await remote(dir, "status", [])).out).toContain(notice);
+    expect((await remote(dir, "chat", [])).out).toContain("notice: " + notice);
+  }
 });

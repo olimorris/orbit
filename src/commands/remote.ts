@@ -55,7 +55,7 @@ const when = (at: number) => new Date(at).toISOString();
 const dash = (s: string | undefined) => s || "-";
 
 export function formatStatus(s: Status): string {
-  const lines = [`Orchestrator: ${s.orchestrator}${s.halted ? ". Halted: nothing starts or merges" : ""}`, ""];
+  const lines = [`Orchestrator: ${s.orchestrator}${s.halted ? ". Halted: nothing starts or merges" : ""}`, ...(s.notice ? [s.notice] : []), ""];
   lines.push(s.tasks.length ? `Tasks (${s.tasks.length}):` : "No tasks yet.");
   for (const t of s.tasks) {
     lines.push(`${t.id}${t.waiting ? " [waiting on you]" : ""} ${t.title} - stage ${t.stage}, status ${t.status}, step ${dash(t.step)}, PR ${dash(t.pr)}`);

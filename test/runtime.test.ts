@@ -202,3 +202,16 @@ test("a restored wake-up with no news sends nothing and doesn't leave the chat b
   expect(r.isIdle()).toBe(true);
   expect(sup.prompts).toEqual([]);
 });
+
+test("changed supervisor files are said in red, and nothing is said without any", async () => {
+  const notices = async (changed: string[]) => {
+    const sup = supervisor();
+    sup.client.welcome.changed = changed;
+    const r = await start(await repo(), sup);
+    return r.model.state.items.filter((i) => i.kind === "notice");
+  };
+  expect(await notices([])).toEqual([]);
+  expect(await notices(["bun.lock", "src/log.ts"])).toEqual([
+    { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Quit and start Ratchet again to use it.", tone: "bad" },
+  ]);
+});

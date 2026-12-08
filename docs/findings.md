@@ -269,3 +269,35 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 - Concurrent `git worktree add` in one repo races: one reads the other's half-written `.git/worktrees/<id>/` and dies with `failed to read .git/worktrees/T2/commondir`. The queue starts tasks in parallel, so it blocked real tasks and showed in CI as 15s test timeouts.
 - `git fetch` and `git branch` die on a half-written entry too. A failed fetch would start a task from local HEAD.
 - Ratchet runs `worktree add`, `worktree remove` and `fetchBranch` one at a time per repo (`oneAtATime` in `src/tasks/git.ts`). The queue is in-process, so two Ratchet processes on one repo can still race.
+
+## Supervisor live check (8 Dec 2026, T71)
+
+`ratchet serve` in the test repo, Claude (`sonnet`) as orchestrator, spec agent, worker and reviewer. Two tasks, eight reloads. Read from `.ratchet/state/log.jsonl` and Claude's own transcript. Codex is no longer used, so ADR 0019's Codex mid-turn kill stays unchecked.
+
+### Mid-turn reloads
+
+| Mid-turn | Down for | What happened |
+| --- | --- | --- |
+| Orchestrator, `create_task` just started | under 0.1s | Turn rejoined. The task was created once, and the reply showed once. |
+| Spec agent | under 0.1s | Rejoined as `running`. |
+| Spec agent, then new code that didn't start | 55s | See below. |
+| Worker, in a 40s command | under 0.1s | Rejoined. `report_progress` and `submit_build` each landed once. |
+| Reviewer | under 0.1s | Rejoined. One verdict. |
+
+No turn was lost or run twice, and no step was prompted again.
+
+- **A held call times out and the retry works.** The spec agent called `submit_spec` while the new part couldn't start. At 45s it got "Ratchet is reloading. Nothing happened. Call this again." It called again at once. That call was held about 9s, delivered after `ready`, and submitted once.
+- **Not checked:** a held call whose request the agent gave up on, a delivered call that was never answered, a permission request while down, and a held `initialize` or `tools/list`.
+
+### The restart notice
+
+- Editing `src/supervisor/main.ts` and reloading put the notice in the chat and in `ratchet status`, naming that file. It came back on the next reload.
+- Putting the file back and reloading cleared it: the check is on contents, not times.
+- **Not checked live:** the TUI, so its red colour. Tests cover the tone.
+
+### Surprises, not fixed here
+
+- **Every reload posts each waiting message again** (`Engine.resume`, `src/tasks/engine.ts`). One held PR had 8 copies in its thread by the end. Each copy has a new ID, so an ID you noted before a reload no longer works with `ratchet decide`.
+- **The orchestrator gets a news line per reload.** "Picked up from the last run: ..." piled up and arrived as a long list of repeats in its next turn. Same cause.
+- **The chat starts empty after a reload**, apart from a turn that's running.
+- **While the code on disk doesn't parse, `ratchet status` and `ratchet reload` fail too.** The client commands load the same files (`src/commands/remote.ts` imports `serve.ts`).
