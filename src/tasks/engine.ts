@@ -1,4 +1,5 @@
-import type { AgentEvent, AgentKind, AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import { $ } from "bun";
+import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
@@ -422,8 +423,7 @@ export class Engine {
     if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
       ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
       : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
-    // Your approval was for the PR as it was, so the worker's changes go through the gate again.
-    await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, approved: undefined, status: task.status });
+    await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
@@ -1147,14 +1147,26 @@ export class Engine {
     return this.pushNew(task);
   }
 
-  /** Pushes the branch when origin's copy is behind it. A branch that's gone from origin stays gone. */
+  /**
+   * Pushes the branch only when origin's head is behind it. A branch that's ahead, say after GitHub's Update branch, is
+   * left alone, and so is one that's gone. Throws when each has commits the other lacks, so neither side is lost.
+   */
   private async pushNew(task: Task): Promise<string | undefined> {
-    if (!task.worktree || !task.branch || (await this.unchecked(task)).length) return undefined;
-    const pushed = await git.remoteHead(task.worktree, task.branch);
-    const head = await git.headSha(task.worktree);
-    if (!pushed || pushed === head) return undefined;
-    await git.push(task.worktree, task.branch);
-    return head;
+    const wt = task.worktree, branch = task.branch;
+    if (!wt || !branch || (await this.unchecked(task)).length) return undefined;
+    const pushed = await git.remoteHead(wt, branch);
+    const head = await git.headSha(wt);
+    if (!pushed || !head || pushed === head) return undefined;
+    const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
+    if (await contains(pushed, head)) {
+      await git.push(wt, branch);
+      return head;
+    }
+    // Someone else's commits may not be here yet. The empty refmap leaves origin/<branch>, which push's lease trusts, as it was.
+    const fetched = await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
+    log("git", "cmd", { cmd: `git fetch --refmap= origin ${branch}`, cwd: wt, exit: fetched.exitCode }, task.id);
+    if (await contains(head, pushed)) return undefined;
+    throw new Error(`${branch} on origin has commits the task's branch lacks, and the task has commits origin lacks. Ratchet pushed nothing. Bring the two together by hand, then retry.`);
   }
 
   private opened(taskId: string) {

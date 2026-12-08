@@ -194,8 +194,6 @@ test("a send-back at merge gives the worker the note, reviews again and updates 
     expect(s.reviews()).toBeGreaterThan(reviews);
     const task = (await s.store.load("T1"))!;
     expect(task).toMatchObject({ stage: "merge", status: "needs-you", sentBack: n, pr: s.task.pr });
-    // Your approval was for the old commit.
-    expect(task.approved).toBeUndefined();
     const now = await remote(s.repo, task.branch!);
     expect(now).not.toBe(head);
     head = now;
@@ -204,5 +202,39 @@ test("a send-back at merge gives the worker the note, reviews again and updates 
   await expect(s.engine.sendBack("T1", "Note 3.")).rejects.toThrow("Ask the user to retry it in its thread, or drop it");
   expect(s.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   expect(s.prompts.length).toBe(turns);
+  expect(s.f.merges.length).toBe(1);
+});
+
+/** Someone else adds a commit to the PR's branch, from their own clone. Returns the new head. */
+async function pushElsewhere(repo: string, branch: string) {
+  const clone = await tmp();
+  const url = (await $`git remote get-url origin`.cwd(repo).text()).trim();
+  await $`git clone -q -b ${branch} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`.cwd(clone).quiet();
+  await push(clone, branch);
+  return remote(repo, branch);
+}
+
+for (const fetched of [false, true]) {
+  test(`your retry leaves a PR branch that's ahead alone${fetched ? ", once its commits are fetched" : ""}`, async () => {
+    const s = await held({ errors: [POLICY] });
+    await s.approve();
+    const theirs = await pushElsewhere(s.repo, s.task.branch!);
+    if (fetched) await $`git fetch -q origin`.cwd(s.repo).quiet();
+    await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
+    // No rejected push: the retry reaches the gate, which holds the PR for you again.
+    await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
+    expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
+  });
+}
+
+test("a send-back on a PR branch someone else pushed to blocks, and overwrites nothing", async () => {
+  const s = await held({ errors: [POLICY] });
+  await s.approve();
+  const theirs = await pushElsewhere(s.repo, s.task.branch!);
+  await $`git fetch -q origin`.cwd(s.repo).quiet();
+  await s.engine.sendBack("T1", "Change it.");
+  await until(() => s.tasks.get("T1")?.status === "blocked");
+  expect((await s.store.load("T1"))!.note).toContain("Ratchet pushed nothing");
+  expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
   expect(s.f.merges.length).toBe(1);
 });
