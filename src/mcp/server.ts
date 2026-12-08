@@ -55,7 +55,7 @@ function tools(engine: Engine, store: TaskStore): Tool[] {
     },
     {
       name: "send_back",
-      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec. The worker carries on in its own session. Returns at once, and Ratchet tells you when the task next stops.",
+      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Ratchet tells you when the task next stops.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         note: { type: "string", description: "What the worker should change, in plain words. Include the user's own words when they replied." },

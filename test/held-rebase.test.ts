@@ -62,16 +62,17 @@ async function held(o: Setup) {
   const repo = await repoWithOrigin();
   const f = originForge(o.errors);
   const prompts: string[] = [];
+  let reviews = 0;
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
     async prompt(text: string) {
       if (a.instructions?.includes("You are a spec agent")) await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (a.instructions?.includes("You are a reviewer")) await callTool(a, "submit_verdict", verdictArgs("approve"));
+      else if (a.instructions?.includes("You are a reviewer")) { reviews++; await callTool(a, "submit_verdict", verdictArgs("approve")); }
       else {
         prompts.push(text);
-        const edit = text.includes("Ratchet is rebasing") ? o.resolve : text.includes("Ratchet rebased") ? o.fix : "task\n";
+        const edit = text.includes("Ratchet is rebasing") ? o.resolve : text.includes("Ratchet rebased") ? o.fix : text.includes("## From the orchestrator") ? `task\n${prompts.length}\n` : "task\n";
         if (edit !== undefined) await Bun.write(join(a.cwd, "README.md"), edit);
         await callTool(a, "submit_build", { summary: "Done." });
       }
@@ -102,7 +103,7 @@ async function held(o: Setup) {
     await until(() => tasks.get("T1")?.status === "done" || tasks.get("T1")?.status === "blocked");
     return (await store.load("T1"))!;
   };
-  return { repo, engine, store, workflow, cards, tasks, f, task, before, approve, prompts };
+  return { repo, engine, store, workflow, cards, tasks, f, task, before, approve, prompts, reviews: () => reviews };
 }
 
 const conflicting = { "README.md": "main\n" };
@@ -165,14 +166,43 @@ test("another merge error blocks the task with no rebase", async () => {
   expect(s.f.merges.length).toBe(1);
 });
 
-test("a send-back at merge rebases a conflicting PR, and the retry goes through the gate", async () => {
+test("your retry at merge rebases a conflicting PR with no worker turn, and goes through the gate", async () => {
   const s = await held({ errors: [POLICY, CONFLICT] });
   await s.approve();
   // The gate now allows it, so it's the gate that merges.
   s.workflow.merge = { ...defaultMerge, maxRisk: "high" };
-  await s.engine.sendBack("T1", "Try again.");
+  const turns = s.prompts.length;
+  await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
   await until(() => s.tasks.get("T1")?.status === "done");
+  expect(s.prompts.length).toBe(turns);
+  expect((await s.store.load("T1"))!.sentBack ?? 0).toBe(0);
   expect((await s.store.load("T1"))!.note).toBe("Merged by Ratchet: the merge gate passed.");
   expect(s.f.merges.length).toBe(3);
   expect(await onOrigin(s.repo, s.task.branch!, "other.txt")).toBe("main\n");
+});
+
+test("a send-back at merge gives the worker the note, reviews again and updates the PR, up to the limit", async () => {
+  const s = await held({ errors: [POLICY] });
+  await s.approve();
+  const heldCards = () => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length;
+  let head = s.before;
+  for (const n of [1, 2]) {
+    const cards = heldCards(), reviews = s.reviews();
+    await s.engine.sendBack("T1", `Note ${n}.`);
+    await until(() => heldCards() > cards);
+    expect(s.prompts.at(-1)).toContain(`## From the orchestrator\nNote ${n}.`);
+    expect(s.reviews()).toBeGreaterThan(reviews);
+    const task = (await s.store.load("T1"))!;
+    expect(task).toMatchObject({ stage: "merge", status: "needs-you", sentBack: n, pr: s.task.pr });
+    // Your approval was for the old commit.
+    expect(task.approved).toBeUndefined();
+    const now = await remote(s.repo, task.branch!);
+    expect(now).not.toBe(head);
+    head = now;
+  }
+  const turns = s.prompts.length;
+  await expect(s.engine.sendBack("T1", "Note 3.")).rejects.toThrow("Ask the user to retry it in its thread, or drop it");
+  expect(s.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect(s.prompts.length).toBe(turns);
+  expect(s.f.merges.length).toBe(1);
 });
