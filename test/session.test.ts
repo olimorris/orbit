@@ -390,3 +390,21 @@ test("probeAgent reports whether the agent takes images", async () => {
   const yes = ["env", "FAKE_IMAGES=1", ...fake];
   expect((await probeAgent("codex", tmpdir(), yes)).images).toBe(true);
 });
+
+test("slash commands from the session/new reply and from updates become events, each the whole list", async () => {
+  const { session, events, until } = await start({ env: { FAKE_COMMANDS: "init" } });
+  const lists = () => events.flatMap((e) => (e.kind === "commands" ? [e.commands] : []));
+  expect(lists()).toEqual([[{ name: "init", desc: "does init" }]]);
+  await session.prompt("offer:review,compact");
+  await until(() => lists().length > 1);
+  expect(lists()[1]).toEqual([{ name: "review", desc: "does review" }, { name: "compact", desc: "does compact" }]);
+});
+
+test("a slash command goes without the instructions still waiting, which join the next prompt", async () => {
+  const { session, events, text } = await start({ agent: "codex", instructions: "RULES", env: { FAKE_NO_SYSTEM_PROMPT: "1" } });
+  await session.prompt("/review 12", undefined, { command: true });
+  expect(text()).toBe("echo:/review 12");
+  events.length = 0;
+  await session.prompt("hi");
+  expect(text()).toBe("echo:RULES\n\nhi");
+});

@@ -28,6 +28,8 @@ const configOptions = () => [
 ];
 const valid: Record<string, string[]> = { model: ["fake-small", "fake-large"], mode: modes, ...(effortId ? { [effortId]: efforts } : {}) };
 
+const commands = (names: string) => names.split(",").filter(Boolean).map((name) => ({ type: "command", name, description: "does " + name }));
+
 const running = (id: string) => update(id, { sessionUpdate: "state_update", state: "running", background: [] });
 const idle = (id: string, extra: object = { stopReason: "end_turn", usage }) => update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...extra });
 const say = (id: string, text: string) => update(id, { sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text } });
@@ -72,6 +74,8 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     update(sessionId, { sessionUpdate: "plan_update", plan: { type: "items", planId: "p", entries: [] } });
     return idle(sessionId, text === "ok" ? { stopReason: "end_turn", usage } : text === "no-reason" ? { usage } : { stopReason: "end_turn" });
   }
+  // "offer:a,b" replaces the session's slash commands.
+  if (text.startsWith("offer:")) { update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: commands(text.slice(6)) }); return idle(sessionId); }
   if (text === "sparse") return idle(sessionId, { stopReason: "end_turn", usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } });
   // A turn that ends, then a second idle that only repeats the snapshot.
   if (text === "repeat") { say(sessionId, "first"); idle(sessionId); return setTimeout(() => idle(sessionId), 20); }
@@ -103,7 +107,8 @@ async function handle(m: any) {
   if (m.method === "session/new") {
     if (m.params.systemPrompt && refuseSystemPrompt) return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });
     sessionParams = m.params;
-    return send({ id: m.id, result: { sessionId: "s1", configOptions: configOptions() } });
+    // FAKE_COMMANDS lists the slash commands the session/new reply carries.
+    return send({ id: m.id, result: { sessionId: "s1", configOptions: configOptions(), ...(process.env.FAKE_COMMANDS ? { availableCommands: commands(process.env.FAKE_COMMANDS) } : {}) } });
   }
   if (m.method === "session/set_config_option") {
     const { configId, value } = m.params;

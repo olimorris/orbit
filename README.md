@@ -127,13 +127,13 @@ The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet up
 | `c` | Show the open task's cost by stage |
 | `v` | Switch the task panel between Factory and Dashboard |
 | `!` | Run a shell command from the chat |
-| `/` | List Ratchet's commands in the chat |
+| `/` | List slash commands in the chat |
 
 On the chat, keys type into the input. Click the task panel to use keys there.
 
 ### In the chat
 
-Type `/` for Ratchet's commands:
+Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
 
 | Command | What it does |
 | --- | --- |
@@ -142,6 +142,8 @@ Type `/` for Ratchet's commands:
 | `/summary` | Show the morning summary |
 | `/keys` | Show every key |
 | `/quit` | Quit Ratchet |
+
+Picking one of the orchestrator's sends `/name args` to it as your message. Ratchet's commands win a name clash.
 
 Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
 

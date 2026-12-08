@@ -8,6 +8,24 @@ export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
 
+/** A slash command / offers in the chat's input: Ratchet's own, or one of the orchestrator agent's. */
+export type SlashCommand = { name: string; desc: string };
+
+/** Ratchet's own commands. */
+export const SLASH_COMMANDS: SlashCommand[] = [
+  { name: "reload", desc: "start again on the code on disk; tasks carry on" },
+  { name: "halt", desc: "stop every agent and merging, or lift a halt" },
+  { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
+  { name: "keys", desc: "the key list" },
+  { name: "quit", desc: "quit Ratchet" },
+];
+
+/** The agent command a line runs: it starts with /name, with or without arguments. */
+export function agentCommand(text: string, commands: SlashCommand[]): SlashCommand | undefined {
+  const name = /^\/(\S+)/.exec(text)?.[1];
+  return commands.find((c) => c.name === name);
+}
+
 export type ChatItem =
   | { kind: "you"; text: string }
   | { kind: "orchestrator"; text: string }
@@ -36,6 +54,8 @@ export type State = {
   context?: number;
   /** ratchet halt is on: nothing starts or merges. */
   halted: boolean;
+  /** The orchestrator agent's slash commands, less any named like one of Ratchet's. Not saved. */
+  commands: SlashCommand[];
   items: ChatItem[];
   messages: Message[];
   screen: Screen;
@@ -83,7 +103,7 @@ function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, breakdown: false, seen: {}, since: {}, ...init,
+    view: "factory", planning: true, busy: false, tokens: 0, halted: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -166,6 +186,8 @@ export function createModel(init: Partial<State> = {}) {
     setTokens(n: number) { set("tokens", n); },
     setContext(percent: number) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
+    /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
+    setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
     notice(text: string, tone?: Tone) { set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched(); },
     warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text }]); touched(); },
