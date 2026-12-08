@@ -91,7 +91,7 @@ export type GateInput = {
   merge: MergeConfig;
   /** The highest risk any reviewer gave. Missing counts as medium. */
   risk?: Risk;
-  /** Why the orchestrator overruled a reviewer, or that you opened the PR past one. Holds the PR for you. */
+  /** Why the PR is past the reviewers: an overrule, the review cap or you opening it. Shown as written. Holds the PR for you. */
   overruled?: string;
   /** When ratchet halt turned merging off. */
   halted?: string;
@@ -177,7 +177,8 @@ export function reasonText(r: Reason): string {
     case "halted": return `ratchet halt turned merging off (${r.since}), and only ratchet halt --lift turns it back on`;
     case "bad-config": return `${r.problem}, so merging is off until it's fixed`;
     case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
-    case "overruled": return `a reviewer was overruled: ${r.note}`;
+    // The note says why itself: an overrule, the review cap or you opening it.
+    case "overruled": return r.note;
     case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
     case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.required to name the checks)";
     case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.required, or require one in the repo's rules)";
