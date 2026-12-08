@@ -123,7 +123,7 @@ The events are `postMerge`, `taskDone` and `taskBlocked`. By default, Ratchet up
 | `esc` | Stop a reply, or close what's open |
 | `j/k` | Move between tasks |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
-| `t` | Show or hide tool calls, which fold to one line |
+| `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `c` | Show the open task's cost by stage |
 | `v` | Switch the task panel between Factory and Dashboard |
 | `!` | Run a shell command from the chat |

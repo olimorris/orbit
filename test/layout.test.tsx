@@ -144,19 +144,19 @@ for (const width of [80, 100, 130, 170]) {
       // The history is cut with "…" and where the task stands stays whole.
       if (name === "history") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ \S+ → .*… · waiting on you/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
-      if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
+      if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · ctrl\+t to show/);
       if (name === "expanded") {
         const f = t.captureCharFrame();
-        expect(f).not.toContain("t to show");
+        expect(f).not.toContain("ctrl+t to show");
         expect(f).toContain("cat <<EOF > notes.md line two");
       }
       if (name === "chat") {
         expect(t.captureCharFrame()).not.toContain("1235k");
-        expect(t.captureCharFrame()).toMatch(/· 14 tool calls · t to show/);
+        expect(t.captureCharFrame()).toMatch(/· 14 tool calls · ctrl\+t to show/);
       }
       if (name === "chat expanded") {
         const f = t.captureCharFrame();
-        expect(f).not.toContain("t to show");
+        expect(f).not.toContain("ctrl+t to show");
         expect(f).toMatch(/✓ Read src\/deeply.*…/);
       }
     });

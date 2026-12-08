@@ -36,7 +36,7 @@ export type ThreadItem =
   | { kind: "message"; id: string };
 
 /** What folded tool calls say, in a thread and in the chat. */
-export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} · t to show`;
+export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} · ctrl+t to show`;
 
 /**
  * A thread's events as items, in time order. A stage move is a divider, and the round's replies and the current

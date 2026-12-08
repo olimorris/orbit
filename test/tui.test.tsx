@@ -957,26 +957,26 @@ test("a thread is dividers by stage round, answered messages as one line, and th
   // Folded, the tool calls become one summary line, and none means no line.
   const folded = threadItems([...events], messages, [...feed, ...feed], undefined, false);
   expect(folded.some((i) => i.kind === "tool")).toBe(false);
-  expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · t to show" }]);
+  expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · ctrl+t to show" }]);
   expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "notice")).toBe(false);
 });
 
-test("t folds and shows tool calls, a title with newlines is one line, and ctrl+d scrolls while j still moves", async () => {
+test("ctrl+t folds and shows tool calls, a title with newlines is one line, and ctrl+d scrolls while j still moves", async () => {
   const t = await setup(130);
   t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
   await toTasks(t);
   const f0 = t.captureCharFrame();
-  expect(f0).toContain("1 tool call · t to show");
+  expect(f0).toContain("1 tool call · ctrl+t to show");
   expect(f0).not.toContain("body line");
-  t.mockInput.pressKey("t");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.model.state.showTools).toBe(true);
   const f1 = t.captureCharFrame();
   expect(f1).toContain("Run cat <<EOF body line more");
-  expect(f1).not.toContain("t to show");
-  t.mockInput.pressKey("t");
+  expect(f1).not.toContain("ctrl+t to show");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).toContain("1 tool call · t to show");
+  expect(t.captureCharFrame()).toContain("1 tool call · ctrl+t to show");
   expect(t.model.state.thread).toBe("T3");
   t.mockInput.pressKey("j");
   await settle(t);
@@ -1433,7 +1433,7 @@ async function chat() {
   await t.renderOnce();
   return { model, sent, decided: [] as string[], replies: [] as string[], ...t };
 }
-const folds = (f: string) => [...f.matchAll(/· (\d+ tool calls?) · t to show/g)].map((x) => x[1]);
+const folds = (f: string) => [...f.matchAll(/· (\d+ tool calls?) · ctrl\+t to show/g)].map((x) => x[1]);
 
 test("the chat folds each turn's tool calls into one line, counting live, and keeps the rest of the block", async () => {
   const t = await chat();
@@ -1464,7 +1464,7 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   expect(f.indexOf("shell output")).toBeLessThan(f.indexOf("Here is what I found."));
 });
 
-test("t in the task panel shows and folds the chat's tool calls, and types in the input", async () => {
+test("ctrl+t shows and folds tool calls from the chat's input and the task panel, without typing", async () => {
   const t = await chat();
   t.model.say("go");
   t.model.setBusy(true);
@@ -1472,23 +1472,50 @@ test("t in the task panel shows and folds the chat's tool calls, and types in th
   t.model.tool("b", "Read b.ts", "completed");
   t.model.setBusy(false);
   await settle(t);
-  t.mockInput.pressKey("t");
-  await settle(t);
-  expect(t.model.state.showTools).toBe(false);
-  t.mockInput.pressEnter();
-  await settle(t);
-  expect(t.sent).toEqual(["t"]);
-  await intoPanel(t);
-  t.mockInput.pressKey("t");
+  await t.mockInput.typeText("hi");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.model.state.showTools).toBe(true);
   const f = t.captureCharFrame();
   expect(f).toContain("✓ Read a.ts");
   expect(f).toContain("✓ Read b.ts");
   expect(folds(f)).toEqual([]);
-  t.mockInput.pressKey("t");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(folds(t.captureCharFrame())).toEqual(["2 tool calls"]);
+  // Plain t only types.
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(false);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["hit"]);
+  await intoPanel(t);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(false);
+  t.mockInput.pressKey("t", { ctrl: true });
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+});
+
+test("ctrl+t toggles on a thread and in its reply input, and plain t doesn't", async () => {
+  const t = await setup(130, 40);
+  await toTasks(t);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(false);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.model.state.replying).toBe(true);
+  await t.mockInput.typeText("not");
+  t.mockInput.pressKey("t", { ctrl: true });
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+  t.mockInput.pressKey("t");
+  await settle(t);
+  expect(t.model.state.showTools).toBe(true);
+  expect(t.captureCharFrame()).toContain("nott");
 });
 
 test("the chat and threads share the tool-call toggle, both ways", async () => {
@@ -1500,21 +1527,21 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   await settle(t);
   // Shown from the chat's panel, so threads list them too.
   await intoPanel(t);
-  t.mockInput.pressKey("t");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).toContain("Read chat.ts");
   t.model.openThread("T3");
   await settle(t);
   expect(t.captureCharFrame()).toContain("Read thread.ts");
   // Folded from the thread, so the chat folds too.
-  t.mockInput.pressKey("t");
+  t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("Read thread.ts");
   t.model.toggleScreen();
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).not.toContain("Read chat.ts");
-  expect(f).toContain("1 tool call · t to show");
+  expect(f).toContain("1 tool call · ctrl+t to show");
 });
 
 test("the status line stays under the header in the cost view", async () => {
