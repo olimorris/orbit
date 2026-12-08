@@ -237,6 +237,8 @@ export class Engine {
     if (this.parkedAll && task.status === "working") task.parked = true;
     // A blocked task waits for a retry or a send-back, so no restart carries it on.
     if (task.status === "blocked") task.parked = undefined;
+    // An approval covers one merge. Once the task stops for you again, it's spent.
+    if (task.status === "blocked" || task.status === "needs-you") task.approved = undefined;
     await this.store.save(task);
     await this.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
@@ -1089,8 +1091,8 @@ export class Engine {
 
   async merge(task: Task, verdicts: Verdict[] = []) {
     // Waiting on CI can take minutes, and a merge picks up safely after a reload, so a reload doesn't wait for it.
-    // It does wait for the PR to open or the rebase to fail.
-    if (!task.pr) this.opening.add(task.id);
+    // It does wait for the PR to open or be rebased, or for the rebase to fail.
+    this.opening.add(task.id);
     this.busy.delete(task.id); this.checkDrained();
     try {
       await this.update(task, { stage: "merge", status: "working" });
@@ -1104,7 +1106,7 @@ export class Engine {
       const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
       // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
       if (task.worktree) {
-        // A rebase Ratchet closed during is dropped first, so nothing from it is committed. With a PR open, one Ratchet didn't start is left alone.
+        // A rebase Ratchet closed during is dropped first, so nothing from it is committed. With a PR open, only one Ratchet started.
         if (!task.pr || (await this.store.read(task.id, REBASING))) await this.dropRebase(task);
         await this.commit(task, await this.unchecked(task));
       }
@@ -1116,6 +1118,7 @@ export class Engine {
         this.taskDone(task);
         return this.cleanUp(task);
       }
+      let head: string | undefined;
       if (!task.pr) {
         const target = await this.prTarget(task);
         // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
@@ -1124,14 +1127,24 @@ export class Engine {
         const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
         await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
-      }
+      } else head = await this.updatePr(task, note);
       this.opened(task.id);
-      await this.gate(task, reviewed, false, note);
+      await this.gate(task, reviewed, task.approved, note, head);
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
       logError("engine", "open_pr", e, task.id);
-      await this.blocked(task, "Couldn't open a PR. " + String(e instanceof Error ? e.message : e));
+      await this.blocked(task, `Couldn't ${task.pr ? "update the" : "open a"} PR. ` + String(e instanceof Error ? e.message : e));
     } finally { this.opened(task.id); }
+  }
+
+  /**
+   * Rebases an open PR that conflicts with its base, before the gate sees it. The same goes for an earlier rebase whose
+   * checks never passed. Returns the new head when it pushed one.
+   */
+  private async updatePr(task: Task, note?: string): Promise<string | undefined> {
+    const view = await this.forge.view(this.repo, task.pr!).catch(() => undefined);
+    if (view?.state !== "OPEN" || (view.mergeable !== "CONFLICTING" && !(await this.unchecked(task)).length)) return undefined;
+    return this.unconflict(task, view.base ?? task.prBase, note);
   }
 
   private opened(taskId: string) {
@@ -1164,7 +1177,7 @@ export class Engine {
   }
 
   /**
-   * Rebases the task's own commits onto origin's base branch, before its PR opens or when it won't merge. A conflict in any file goes to the
+   * Rebases the task's own commits onto origin's base branch, before its PR opens or when the open PR conflicts. A conflict in any file goes to the
    * worker to resolve, and Ratchet carries the rebase on. If that fails, the rebase is aborted and this throws, so the
    * task blocks with the branch as it was.
    */
@@ -1288,7 +1301,7 @@ export class Engine {
   /** You approved a held PR. */
   private async mergeHeld(task: Task) {
     try {
-      await this.update(task, { stage: "merge", status: "working" });
+      await this.update(task, { stage: "merge", status: "working", approved: true });
       await this.gate(task, "", true);
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
@@ -1302,17 +1315,17 @@ export class Engine {
    * on you, with a message in the task's thread naming each rule that held it. `byUser` skips the gate: you said merge it.
    * A PR that conflicts with its base is rebased and tried once more. note is a send-back's, for the worker.
    */
-  private async gate(task: Task, reviewed: string, byUser = false, note?: string) {
-    const attempt = (head?: string) => {
-      const run = () => attemptMerge({
-        repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
-        changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
-      });
-      const next = this.merging.then(run, run);
-      this.merging = next.catch(() => {});
-      return next;
-    };
-    let result = await attempt();
+  private async gate(task: Task, reviewed: string, byUser = false, note?: string, pushed?: string) {
+    const attempt = (head?: string) => attemptMerge({
+      repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
+      changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
+      serial: <T>(f: () => Promise<T>) => {
+        const next = this.merging.then(f, f);
+        this.merging = next.catch(() => {});
+        return next;
+      },
+    });
+    let result = await attempt(pushed);
     if ("error" in result && result.conflict) {
       let head: string | undefined;
       try { head = await this.unconflict(task, result.conflict.base, note); } catch (e) {

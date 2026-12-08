@@ -80,18 +80,19 @@ function agentsFor(plan: Plan, seen: Seen[]): StartAgent {
 }
 
 /** A forge that opens PRs by branch and says each PR is open, unless the test marked it merged. Checks can be pending. */
-function fakeForge(o: { pending?: boolean } = {}) {
+function fakeForge(o: { pending?: boolean; view?: (pr: string) => Promise<Partial<PrView>> } = {}) {
   const opened: { branch: string; base?: string }[] = [];
   const merged = new Set<string>();
+  const mergedByUs: string[] = [];
   const forge: Forge = {
     async open(_cwd, branch, _title, _body, base) { opened.push({ branch, base }); return `https://example.test/pr/${branch}`; },
     async view(_cwd, pr): Promise<PrView> {
-      return { state: merged.has(pr) ? "MERGED" : "OPEN", sha: "abc", base: "main", checks: o.pending ? [{ name: "ci", state: "pending" }] : [] };
+      return { state: merged.has(pr) ? "MERGED" : "OPEN", sha: "abc", base: "main", checks: o.pending ? [{ name: "ci", state: "pending" }] : [], ...(await o.view?.(pr)) };
     },
     async required() { return []; },
-    async merge() { return undefined; },
+    async merge(_cwd, pr) { mergedByUs.push(pr); return undefined; },
   };
-  return { forge, opened, merged };
+  return { forge, opened, merged, mergedByUs };
 }
 
 function harness(repo: string, plan: Plan, o: { workers?: number; workflow?: Partial<Workflow>; forge?: Forge; checkWait?: { total: number; every: number } } = {}) {
@@ -669,4 +670,66 @@ test("taskBlocked runs when a block is announced, not when an unchanged one is r
   await (h.engine as any).blocked(again, again.note);
   await h.engine.hooksIdle();
   expect(await lines(out)).toHaveLength(2);
+});
+
+// 9. A merge carries on with what it was doing.
+
+/** A task whose PR is open and held for you. */
+async function heldPr(repo: string, plan: Plan, forge: Forge, owned: string) {
+  const h = harness(repo, plan, { forge });
+  await h.engine.createTask({ title: "One", brief: "a", owned: [owned] });
+  await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
+  return h;
+}
+
+test("a parked merge whose PR conflicts is rebased by the worker, pushed, and gated", async () => {
+  const repo = await repoWith(true);
+  const plan: Plan = { work: async ({ prompt, cwd }) => { await Bun.write(join(cwd, "README.md"), prompt.includes("Ratchet is rebasing") ? "both\n" : "one\n"); } };
+  const h = await heldPr(repo, plan, fakeForge().forge, "README.md");
+  const t1 = (await h.store.load("T1"))!;
+  h.engine.closeAll();
+  await h.store.save({ ...t1, stage: "merge", status: "working", parked: true });
+  await $`echo main > README.md && git commit -qam elsewhere && git push -q origin main`.cwd(repo).quiet();
+
+  // The fake open never pushes, so the PR conflicts until Ratchet pushes the rebased branch.
+  const pushed = async () => (await $`git ls-remote --heads origin ${t1.branch}`.cwd(repo).text()) !== "";
+  const f = fakeForge({ view: async () => ({ mergeable: (await pushed()) ? "MERGEABLE" : "CONFLICTING" }) });
+  const next = harness(repo, plan, { forge: f.forge });
+  await next.engine.resume();
+  await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")));
+  expect(next.seen.flatMap((s) => s.prompts).join()).toContain("conflict markers: README.md");
+  expect(await $`git show origin/${t1.branch}:README.md`.cwd(repo).text()).toBe("both\n");
+  expect(f.opened).toEqual([]);
+  expect((await next.store.load("T1"))!.status).toBe("needs-you");
+});
+
+test("a PR waiting on checks doesn't delay another that's ready to merge", async () => {
+  const repo = await repoWith(true);
+  const f = fakeForge({ view: async (pr) => ({ checks: [{ name: "ci", state: pr.includes("/t1-") ? "pending" : "pass" }] }) });
+  const h = harness(repo, {}, { forge: f.forge, workflow: { merge: { ...defaultMerge, maxRisk: "high", required: ["ci"] } }, checkWait: { total: 60_000, every: 25 } });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
+  await until(() => h.tasks.get("T1")?.stage === "merge" && !!h.tasks.get("T1")?.pr);
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt"] });
+  await until(() => h.status("T2") === "done");
+  expect(f.mergedByUs).toHaveLength(1);
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "working" });
+  h.engine.closeAll();
+});
+
+test("an approved PR that a reload parked is merged as you approved, with no second gate", async () => {
+  const repo = await repoWith(true);
+  let stuck = false;
+  const h = await heldPr(repo, {}, fakeForge({ view: async () => (stuck ? new Promise<never>(() => {}) : {}) }).forge, "T1.txt");
+  stuck = true;
+  await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
+  await until(async () => !!(await h.store.load("T1"))!.approved);
+  await h.engine.park();
+  h.engine.closeAll();
+
+  const f = fakeForge();
+  const next = harness(repo, {}, { forge: f.forge });
+  await next.engine.resume();
+  await until(() => next.status("T1") === "done");
+  expect(f.mergedByUs).toHaveLength(1);
+  expect((await next.store.load("T1"))!.note).toBe("Merged by Ratchet, as you approved.");
 });
