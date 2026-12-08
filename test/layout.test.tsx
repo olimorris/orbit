@@ -124,10 +124,13 @@ for (const width of [80, 100, 130, 170]) {
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // The reply label and the status share the rule, and neither is dropped.
-      if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
+      if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M spent ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
       // The thread's header carries the task's total, on its one line. A task with none has no token part.
-      if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*· 3\.4M tokens/);
+      if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*  spec.* {2,}(\d+\/\d+ · )?3\.4M tokens/);
+      // Line 2 is the waiting message without its "ID title - " prefix, or the task's state.
+      if (name === "thread") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ ◆ Needs you - /);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ ● Planning/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
         const f = t.captureCharFrame();
@@ -139,7 +142,7 @@ for (const width of [80, 100, 130, 170]) {
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
-      if (name === "history") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ \S+ → .*… · waiting on you/);
+      if (name === "history") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ \S+ → .*… · waiting on you/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · t to show/);
       if (name === "expanded") {
@@ -169,6 +172,6 @@ for (const width of [80, 100, 130, 170]) {
     open.push(t);
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
-    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( · 100% context)? ─/);
+    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M spent( · 100% of context)? ─/);
   });
 }
