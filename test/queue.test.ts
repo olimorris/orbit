@@ -13,6 +13,9 @@ import { initLog, stopLog } from "../src/log.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { decidePermission, tokensOf } from "../src/acp/session.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 setDefaultTimeout(60_000);
 
@@ -28,7 +31,8 @@ async function repoWith(remote = false) {
   if (remote) {
     const origin = await tmp();
     await $`git init -q --bare -b main`.cwd(origin).quiet();
-    await $`git remote add origin ${origin} && git push -q origin main`.cwd(dir).quiet();
+    await githubOrigin(dir, origin);
+    await $`git push -q origin main`.cwd(dir).quiet();
   }
   return dir;
 }

@@ -16,6 +16,7 @@ import * as git from "../src/tasks/git.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { githubOrigin } from "./fixtures/origin.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
@@ -76,7 +77,7 @@ test("pending checks get waited for, then the PR merges", async () => {
   const done: PrView = { ...pending, checks: [{ name: "ci", state: "pass" }] };
   const f = fakeForge({}, { views: [pending, pending, done] });
   let slept = 0;
-  expect(await attemptMerge(input(repo, f.forge, { wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ merged: true, sha: "s1", base: "main" });
+  expect(await attemptMerge(input(repo, f.forge, { base: "main", wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ merged: true, sha: "s1", base: "main" });
   expect(slept).toBe(2);
 });
 
@@ -95,6 +96,20 @@ test("a conflicting PR isn't waited on, and the error names the conflict", async
   }
   expect(slept).toBe(0);
   expect(f.calls).toEqual(["view", "view"]);
+});
+
+test("with no base from GitHub or the caller, the repo's default branch is used", async () => {
+  const repo = await tmp();
+  await $`git init -q && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk`.cwd(repo).quiet();
+  const asked: string[] = [];
+  const f = fakeForge({ base: undefined });
+  const forge: Forge = { ...f.forge, required: async (_, base) => { asked.push(base); return ["ci"]; } };
+  for (const byUser of [false, true]) {
+    expect(await attemptMerge(input(repo, forge, { byUser, head: "abc123" }))).toMatchObject({ merged: true, base: "trunk" });
+  }
+  expect(asked).toEqual(["trunk", "trunk"]);
+  const stuck = fakeForge({ base: undefined, mergeable: "CONFLICTING" });
+  expect(await attemptMerge(input(repo, stuck.forge))).toEqual({ error: "The PR conflicts with trunk, so GitHub can't merge it.", conflict: { base: "trunk" } });
 });
 
 test("perRun counts the gate's own merges, not yours, and only since the run began", async () => {
@@ -154,7 +169,9 @@ async function remoteRepo() {
   const dir = await tmp();
   const remote = await tmp();
   await $`git init -q --bare -b main`.cwd(remote).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init && git remote add origin ${remote}`.cwd(dir).quiet();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
+  await githubOrigin(dir, remote);
+  await $`git push -q origin main`.cwd(dir).quiet();
   return dir;
 }
 

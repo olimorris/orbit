@@ -9,6 +9,9 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, loadWorkflow, type AgentRef, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

@@ -250,6 +250,12 @@ export class Engine {
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
   async createTask(input: { title: string; brief: string; owned: string[]; after?: string[] }): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
+    const origin = await git.originProblem(this.repo);
+    if (origin) {
+      const message = `${origin.problem} ${origin.fix}`;
+      this.on.notice(message);
+      throw new Error(message);
+    }
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
       const dep = await this.store.load(id);

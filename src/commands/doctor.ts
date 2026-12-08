@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
+import { defaultBranch, originProblem } from "../tasks/git.ts";
 import type { AgentKind, OfferedOption, Probed } from "../acp/session.ts";
 import { loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
 
@@ -44,12 +45,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run ratchet inside a git repo."); return checks; }
   const head = await exec(["git", "rev-parse", "HEAD"], repo);
   add(head.ok, "Git", head.ok ? "repo has commits" : "no commits yet", head.ok ? undefined : "Commit once, so tasks have something to branch from.");
-  const remote = (await exec(["git", "remote"], repo)).out;
-  if (!remote) add("warn", "Remote", "none", "Tasks finish with their work on a branch. Add a remote to get PRs.");
-  else {
-    const gh = await exec(["gh", "auth", "status"], repo);
-    add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
-  }
+  const origin = await originProblem(repo);
+  add(!origin, "Remote", origin?.problem ?? "origin is on GitHub", origin?.fix);
+  const gh = await exec(["gh", "auth", "status"], repo);
+  add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
 
   group = "Agents";
   // A config that doesn't read is reported under Config below.
@@ -121,10 +120,11 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   group = "Config";
   const merge = parse(await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => ""))?.merge ?? {};
   // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
-  if (remote && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
-    const base = (await exec(["git", "rev-parse", "--abbrev-ref", "HEAD"], repo)).out || "main";
-    const required = await forge.required(repo, base);
-    if (!required) add("warn", "Required checks", `can't read GitHub's required checks for ${base} (no permission, no branch protection, or gh isn't logged in)`,
+  if (!origin && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
+    const base = await defaultBranch(repo).catch((e: Error) => e);
+    const required = base instanceof Error ? undefined : await forge.required(repo, base);
+    if (base instanceof Error) add("warn", "Required checks", "can't read GitHub's required checks", base.message);
+    else if (!required) add("warn", "Required checks", `can't read GitHub's required checks for ${base} (no permission, no branch protection, or gh isn't logged in)`,
       "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
     else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
   }

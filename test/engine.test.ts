@@ -10,11 +10,16 @@ import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow } 
 import { combine } from "../src/tasks/review.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
+import * as git from "../src/tasks/git.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
 
 // A task's life runs many git commands, which can be slow on a busy machine. Tests wait on conditions, not fixed sleeps.
 setDefaultTimeout(30_000);
+
+// These tests' repos have no remote, so nothing can reach GitHub.
+const originCheck = skipOriginCheck();
 
 /** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
 const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
@@ -289,6 +294,23 @@ test("a repo with no commits refuses the task, so the orchestrator can tell you"
   await $`git init -q`.cwd(dir);
   const h = harness(dir, fakeAgents({ write: [] }));
   expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");
+});
+
+test("a repo without a GitHub origin refuses the task, in the chat too", async () => {
+  await originCheck.real(async () => {
+    const repo = await tempRepo();
+    const h = harness(repo, fakeAgents({ write: [] }));
+    for (const [setUp, wording] of [["true", "no remote named origin"], ["git remote add origin https://gitlab.com/o/r.git", "isn't on GitHub"]] as const) {
+      await $`sh -c ${setUp}`.cwd(repo).quiet();
+      const found = (await git.originProblem(repo))!;
+      const message = `${found.problem} ${found.fix}`;
+      expect(message).toContain(wording);
+      await expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow(message);
+      expect(h.notices.at(-1)).toBe(message);
+    }
+    expect(await h.store.load("T1")).toBeUndefined();
+    expect(h.tasks.size).toBe(0);
+  });
 });
 
 test("dropping a blocked task says so and wakes the orchestrator", async () => {
