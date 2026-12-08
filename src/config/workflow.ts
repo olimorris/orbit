@@ -26,7 +26,7 @@ export type Workflow = {
   maxReviews: number;
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
-  /** Docs any number of tasks may own at once, such as docs/GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
+  /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[] };
@@ -47,7 +47,7 @@ export const defaultWorkflow: Workflow = {
   reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "sonnet" }],
   maxReviews: 3,
   merge: defaultMerge,
-  shared: ["docs/GLOSSARY.md"],
+  shared: ["GLOSSARY.md"],
   hooks: {},
 };
 export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {} };

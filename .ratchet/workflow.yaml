@@ -1,6 +1,10 @@
 # Ratchet's lifecycle for Ratchet's own repo.
 # Stages run in order: plan -> spec -> build -> review -> merge.
 
+# Docs any number of tasks may own at once.
+shared:
+  - docs/GLOSSARY.md
+
 done:
   # Must pass in the task's worktree before review.
   checks:
