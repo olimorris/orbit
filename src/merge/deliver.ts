@@ -29,6 +29,8 @@ export type AttemptInput = {
   /** How long to wait for checks that are pending or haven't started, and how often to look. */
   wait?: { total: number; every: number };
   sleep?: (ms: number) => Promise<void>;
+  /** Runs the gate's decision and the merge one PR at a time. The wait for checks stays outside it. */
+  serial?: <T>(f: () => Promise<T>) => Promise<T>;
 };
 
 /**
@@ -42,6 +44,12 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   let view = await o.forge.view(o.repo, o.pr);
   if (!view) return { error: "Couldn't read the PR from GitHub. Check that gh auth status works in this repo." };
   if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Ratchet left it alone.` };
+  const serial = o.serial ?? ((f) => f());
+  // A halt can land while this PR waits its turn, so it's asked again.
+  const inTurn = (f: () => Promise<Attempt>) => serial(async () => {
+    const since = haltRefusal(o.repo);
+    return since ? hold(o, [{ why: "halted", since }]) : f();
+  });
   const sleep = o.sleep ?? Bun.sleep;
   const wait = o.wait ?? { total: 15 * 60_000, every: 20_000 };
   // Just after the branch changes, GitHub can still answer with the old head.
@@ -49,16 +57,22 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     await sleep(wait.every);
     view = (await o.forge.view(o.repo, o.pr)) ?? view;
   }
+  if (conflicts(view)) return conflicted(o, view);
   if (o.byUser) {
     // A new head's required checks start again, and GitHub refuses the merge until they finish.
     if (o.head) {
       const required = o.merge.required ?? (await o.forge.required(o.repo, view.base ?? o.base ?? "main")) ?? [];
-      for (let waited = 0; waited < wait.total && required.some((n) => (view!.checks.find((c) => c.name === n)?.state ?? "pending") === "pending"); waited += wait.every) {
+      for (let waited = 0; waited < wait.total; waited += wait.every) {
+        const unsettled = required.filter((n) => (view!.checks.find((c) => c.name === n)?.state ?? "pending") === "pending");
+        if (!unsettled.length) break;
+        if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
         await sleep(wait.every);
         view = (await o.forge.view(o.repo, o.pr)) ?? view;
+        if (conflicts(view)) return conflicted(o, view);
       }
     }
-    return finish(o, view, "user");
+    const approved = view;
+    return inTurn(() => finish(o, approved, "user"));
   }
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
   if (o.merge.maxRisk === "none" || o.merge.problem) {
@@ -69,17 +83,35 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const required = o.merge.required ?? (await o.forge.required(o.repo, base));
   // Checks that haven't started or finished get time, so a PR isn't held only because CI is slow.
   for (let waited = 0; ; waited += wait.every) {
-    const unsettled = view.checks.some((c) => c.state === "pending") || (required ?? []).some((n) => !view!.checks.some((c) => c.name === n));
-    if (!unsettled || waited >= wait.total) break;
+    const unsettled = [...new Set([
+      ...view.checks.filter((c) => c.state === "pending").map((c) => c.name),
+      ...(required ?? []).filter((n) => !view!.checks.some((c) => c.name === n)),
+    ])];
+    if (!unsettled.length || waited >= wait.total) break;
+    if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
     await sleep(wait.every);
     view = (await o.forge.view(o.repo, o.pr)) ?? view;
+    // The base can move while CI runs, and GitHub starts no more checks on a PR that conflicts.
+    if (conflicts(view)) return conflicted(o, view);
   }
-  const gate = mergeGate({
-    merge: o.merge, risk: o.risk, overruled: o.overruled, required, checks: view.checks, changes: await o.changes(),
-    merges: runMerges(o.repo, o.runStart), now: now(),
+  const settled = view;
+  return inTurn(async () => {
+    const gate = mergeGate({
+      merge: o.merge, risk: o.risk, overruled: o.overruled, required, checks: settled.checks, changes: await o.changes(),
+      merges: runMerges(o.repo, o.runStart), now: now(),
+    });
+    if (gate.verdict === "hold") return hold(o, gate.reasons);
+    return finish(o, settled, "gate");
   });
-  if (gate.verdict === "hold") return hold(o, gate.reasons);
-  return finish(o, view, "gate");
+}
+
+const conflicts = (view: PrView) => view.mergeable === "CONFLICTING";
+
+function conflicted(o: AttemptInput, view: PrView): Attempt {
+  const base = view.base ?? o.base;
+  const error = `The PR conflicts with ${base ?? "main"}, so GitHub can't merge it.`;
+  log("engine", "merge_conflict", { pr: o.pr, error }, o.task);
+  return { error, conflict: { base } };
 }
 
 function hold(o: AttemptInput, reasons: Reason[]): Attempt {

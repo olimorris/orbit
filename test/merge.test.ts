@@ -85,6 +85,17 @@ test("checks that never finish hold the PR once the wait is up", async () => {
   expect(await attemptMerge(input(repo, f.forge, { wait: { total: 2000, every: 1000 }, sleep: async () => {} }))).toMatchObject({ merged: false, reasons: [{ why: "pending-checks" }] });
 });
 
+test("a conflicting PR isn't waited on, and the error names the conflict", async () => {
+  const repo = await tmp();
+  const f = fakeForge({ mergeable: "CONFLICTING", checks: [] });
+  let slept = 0;
+  for (const byUser of [false, true]) {
+    expect(await attemptMerge(input(repo, f.forge, { byUser, wait: { total: 60_000, every: 1000 }, sleep: async () => { slept++; } }))).toEqual({ error: "The PR conflicts with main, so GitHub can't merge it.", conflict: { base: "main" } });
+  }
+  expect(slept).toBe(0);
+  expect(f.calls).toEqual(["view", "view"]);
+});
+
 test("perRun counts the gate's own merges, not yours, and only since the run began", async () => {
   const repo = await tmp();
   recordMerge(repo, { task: "T0", pr: "p0", sha: "s", by: "gate" }, 1000);

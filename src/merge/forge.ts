@@ -4,7 +4,8 @@ import { openPr } from "../tasks/git.ts";
 import type { Check } from "./gate.ts";
 
 /** What a PR looks like on GitHub right now. */
-export type PrView = { state: string; sha?: string; base?: string; checks: Check[] };
+/** mergeable is GitHub's word: MERGEABLE, CONFLICTING, or UNKNOWN while it works it out. */
+export type PrView = { state: string; sha?: string; base?: string; mergeable?: string; checks: Check[] };
 
 /** Ratchet's only way to open, ready and merge a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
@@ -69,8 +70,8 @@ async function mergeMethod(cwd: string): Promise<"squash" | "merge" | "rebase"> 
 export const ghForge: Forge = {
   open: openPr,
   async view(cwd, pr) {
-    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,statusCheckRollup"]);
-    return v && { state: v.state, sha: v.headRefOid, base: v.baseRefName, checks: checksOf(v.statusCheckRollup) };
+    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,mergeable,statusCheckRollup"]);
+    return v && { state: v.state, sha: v.headRefOid, base: v.baseRefName, mergeable: v.mergeable, checks: checksOf(v.statusCheckRollup) };
   },
   required: requiredChecks,
   async merge(cwd, pr, sha) {

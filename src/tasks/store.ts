@@ -37,6 +37,8 @@ export type Task = {
   rounds?: number;
   /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml. */
   reviews?: number;
+  /** You approved the held PR and it isn't merged yet, so a reload still merges it as yours. */
+  approved?: boolean;
   /** Ratchet reloaded while the task was working. The new Ratchet picks it up where it was, with no retry from you. */
   parked?: boolean;
   /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */
