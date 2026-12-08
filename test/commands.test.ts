@@ -108,3 +108,58 @@ test("doctor says per agent whether it takes pasted images, and a missing capabi
   expect(without).toMatchObject([{ ok: "warn", label: "Images (claude)", detail: "can't take pasted images" }]);
   expect(formatChecks(without, { colour: false, repo: dir })).toContain("No problems, 1 warning");
 });
+
+const loggedOut: Exec = async (cmd, cwd) => (cmd[0] === "claude" ? { ok: false, out: "" } : offline(cmd, cwd));
+const doctorWith = async (files: Record<string, string>, exec: Exec = offline) => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  for (const [path, text] of Object.entries(files)) await Bun.write(join(dir, path), text);
+  return doctor(dir, { required: async () => ["ci"] }, undefined, exec, home);
+};
+
+test("doctor fails an unknown agent on any role, naming the role and the agent", async () => {
+  const checks = await doctorWith({
+    ".ratchet/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: gemini\n",
+    ".ratchet/config.json": JSON.stringify({ orchestrator: { agent: "gemini" } }),
+  });
+  const failed = checks.filter((c) => c.ok === false).map((c) => c.detail);
+  expect(failed).toContain('.ratchet/workflow.yaml: implement.escalate names the agent "gemini". Ratchet runs claude or codex.');
+  expect(failed).toContain('.ratchet/config.json: orchestrator names the agent "gemini". Ratchet runs claude or codex.');
+});
+
+test("doctor only fails a missing Claude login when a role uses Claude", async () => {
+  const claude = async (files: Record<string, string>) => (await doctorWith(files, loggedOut)).find((c) => c.label === "Claude")?.ok;
+  const codex = { ".ratchet/config.json": JSON.stringify({ defaultAgent: "codex" }) };
+  expect(await claude(codex)).toBe("warn");
+  expect(await claude({})).toBe(false);
+  expect(await claude({ ...codex, ".ratchet/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: claude\n" })).toBe(false);
+});
+
+test("doctor warns about badly shaped entries, naming the file and key", async () => {
+  const checks = await doctorWith({
+    ".ratchet/workflow.yaml": "hooks:\n  taskBlocked: { run: c }\nshared: [a, 1]\n",
+    ".ratchet/config.json": JSON.stringify({ orchestrator: { mcpServers: [{ name: "empty" }] } }),
+  });
+  const warned = checks.filter((c) => c.ok === "warn").map((c) => c.detail).join("\n");
+  expect(warned).toContain(".ratchet/workflow.yaml: hooks.taskBlocked");
+  expect(warned).toContain(".ratchet/workflow.yaml: shared");
+  expect(warned).toContain(".ratchet/config.json: orchestrator.mcpServers[0]");
+});
+
+test("doctor checks required checks for a merge policy under stages", async () => {
+  const dir = await repo();
+  await $`git remote add origin https://github.com/owner/repo.git`.cwd(dir);
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  merge: { maxRisk: low }\n");
+  const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
+  expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
+});
+
+test("ratchet and ratchet serve refuse an unknown agent with one line, before any supervisor", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "gemini" } }));
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  for (const args of [[], ["serve"]]) {
+    const run = Bun.spawn([process.execPath, cli, ...args], { cwd: dir, env: { ...process.env, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    expect(await run.exited).toBe(1);
+    expect((await new Response(run.stderr).text()).trim()).toBe('.ratchet/config.json: orchestrator names the agent "gemini". Ratchet runs claude or codex.');
+  }
+});

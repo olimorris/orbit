@@ -2,7 +2,7 @@ import { createModel, recordDecision, recordReply, agentCommand } from "./tui/mo
 import { loadDemo } from "./tui/demo.ts";
 import { usageLimit } from "./acp/limits.ts";
 import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
-import { addMcpServer, loadSettings, loadWorkflow } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, loadWorkflow, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,13 +73,16 @@ export async function startRuntime(opts: {
 }) {
   const home = opts.home ?? homedir();
   const supervisor = opts.demo ? undefined : opts.supervisor;
+  // The demo runs no agent from your config, so it checks nothing. A throw here comes before anything has started.
+  const problems = opts.demo ? { unknownAgents: [], skipped: [] } : await checkConfig(opts.cwd, home);
+  if (problems.unknownAgents.length) throw new UnknownAgentError(problems.unknownAgents.map((p) => p.message).join(" "));
   const model = createModel();
   if (opts.demo) loadDemo(model);
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
-    loadWorkflow(opts.cwd), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
+    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
   const instructions = (await fitRepo(orchestratorPrompt, opts.cwd, workflow.shared)).replaceAll("{{roadmap}}", () => settings.roadmap);
   const onCrash = [
@@ -100,6 +103,8 @@ export async function startRuntime(opts: {
     model.onSeen((id, at) => void store.saveSeen(id, at).catch((err) => logError("engine", "save_seen", err, id)));
     model.onThread((id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)));
   }
+
+  for (const p of problems.skipped) model.notice(p.message, "bad");
 
   let orchestrator: AgentSession | undefined;
   let orchestratorTurn = "";

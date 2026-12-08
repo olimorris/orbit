@@ -7,13 +7,18 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
+import { UnknownAgentError } from "../config/workflow.ts";
 import { RELOAD_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
 
 export async function run(opts: { cwd: string; demo: boolean; supervisor?: SupervisorClient }) {
-  const rt = await startRuntime(opts);
+  const rt = await startRuntime(opts).catch((e) => {
+    if (!(e instanceof UnknownAgentError)) throw e;
+    console.error(e.message);
+    process.exit(1);
+  });
   const { model } = rt;
 
   // Ratchet owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.

@@ -1,11 +1,23 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadSettings } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow } from "../src/config/workflow.ts";
+import { startRuntime } from "../src/runtime.ts";
 
-const temp = () => mkdtemp(join(tmpdir(), "ratchet-"));
+setDefaultTimeout(30_000);
 
+// Short and under /tmp: ratchet serve refuses a long unix socket path.
+const temp = () => mkdtemp("/tmp/rc-");
+async function setup(files: { workflow?: string; team?: object; mine?: object } = {}) {
+  const repo = await temp(), home = await temp();
+  await $`git init -q -b main`.cwd(repo);
+  await $`git remote add origin https://github.com/owner/repo.git`.cwd(repo);
+  if (files.workflow) await Bun.write(join(repo, ".ratchet/workflow.yaml"), files.workflow);
+  if (files.team) await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify(files.team));
+  if (files.mine) await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify(files.mine));
+  return { repo, home };
+}
 test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the team's", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).roadmap).toBe("docs/ROADMAP.md");
@@ -13,4 +25,78 @@ test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the tea
   expect((await loadSettings(repo, home)).roadmap).toBe("plans/road.md");
   await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ roadmap: "mine.md" }));
   expect((await loadSettings(repo, home)).roadmap).toBe("mine.md");
+});
+
+const refs = async (repo: string, home: string) => {
+  const w = await loadWorkflow(repo, home);
+  const all = [(await loadSettings(repo, home)).orchestrator, w.spec, w.research, w.design, w.implement, w.implement.escalate, ...w.reviewers];
+  return all.flatMap((r) => (r ? [[r.agent, r.model]] : []));
+};
+
+test("with no config files, every role is Claude with no model", async () => {
+  const { repo, home } = await setup();
+  expect(await refs(repo, home)).toEqual(Array(5).fill(["claude", undefined]));
+});
+
+test("defaultAgent picks the agent for every role that names none, and the personal file wins", async () => {
+  const bare = await setup({ mine: { defaultAgent: "codex" } });
+  expect(await refs(bare.repo, bare.home)).toEqual(Array(5).fill(["codex", undefined]));
+  const workflow = "stages:\n  build:\n    research: {}\n    design: {}\n    implement:\n      escalate: {}\n";
+  const full = await setup({ workflow, team: { defaultAgent: "codex" } });
+  expect(await refs(full.repo, full.home)).toEqual(Array(8).fill(["codex", undefined]));
+  const both = await setup({ team: { defaultAgent: "codex" }, mine: { defaultAgent: "claude" } });
+  expect(await refs(both.repo, both.home)).toEqual(Array(5).fill(["claude", undefined]));
+});
+
+const unknown: [string, { workflow?: string; team?: object; mine?: object }, string, string][] = [
+  ["spec", { workflow: "stages:\n  spec:\n    agent: gemini\n" }, ".ratchet/workflow.yaml", "spec"],
+  ["research", { workflow: "stages:\n  build:\n    research:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "research"],
+  ["design", { workflow: "stages:\n  build:\n    design:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "design"],
+  ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "implement"],
+  ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: gemini\n" }, ".ratchet/workflow.yaml", "implement.escalate"],
+  ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: gemini\n" }, ".ratchet/workflow.yaml", "reviewer 2"],
+  ["team orchestrator", { team: { orchestrator: { agent: "gemini" } }, mine: { orchestrator: { agent: "claude" } } }, ".ratchet/config.json", "orchestrator"],
+  ["personal orchestrator", { mine: { orchestrator: { agent: "gemini" } } }, "~/.config/ratchet/config.json", "orchestrator"],
+  ["defaultAgent", { team: { defaultAgent: "gemini" } }, ".ratchet/config.json", "defaultAgent"],
+];
+for (const [name, files, file, role] of unknown) {
+  test(`an unknown agent stops the launch: ${name}`, async () => {
+    const { repo, home } = await setup(files);
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`${file}: ${role} names the agent "gemini"`);
+  });
+}
+
+test("ratchet and ratchet serve exit 1 with one plain line for an unknown agent", async () => {
+  const { repo, home } = await setup({ workflow: "stages:\n  spec:\n    agent: gemini\n" });
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  for (const args of [[], ["serve"]]) {
+    const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString().trim()).toBe('.ratchet/workflow.yaml: spec names the agent "gemini". Ratchet runs claude or codex.');
+  }
+});
+
+test("a badly shaped entry is a chat notice at launch, and Ratchet runs without it", async () => {
+  const { repo, home } = await setup({
+    workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nshared: docs\n",
+    team: { orchestrator: { mcpServers: [{ url: "http://nameless" }, { name: "empty" }] } },
+    mine: { orchestrator: { mcpServers: [{ name: "ratchet", url: "http://x" }] } },
+  });
+  const rt = await startRuntime({ cwd: repo, demo: false, home, agents: { orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
+  try {
+    await rt.ready;
+    const bad = rt.model.state.items.flatMap((i) => (i.kind === "notice" && i.tone === "bad" ? [i.text] : []));
+    const wanted = [
+      ".ratchet/workflow.yaml: hooks.postMerge", ".ratchet/workflow.yaml: hooks.taskDone", ".ratchet/workflow.yaml: stages.review.maxReviews", ".ratchet/workflow.yaml: shared",
+      ".ratchet/config.json: orchestrator.mcpServers[0]", ".ratchet/config.json: orchestrator.mcpServers[1]", "~/.config/ratchet/config.json: orchestrator.mcpServers[0]",
+    ];
+    expect(bad).toHaveLength(wanted.length);
+    wanted.forEach((start, i) => expect(bad[i]).toStartWith(start));
+    expect(bad[0]).toContain("falls back to its default");
+  } finally { rt.stop(); }
+  const w = await loadWorkflow(repo, home);
+  expect(w).toMatchObject({ maxReviews: 3, shared: defaultWorkflow.shared });
+  expect(w.hooks.postMerge).toBeUndefined();
+  expect((await loadSettings(repo, home)).orchestrator.mcpServers).toBeUndefined();
+  expect((await checkConfig(repo, home)).unknownAgents).toEqual([]);
 });

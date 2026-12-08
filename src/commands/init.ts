@@ -36,7 +36,7 @@ stages:
   spec:
     # approve: each spec waits for you on its card. auto: it goes straight to build.
     advance: approve
-    # The spec agent drafts each spec from the orchestrator's brief. Defaults to claude opus.
+    # The spec agent drafts each spec from the orchestrator's brief. Defaults to defaultAgent (else claude) and its default model.
     # agent: claude
     # model: opus
     # instructions:
