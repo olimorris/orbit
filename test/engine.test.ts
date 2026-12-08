@@ -9,6 +9,7 @@ import { TaskStore, spent, type Task } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
 import { serveMcp } from "../src/mcp/server.ts";
+import { initLog, stopLog } from "../src/log.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 
@@ -311,6 +312,32 @@ test("sweep removes worktrees of tasks that finished earlier, and keeps their br
   await h.engine.sweep();
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("T9");
   expect(await $`git branch --list ratchet/t9`.cwd(repo).text()).toContain("ratchet/t9");
+});
+
+test("a finished task's dirty worktree is kept and logged, with no notice", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const worktree = join(repo, ".ratchet/state/worktrees/T9");
+  await $`git worktree add -b ratchet/t9 .ratchet/state/worktrees/T9`.cwd(repo).quiet();
+  await Bun.write(join(worktree, "left.txt"), "x");
+  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree, branch: "ratchet/t9" });
+  const file = join(repo, "log.jsonl");
+  initLog(repo, {}, file);
+  try { await h.engine.sweep(); } finally { stopLog(); }
+  expect(existsSync(worktree)).toBe(true);
+  expect(h.notices).toEqual([]);
+  const kept = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "worktree_kept");
+  expect(kept).toMatchObject({ src: "engine", task: "T9", worktree });
+});
+
+test("a task carried on after a reload is queued again, with no notice", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "first", stage: "build", status: "blocked", owned: [] });
+  await h.store.save({ id: "T2", title: "next", stage: "build", status: "working", parked: true, owned: [], after: ["T1"] });
+  await h.engine.resume();
+  expect(await h.store.load("T2")).toMatchObject({ stage: "build", status: "queued" });
+  expect(h.notices.filter((n) => n.includes("T2"))).toEqual([]);
 });
 
 test("a worker that hits the usage limit blocks the task and says why", async () => {

@@ -131,7 +131,7 @@ export async function startRuntime(opts: {
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   const mcp = opts.demo ? undefined : serveMcp(engine, store);
   knowledgeUrl = mcp?.agentUrl;
-  if (!opts.demo && takeReloaded(opts.cwd)) { log("engine", "reloaded"); model.notice("Reloaded on the code on disk."); }
+  if (!opts.demo && takeReloaded(opts.cwd)) log("engine", "reloaded");
   if (!opts.demo) { void engine.resume(); showTokens(); }
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
