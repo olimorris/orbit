@@ -762,10 +762,11 @@ test("a budget block in review waits for the other reviewer, so its late turn ca
   const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
   let release!: () => void;
   const hold = new Promise<void>((r) => (release = r));
+  let reviewing = 0;
   const agents: StartAgent = async (o) => {
     const s = await inner(o);
-    // The sonnet reviewer is still mid-turn when opus's turn spends the budget.
-    return o.role === "review" && o.model === "sonnet" ? { ...s, prompt: async (text: string) => { await hold; await s.prompt(text); } } : s;
+    // The second reviewer is still mid-turn when the first one's turn spends the budget.
+    return o.role === "review" && ++reviewing === 2 ? { ...s, prompt: async (text: string) => { await hold; await s.prompt(text); } } : s;
   };
   const h = harness(repo, agents, 3, budget);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
