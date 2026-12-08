@@ -6,7 +6,8 @@ import { addMcpServer, loadSettings, loadWorkflow } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ClientEvent, SupervisorClient } from "./supervisor/client.ts";
+import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
+import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine } from "./tasks/engine.ts";
 import { guardSettings } from "./guard/owned.ts";
@@ -16,9 +17,8 @@ import type { Message, Task } from "./tui/model.ts";
 import { TaskStore } from "./tasks/store.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
-import { serveMcp } from "./mcp/server.ts";
+import { createRouter, serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
-import { claimRepo } from "./commands/reset.ts";
 import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
@@ -61,13 +61,14 @@ export async function startRuntime(opts: {
   /** Where the personal config lives. Tests pass a temp directory. */
   home?: string;
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Ratchet. */
-  supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta">;
+  supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> & Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
   const home = opts.home ?? homedir();
   const supervisor = opts.demo ? undefined : opts.supervisor;
   const model = createModel();
   if (opts.demo) loadDemo(model);
-  let releaseRepo = () => {};
+  // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
+  const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
     loadWorkflow(opts.cwd), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
@@ -79,8 +80,6 @@ export async function startRuntime(opts: {
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
-    // ratchet reset refuses while this file names a live process.
-    releaseRepo = claimRepo(opts.cwd);
     for (const [event, fn] of onCrash) process.on(event, fn);
   }
   const store = new TaskStore(opts.cwd);
@@ -195,7 +194,14 @@ export async function startRuntime(opts: {
   const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
-  const launch = opts.agents?.start ?? startAgent;
+  /** Starts a stage agent in the supervisor, with the meta that lets the next runtime take it over. */
+  const startHeld: StartAgent | undefined = supervisor && (async (o: StageSessionOptions) => {
+    const session = (await supervisor.start(o)) as ClientSession;
+    const setMeta = (meta: SessionInfo["meta"]) => supervisor.setMeta(session.id, meta).catch((e) => logError("acp", "set_meta", e, o.task));
+    if (o.meta) await setMeta(o.meta);
+    return { ...session, setMeta };
+  });
+  const launch = opts.agents?.start ?? startHeld ?? startAgent;
   const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "ratchet") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "ratchet", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
@@ -213,10 +219,27 @@ export async function startRuntime(opts: {
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
   }, { worker, reviewer, spec }, { workers: settings.workers.max });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
-  const mcp = opts.demo ? undefined : serveMcp(engine, store, settings.roadmap);
+  // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
+  let answering = 0;
+  const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
+  const hosted = () => {
+    const router = createRouter(engine, store, settings.roadmap);
+    const base = host!.welcome.mcp;
+    engine.stages.base = base;
+    engine.stages.onOpen = (path) => void openPath(path);
+    engine.stages.onRevoke = (path) => void host!.closePath(path).catch((e) => logError("mcp", "close_path", e));
+    host!.onMcpCall(async (path, message) => {
+      answering++;
+      try { return (await router.handle(path, message)).body; }
+      finally { answering--; }
+    });
+    return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
+  };
+  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap);
+  const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   if (!opts.demo && takeReloaded(opts.cwd)) log("engine", "reloaded");
-  if (!opts.demo) void engine.resume();
+  if (!opts.demo && !host) void engine.resume();
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
@@ -303,6 +326,31 @@ export async function startRuntime(opts: {
   // Only one is the orchestrator. An unattached session would be resent forever, so close any other.
   for (const s of adopted) supervisor!.attach(s.session, () => {}).close();
   let ready = held ? adopt(held) : startOrchestrator();
+
+  /** A stage session the supervisor kept, for the engine to take over. */
+  const liveSession = ({ session: id, meta, turn: running }: SessionInfo): LiveSession => ({
+    meta,
+    attach(onEvent) {
+      const turn = Promise.withResolvers<void>();
+      let ended = false;
+      const session = host!.attach(id, onEvent, (which, error) => {
+        if (running !== undefined && which !== running) return;
+        ended = true;
+        if (error === undefined) turn.resolve();
+        else turn.reject(new Error(error));
+      });
+      return {
+        session: { ...session, setMeta: (next: SessionInfo["meta"]) => host!.setMeta(id, next).catch((e) => logError("acp", "set_meta", e, next.task)) },
+        turn: running !== undefined || ended ? turn.promise : undefined,
+      };
+    },
+  });
+  if (host) {
+    // Its answer comes after everything the supervisor kept, so a turn that ended while Ratchet was down has arrived.
+    await opened;
+    await engine.resume(host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession));
+    host.ready();
+  }
 
   /** The agent and model on a task now, for its thread's header. */
   const name = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
@@ -424,27 +472,36 @@ export async function startRuntime(opts: {
       return reply(taskId, text, () => recordReply(model, taskId, text), images);
     },
     /**
-     * Gets ready to relaunch on new code: no task or orchestrator turn starts, running agent turns and build steps
-     * finish, and every task still working is marked to carry on. Then the caller stops Ratchet and starts it again.
-     * With a supervisor the orchestrator's turn carries on there, so it isn't waited for.
+     * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Ratchet
+     * and starts it again. With a supervisor agents keep running there, so no turn is waited for: only Ratchet's own work
+     * in hand. Without one they stop with Ratchet, so their turns finish first.
      */
     async reload() {
       if (reloading) return;
       reloading = true;
       log("engine", "reload_requested");
-      const drained = engine.drain();
-      const tell = () => {
-        const tasks = engine.waitingFor;
-        const what = [...tasks, ...(inTurn && !supervisor ? ["the orchestrator"] : [])];
+      if (supervisor) {
+        await engine.handOver();
+        // A session still starting is waited for, so the next runtime finds it whole.
+        await ready;
+      } else {
+        const drained = engine.drain();
+        const what = [...engine.waitingFor, ...(inTurn ? ["the orchestrator"] : [])];
         if (what.length) model.notice(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
+        await drained;
+        while (inTurn) await Bun.sleep(100);
+        // A merge that reloads has just queued taskDone, so give hooks a moment to finish.
+        await Promise.race([engine.hooksIdle(), Bun.sleep(10_000)]);
+      }
+      /** Resolves once every MCP call the supervisor delivered is answered, and it has the answers. */
+      const answered = async () => {
+        if (!host) return;
+        await openPath("/mcp");
+        while (answering) await Bun.sleep(10);
+        await openPath("/mcp");
       };
-      tell();
-      await drained;
-      // A session still starting is waited for, so the next runtime finds it whole.
-      if (supervisor) await ready;
-      else while (inTurn) await Bun.sleep(100);
-      // A merge that reloads has just queued taskDone, so give hooks a moment to finish. A hung one can't hold the reload.
-      await Promise.race([engine.hooksIdle(), Bun.sleep(10_000)]);
+      host?.reloading();
+      await answered();
       await engine.park();
       markReloaded(opts.cwd);
       log("engine", "reload_ready");
@@ -454,14 +511,12 @@ export async function startRuntime(opts: {
       stopped = true;
       clearInterval(watcher);
       for (const [event, fn] of onCrash) process.off(event, fn);
-      engine.closeAll();
-      // A reload leaves the orchestrator to the supervisor. A quit has nothing to carry on.
-      if (!(supervisor && reloading)) orchestrator?.close();
+      // A reload leaves every session to the supervisor. A quit has nothing to carry on.
+      if (!(supervisor && reloading)) { engine.closeAll(); orchestrator?.close(); }
       if (supervisor && !reloading) rmSync(queueFile(opts.cwd), { force: true });
       killAgents(); mcp?.stop();
       log("engine", "exit");
       flushLog();
-      releaseRepo();
     },
   };
 }

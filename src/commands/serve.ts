@@ -1,28 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startRuntime, type Runtime } from "../runtime.ts";
+import { runningServe, serveFiles } from "../reload.ts";
+import type { SupervisorClient } from "../supervisor/client.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 
-/** Where a running ratchet serve in this repo says how to reach it. */
-export const serveFiles = (repo: string) => ({ socket: join(repo, ".ratchet/state/ratchet.sock"), info: join(repo, ".ratchet/state/serve.json") });
 /** A unix socket path can't be longer than this on macOS (104 with the terminator). */
 const MAX_SOCKET = 100;
+export { runningServe, serveFiles };
 /** Most seconds a call waits for a turn before it answers "not yet". */
 export const MAX_WAIT = 8;
-
-/** The ID of a running ratchet serve in this repo, if its process is alive. */
-export function runningServe(repo: string): number | undefined {
-  try {
-    const { pid } = JSON.parse(readFileSync(serveFiles(repo).info, "utf8")) as { pid?: number };
-    if (typeof pid !== "number") return undefined;
-    process.kill(pid, 0);
-    return pid;
-  } catch (e) {
-    // EPERM means the process exists but isn't ours to signal.
-    return (e as { code?: string }).code === "EPERM" ? -1 : undefined;
-  }
-}
 
 export type TaskView = { id: string; title: string; stage: string; status: string; step?: string; note?: string; pr?: string; waiting: boolean };
 export type WaitingView = { id: string; task: string; kind: string; stage: string; from: string; title: string; body: string; choices: string[]; at: number };
@@ -78,7 +66,7 @@ const fail = (error: string, code = 400) => Response.json({ error }, { status: c
  * Runs Ratchet with no screen, for an agent to drive over a unix socket (ratchet say, status, decide and the rest).
  * Throws when another serve is running in the repo.
  */
-export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent } } = {}) {
+export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent }; supervisor?: SupervisorClient } = {}) {
   const { socket, info } = serveFiles(repo);
   const other = runningServe(repo);
   if (other !== undefined && other !== process.pid) throw new Error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`);
@@ -87,7 +75,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   // A socket left by a serve that died would make the new one fail to bind.
   rmSync(socket, { force: true });
 
-  const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents });
+  const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents, supervisor: opts.supervisor });
   const { model } = rt;
   // Each orchestrator turn a command started, by ID, so the client can come back for its answer.
   const turns = new Map<string, Promise<string>>();
@@ -112,7 +100,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
     return stopped;
   };
 
-  // Running steps finish first, then this serve stops and a new one starts on the code on disk.
+  // This serve stops, and a new one starts on the code on disk.
   const reload = () => { if (!reloaded) { reloaded = true; void rt.reload().then(() => stop()); } };
 
   const server = Bun.serve({
@@ -175,7 +163,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
         if (route === "POST /reload") {
           reload();
-          return Response.json({ reloading: true, waitingFor: rt.engine.waitingFor });
+          return Response.json({ reloading: true });
         }
       } catch (e) {
         return fail(String(e instanceof Error ? e.message : e), 500);

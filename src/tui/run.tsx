@@ -7,11 +7,12 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
-import { relaunch } from "../reload.ts";
+import { RELOAD_EXIT } from "../reload.ts";
+import type { SupervisorClient } from "../supervisor/client.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
 
-export async function run(opts: { cwd: string; demo: boolean }) {
+export async function run(opts: { cwd: string; demo: boolean; supervisor?: SupervisorClient }) {
   const rt = await startRuntime(opts);
   const { model } = rt;
 
@@ -34,15 +35,15 @@ export async function run(opts: { cwd: string; demo: boolean }) {
     renderer.destroy();
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
-    if (reload) await relaunch();
-    process.exit(0);
+    // The supervisor starts a new Ratchet on RELOAD_EXIT, and stops its agents on any other.
+    process.exit(reload ? RELOAD_EXIT : 0);
   };
-  /** /reload: let running steps finish, then start again on the code on disk. Tasks carry on in the new Ratchet. */
+  /** /reload: start again on the code on disk. Agents keep working, and the new Ratchet picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
     reloading = true;
     log("tui", "reload");
-    model.notice("Reloading. Nothing new starts, and running steps finish first.");
+    model.notice("Reloading. Agents keep working.");
     await rt.reload();
     await quit(true);
   };

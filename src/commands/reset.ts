@@ -1,7 +1,7 @@
 import { $ } from "bun";
-import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { runningServe } from "./serve.ts";
+import { pidFile, runningServe } from "../reload.ts";
 
 /**
  * ratchet reset: a clean start for this repo. It removes every task worktree, the local ratchet/t* branches, the tasks
@@ -9,21 +9,7 @@ import { runningServe } from "./serve.ts";
  */
 
 /** The run's own state files, beside the tasks folder. */
-const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json"];
-
-const pidFile = (repo: string) => join(repo, ".ratchet/state/ratchet.pid");
-
-/** Marks this process as the Ratchet running in the repo, so reset can refuse. Cleared on exit. */
-export function claimRepo(repo: string) {
-  const file = pidFile(repo);
-  try {
-    mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
-    writeFileSync(file, String(process.pid));
-  } catch { return () => {}; }
-  const release = () => { try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {} };
-  process.on("exit", release);
-  return release;
-}
+const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json"];
 
 /** The pid of a Ratchet (TUI or serve) running in this repo, other than this process. */
 export function runningRatchet(repo: string): number | undefined {

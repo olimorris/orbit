@@ -1,8 +1,13 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The exit code that asks for Ratchet to start again on the code on disk. */
+// What the supervisor and the reloadable part share about starting again (ADR 0019). The supervisor imports this, so
+// keep it light.
+
+/** The reloadable part's exit code that asks the supervisor for a new one, on the code on disk. */
 export const RELOAD_EXIT = 75;
+/** The exit code that asks for Ratchet to start again in full: the supervisor and the new code can't talk. */
+export const RESTART_EXIT = 76;
 
 const marker = (repo: string) => join(repo, ".ratchet/state/reloaded");
 
@@ -19,17 +24,35 @@ export function takeReloaded(repo: string): boolean {
   return true;
 }
 
-/**
- * Starts Ratchet again on the code on disk. bin/ratchet runs Ratchet in a loop that starts it again on RELOAD_EXIT.
- * Run any other way (bun src/cli.ts), this process becomes that loop: it runs the new Ratchet and waits for it.
- */
-export async function relaunch(): Promise<never> {
-  if (process.env.RATCHET_SUPERVISED) process.exit(RELOAD_EXIT);
-  for (;;) {
-    const child = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, RATCHET_SUPERVISED: "1" } });
-    // Signals reach the child through the terminal. This process only waits.
-    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.removeAllListeners(sig).on(sig, () => {});
-    const code = await child.exited;
-    if (code !== RELOAD_EXIT) process.exit(code);
+export const pidFile = (repo: string) => join(repo, ".ratchet/state/ratchet.pid");
+
+/** Marks this process as the Ratchet running in the repo, so reset can refuse. Cleared on exit. */
+export function claimRepo(repo: string) {
+  const file = pidFile(repo);
+  try {
+    mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+    writeFileSync(file, String(process.pid));
+  } catch { return () => {}; }
+  const release = () => {
+    process.off("exit", release);
+    try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {}
+  };
+  process.on("exit", release);
+  return release;
+}
+
+/** Where a running ratchet serve in this repo says how to reach it. */
+export const serveFiles = (repo: string) => ({ socket: join(repo, ".ratchet/state/ratchet.sock"), info: join(repo, ".ratchet/state/serve.json") });
+
+/** The ID of a running ratchet serve in this repo, if its process is alive. */
+export function runningServe(repo: string): number | undefined {
+  try {
+    const { pid } = JSON.parse(readFileSync(serveFiles(repo).info, "utf8")) as { pid?: number };
+    if (typeof pid !== "number") return undefined;
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    // EPERM means the process exists but isn't ours to signal.
+    return (e as { code?: string }).code === "EPERM" ? -1 : undefined;
   }
 }

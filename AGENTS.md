@@ -21,6 +21,14 @@ The core model:
 - **Owned paths:** each task's spec lists the paths its worker may edit. Ratchet blocks or reverts any other edit.
 - **Merge gate:** Ratchet's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
 
+## Two processes
+
+`ratchet` and `ratchet serve` run as a supervisor (`src/supervisor/main.ts`) with the rest as its child, the reloadable part (ADR 0019). `/reload` replaces only the child.
+
+- The supervisor holds the agent sessions and the MCP listener. Keep task logic out of it.
+- What it imports is loaded once. A change there needs a full restart, so keep its imports few.
+- Anything a step needs after a reload goes in a file or the session's `meta`.
+
 ## Before you change anything
 
 - **README.md** says what the user does and sees. Change it in the same piece of work as that behaviour.

@@ -164,9 +164,8 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       return { out: show({ reason, ...s }, why + "\n\n" + formatStatus(s)), code: reason === "timeout" ? 2 : 0 };
     }
     if (cmd === "reload") {
-      const r = await call<{ waitingFor: string[] }>(repo, "POST", "/reload");
-      const wait = r.waitingFor.length ? ` It waits for ${r.waitingFor.join(", ")} to finish the step in hand.` : "";
-      return { out: show(r, `Reloading. Nothing new starts.${wait} Then ratchet serve starts again on the code on disk, and working tasks carry on.`), code: 0 };
+      const r = await call<{ reloading: true }>(repo, "POST", "/reload");
+      return { out: show(r, "Reloading. Agents keep working, and ratchet serve starts again on the code on disk."), code: 0 };
     }
     if (cmd === "stop") {
       await call(repo, "POST", "/stop");
