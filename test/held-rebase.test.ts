@@ -67,6 +67,7 @@ async function held(o: Setup) {
   const prompts: string[] = [];
   let reviews = 0;
   const cards: Card[] = [];
+  const thread: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
@@ -86,7 +87,7 @@ async function held(o: Setup) {
   });
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [] } };
   const engine = new Engine(repo, workflow, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (_id, text) => thread.push(text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: 1, checkWait: { total: 0, every: 1 } }, f.forge);
   servers.push(serveMcp(engine, store));
@@ -106,7 +107,7 @@ async function held(o: Setup) {
     await until(() => tasks.get("T1")?.status === "done" || tasks.get("T1")?.status === "blocked");
     return (await store.load("T1"))!;
   };
-  return { repo, engine, store, workflow, cards, tasks, f, task, before, approve, prompts, reviews: () => reviews };
+  return { repo, engine, store, workflow, cards, tasks, f, task, before, approve, prompts, thread, reviews: () => reviews };
 }
 
 const conflicting = { "README.md": "main\n" };
@@ -227,6 +228,7 @@ for (const fetched of [false, true]) {
     // No rejected push: the retry reaches the gate, which holds the PR for you again.
     await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
     expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
+    expect(s.thread.filter((t) => t.includes("has commits the task's branch lacks, so Ratchet pushed nothing")).length).toBe(1);
   });
 }
 
@@ -240,4 +242,16 @@ test("a send-back on a PR branch someone else pushed to blocks, and overwrites n
   expect((await s.store.load("T1"))!.note).toContain("Ratchet pushed nothing");
   expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
   expect(s.f.merges.length).toBe(1);
+});
+
+test("a send-back's edit to a file a rebase resolved outside owned paths reaches the PR", async () => {
+  const s = await held({ errors: [CONFLICT, POLICY], main: conflicting, resolve: "both\n" });
+  // README.md is in the task's commits but no longer owned, so the rebase resolves it outside the owned paths.
+  await s.store.save({ ...(await s.store.load("T1"))!, owned: ["a.txt"] });
+  await s.approve();
+  expect(await onOrigin(s.repo, s.task.branch!, "README.md")).toBe("both\n");
+  const cards = s.cards.filter((c) => c.id.startsWith("T1-merge-")).length;
+  await s.engine.sendBack("T1", "Change it.");
+  await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length > cards);
+  expect(await onOrigin(s.repo, s.task.branch!, "README.md")).toBe(`task\n${s.prompts.length}\n`);
 });

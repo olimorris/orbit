@@ -100,6 +100,8 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.
 
+The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Ratchet updates the open PR.
+
 ### Hooks
 
 Run your own commands from `workflow.yaml`:

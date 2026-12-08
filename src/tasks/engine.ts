@@ -748,7 +748,8 @@ export class Engine {
   /** Puts back every uncommitted change outside the task's owned paths, and returns the files it put back. */
   private async revertOutside(task: Task, extra: string[]): Promise<string[]> {
     const wt = task.worktree!;
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !extra.includes(f));
+    const allowed = [...extra, ...(await this.resolvedOutside(task))];
+    const outside = (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
@@ -873,15 +874,17 @@ export class Engine {
   private async startWorker(task: Task, escalateTo?: AgentRef, extra: string[] = []) {
     const impl = this.workflow.implement;
     const ref = escalateTo ?? ((this.escalated.has(task.id) && impl.escalate) || impl);
+    // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
+    const also = [...new Set([...extra, ...(await this.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", [...task.owned, ...extra]),
+      ...this.role(ref, "workspace-write", [...task.owned, ...also]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
     });
-    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra });
-    if (extra.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = extra; });
+    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra: also });
+    if (also.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = also; });
   }
 
   /**
@@ -1177,12 +1180,13 @@ export class Engine {
   }
 
   /**
-   * Commits what the worker changed within the task's owned paths, with a message from the task's title. Workers
+   * Commits what the worker changed within the task's owned paths and the files a rebase resolved outside them, with a message from the task's title. Workers
    * don't commit: the user's own Claude Code rules can deny `git commit`, so Ratchet's code does it. Changes outside
    * owned paths never get here, since check() fails the step first.
    */
   private async commit(task: Task, extra: string[] = []) {
-    const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned) || extra.includes(f));
+    const allowed = [...extra, ...(await this.resolvedOutside(task))];
+    const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned) || allowed.includes(f));
     const message = git.commitMessage(task.title);
     const committed = await git.commitFiles(task.worktree!, files, message);
     if (committed) log("engine", "commit", { message, files }, task.id);
@@ -1429,13 +1433,19 @@ export class Engine {
     if (!pushed || !head || pushed === head) return undefined;
     const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
     if (await contains(pushed, head)) {
-      await git.push(wt, branch);
+      // No force, so git rejects the push if someone else pushed since the check.
+      const sent = await $`git push -u origin ${branch}`.cwd(wt).quiet().nothrow();
+      log("git", "cmd", { cmd: `git push -u origin ${branch}`, cwd: wt, exit: sent.exitCode }, task.id);
+      if (sent.exitCode !== 0) throw new Error(`Ratchet couldn't push ${branch}: ${sent.stderr.toString().trim()}`);
       return head;
     }
     // Someone else's commits may not be here yet. The empty refmap leaves origin/<branch>, which push's lease trusts, as it was.
     const fetched = await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     log("git", "cmd", { cmd: `git fetch --refmap= origin ${branch}`, cwd: wt, exit: fetched.exitCode }, task.id);
-    if (await contains(head, pushed)) return undefined;
+    if (await contains(head, pushed)) {
+      this.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Ratchet pushed nothing. The PR is used as it is on origin.`);
+      return undefined;
+    }
     throw new Error(`${branch} on origin has commits the task's branch lacks, and the task has commits origin lacks. Ratchet pushed nothing. Bring the two together by hand, then retry.`);
   }
 
