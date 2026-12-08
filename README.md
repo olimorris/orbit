@@ -84,6 +84,8 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
 
+The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count.
+
 A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it.
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back.
@@ -200,13 +202,13 @@ Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clip
 
 If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
 
-A change to the supervisor's own code takes effect only after you quit and start Ratchet again. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
+A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
 ### Tokens
 
 The line above the input shows the orchestrator's tokens and how full its context is. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
-Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens.
+Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
 
 The run budget counts from the last `ratchet budget reset`. The baseline is kept in `.ratchet/state/budget.json`. Token history and task budgets stay as they were.
 
