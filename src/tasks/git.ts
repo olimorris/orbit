@@ -271,6 +271,69 @@ export async function fastForward(cwd: string, base: string): Promise<FastForwar
   return { from, to, files };
 }
 
+/** Whether a merge, cherry-pick or revert is waiting to be finished. A stash would forget it. */
+export async function midOperation(cwd: string): Promise<boolean> {
+  for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+    const r = await logged(cwd, `git rev-parse --verify --quiet ${ref}`, $`git rev-parse --verify --quiet ${ref}`.cwd(cwd).quiet().nothrow());
+    if (r.exitCode === 0) return true;
+  }
+  return false;
+}
+
+/** The stash list as it is now. Every worktree shares it, so an entry's stash@{n} moves as others come and go. */
+async function stashes(cwd: string): Promise<{ sha: string; ref: string; subject: string }[]> {
+  const r = await logged(cwd, "git stash list", $`git stash list --format=%H%x09%gd%x09%gs`.cwd(cwd).quiet().nothrow());
+  return r.stdout.toString().split("\n").filter(Boolean).map((line) => {
+    const [sha, ref, ...subject] = line.split("\t");
+    return { sha: sha!, ref: ref!, subject: subject.join("\t") };
+  });
+}
+
+/**
+ * Stashes the changes to tracked files, never untracked ones. message must be unique: it's how the entry is found.
+ * Returns the entry's sha, none when git found nothing to stash, or why it couldn't.
+ */
+export async function stashTracked(cwd: string, message: string): Promise<{ sha?: string; error?: string }> {
+  const r = await logged(cwd, `git stash push -m ${message}`, $`git stash push -q -m ${message}`.cwd(cwd).quiet().nothrow());
+  if (r.exitCode !== 0) return { error: reason(r.stderr.toString() + r.stdout.toString()) };
+  return { sha: (await stashes(cwd)).find((s) => s.subject.endsWith(message))?.sha };
+}
+
+/**
+ * Puts a stash back, staged changes still staged, and drops it. When it conflicts, the files are left as the branch
+ * has them and the stash is kept: its current stash@{n} is returned.
+ */
+export async function restoreStash(cwd: string, sha: string): Promise<{ kept?: string }> {
+  const apply = (flags: string[]) => logged(cwd, `git stash apply ${[...flags, sha].join(" ")}`, $`git stash apply -q ${flags} ${sha}`.cwd(cwd).quiet().nothrow());
+  const ref = async () => (await stashes(cwd)).find((s) => s.sha === sha)?.ref;
+  let r = await apply(["--index"]);
+  let unmerged = await conflicted(cwd);
+  // --index gives up, changing nothing, when the staged patch no longer fits. The files can still merge.
+  const refit = r.exitCode !== 0 && !unmerged.length;
+  if (refit) {
+    r = await apply([]);
+    unmerged = await conflicted(cwd);
+  }
+  if (r.exitCode !== 0) {
+    // Conflict markers would break a config file, or Ratchet's own source on reload.
+    if (unmerged.length) await logged(cwd, "git reset --merge", $`git reset -q --merge`.cwd(cwd).quiet().nothrow());
+    return { kept: (await ref()) ?? sha };
+  }
+  if (refit) await stageAgain(cwd, sha);
+  const now = await ref();
+  if (now) await logged(cwd, `git stash drop ${now}`, $`git stash drop -q ${now}`.cwd(cwd).quiet().nothrow());
+  return {};
+}
+
+/** Rebuilds the index from what the stash had staged, merged with HEAD. Left unstaged when that conflicts. */
+async function stageAgain(cwd: string, sha: string): Promise<void> {
+  const merge = `git merge-tree --write-tree --merge-base=${sha}^1 HEAD ${sha}^2`;
+  const r = await logged(cwd, merge, $`git merge-tree --write-tree --merge-base=${`${sha}^1`} HEAD ${`${sha}^2`}`.cwd(cwd).quiet().nothrow());
+  if (r.exitCode !== 0) return;
+  const tree = r.stdout.toString().trim();
+  await logged(cwd, `git read-tree ${tree}`, $`git read-tree ${tree}`.cwd(cwd).quiet().nothrow());
+}
+
 /** Files with unresolved conflicts in a rebase or merge. */
 async function conflicted(cwd: string): Promise<string[]> {
   return (await $`git diff --name-only --diff-filter=U`.cwd(cwd).quiet().nothrow().text()).split("\n").map((f) => f.trim()).filter(Boolean);

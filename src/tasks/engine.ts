@@ -1452,8 +1452,13 @@ export class Engine {
     }
     return this.serial(task, async () => {
       const r = await syncBase(this.repo, base, task.id);
+      if (r.kept) {
+        const { ref, message } = r.kept;
+        this.on.notice(`${r.moved ? `Updated local ${base} to origin, but your` : "Your"} uncommitted changes conflicted when put back. `
+          + `They're safe in ${ref}, "${message}". Run \`git stash pop ${ref}\`, resolve the conflicts, then \`git stash drop ${ref}\`. `
+          + `If you don't want them, just drop it.`, "bad");
+      } else if (r.moved) this.on.notice(`Updated local ${base} to origin.`);
       if (!r.moved) return false;
-      this.on.notice(`Updated local ${base} to origin.`);
       return changedSource(this.repo, r.files, this.source);
     }, false);
   }

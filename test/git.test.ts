@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
 import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, headSha, openPr, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
+import { midOperation, restoreStash, stashTracked } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
 const dirs: string[] = [];
@@ -176,6 +177,41 @@ test("with no remote, or an origin that can't be reached, a task starts from loc
   const fallbacks = lines.filter((l) => l.event === "base_fallback");
   expect(fallbacks.map((l) => l.why)).toEqual(["no remote", "fetch failed"]);
   expect(fallbacks[1].branch).toBe("main");
+});
+
+test("stashTracked leaves untracked files, and restoreStash finds its own entry under newer ones", async () => {
+  const dir = await repo();
+  expect(await stashTracked(dir, "nothing")).toEqual({ sha: undefined });
+  await $`echo mine >> README.md && echo u > untracked`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "ratchet: one");
+  expect(await Bun.file(join(dir, "untracked")).exists()).toBe(true);
+  await $`echo theirs >> README.md && git stash push -qm theirs`.cwd(dir).quiet();
+  await $`git checkout -q README.md`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({});
+  expect(await Bun.file(join(dir, "README.md")).text()).toBe("hi\nmine\n");
+  const left = await $`git stash list`.cwd(dir).text();
+  expect(left).toContain("theirs");
+  expect(left).not.toContain("ratchet: one");
+});
+
+test("restoreStash keeps the changes when only the staged patch no longer fits", async () => {
+  const dir = await repo();
+  await $`seq 1 9 > f && git add f && git commit -qm f`.cwd(dir).quiet();
+  await $`sed s/^4$/mine/ f > t && mv t f && git add f`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "ratchet: near");
+  await $`sed s/^6$/theirs/ f > t && mv t f && git commit -qam near`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({});
+  expect(await Bun.file(join(dir, "f")).text()).toBe("1\n2\n3\nmine\n5\ntheirs\n7\n8\n9\n");
+  // Still staged.
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe("M  f\n");
+  expect(await $`git stash list`.cwd(dir).text()).toBe("");
+});
+
+test("midOperation sees a merge you haven't finished", async () => {
+  const dir = await repo();
+  expect(await midOperation(dir)).toBe(false);
+  await $`git checkout -qb side && echo s > s && git add s && git commit -qm s && git checkout -q main && git merge -q --no-ff --no-commit side`.cwd(dir).quiet();
+  expect(await midOperation(dir)).toBe(true);
 });
 
 test("openPr pushes the branch and returns the PR url gh prints", async () => {

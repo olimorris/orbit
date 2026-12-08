@@ -395,12 +395,14 @@ test("a merge whose first save fails doesn't keep a reload waiting", async () =>
 async function behind() {
   const dir = await remoteRepo();
   const url = (await $`git remote get-url origin`.cwd(dir).text()).trim();
-  await $`git push -q origin main`.cwd(dir).quiet();
+  // mine.txt is a tracked file the update leaves alone.
+  await $`echo one > mine.txt && git add mine.txt && git commit -qm mine && git push -q origin main`.cwd(dir).quiet();
   const other = await tmp();
   await $`git clone -q ${url} ${other}`.quiet();
   await $`git config user.email t@t && git config user.name t && mkdir src && echo new > src/a.ts && echo more >> README.md && git add . && git commit -qm landed && git push -q origin main`.cwd(other).quiet();
   return { dir, tip: (await $`git rev-parse HEAD`.cwd(other).text()).trim() };
 }
+const stashList = (dir: string) => $`git stash list`.cwd(dir).text();
 const stateOf = async (dir: string) => ({
   head: await $`git rev-parse HEAD`.cwd(dir).text(),
   branch: await $`git branch --show-current`.cwd(dir).text(),
@@ -420,9 +422,10 @@ test("syncBase fast-forwards a clean base branch and leaves untracked files", as
 
 test.each([
   ["other branch", "git checkout -qb mine"],
-  ["dirty tree", "echo edit >> README.md"],
-  ["dirty tree", "echo edit >> README.md && git add README.md"],
   ["diverged", "git commit -q --allow-empty -m local"],
+  // Skipped after your changes were stashed: they come back, staged ones still staged.
+  ["diverged", "git commit -q --allow-empty -m local && echo a > s && git add s && echo b >> README.md"],
+  ["merge failed", "mkdir src && echo mine > src/a.ts && echo edit >> README.md && echo a > s && git add s"],
   ["fetch failed", "git remote set-url origin /nowhere/at/all"],
   ["no remote", "git remote remove origin"],
   // An untracked or ignored file the update would overwrite: git refuses.
@@ -434,18 +437,57 @@ test.each([
   const before = await stateOf(dir);
   expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: reason });
   expect(await stateOf(dir)).toEqual(before);
+  expect(await stashList(dir)).toBe("");
   if (reason === "merge failed") expect(await Bun.file(join(dir, "src/a.ts")).text()).toBe("mine\n");
 });
 
-test.each([
-  ["other branch", "checkout -qb mine"],
-  ["dirty tree", "rm -q README.md"],
-] as const)("syncBase sees what changed while it fetched (%s)", async (reason, during) => {
+test("syncBase sees a checkout you made while it fetched", async () => {
   const { dir, tip } = await behind();
   // Runs as part of the fetch, like you doing it in another terminal.
-  await $`git config remote.origin.uploadpack ${`git -C '${dir}' ${during} && git-upload-pack`}`.cwd(dir).quiet();
-  expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: reason });
+  await $`git config remote.origin.uploadpack ${`git -C '${dir}' checkout -qb mine && git-upload-pack`}`.cwd(dir).quiet();
+  expect(await syncBase(dir, "main")).toEqual({ moved: false, skipped: "other branch" });
   expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).not.toBe(tip);
+});
+
+test.each([
+  ["unstaged", "echo edit >> mine.txt", " M mine.txt"],
+  ["staged", "echo edit >> mine.txt && git add mine.txt", "M  mine.txt"],
+])("syncBase carries an %s edit across the update", async (_, setup, status) => {
+  const { dir, tip } = await behind();
+  await $`sh -c ${setup}`.cwd(dir).quiet();
+  await Bun.write(join(dir, "notes.txt"), "untracked\n");
+  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"] });
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
+  expect((await $`git status --porcelain`.cwd(dir).text()).split("\n").filter(Boolean)).toEqual([status, "?? notes.txt"]);
+  expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\nedit\n");
+  expect(await stashList(dir)).toBe("");
+});
+
+test.each([
+  ["an edit", "echo edit >> README.md"],
+  ["a staged edit", "echo edit >> README.md && git add README.md"],
+  ["a deletion", "rm README.md"],
+])("syncBase keeps the stash when %s conflicts with the update", async (_, setup) => {
+  const { dir, tip } = await behind();
+  await $`sh -c ${setup}`.cwd(dir).quiet();
+  const r = await syncBase(dir, "main", "T1");
+  expect(r).toMatchObject({ moved: true, kept: { ref: "stash@{0}" } });
+  expect(r.kept!.message).toStartWith("ratchet:");
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe("");
+  expect(await stashList(dir)).toContain(r.kept!.message);
+});
+
+test.each([
+  ["conflict", "echo edit >> README.md", ["stash@{0}", "ratchet:", "git stash pop", "git stash drop"]],
+  ["fit", "echo edit >> mine.txt", ["Updated local main to origin."]],
+])("a merge posts one notice when your changes %s", async (_, setup, parts) => {
+  const { dir } = await behind();
+  await $`sh -c ${setup}`.cwd(dir).quiet();
+  const h = engineWith(dir, {}, fakeForge().forge);
+  await h.engine["postMerge"]({ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] }, "main", "abc");
+  expect(h.notices).toHaveLength(1);
+  for (const part of parts) expect(h.notices[0]).toContain(part);
 });
 
 test("only a change under the running Ratchet's src/ counts as its own source", async () => {
