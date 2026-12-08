@@ -240,3 +240,22 @@ test("ratchet reload stops serve once nothing runs, and the next Ratchet says it
   running.push(s2);
   expect(s2.runtime.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Reloaded"))).toBe(true);
 });
+
+test("an agent command is sent exactly as typed, and the news and shell output wait for the next message", async () => {
+  const prompts: { text: string; command?: boolean }[] = [];
+  const offers: StartAgent = async (o) => {
+    o.onEvent({ kind: "commands", commands: [{ name: "review", desc: "review a PR" }, { name: "halt", desc: "clashes" }] });
+    return { async prompt(text: string, _images?: unknown, how?: { command?: boolean }) { prompts.push({ text, command: how?.command }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+  };
+  const dir = await tempRepo();
+  const s = await serve(dir, { agents: { start: drafts, orchestrator: offers } });
+  running.push(s);
+  await s.runtime.ready;
+  expect(s.runtime.model.state.commands.map((c) => c.name)).toEqual(["review"]);
+  s.runtime.model.shell("ls", "a.ts", 0);
+  await s.runtime.say("/review 12");
+  expect(prompts).toEqual([{ text: "/review 12", command: true }]);
+  expect((await remote(dir, "chat", [])).out).toContain("you: /review 12");
+  await s.runtime.say("hello");
+  expect(prompts[1]).toEqual({ text: "[The user ran these shell commands in the repo root]\n$ ls\na.ts\n\nhello", command: false });
+});

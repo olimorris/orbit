@@ -9,7 +9,7 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
-import { type ChatItem, type Message, type Model } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task } from "./model.ts";
 import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
 import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
@@ -41,22 +41,24 @@ export type AppProps = {
   onCommand?: (name: string) => void;
 };
 
-/** What / offers in the chat's input. */
-export const SLASH_COMMANDS: { name: string; desc: string }[] = [
-  { name: "reload", desc: "start again on the code on disk; tasks carry on" },
-  { name: "halt", desc: "stop every agent and merging, or lift a halt" },
-  { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
-  { name: "keys", desc: "the key list" },
-  { name: "quit", desc: "quit Ratchet" },
-];
+export { SLASH_COMMANDS };
 
-/** The commands a line starting with / could mean, while it's one word. Anything else is a message. */
-export function slashMatches(text: string): { name: string; desc: string }[] {
-  if (!text.startsWith("/") || /\s/.test(text.trim())) return [];
+type SlashMatch = SlashCommand & { agent?: boolean };
+
+/**
+ * The commands a line starting with / could mean, Ratchet's first, then the agent's. While the line is one word, any
+ * that start with it. With more words, only the agent command it names exactly. Anything else is a message.
+ */
+export function slashMatches(text: string, commands: SlashCommand[] = []): SlashMatch[] {
+  if (!text.startsWith("/")) return [];
+  const agent = commands.map((c) => ({ ...c, agent: true }));
+  if (/\s/.test(text.trim())) { const named = agentCommand(text, agent); return named ? [named] : []; }
   const word = text.trim().slice(1);
-  return SLASH_COMMANDS.filter((c) => c.name.startsWith(word));
+  return [...SLASH_COMMANDS, ...agent].filter((c) => c.name.startsWith(word));
 }
 
+/** The match that's highlighted, which tab completes and Enter runs: the one typed in full, or the first. */
+const picked = (text: string, matches: SlashMatch[]) => Math.max(0, matches.findIndex((c) => "/" + c.name === text.trim()));
 
 /** Key hints: the key in the terminal's text colour, its label dimmed. With `dim`, both are dim, so they never read as text above them. */
 export function Keys(props: { keys: [string, string][]; dim?: boolean }) {
@@ -410,8 +412,11 @@ export function App(props: AppProps) {
   const [inputLines, setInputLines] = createSignal(1);
   /** The line starts with !, so it's a shell command and the rule says so. */
   const [bang, setBang] = createSignal(false);
-  /** The slash commands the input could mean, shown above it. */
-  const [slash, setSlash] = createSignal<{ name: string; desc: string }[]>([]);
+  /** The input's text while on the chat, for the slash commands it could mean, shown above it. */
+  const [line, setLine] = createSignal("");
+  // A memo, so a new list from the agent shows while you're typing.
+  const slash = createMemo(() => slashMatches(line(), s.commands));
+  const highlighted = () => picked(line(), slash());
   // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
   let pasted: Image[] = [];
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
@@ -458,11 +463,22 @@ export function App(props: AppProps) {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
     const { text, images } = imagesIn(typed);
-    const cmd = s.screen === "chat" ? slashMatches(text)[0] : undefined;
+    const matches = s.screen === "chat" ? slashMatches(text, s.commands) : [];
+    const cmd = matches[picked(text, matches)];
+    if (cmd?.agent) {
+      // The line as typed, or the whole name when you typed only the start of it.
+      const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
+      log("tui", "send", { text: sent, command: cmd.name, ...(images.length ? { images: images.length } : {}) });
+      props.onSubmit(sent, images.length ? images : undefined);
+      clearInput();
+      setInputLines(1);
+      setLine("");
+      return;
+    }
     if (cmd) {
       clearInput();
       setInputLines(1);
-      setSlash([]);
+      setLine("");
       log("tui", "slash", { name: cmd.name });
       if (cmd.name === "keys") setHelp(true);
       else props.onCommand?.(cmd.name);
@@ -501,7 +517,7 @@ export function App(props: AppProps) {
   };
   const measureInput = () => {
     setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
-    setSlash(s.screen === "chat" ? slashMatches(input?.plainText ?? "") : []);
+    setLine(s.screen === "chat" ? (input?.plainText ?? "") : "");
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
@@ -545,6 +561,21 @@ export function App(props: AppProps) {
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const showPanel = () => dims().width >= PANEL_MIN_COLUMNS;
   const chatWidth = () => dims().width - (showPanel() ? PANEL_WIDTH : 0) - 2;
+  /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
+  const slashShown = () => {
+    const all = slash();
+    const fits = Math.max(6, Math.min(12, dims().height - 14));
+    const from = Math.max(0, highlighted() - fits + 1);
+    const shown = all.slice(from, from + fits);
+    // Names line up in one column, which takes at most half the chat.
+    const column = Math.min(Math.max(10, ...shown.map((c) => c.name.length + 3)), Math.max(10, Math.floor(chatWidth() / 2)));
+    const rows = shown.map((c, i) => ({
+      on: from + i === highlighted(),
+      name: clip("/" + c.name, column - 1).padEnd(column),
+      desc: clip(c.desc.replace(/\s+/g, " ").trim(), Math.max(0, chatWidth() - column - 1)),
+    }));
+    return { rows, more: all.length - shown.length };
+  };
   const panelFocused = () => s.screen === "chat" && s.focus === "panel" && showPanel();
   const grid = () => panelGrid(s.tasks, s.view, PANEL_WIDTH - 2);
   /** The selected task, shown only while the panel has focus. It starts on the first chip you can see. */
@@ -604,10 +635,11 @@ export function App(props: AppProps) {
   const enterPanel = () => { if (s.screen === "chat") m.setFocus("panel"); };
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
-      // While / lists commands, tab completes the top one instead of switching screens.
+      // While / lists commands, tab completes the highlighted one instead of switching screens.
       { key: "tab", cmd: () => {
-        const top = s.screen === "chat" && m.typing() ? slash()[0] : undefined;
-        if (top) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); return; }
+        const top = s.screen === "chat" && m.typing() ? slash()[highlighted()] : undefined;
+        // With arguments typed, the name is already complete, and completing would drop them.
+        if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
         m.toggleScreen(); log("tui", "tab", { screen: s.screen });
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
@@ -742,15 +774,19 @@ export function App(props: AppProps) {
             </scrollbox>
           </Show>
           <Show when={slash().length}>
-            <box flexDirection="column" flexShrink={0} paddingLeft={1}>
-              <Index each={slash()}>
-                {(c, i) => (
-                  <text wrapMode="none" fg={i === 0 ? colour.text : colour.dim}>
-                    <span style={{ fg: i === 0 ? tint() : colour.dim, attributes: TextAttributes.BOLD }}>{("/" + c().name).padEnd(10)}</span>
-                    <span style={{ fg: colour.dim }}>{c().desc.slice(0, Math.max(0, chatWidth() - 12))}</span>
+            <box flexDirection="column" flexShrink={0}>
+              <Index each={slashShown().rows}>
+                {(c) => (
+                  <text wrapMode="none" fg={colour.text}>
+                    <span style={{ fg: stageColour.plan }}>{c().on ? "›" : " "}</span>
+                    <span style={{ fg: c().on ? stageColour.plan : colour.dim }}>{c().name}</span>
+                    <span style={{ fg: c().on ? colour.text : colour.dim }}>{c().desc}</span>
                   </text>
                 )}
               </Index>
+              <Show when={slashShown().more}>
+                <text wrapMode="none" fg={colour.dim}>{clip(` … ${slashShown().more} more, type to narrow`, chatWidth())}</text>
+              </Show>
             </box>
           </Show>
           <box height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexDirection="column" flexShrink={0}

@@ -1587,3 +1587,68 @@ test("the orchestrator's thread history skips progress lines, and labels and tri
   const history = m.history("T1");
   expect(history).toBe("Brief: Do a.\n\nReview from codex · changes · medium risk:\n" + "x".repeat(1500) + "…");
 });
+
+test("/ lists Ratchet's commands then the agent's, and a later list replaces it", async () => {
+  const model = createModel({ planning: false });
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 30 });
+  await t.renderOnce();
+  /** The listed rows, each marked with › when highlighted. */
+  const rows = () => t.captureCharFrame().split("\n").flatMap((l) => { const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l); return x ? [(x[1] === "›" ? "›" : "") + x[2]] : []; });
+  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+
+  await type("/");
+  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit"]);
+  // The list arrives while you're typing.
+  model.setCommands([{ name: "review", desc: "review\na PR" }, { name: "halt", desc: "the agent's halt" }, { name: "re", desc: "short" }]);
+  await settle(t);
+  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit", "review", "re"]);
+  expect(t.captureCharFrame()).toContain("review a PR");
+  expect(t.captureCharFrame()).not.toContain("the agent's halt");
+  await type("rel");
+  expect(rows()).toEqual(["›reload"]);
+  await enter();
+  expect(commands).toEqual(["reload"]);
+
+  await type("/halt");
+  await enter();
+  expect(commands).toEqual(["reload", "halt"]);
+  expect(sent).toEqual([]);
+
+  // A name typed in full is highlighted, even below one that starts with it.
+  await type("/re");
+  expect(rows()).toEqual(["reload", "review", "›re"]);
+  await enter();
+  await type("/rev");
+  expect(rows()).toEqual(["›review"]);
+  t.mockInput.pressTab();
+  await settle(t);
+  await type(" 12");
+  expect(rows()).toEqual(["›review"]);
+  // Tab keeps the arguments and stays on the chat.
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(model.state.screen).toBe("chat");
+  await enter();
+  await type("/revi");
+  await enter();
+  expect(sent).toEqual(["/re", "/review 12", "/review"]);
+
+  model.setCommands([{ name: "compact", desc: "shrink" }]);
+  await type("/");
+  expect(rows()).toEqual(["›reload", "halt", "summary", "keys", "quit", "compact"]);
+});
+
+test("a long / list is capped and cut to fit", async () => {
+  const model = createModel();
+  model.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `plugin-name:a-very-long-command-name-${i}`, desc: "long ".repeat(60) })));
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
+  await t.renderOnce();
+  await t.mockInput.typeText("/");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("… 33 more, type to narrow");
+  expect(f).toMatch(/\/plugin-name:a-very-long\S*… +long/);
+});

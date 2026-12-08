@@ -15,7 +15,12 @@ export type AgentEvent =
   | { kind: "state"; state: "running" | "idle" | "requires_action" }
   | { kind: "error"; message: string }
   /** Ratchet refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
-  | { kind: "denied"; title: string };
+  | { kind: "denied"; title: string }
+  /** The slash commands the agent offers now. Each one replaces the list before it. */
+  | { kind: "commands"; commands: AgentCommand[] };
+
+/** A slash command an agent offers: its name, without the /, and what it does. */
+export type AgentCommand = { name: string; desc: string };
 
 export type AgentKind = "claude" | "codex";
 
@@ -65,7 +70,8 @@ export type AgentSession = {
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
   /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection. One turn at a time: callers queue. */
-  prompt(text: string, images?: Image[]): Promise<void>;
+  /** command: the text is one of the agent's slash commands, so nothing goes in front of it. */
+  prompt(text: string, images?: Image[], opts?: { command?: boolean }): Promise<void>;
   cancel(): Promise<void>;
   close(): void;
 };
@@ -244,6 +250,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };
   const note = (name: string, data: Record<string, unknown> = {}) => { flushText(); log("acp", name, { role: opts.role, ...data }, opts.task); };
 
+  const commands = (list: unknown) => {
+    const found = (Array.isArray(list) ? list : []).map((c) => ({ name: String(c.name), desc: String(c.description ?? "") }));
+    note("commands", { count: found.length, names: found.map((c) => c.name) });
+    opts.onEvent({ kind: "commands", commands: found });
+  };
+  // ACP v2 lists them in the session/new reply, in later updates, or both.
+  if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
+
   // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
   type Turn = { accepted: boolean; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
   let turn: Turn | undefined;
@@ -303,6 +317,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail });
       }
       else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); opts.onEvent({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
+      else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
       else note("update", { sessionUpdate: u.sessionUpdate });
     }
   })().catch((e) => logError("acp", "session_updates", e, opts.task));
@@ -312,13 +327,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
 
   return {
     images,
-    async prompt(text, pasted) {
+    async prompt(text, pasted, how) {
       if (closed) throw new Error("The agent's connection closed.");
       // Fails closed: nothing is sent to an agent that can't take images.
       if (pasted?.length && !images) throw new Error(`${kind} can't take images.`);
       if (turn) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
-      const sent = preface + text;
-      preface = "";
+      // A slash command is only read as one at the start, so instructions still waiting go with the next prompt.
+      const sent = how?.command ? text : preface + text;
+      if (!how?.command) preface = "";
       note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
       const ended = new Promise<void>((resolve, reject) => {
         const t: Turn = { accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };

@@ -1,4 +1,4 @@
-import { createModel, recordDecision, recordReply } from "./tui/model.ts";
+import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
 import { loadDemo } from "./tui/demo.ts";
 import { usageLimit } from "./acp/limits.ts";
 import { killAgents, startAgent, type AgentSession, type Image } from "./acp/session.ts";
@@ -73,12 +73,13 @@ export async function startRuntime(opts: {
   let queue: Promise<string> = Promise.resolve("");
   // Set by reload(): no new orchestrator turn starts, so the new Ratchet's orchestrator hears the news instead.
   let reloading = false;
-  const turn = (userText?: string, thread?: string, images?: Image[]) => {
+  /** command: userText is one of the agent's slash commands. It goes alone, and news waits for the next turn. */
+  const turn = (userText?: string, thread?: string, images?: Image[], command = false) => {
     pending++;
     return (queue = queue.then(async () => {
       try {
         if (reloading) return "";
-        const news = updates.splice(0);
+        const news = command ? [] : updates.splice(0);
         if (!userText && news.length === 0) return "";
         await ready;
         if (!orchestrator) { model.setBusy(false); return ""; }
@@ -92,7 +93,7 @@ export async function startRuntime(opts: {
         const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
-        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images).catch(() => {});
+        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images, { command }).catch(() => {});
         inTurn = false;
         const said = orchestratorTurn;
         if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
@@ -179,6 +180,7 @@ export async function startRuntime(opts: {
         // Fails closed: no size, no context part on the rule, and the chat says why.
         if (!opts.demo && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
       }
+      else if (e.kind === "commands") model.setCommands(e.commands);
       else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
     },
   }).then((s) => (orchestrator = s)).catch((e) => { logError("acp", "start_orchestrator", e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
@@ -204,6 +206,8 @@ export async function startRuntime(opts: {
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
     model.say(text);
     model.setBusy(true);
+    // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
+    if (agentCommand(text, model.state.commands)) return turn(text, undefined, images, true);
     return turn(model.withShell(text), undefined, images);
   };
 
