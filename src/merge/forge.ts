@@ -1,6 +1,6 @@
 import { $ } from "bun";
 import { log } from "../log.ts";
-import { openPr } from "../tasks/git.ts";
+import { openPr, type CommitFormat } from "../tasks/git.ts";
 import type { Check } from "./gate.ts";
 
 /** What a PR looks like on GitHub right now. */
@@ -10,7 +10,7 @@ export type PrView = { state: string; sha?: string; base?: string; mergeable?: s
 /** Ratchet's only way to open, ready and merge a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
-  open(cwd: string, branch: string, title: string, body: string, base?: string): Promise<string>;
+  open(cwd: string, branch: string, title: string, body: string, base?: string, commits?: CommitFormat): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
   /** The checks GitHub requires on a branch. Undefined when they can't be read. */
   required(cwd: string, base: string): Promise<string[] | undefined>;
@@ -50,7 +50,10 @@ async function ghJson(cwd: string, args: string[]): Promise<any> {
   try { return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : undefined; } catch { return undefined; }
 }
 
-/** Contexts a branch's rulesets and protection require, or undefined when either can't be read. */
+/**
+ * Contexts a branch's rulesets and protection require, or undefined when either can't be read, say because the token
+ * lacks permission or the repo's plan doesn't offer them.
+ */
 async function requiredChecks(cwd: string, base: string): Promise<string[] | undefined> {
   const b = encodeURIComponent(base);
   const rules = await ghJson(cwd, ["api", `repos/{owner}/{repo}/rules/branches/${b}?per_page=100`]);

@@ -111,3 +111,9 @@ test("numstat output becomes changes, with binary files uncounted", () => {
   expect(parseNumstat("")).toEqual([]);
   expect(parseNumstat("junk\0")).toBeUndefined();
 });
+
+test("an unreadable ruleset is put down to permissions or the plan, with merge.required as the fix", () => {
+  const text = reasonText({ why: "required-unreadable" });
+  for (const word of ["permission", "plan", "merge.required"]) expect(text).toContain(word);
+  expect(text).not.toContain("gh auth status");
+});

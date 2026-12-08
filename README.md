@@ -18,7 +18,7 @@
 - :speech_balloon: Gives every task its own thread in the Tasks tab
 - :raising_hand: Brings you the decisions that need you
 - :shield: Holds risky PRs for you with a merge policy
-- :hook: Runs your own commands after a merge, and when a task is done or blocked
+- :hook: Runs your own commands in each new worktree, after a merge, and when a task is done or blocked
 - :twisted_rightwards_arrows: Branches each task from `origin`'s default branch and hands merge conflicts to its worker
 - :bar_chart: Shows tokens, context use and each task's cost by stage
 - :framed_picture: Takes pasted images in the chat and thread replies
@@ -108,6 +108,7 @@ Run your own commands from `workflow.yaml`:
 
 ```yaml
 hooks:
+  worktreeSetup: bun install && cp ../../../../.env .env
   postMerge: ./scripts/deploy.sh
   taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
 ```
@@ -116,15 +117,20 @@ Each event takes one command or a list. Any other shape counts as unset.
 
 | Event | Runs |
 | --- | --- |
+| `worktreeSetup` | In each new task worktree, before the first build step |
 | `postMerge` | After Ratchet merges a task's PR, whether the merge policy passed it or you approved it. Not when you merge it yourself |
 | `taskDone` | Each time a task is done: merged, its PR left open for you, or no remote |
 | `taskBlocked` | Each time Ratchet announces a block. Not when it restores an unchanged one |
+
+`worktreeSetup` gets a fresh worktree ready, since it has no `.env`, installed packages or submodules. Its commands run in the worktree, and get only `RATCHET_EVENT`, `RATCHET_TASK`, `RATCHET_TITLE` and `RATCHET_BRANCH`. If one fails, the rest don't run and the task blocks with the command, exit code and last 10 lines of output, before any agent starts. A retry runs them again. Once they've passed, a retry that reuses the worktree skips them.
+
+What they or your checks write outside a task's owned paths stays in the worktree. Ratchet never commits it, and only puts it back if a worker's turn changes it. Gitignore what you can: otherwise the finished task's worktree is kept.
 
 On a merge, `postMerge` runs first, then `taskDone`.
 
 By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the chat names it and says how to get them back. Ratchet says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
 
-Each command runs with `sh -c` in the repo root, with no input. It gets Ratchet's environment plus these, each when it applies:
+Each command runs with `sh -c` in the repo root (`worktreeSetup`: in the worktree), with no input. It gets Ratchet's environment plus these, each when it applies:
 
 | Variable | Holds |
 | --- | --- |
@@ -139,7 +145,7 @@ Each command runs with `sh -c` in the repo root, with no input. It gets Ratchet'
 
 Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, but a reload waits for every queued hook. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it, and a reload. Quit to get out.
 
-A hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.ratchet/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
+Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.ratchet/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
 
 ### Keys
 
@@ -275,6 +281,8 @@ Ratchet skips a badly shaped entry and carries on: a hook that isn't a command o
 A short `workflow.yaml`:
 
 ```yaml
+commits: conventional   # or plain
+
 done:
   checks:
     - bun run test
@@ -296,6 +304,8 @@ stages:
     protect: [".github/workflows/**"]
     maxLines: 400
 ```
+
+`commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. `plain` uses the title as written. Any other value counts as `conventional`.
 
 And a `config.json`:
 

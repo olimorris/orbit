@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log, logError } from "./log.ts";
 
-export type HookEvent = "postMerge" | "taskDone" | "taskBlocked";
+export type HookEvent = "postMerge" | "taskDone" | "taskBlocked" | "worktreeSetup";
 
 /** What a hook hears about, each set as an environment variable when it applies. */
 export type HookVars = { task: string; title?: string; branch?: string; pr?: string; base?: string; sha?: string; note?: string };
@@ -29,11 +29,11 @@ function envFor(event: HookEvent, vars: HookVars) {
  * Runs one command with sh -c. Its stdout and stderr go to one file, so they keep their order, and a process it leaves
  * running can't hold Ratchet by keeping a pipe open.
  */
-async function run(repo: string, command: string, env: Record<string, string | undefined>): Promise<{ code: number; output: string }> {
+async function run(cwd: string, command: string, env: Record<string, string | undefined>): Promise<{ code: number; output: string }> {
   const file = join(tmpdir(), `ratchet-hook-${crypto.randomUUID()}`);
   const fd = openSync(file, "w+", 0o600);
   try {
-    const code = await Bun.spawn(["sh", "-c", command], { cwd: repo, env, stdin: "ignore", stdout: fd, stderr: fd }).exited;
+    const code = await Bun.spawn(["sh", "-c", command], { cwd, env, stdin: "ignore", stdout: fd, stderr: fd }).exited;
     const size = fstatSync(fd).size;
     const buffer = Buffer.alloc(Math.min(size, READ));
     readSync(fd, buffer, 0, buffer.length, size - buffer.length);
@@ -51,19 +51,23 @@ function failureText(event: HookEvent, command: string, ended: string, output: s
 }
 
 /**
- * Runs an event's commands in order in the repo root. A command that fails or can't start is reported and the rest
- * still run. It never throws.
+ * Runs an event's commands in order in cwd: the repo root, or the task's worktree for worktreeSetup. A command that
+ * fails or can't start is reported. The rest still run, except after a failed worktreeSetup command. It never throws.
  */
-export async function runHooks(repo: string, event: HookEvent, commands: string[], vars: HookVars, failed: (text: string) => void): Promise<void> {
+export async function runHooks(cwd: string, event: HookEvent, commands: string[], vars: HookVars, failed: (text: string) => void): Promise<void> {
   const env = envFor(event, vars);
   for (const command of commands) {
     try {
       log("engine", "hook_started", { hook: event, command }, vars.task);
       let code: number | undefined, output = "", error: string | undefined;
-      try { ({ code, output } = await run(repo, command, env)); } catch (e) { error = e instanceof Error ? e.message : String(e); }
+      try { ({ code, output } = await run(cwd, command, env)); } catch (e) { error = e instanceof Error ? e.message : String(e); }
       // The log cuts a long string from the end, so keep the end of the output here.
       log("engine", code === 0 ? "hook_done" : "hook_failed", { hook: event, command, code, output: output.slice(-2000), ...(error ? { error } : {}) }, vars.task);
-      if (code !== 0) failed(failureText(event, command, error ? `It couldn't start: ${error}` : `Exit code ${code}.`, output));
+      if (code !== 0) {
+        failed(failureText(event, command, error ? `It couldn't start: ${error}` : `Exit code ${code}.`, output));
+        // A later setup command, such as one using what this one installs, would only fail too.
+        if (event === "worktreeSetup") return;
+      }
     } catch (e) {
       logError("engine", "hook", e, vars.task);
     }

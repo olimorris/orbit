@@ -96,6 +96,10 @@ const UNCHECKED = "rebase.json";
 const RESOLVED = "resolved.json";
 /** The task file there while a rebase runs, naming what was already uncommitted before it. */
 const REBASING = "rebasing.json";
+/** The task file there until a worker's turn is checked: what was uncommitted outside its owned paths before it. */
+const TURN = "turn.json";
+/** The task file there until the worktreeSetup commands have all passed. */
+const SETUP = "setup-pending";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -714,7 +718,7 @@ export class Engine {
 
   /**
    * Sends the worker one message and returns the summary it hands in with submit_build. Then Ratchet checks the turn,
-   * whichever agent the worker is: files changed outside the owned paths are put back, and the worker gets one prompt
+   * whichever agent the worker is: files the turn changed outside the owned paths are put back, and the worker gets one prompt
    * naming them. A second time blocks the task. A Codex worker's branch must also be where Ratchet left it.
    * extra names files outside the owned paths that this turn may change, such as ones a rebase conflicted in.
    * A rejoined turn is given the flow it was saved with, and its message isn't sent again.
@@ -729,31 +733,53 @@ export class Engine {
     // The note is in this turn's message now.
     this.store.patchState(task.id, (s) => { delete s.note; });
     let reply: string;
+    let held = await this.beforeTurn(task, extra);
     if (!joined?.putBack) {
       reply = String((await this.submission(task, "worker", w, text)).summary);
       if (before) await this.unmoved(task, before);
-      const outside = await this.revertOutside(task, extra);
+      const outside = await this.revertOutside(task, extra, held);
       if (!outside.length) return reply;
+      held = await this.beforeTurn(task, extra);
       this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
       w.flow = { ...w.flow as WorkerFlow, putBack: true };
       text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
-    const again = await this.revertOutside(task, extra);
+    const again = await this.revertOutside(task, extra, held);
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
   }
 
-  /** Puts back every uncommitted change outside the task's owned paths, and returns the files it put back. */
-  private async revertOutside(task: Task, extra: string[]): Promise<string[]> {
-    const wt = task.worktree!;
+  /**
+   * What's uncommitted outside the owned paths before a worker's turn, such as a setup command's or a check's output.
+   * A turn that never got checked, say after a block or a reload, left its record, and that one still counts.
+   */
+  private async beforeTurn(task: Task, extra: string[]): Promise<git.Contents> {
+    const wt = task.worktree;
+    // A task dropped while its worktree was being made has none, and git would run in Ratchet's own folder.
+    if (!wt) return {};
+    const saved = await this.store.read(task.id, TURN);
+    if (saved) return JSON.parse(saved);
+    const held = await git.readContents(wt, (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !extra.includes(f)));
+    await this.store.write(task.id, TURN, JSON.stringify(held));
+    return held;
+  }
+
+  /** Puts back what the turn created, changed or deleted outside the task's owned paths, and returns those files. */
+  private async revertOutside(task: Task, extra: string[], held: git.Contents): Promise<string[]> {
+    const wt = task.worktree;
+    if (!wt) return [];
     const allowed = [...extra, ...(await this.resolvedOutside(task))];
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
+    const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
+    const now = await git.readContents(wt, paths);
+    const outside = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
     if (outside.length) {
-      await git.revertPaths(wt, outside);
+      await git.revertPaths(wt, outside.filter((f) => !Object.hasOwn(held, f)));
+      await git.restoreContents(wt, Object.fromEntries(outside.filter((f) => Object.hasOwn(held, f)).map((f) => [f, held[f]!])));
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
     }
+    await this.store.write(task.id, TURN, "");
     return outside;
   }
 
@@ -800,8 +826,12 @@ export class Engine {
         const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
         const from = deps.map((d) => d?.branch).filter((b): b is string => !!b);
         const wt = await git.addWorktree(this.repo, task.id, task.title, from);
+        await this.store.write(task.id, SETUP, "1");
+        // A new worktree has no earlier turn to judge.
+        await this.store.write(task.id, TURN, "");
         await this.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
       }
+      await this.setUp(task);
       this.base.set(task.id, task.base!);
       const note = this.feedback.get(task.id);
       this.feedback.delete(task.id);
@@ -842,6 +872,19 @@ export class Engine {
     } catch (e) {
       await this.failed(task, e);
     } finally { this.unhold(task.id); }
+  }
+
+  /**
+   * Runs your worktreeSetup commands in a new worktree. A failure throws, so the task blocks before any agent starts,
+   * and a retry runs them again. Once they've passed they don't run again for that worktree.
+   */
+  private async setUp(task: Task) {
+    if (!task.worktree || !(await this.store.read(task.id, SETUP))) return;
+    const failures: string[] = [];
+    const vars: HookVars = { task: task.id, title: task.title, branch: task.branch };
+    await runHooks(task.worktree, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], vars, (text) => failures.push(text));
+    if (failures.length) throw new Error(failures.join("\n\n"));
+    await this.store.write(task.id, SETUP, "");
   }
 
   /**
@@ -1168,7 +1211,8 @@ export class Engine {
   /** The diff check backstop and the done checks. Returns what failed. */
   private async check(task: Task, extra: string[] = []): Promise<string[]> {
     const problems: string[] = [];
-    const changed = await git.changedFiles(task.worktree!, this.base.get(task.id)!);
+    // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
+    const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
     const allowed = [...extra, ...(await this.unchecked(task)), ...(await this.resolvedOutside(task))];
     const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned) && !allowed.includes(f));
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
@@ -1181,13 +1225,13 @@ export class Engine {
 
   /**
    * Commits what the worker changed within the task's owned paths and the files a rebase resolved outside them, with a message from the task's title. Workers
-   * don't commit: the user's own Claude Code rules can deny `git commit`, so Ratchet's code does it. Changes outside
-   * owned paths never get here, since check() fails the step first.
+   * don't commit: the user's own Claude Code rules can deny `git commit`, so Ratchet's code does it. Other files outside
+   * the owned paths are never committed.
    */
   private async commit(task: Task, extra: string[] = []) {
     const allowed = [...extra, ...(await this.resolvedOutside(task))];
     const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned) || allowed.includes(f));
-    const message = git.commitMessage(task.title);
+    const message = git.commitMessage(task.title, this.workflow.commits);
     const committed = await git.commitFiles(task.worktree!, files, message);
     if (committed) log("engine", "commit", { message, files }, task.id);
     return committed;
@@ -1397,7 +1441,7 @@ export class Engine {
         // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
         const base = target.rebase && !(await this.rebase(task, target.branch, joined)) ? undefined : target.branch;
         await this.checkRebased(task, joined);
-        const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
+        const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base, this.workflow.commits);
         // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
         if ((await this.store.load(task.id))?.status === "dropped") return this.closePr({ ...task, pr });
         await this.update(task, { pr, prBase: base });

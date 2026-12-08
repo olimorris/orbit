@@ -1,6 +1,6 @@
 import { $ } from "bun";
-import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
 
@@ -115,10 +115,53 @@ export async function addWorktree(repo: string, id: string, title: string, from:
 
 /** Every file the branch changed since base, committed or not. */
 export async function changedFiles(worktree: string, base: string): Promise<string[]> {
-  const committed = (await $`git diff --name-only ${base}...HEAD`.cwd(worktree).quiet().text()).split("\n");
+  const committed = await committedFiles(worktree, base);
   // -uall lists each new file, not just its new directory, so a new file in a new folder is checked against owned paths by name.
   const dirty = await dirtyFiles(worktree);
   return [...new Set([...committed, ...dirty].map((f) => f.trim()).filter(Boolean))];
+}
+
+/** Every file the branch's commits changed since base. */
+export async function committedFiles(worktree: string, base: string): Promise<string[]> {
+  return (await $`git diff --name-only ${base}...HEAD`.cwd(worktree).quiet().text()).split("\n").map((f) => f.trim()).filter(Boolean);
+}
+
+/** What each path holds: "-" for nothing, "d" for a folder, a symlink's target, or a file's mode and blob. */
+export type Contents = Record<string, string>;
+
+/** Records what the paths hold now. Files are written to git's object store, so restoreContents can put them back. */
+export async function readContents(worktree: string, paths: string[]): Promise<Contents> {
+  const held: Contents = {};
+  const files: { path: string; mode: string }[] = [];
+  for (const path of paths) {
+    let stat;
+    try { stat = lstatSync(join(worktree, path)); } catch { held[path] = "-"; continue; }
+    if (stat.isSymbolicLink()) held[path] = "l " + readlinkSync(join(worktree, path));
+    else if (stat.isFile()) files.push({ path, mode: stat.mode & 0o111 ? "755" : "644" });
+    else held[path] = "d";
+  }
+  for (let i = 0; i < files.length; i += 500) {
+    const some = files.slice(i, i + 500);
+    const oids = (await $`git hash-object -w --no-filters -- ${some.map((f) => f.path)}`.cwd(worktree).quiet().text()).split("\n");
+    some.forEach((f, n) => (held[f.path] = `${f.mode} ${oids[n]}`));
+  }
+  return held;
+}
+
+/** Puts paths back as readContents found them, and unstages them. A folder is left as it is. */
+export async function restoreContents(worktree: string, held: Contents): Promise<void> {
+  for (const [path, was] of Object.entries(held)) {
+    await $`git reset -q -- ${path}`.cwd(worktree).quiet().nothrow();
+    if (was === "d") continue;
+    const full = join(worktree, path);
+    rmSync(full, { recursive: true, force: true });
+    if (was === "-") continue;
+    mkdirSync(dirname(full), { recursive: true });
+    const [kind, ...rest] = was.split(" ");
+    if (kind === "l") { symlinkSync(rest.join(" "), full); continue; }
+    writeFileSync(full, (await $`git cat-file blob ${rest[0]!}`.cwd(worktree).quiet()).stdout);
+    chmodSync(full, parseInt(kind!, 8));
+  }
 }
 
 /** Every file with changes not yet committed, untracked ones too. A rename lists both paths. */
@@ -165,19 +208,27 @@ export async function remoteHead(worktree: string, branch: string): Promise<stri
   return r.exitCode === 0 ? r.stdout.toString().trim().split(/\s+/)[0] ?? "" : undefined;
 }
 
-/** Stages the given files and commits them. Returns whether a commit was made. */
+/** Stages the given files and commits them, and nothing else. Returns whether a commit was made. */
 export async function commitFiles(worktree: string, files: string[], message: string): Promise<boolean> {
   if (!files.length) return false;
   await logged(worktree, "git add", $`git add -- ${files}`.cwd(worktree).quiet());
-  const staged = (await $`git diff --cached --name-only`.cwd(worktree).quiet().text()).trim();
-  if (!staged) return false;
+  const index = async () => (await $`git diff --cached --name-only --no-renames -z`.cwd(worktree).quiet().text()).split("\0").filter(Boolean);
+  // Something else may have staged more, such as a setup command or the worker's `git add -A`.
+  const others = (await index()).filter((f) => !files.includes(f));
+  if (others.length) await logged(worktree, "git reset", $`git reset -q -- ${others}`.cwd(worktree).quiet().nothrow());
+  if (!(await index()).length) return false;
   await logged(worktree, `git commit -m ${message}`, $`git commit -q -m ${message}`.cwd(worktree).quiet());
   return true;
 }
 
 const KINDS = /^(feat|fix|chore|docs|refactor|test|perf|build|ci|style)(\([^)]*\))?!?:/i;
-/** A conventional commit message from a task title: "Add truncate(s, n)" becomes "feat: add truncate(s, n)". */
-export function commitMessage(title: string): string {
+export type CommitFormat = "conventional" | "plain";
+/**
+ * The commit message for a task title. conventional: "Add truncate(s, n)" becomes "feat: add truncate(s, n)".
+ * plain: the title as written.
+ */
+export function commitMessage(title: string, format: CommitFormat = "conventional"): string {
+  if (format === "plain") return title;
   const t = title.trim();
   if (KINDS.test(t)) return t;
   const kind = /^(fix|repair|resolve|correct|patch)\b/i.test(t) ? "fix"
@@ -238,11 +289,11 @@ export async function push(worktree: string, branch: string): Promise<void> {
 }
 
 /** Pushes the branch and opens a draft PR with gh. Ratchet's code merges it once the gate allows. */
-export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
+export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string, format?: CommitFormat): Promise<string> {
   await push(worktree, branch);
   const base = baseBranch ? ["--base", baseBranch] : [];
-  // Squash-merge makes the PR title the commit subject, so it is the conventional message.
-  const prTitle = commitMessage(title);
+  // Squash-merge makes the PR title the commit subject, so it is the commit message.
+  const prTitle = commitMessage(title, format);
   const create = async (draft: string[]) => {
     const r = await logged(worktree, `gh pr create ${draft.join(" ")} --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create ${draft} --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
     return r.text().trim();
@@ -399,18 +450,27 @@ export async function rebaseAbort(cwd: string): Promise<void> {
  */
 export async function rebaseOnto(cwd: string, onto: string, from: string): Promise<{ conflicts: string[] }> {
   await rebaseAbort(cwd);
-  const r = await logged(cwd, `git rebase --onto ${onto} ${from}`, $`git -c core.editor=true rebase --onto ${onto} ${from}`.cwd(cwd).quiet().nothrow());
-  if (r.exitCode === 0) return { conflicts: [] };
+  const r = await logged(cwd, `git rebase --onto ${onto} ${from}`, $`git -c core.editor=true rebase --autostash --onto ${onto} ${from}`.cwd(cwd).quiet().nothrow());
+  if (r.exitCode === 0) return rebased(cwd);
   const conflicts = await conflicted(cwd);
   if (!conflicts.length) { await rebaseAbort(cwd); throw new Error(`git rebase failed: ${reason(r.stderr.toString() + r.stdout.toString())}`); }
   return { conflicts };
+}
+
+/**
+ * A finished rebase puts the uncommitted changes it set aside back. One that no longer fits, such as a lockfile a
+ * setup command rewrote, is left as the branch has it. Git keeps it in the stash list.
+ */
+async function rebased(cwd: string): Promise<{ conflicts: string[] }> {
+  await revertPaths(cwd, await conflicted(cwd));
+  return { conflicts: [] };
 }
 
 /** Stages the resolved files and carries the rebase on. Returns the next commit's conflicts, or none once it finished. */
 export async function rebaseContinue(cwd: string, files: string[]): Promise<{ conflicts: string[] }> {
   await logged(cwd, "git add", $`git add -- ${files}`.cwd(cwd).quiet());
   const r = await logged(cwd, "git rebase --continue", $`git -c core.editor=true rebase --continue`.cwd(cwd).env({ ...process.env, GIT_EDITOR: "true" }).quiet().nothrow());
-  if (r.exitCode === 0) return { conflicts: [] };
+  if (r.exitCode === 0) return rebased(cwd);
   const conflicts = await conflicted(cwd);
   if (!conflicts.length) { await rebaseAbort(cwd); throw new Error(`git rebase --continue failed: ${reason(r.stderr.toString() + r.stdout.toString())}`); }
   return { conflicts };

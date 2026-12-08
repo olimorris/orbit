@@ -179,7 +179,7 @@ export function reasonText(r: Reason): string {
     case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
     case "overruled": return `a reviewer was overruled: ${r.note}`;
     case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
-    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (check that gh auth status works)";
+    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.required to name the checks)";
     case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.required, or require one in the repo's rules)";
     case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
     case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");

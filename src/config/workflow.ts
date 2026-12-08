@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import type { McpServer } from "../acp/session.ts";
+import type { CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 
 /**
@@ -29,7 +30,9 @@ export type Workflow = {
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
-  hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[] };
+  hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
+  /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
+  commits?: CommitFormat;
 };
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
@@ -51,6 +54,7 @@ export const defaultWorkflow: Workflow = {
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
   hooks: {},
+  commits: "conventional",
 };
 export const defaultSettings: Settings = { orchestrator: { agent: "claude" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md" };
 
@@ -137,7 +141,8 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
-    hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked) },
+    hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
+    commits: y.commits === "plain" ? "plain" : "conventional",
   };
 }
 

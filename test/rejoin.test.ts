@@ -11,8 +11,12 @@ import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
+
+// These tests' repos have no GitHub origin, so nothing can reach GitHub.
+skipOriginCheck();
 const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
