@@ -135,7 +135,7 @@ export async function startRuntime(opts: {
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); },
   }, { worker, reviewer, spec }, { workers: settings.workers.max });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
-  const mcp = opts.demo ? undefined : serveMcp(engine, store);
+  const mcp = opts.demo ? undefined : serveMcp(engine, store, settings.roadmap);
   knowledgeUrl = mcp?.agentUrl;
   if (!opts.demo && takeReloaded(opts.cwd)) log("engine", "reloaded");
   if (!opts.demo) void engine.resume();
@@ -171,8 +171,8 @@ export async function startRuntime(opts: {
     model: settings.orchestrator.model,
     effort: settings.orchestrator.effort,
     role: "orchestrator",
-    instructions: [orchestratorPrompt, settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
-    // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes ROADMAP.md through update_roadmap, and never merges, pushes, pulls or commits.
+    instructions: [orchestratorPrompt.replaceAll("{{roadmap}}", () => settings.roadmap), settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
+    // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
     access: "read-only",
     settings: guardSettings([], "orchestrator"),
     // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.

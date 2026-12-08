@@ -34,7 +34,7 @@ The bridge that lets an **Agent** without native ACP speak it, such as `claude-a
 ## Work
 
 **Roadmap**:
-The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `ROADMAP.md`.
+The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `docs/ROADMAP.md` by default. The `roadmap` setting moves it.
 _Avoid_: backlog, plan (the plan is a stage)
 
 **Task**:

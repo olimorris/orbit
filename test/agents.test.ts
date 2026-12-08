@@ -10,6 +10,7 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, loadSettings, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { serve } from "../src/commands/serve.ts";
+import { startRuntime } from "../src/runtime.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 
@@ -216,23 +217,53 @@ test("the orchestrator starts on its configured agent, read-only, with its effor
     running.push(await serve(dir, { agents: { orchestrator: spy } }));
     await until(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ ...expected, role: "orchestrator", access: "read-only" });
-    // The hook, for Claude, allows no edit at all: ROADMAP.md goes through update_roadmap.
+    // The hook, for Claude, allows no edit at all: the roadmap goes through update_roadmap.
     expect(JSON.stringify(seen[0]!.settings)).toContain('--owned \\"\\"');
     expect(JSON.stringify(seen[0]!.settings)).toContain("--role orchestrator");
   }
 });
 
-test("update_roadmap writes ROADMAP.md from the orchestrator's tool, and refuses an empty one", async () => {
+async function orchestratorOf(config: object) {
   const dir = await tempRepo();
-  let url = "";
-  const spy: StartAgent = async (o) => { url = o.mcp![0]!.url!; return { async prompt() {}, async cancel() {}, close() {} }; };
-  running.push(await serve(dir, { agents: { orchestrator: spy } }));
-  await until(() => url !== "");
-  const call = (markdown: string) => callTool({ mcp: [{ name: "ratchet", url }] }, "update_roadmap", { markdown });
-  expect((await call("# Roadmap\n\n- T1")).text).toBe("Wrote ROADMAP.md (3 lines).");
-  expect(await Bun.file(join(dir, "ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
+  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(config));
+  let seen: SessionOptions | undefined;
+  const spy: StartAgent = async (o) => { seen = o; return { async prompt() {}, async cancel() {}, close() {} }; };
+  // A temp home, so your own config can't move the roadmap.
+  const rt = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator: spy }, home: await mkdtemp(join(tmpdir(), "ratchet-home-")) });
+  running.push({ stop: async () => rt.stop() });
+  await until(() => seen !== undefined);
+  const call = (markdown: string) => callTool(seen!, "update_roadmap", { markdown });
+  return { dir, options: seen!, call };
+}
+
+const description = async (url: string) => {
+  const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  return ((await res.json()) as any).result.tools.find((t: any) => t.name === "update_roadmap").description as string;
+};
+
+test("update_roadmap writes docs/ROADMAP.md by default, making the folder, and refuses an empty one", async () => {
+  const { dir, call } = await orchestratorOf({});
+  expect(existsSync(join(dir, "docs"))).toBe(false);
+  expect((await call("# Roadmap\n\n- T1")).text).toBe("Wrote docs/ROADMAP.md (3 lines).");
+  expect(await Bun.file(join(dir, "docs/ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
   expect((await call("  ")).isError).toBe(true);
-  expect(await Bun.file(join(dir, "ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
+  expect(await Bun.file(join(dir, "docs/ROADMAP.md")).text()).toBe("# Roadmap\n\n- T1\n");
+  expect(existsSync(join(dir, "ROADMAP.md"))).toBe(false);
+});
+
+test("update_roadmap writes the configured roadmap path", async () => {
+  const { dir, call } = await orchestratorOf({ roadmap: "plans/road.md" });
+  expect((await call("# Roadmap")).text).toBe("Wrote plans/road.md (1 lines).");
+  expect(await Bun.file(join(dir, "plans/road.md")).text()).toBe("# Roadmap\n");
+});
+
+test("the update_roadmap description and the orchestrator's prompt name the roadmap's path", async () => {
+  for (const [config, path] of [[{}, "docs/ROADMAP.md"], [{ roadmap: "plans/road.md" }, "plans/road.md"]] as const) {
+    const { options } = await orchestratorOf(config);
+    expect(options.instructions).toContain(`Keep the plan in ${path} with`);
+    expect(options.instructions).not.toContain("{{roadmap}}");
+    expect(await description(options.mcp![0]!.url!)).toContain(`Write the roadmap to ${path} in the repo`);
+  }
 });
 
 test("doctor lists each role's agent, model and effort, and fails a Codex that offers no mode", async () => {

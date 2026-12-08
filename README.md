@@ -65,7 +65,7 @@ ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json
 ratchet           # open the TUI
 ```
 
-1. Plan a roadmap with the orchestrator. It writes `ROADMAP.md` and splits each feature into tasks.
+1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks.
 2. Press `tab` to open the Tasks tab.
 3. Review each task's spec in its thread. Reply to change it. Press `a` to approve it.
 4. Walk away. Ratchet builds and reviews each approved task, then opens a PR.
@@ -203,7 +203,7 @@ The run budget counts from the last `ratchet budget reset`. The baseline is kept
 | `ratchet summary` | Print the morning summary |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk |
 
-`ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, `ROADMAP.md`, the config and everything on the remote. It refuses while Ratchet runs in the repo.
+`ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, the roadmap, the config and everything on the remote. It refuses while Ratchet runs in the repo.
 
 `ratchet budget reset` asks nothing. It prints the counted total before and after. It works while Ratchet runs: a running Ratchet picks up the new baseline within 2 seconds and starts the tasks that were waiting on the budget.
 
@@ -245,7 +245,7 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
-| `.ratchet/config.json` | The orchestrator's agent, model and effort, token budgets and the most workers |
+| `.ratchet/config.json` | The orchestrator's agent, model and effort, token budgets, the most workers and the roadmap's path |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
@@ -283,6 +283,9 @@ And a `config.json`:
 {
   "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium" },
   "budget": { "task": 2000000, "run": 20000000 },
-  "workers": { "max": 3 }
+  "workers": { "max": 3 },
+  "roadmap": "docs/ROADMAP.md"
 }
 ```
+
+`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Your personal file wins.

@@ -37,6 +37,8 @@ export type Settings = {
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
+  /** Where update_roadmap writes the roadmap, relative to the repo root. */
+  roadmap: string;
 };
 
 /** Defaults: everything is Claude. Any role can be Codex instead, in workflow.yaml and config.json. */
@@ -50,7 +52,7 @@ export const defaultWorkflow: Workflow = {
   shared: ["GLOSSARY.md"],
   hooks: {},
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {} };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", model: "opus" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md" };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -184,5 +186,6 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
+    roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
   };
 }
