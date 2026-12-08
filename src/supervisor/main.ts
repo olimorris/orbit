@@ -8,6 +8,7 @@ import type { AgentSession, SessionOptions } from "../acp/session.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { flushLog, initLog, log, logError } from "../log.ts";
 import { claimRepo, RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
+import { watchFiles } from "./files.ts";
 import { serveSupervisorMcp } from "./mcp.ts";
 import { sessionStore, type Connection } from "./sessions.ts";
 import { PROTOCOL, receiver, sender, type ClientMessage, type SessionInfo, type SupervisorMessage } from "./wire.ts";
@@ -30,6 +31,8 @@ export async function supervise(opts: {
   /** Whether a failed start waits for Enter. Otherwise it tries again every retryMs. */
   tty?: boolean;
   retryMs?: number;
+  /** Ratchet's own folder, whose files are checked for changes. Tests pass a copy. */
+  source?: string;
 }): Promise<number> {
   const { repo, args, tty = !!process.stdin.isTTY, retryMs = 5000 } = opts;
   const command = opts.command ?? [process.execPath, fileURLToPath(new URL("../cli.ts", import.meta.url)), ...args];
@@ -38,6 +41,8 @@ export async function supervise(opts: {
   delete process.env.RATCHET_RESTARTS;
   delete process.env.RATCHET_SUPERVISED;
 
+  // Hashed first, as near as can be to when these files were loaded.
+  const changed = watchFiles(opts.source ?? fileURLToPath(new URL("../../", import.meta.url)));
   initLog(repo, { process: "supervisor", cwd: repo });
   // ratchet reset refuses while this file names a live process, so it does during a reload too.
   const release = claimRepo(repo);
@@ -47,7 +52,7 @@ export async function supervise(opts: {
 
   const mcp = serveSupervisorMcp();
   let stopAsked = () => {};
-  const store = sessionStore({ start: opts.start, welcome: () => ({ mcp: mcp.url, changed: [] }), onStop: () => stopAsked() });
+  const store = sessionStore({ start: opts.start, welcome: () => ({ mcp: mcp.url, changed: changed() }), onStop: () => stopAsked() });
 
   /** The connected client, once the store has welcomed it. */
   let client: { closed: Promise<void>; drop(): void } | undefined;

@@ -55,6 +55,10 @@ function readQueue(repo: string): Saved {
   }
 }
 
+/** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
+const restartNotice = (files: string[]) =>
+  files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Quit and start Ratchet again to use it.` : undefined;
+
 const MCP_USAGE = "Usage: /mcp add <name> <url>, or /mcp add <name> <command> [args...]. /mcp lists them.";
 
 /**
@@ -94,6 +98,8 @@ export async function startRuntime(opts: {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
     for (const [event, fn] of onCrash) process.on(event, fn);
   }
+  const restart = restartNotice(supervisor?.welcome.changed ?? []);
+  if (restart) model.notice(restart, "bad");
   const store = new TaskStore(opts.cwd);
   if (!opts.demo) {
     model.setTasks(await store.list());
@@ -459,6 +465,8 @@ export async function startRuntime(opts: {
     engine,
     orchestratorName,
     agentFor,
+    /** The notice to restart in full, while the supervisor runs files that have since changed. */
+    restartNotice: restart,
     /** Sets what runs when a merge changes Ratchet's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
