@@ -51,7 +51,7 @@ test("doctor flags a repo with no commits and a workflow with an unsupported age
   expect(out).toContain("Ratchet doctor ~/x");
   expect(out).toContain("→ Commit once");
   // The warning count depends on which agents this machine is logged in to.
-  expect(out).toMatch(/✗ \d+ problems?, \d+ warnings?\./);
+  expect(out).toMatch(/✗ \d+ problems?(, \d+ warnings?)?\./);
 });
 
 /** gh and claude answer from here, so doctor never reaches GitHub or Anthropic. Git runs for real. */

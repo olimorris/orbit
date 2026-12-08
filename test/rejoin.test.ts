@@ -70,9 +70,13 @@ function supervisor(auto: (h: Held, text: string) => Promise<boolean>) {
   return { held, start, of, live, end };
 }
 
+const GITHUB = "https://github.com/o/r.git";
+
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
+  await $`git remote add origin ${GITHUB} && git config url.${join(dir, ".git")}.insteadOf ${GITHUB}`.cwd(dir);
   return dir;
 }
 
@@ -301,7 +305,7 @@ test("a worker resolving a rebase conflict: the merge picks up where the rebase 
   // A plain repo as origin, so the other change is just a commit there.
   const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git remote add origin ${origin}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
     if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
