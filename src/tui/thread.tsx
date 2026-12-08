@@ -258,8 +258,8 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number 
 /** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
 const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
 
-/** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped. */
-export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] }; selected: string | null; width: number; onOpen: (id: string) => void }) {
+/** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped, folded unless shown. */
+export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] }; selected: string | null; showDone: boolean; width: number; onOpen: (id: string) => void }) {
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
@@ -272,10 +272,10 @@ export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; qu
       </text>
     );
   };
-  const Group = (p: { title: string; tasks: Task[]; colour: string; first?: boolean }) => (
+  const Group = (p: { title: string; tasks: Task[]; colour: string; first?: boolean; hint?: string; folded?: boolean }) => (
     <Show when={p.tasks.length > 0}>
-      <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}>{clip(p.title + "  " + p.tasks.length, props.width)}</text>
-      <For each={p.tasks}>{(t) => <Row t={t} />}</For>
+      <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}>{clip(p.title + "  " + p.tasks.length + (p.hint ? " · " + p.hint : ""), props.width)}</text>
+      <For each={p.folded ? [] : p.tasks}>{(t) => <Row t={t} />}</For>
     </Show>
   );
   const g = () => props.groups;
@@ -286,7 +286,7 @@ export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; qu
       <Group title="◆ Needs you" tasks={g().waiting} colour={colour.needsYou} first />
       <Group title="Running" tasks={g().running} colour={colour.dim} first={g().waiting.length === 0} />
       <Group title="Queued" tasks={g().queued} colour={colour.dim} first={g().waiting.length + g().running.length === 0} />
-      <Group title="Done" tasks={g().finished} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
+      <Group title="Done" hint={props.showDone ? "d to hide" : "d to show"} folded={!props.showDone} tasks={g().finished} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
     </box>
   );
 }

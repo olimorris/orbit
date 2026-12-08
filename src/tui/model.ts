@@ -53,6 +53,8 @@ export type State = {
   feeds: Record<string, FeedItem[]>;
   /** Whether the chat and threads list their tool calls, or fold them into one line. Not saved. */
   showTools: boolean;
+  /** Whether the Tasks list shows its done and dropped tasks, or folds them into their header. Not saved. */
+  showDone: boolean;
   /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
   breakdown: boolean;
   /** When you last had each task's thread open, in ms. Saved, so it survives a restart. */
@@ -69,7 +71,7 @@ const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<strin
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, breakdown: false, seen: {}, since: {}, ...init,
+    view: "factory", planning: true, busy: false, tokens: 0, halted: false, items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -90,7 +92,8 @@ export function createModel(init: Partial<State> = {}) {
       finished: state.tasks.filter((t) => !ids.includes(t.id) && finished(t)),
     };
   };
-  const taskOrder = () => { const g = taskGroups(); return [...g.waiting, ...g.running, ...g.queued, ...g.finished]; };
+  /** The tasks you can see in the list, top to bottom: j and k walk these. */
+  const taskOrder = () => { const g = taskGroups(); return [...g.waiting, ...g.running, ...g.queued, ...(state.showDone ? g.finished : [])]; };
   /** Saves when you last had a task's thread open. Set by the app that owns the files. */
   let persistSeen: ((taskId: string, at: number) => void) | undefined;
   /** The thread you have open now, if the Tasks tab is up. */
@@ -205,23 +208,26 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** t: fold or show the tool calls in the chat and every thread. */
     toggleTools() { set("showTools", !state.showTools); },
+    /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
+    toggleDone() { set("showDone", !state.showDone); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen() {
       if (state.screen === "chat") {
-        const order = taskOrder();
-        const first = taskGroups().waiting[0]?.id ?? (order.some((t) => t.id === state.thread) ? state.thread : order[0]?.id);
+        // The thread you had open stays, even if its task is folded away.
+        const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
         set("thread", first ?? null);
         set("screen", "tasks");
         set("replying", false);
         enter();
       } else { leave(); set("screen", "chat"); set("focus", "input"); }
     },
-    /** j and k: to the next or previous task in the list. */
+    /** j and k: to the next or previous task in the list. A folded task sits below them all, so k goes to the last and j wraps to the first. */
     moveTask(dir: 1 | -1) {
       const order = taskOrder();
       if (!order.length) return;
       const at = order.findIndex((t) => t.id === state.thread);
-      const next = order[Math.max(0, Math.min(order.length - 1, (at === -1 ? 0 : at + dir)))]!.id;
+      const from = at === -1 ? (dir === -1 ? order.length - 1 : 0) : at + dir;
+      const next = order[Math.max(0, Math.min(order.length - 1, from))]!.id;
       if (next === state.thread) return;
       leave();
       set("thread", next);
