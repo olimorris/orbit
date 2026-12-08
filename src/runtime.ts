@@ -8,7 +8,7 @@ import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
-import { TaskStore, counted } from "./tasks/store.ts";
+import { TaskStore } from "./tasks/store.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { serveMcp } from "./mcp/server.ts";
@@ -106,9 +106,6 @@ export async function startRuntime(opts: {
     }));
   };
   const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
-  // The rule's token count is the orchestrator's own counted tokens (input, cache writes, output), saved in
-  // .ratchet/state/orchestrator.json. The tasks' tokens are in ratchet summary and each task's record.
-  const showTokens = () => void store.orchestratorTokens().then((t) => model.setTokens(counted(t))).catch(() => {});
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   const launch = opts.agents?.start ?? startAgent;
@@ -117,7 +114,7 @@ export async function startRuntime(opts: {
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
-    task: (t) => { model.upsertTask(t); showTokens(); },
+    task: (t) => model.upsertTask(t),
     card: (c) => model.message(c),
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text) => model.addThread(id, { kind: "move", stage: "build", text }),
@@ -132,7 +129,7 @@ export async function startRuntime(opts: {
   const mcp = opts.demo ? undefined : serveMcp(engine, store);
   knowledgeUrl = mcp?.agentUrl;
   if (!opts.demo && takeReloaded(opts.cwd)) log("engine", "reloaded");
-  if (!opts.demo) { void engine.resume(); showTokens(); }
+  if (!opts.demo) void engine.resume();
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
@@ -168,10 +165,12 @@ export async function startRuntime(opts: {
       else if (e.kind === "tokens") {
         if (opts.demo) return;
         try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
-        showTokens();
       }
       else if (e.kind === "usage") {
-        if (opts.demo || !(e.size > 0)) return;
+        if (opts.demo) return;
+        // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and ratchet summary.
+        model.setTokens(e.used);
+        if (!(e.size > 0)) return;
         sized = true;
         model.setContext(Math.round((e.used / e.size) * 100));
       }

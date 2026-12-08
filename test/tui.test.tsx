@@ -1,3 +1,8 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { $ } from "bun";
+import type { StartAgent } from "../src/tasks/engine.ts";
 import { RGBA, TextAttributes } from "@opentui/core";
 import { afterEach, expect, test } from "bun:test";
 import type { ThreadEvent } from "../src/tasks/thread.ts";
@@ -231,7 +236,7 @@ test("the input's rule names the task a reply goes to, only on the Tasks tab", a
   await settle(t);
   expect(label()!.text).toContain(" reply to T3 ");
   expect(label()!.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
-  expect(t.captureCharFrame()).toMatch(/─ reply to T3 ─.*spent ─/);
+  expect(t.captureCharFrame()).toMatch(/─ reply to T3 ─.*tokens ─/);
   t.mockInput.pressKey("i");
   await settle(t);
   expect(label()!.text).toContain(" reply to T3 ");
@@ -411,10 +416,10 @@ test("tokens sit on the input's rule, the keys hint in the header, and tasks wor
   const wide = (await setup(130)).captureCharFrame();
   expect(wide.split("\n")[0]).toContain("? keys");
   expect(wide.split("\n")[0]).not.toContain("tokens");
-  expect(ruleOf(wide)).toContain("0 spent");
+  expect(ruleOf(wide)).toContain("0 tokens");
   expect(ruleOf(wide)).not.toContain("working");
   const narrow = (await setup(110)).captureCharFrame();
-  expect(ruleOf(narrow)).toMatch(/3 working · 0 spent/);
+  expect(ruleOf(narrow)).toMatch(/3 working · 0 tokens/);
 });
 
 test("there's no status line: the input is the last thing on screen", async () => {
@@ -429,9 +434,9 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   expect(shortTokens(45_200)).toBe("45k");
   expect(shortTokens(1_234_567)).toBe("1.2M");
   const a = "claude (opus)";
-  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M spent");
-  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M spent");
-  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M spent");
+  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M tokens");
+  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
+  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
 });
 
 /** Where each of the words starts on screen. */
@@ -639,13 +644,13 @@ test("the rule ends with how full the context is, and drops it after working and
   const { ruleStatus } = await import("../src/tui/app.tsx");
   const a = "claude (opus)";
   const status = (room: number, context?: number) => ruleStatus(room, 3, 45_000, a, "⠋", context);
-  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k spent · 38% of context");
-  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k spent");
-  expect(status(80, 0)).toEndWith("· 0% of context");
-  expect(status(45, 38)).toBe("claude (opus) · 45k spent · 38% of context");
-  expect(status(30, 38)).toBe("45k spent · 38% of context");
-  expect(status(20, 38)).toBe("45k spent");
-  expect(status(5, 38)).toBe("45k spent");
+  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k tokens · 38% context");
+  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k tokens");
+  expect(status(80, 0)).toEndWith("· 0% context");
+  expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
+  expect(status(30, 38)).toBe("45k tokens · 38% context");
+  expect(status(20, 38)).toBe("45k tokens");
+  expect(status(5, 38)).toBe("45k tokens");
 });
 
 test("the thread's header shows the task's counted tokens, and drops position, then agent, then tokens", async () => {
@@ -811,11 +816,11 @@ test("a notice takes the rule's place for a moment", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
   await t.renderOnce();
-  expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 spent");
+  expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 tokens");
   t.mockInput.pressKey("c", { ctrl: true });
   await t.renderOnce();
   expect(ruleOf(t.captureCharFrame())).toContain("ctrl+c again to quit");
-  expect(ruleOf(t.captureCharFrame())).not.toContain("spent");
+  expect(ruleOf(t.captureCharFrame())).not.toContain("tokens");
 });
 
 test("the key list comes from the keymap's own bindings", async () => {
@@ -1678,4 +1683,29 @@ test("a long / list is capped and cut to fit", async () => {
   const f = t.captureCharFrame();
   expect(f).toContain("… 33 more, type to narrow");
   expect(f).toMatch(/\/plugin-name:a-very-long\S*… +long/);
+});
+
+test("the rule's tokens are the latest context reading, not the run's total", async () => {
+  const { startRuntime } = await import("../src/runtime.ts");
+  const { TaskStore } = await import("../src/tasks/store.ts");
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main`.cwd(dir);
+  new TaskStore(dir).addOrchestratorTokens({ input: 900_000, output: 0, cacheRead: 0, cacheWrite: 0 });
+  let emit!: Parameters<StartAgent>[0]["onEvent"];
+  const orchestrator: StartAgent = async (o) => { emit = o.onEvent; return { async prompt() {}, async cancel() {}, close() {} }; };
+  const r = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator } });
+  try {
+    const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
+    const rule = async () => { await t.renderOnce(); return ruleOf(t.captureCharFrame()); };
+    expect(await rule()).toContain("0 tokens");
+    expect(await rule()).not.toContain("context");
+    emit({ kind: "usage", used: 45_000, size: 1_000_000 });
+    expect(await rule()).toContain("45k tokens · 5% context");
+    emit({ kind: "tokens", input: 100, output: 50, cacheRead: 0, cacheWrite: 0 });
+    r.model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "working", owned: [] });
+    expect(await rule()).toContain("45k tokens · 5% context");
+    expect((await new TaskStore(dir).orchestratorTokens()).input).toBe(900_100);
+    emit({ kind: "usage", used: 12_000, size: 0 });
+    expect(await rule()).toContain("12k tokens · 5% context");
+  } finally { r.stop(); }
 });
