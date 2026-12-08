@@ -91,6 +91,7 @@ function fakeForge(o: { pending?: boolean; view?: (pr: string) => Promise<Partia
     },
     async required() { return []; },
     async merge(_cwd, pr) { mergedByUs.push(pr); return undefined; },
+    async close() { return undefined; },
   };
   return { forge, opened, merged, mergedByUs };
 }

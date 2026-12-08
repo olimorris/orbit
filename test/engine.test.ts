@@ -25,6 +25,7 @@ const offline: Forge = {
   view: async () => { throw new Error("The tests' forge is offline."); },
   required: async () => { throw new Error("The tests' forge is offline."); },
   merge: async () => { throw new Error("The tests' forge is offline."); },
+  close: async () => { throw new Error("The tests' forge is offline."); },
 };
 
 /** Wraps agents to count prompts that have ended, by returning or throwing, so a test can wait for a turn to end. */
@@ -81,7 +82,7 @@ function fakeAgents(opts: Fake): StartAgent {
   };
 }
 
-function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}) {
+function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}, forge: Forge = offline, thread: string[] = []) {
   const cards: Card[] = [];
   const notices: string[] = [];
   const updates: string[] = [];
@@ -91,8 +92,8 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec } }, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget }, offline);
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget }, forge);
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
   const specCard = async (taskId: string) => {
     const find = () => cards.findLast((c) => c.taskId === taskId && c.id.includes("-spec-"))?.id;
@@ -942,4 +943,67 @@ test("ask_user posts the question to the task's thread, and every choice is reco
   const events = (await h.store.read("T1", "events.jsonl"))!;
   expect(events).toContain('"move":"ask_user"');
   expect(events).toContain('"move":"drop"');
+});
+
+/** A task with a real worktree and branch, blocked, then given a PR in the given state. */
+async function taskWithPr(state: string, closeError?: string) {
+  const repo = await tempRepo();
+  const calls: string[] = [];
+  const thread: string[] = [];
+  const forge: Forge = {
+    ...offline,
+    view: async () => { calls.push("view"); return { state, checks: [] }; },
+    close: async (_cwd, pr, branch) => { calls.push(`close ${pr} ${branch}`); return closeError; },
+  };
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, forge, thread);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  const task = (await h.store.load("T1"))!;
+  await h.store.save({ ...task, pr: "https://example.test/pr/1" });
+  return { ...h, repo, calls, thread, branch: task.branch!, worktree: task.worktree! };
+}
+
+const drops: [string, (h: Awaited<ReturnType<typeof taskWithPr>>) => Promise<unknown>][] = [
+  ["drop_task", (h) => h.engine.dropTask("T1", "Not needed")],
+  ["a spec reject", (h) => h.engine.decide("T1-spec-x", "reject")],
+  ["a blocked reject", (h) => h.engine.decide("T1-blocked-x", "reject")],
+  ["a review stop", (h) => h.engine.decide("T1-review-x", "reject")],
+];
+
+for (const [name, drop] of drops) {
+  test(`${name} closes the task's open PR and keeps the local branch`, async () => {
+    const h = await taskWithPr("OPEN");
+    await drop(h);
+    expect(h.calls).toEqual(["view", `close https://example.test/pr/1 ${h.branch}`]);
+    expect((await h.store.load("T1"))?.status).toBe("dropped");
+    expect(await $`git branch --list ${h.branch}`.cwd(h.repo).text()).toContain(h.branch);
+    expect(h.thread.some((l) => l.includes("Dropped, but"))).toBe(false);
+  });
+}
+
+test("dropping a task whose PR is merged or closed leaves it alone", async () => {
+  for (const state of ["MERGED", "CLOSED"]) {
+    const h = await taskWithPr(state);
+    await h.engine.dropTask("T1", "Not needed");
+    expect(h.calls).toEqual(["view"]);
+  }
+});
+
+test("a failed close still drops the task, and says so in its thread", async () => {
+  const h = await taskWithPr("OPEN", "couldn't close the PR: no network");
+  await h.engine.dropTask("T1", "Not needed");
+  expect((await h.store.load("T1"))?.status).toBe("dropped");
+  expect(h.thread.filter((l) => l.includes("Dropped, but"))).toEqual(["T1: Dropped, but Ratchet couldn't close the PR: no network"]);
+  expect(existsSync(h.worktree)).toBe(false);
+});
+
+test("dropping a task with no PR makes no forge call", async () => {
+  const calls: string[] = [];
+  const forge: Forge = { ...offline, view: async () => { calls.push("view"); return undefined; }, close: async () => { calls.push("close"); return undefined; } };
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, {}, forge);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.specCard("T1");
+  await h.engine.dropTask("T1", "Not needed");
+  expect(calls).toEqual([]);
 });

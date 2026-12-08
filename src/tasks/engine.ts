@@ -278,6 +278,7 @@ export class Engine {
         await this.cleanUp(task);
         this.on.notice(`Rejected ${task.id}'s spec.`);
         this.stopped(task, `The user rejected ${task.id}'s spec. Ask what they want changed, then create a new task.`);
+        await this.closePr(task);
       }
     } else if (kind === "blocked") {
       if (choice === "reject") {
@@ -285,6 +286,7 @@ export class Engine {
         await this.cleanUp(task);
         this.on.notice(`Dropped ${task.id}.`);
         this.stopped(task, `The user dropped ${task.id} (${task.title}).`);
+        await this.closePr(task);
       } else {
         // Your retry is your call to spend more, so the task's rounds start again.
         if (task.rounds || task.sentBack || task.reviews) await this.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
@@ -304,6 +306,7 @@ export class Engine {
         await this.cleanUp(task);
         this.on.notice(`Stopped ${task.id}.`);
         this.stopped(task, `The user stopped ${task.id} at review.`);
+        await this.closePr(task);
       }
     } else if (kind === "merge") {
       if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeHeld(task); }
@@ -518,7 +521,7 @@ export class Engine {
     return (await this.store.load(id)) ?? task;
   }
 
-  /** The orchestrator's move: stop a task for good. Its branch stays. */
+  /** The orchestrator's move: stop a task for good. Its local branch stays. */
   async dropTask(id: string, reason: string): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
@@ -529,6 +532,7 @@ export class Engine {
     this.on.notice(`The orchestrator dropped ${id}: ${reason}`);
     // The orchestrator made this move itself, so it needs no news of it.
     await this.cleanUp(task);
+    await this.closePr(task);
     return task;
   }
 
@@ -1126,6 +1130,8 @@ export class Engine {
         const base = target.rebase && !(await this.rebase(task, target.branch, note)) ? undefined : target.branch;
         await this.checkRebased(task, note);
         const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base);
+        // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
+        if ((await this.store.load(task.id))?.status === "dropped") return this.closePr({ ...task, pr });
         await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       } else head = await this.updatePr(task, note);
@@ -1444,6 +1450,22 @@ export class Engine {
   /** Removes worktrees left by tasks that finished before this run, such as from an older Ratchet. */
   async sweep() {
     for (const t of await this.store.list()) if ((t.status === "done" || t.status === "dropped") && t.worktree) await this.cleanUp(t);
+  }
+
+  /** Closes a dropped task's open PR and deletes its remote branch. A failure is noted in its thread, never thrown. */
+  private async closePr(task: Task) {
+    if (!task.pr) return;
+    let why: string | undefined;
+    try {
+      const view = await this.forge.view(this.repo, task.pr);
+      if (!view) why = "couldn't read the PR's state, so it left the PR and its remote branch";
+      else if (view.state === "OPEN") why = await this.forge.close(this.repo, task.pr, task.branch!);
+    } catch (e) {
+      why = "couldn't close the PR: " + String(e instanceof Error ? e.message : e);
+    }
+    if (!why) return;
+    log("engine", "close_pr_failed", { pr: task.pr, branch: task.branch, why }, task.id);
+    this.on.thread?.(task.id, `Dropped, but Ratchet ${why}`);
   }
 
   /** A task that's done or dropped no longer needs its worktree. */
