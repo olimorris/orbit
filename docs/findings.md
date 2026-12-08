@@ -9,7 +9,7 @@ What we've learned about the agents and tools Ratchet drives. Add to it when som
 - The package exports only its library. Run `node_modules/.bin/claude-agent-acp`, not a path inside `dist/`.
 - Sessions start in `auto` permission mode.
 - `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Ratchet reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Ratchet counts input + cache write + output (thought as output) and keeps cache reads apart.
-- A usage limit doesn't come back as an error. The turn ends normally and the agent's reply is the limit message, such as "You've hit your 5-hour limit · resets 12:40pm".
+- A usage limit doesn't come back as an error. The turn ends normally and the agent's reply is the limit message, such as "You've hit your 5-hour limit · resets 12:40pm". `src/acp/session.ts` raises `UsageLimitError` when that message is the turn's whole reply, never when a longer reply mentions it. Codex stops with an error instead ("Quota exceeded. Check your plan and billing details."), which raises the same.
 
 ## ACP v2 (both adapters, 6 Dec 2026)
 
@@ -227,16 +227,13 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 
 ### Agent assumptions
 
+Fixed since the audit: every agent gets the head and push checks, the spec agent's checkout is checked after each turn (nothing is put back there), limits are detected in `session.ts`, missing token usage warns once, and the owned-paths hook runs `process.execPath`.
+
 - **Medium** - `src/config/workflow.ts:45` and `:53`: with no config, every role is Claude (`opus`, `sonnet`). A Codex-only user can't run anything until each role is set. Fix: one default-agent setting, with no model names.
 - **Medium** - `src/commands/doctor.ts:61`: a missing Claude login is a failure even when no role uses Claude. Fix: warn only, as for Codex.
 - **Medium** - `src/config/workflow.ts:71` (and `src/commands/doctor.ts:136`): an unknown agent name silently runs Claude. `doctor` misses it for the orchestrator and `escalate`. Fix: refuse unknown names.
-- **Medium** - `src/tasks/engine.ts:669` and `:1265`: only a Codex worker is checked for moving or pushing its branch. A Claude worker has just the command scan, which misses scripts and aliases. Fix: check every agent.
-- **Medium** - `src/tasks/engine.ts:554` (with `:656`): the spec agent runs in your checkout with no after-turn check. Codex has its sandbox, but a Claude one can still write files there through Bash. Fix: give it a `watch`, or limit its Bash as the orchestrator's is.
-- **Medium** - `src/acp/limits.ts:6`, used at `src/tasks/engine.ts:1527`: the usage-limit match is on agent text. Codex's "Quota exceeded" isn't matched, and any reply that says "usage limit ... reset" blocks a finished step, labelled "Claude usage limit". Fix: detect limits in `session.ts` from the stop error.
-- **Medium** - `src/tasks/engine.ts:206`: an agent that reports no token usage never trips a budget, and nothing says so. Fix: warn once, and add a `doctor` line.
-- **Low** - `src/guard/owned.ts:42`: owned paths for Claude rest on a `bun` hook command. If it can't run, Claude Code lets the edit through, and only the after-turn revert remains. Fix: use `process.execPath`.
+- **Medium** - `src/commands/doctor.ts`: an agent that reports no token usage never trips a budget. Ratchet warns once per run, but `doctor` has no line for it. Fix: add one.
 - **Low** - `src/mcp/server.ts:88`: `overrule` gives `claude-opus` as a reviewer name, but names are `claude/opus`. Fix: correct the example.
-- **Known** - `src/tasks/engine.ts:711` (and `:722`): only a Codex read-only session is checked for moving the branch. Fix: check every agent.
 
 ### Setup assumptions
 

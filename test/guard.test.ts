@@ -66,6 +66,10 @@ test("the orchestrator may write ROADMAP.md and no other file", () => {
   expect(preToolUse({ cwd: "/repo", tool_name: "Bash", tool_input: { command: "git commit -am x" } }, ["ROADMAP.md"], "orchestrator")).toContain("deny");
 });
 
+test("guardSettings runs the hook with the runtime Ratchet runs on", () => {
+  expect(guardSettings(["src"]).hooks.PreToolUse[0]!.hooks[0]!.command.startsWith(JSON.stringify(process.execPath) + " ")).toBe(true);
+});
+
 test("guardSettings hooks Bash too, and passes the orchestrator role", () => {
   const hook = (s: ReturnType<typeof guardSettings>) => s.hooks.PreToolUse[0]!;
   expect(hook(guardSettings(["src"])).matcher).toContain("Bash");

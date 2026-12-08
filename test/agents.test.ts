@@ -37,6 +37,7 @@ const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++
 const write = async (o: SessionOptions, files: string[]) => { await Promise.all(files.map((f) => $`mkdir -p ${join(o.cwd, f, "..")} && echo x >> ${join(o.cwd, f)}`)); };
 
 type Behaviour = {
+  spec?: (o: SessionOptions) => Promise<void>;
   /** What a build step's agent does before it hands in. */
   research?: (o: SessionOptions) => Promise<void>;
   reviewer?: (o: SessionOptions) => Promise<void>;
@@ -53,7 +54,7 @@ function build(repo: string, workflow: Partial<Workflow>, behaviour: Behaviour =
     let turn = 0;
     return {
       async prompt(text: string) {
-        if (o.role === "spec") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC") });
+        if (o.role === "spec") { await behaviour.spec?.(o); await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC") }); }
         else if (o.role === "review") { await behaviour.reviewer?.(o); await callTool(o, "submit_verdict", verdictArgs()); }
         else if (o.role === "research") { await behaviour.research?.(o); await callTool(o, "submit_research", { notes: "NOTES" }); }
         else if (o.role === "design") await callTool(o, "submit_design", { design: "PLAN" });
@@ -159,25 +160,52 @@ test("a reviewer that edits the worktree fails its review twice, and the task bl
   expect(existsSync(join(task().worktree!, "fix.txt"))).toBe(false);
 });
 
-test("a Codex worker that commits moves the branch head, and the task blocks", async () => {
-  const repo = await tempRepo();
-  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, {
-    worker: async (o) => { await write(o, ["src/a.ts"]); await $`git add -A && git commit -qm sneaky`.cwd(o.cwd).quiet(); },
+for (const agent of ["codex", "claude"] as const) {
+  test(`a ${agent} worker that commits moves the branch head, and the task blocks`, async () => {
+    const repo = await tempRepo();
+    const h = build(repo, { implement: { agent }, reviewers: [{ agent: "claude" }] }, {
+      worker: async (o) => { await write(o, ["src/a.ts"]); await $`git add -A && git commit -qm sneaky`.cwd(o.cwd).quiet(); },
+    });
+    const task = await h.run();
+    await until(() => task().status === "blocked");
+    expect(task().note).toContain("moved the branch");
+    expect(task().note).toContain("Only Ratchet commits");
+    expect(task().note).not.toContain("Codex");
   });
-  const task = await h.run();
-  await until(() => task().status === "blocked");
-  expect(task().note).toContain("moved");
-  expect(task().note).toContain("Only Ratchet commits");
+
+  test(`a ${agent} worker that pushes the branch blocks the task`, async () => {
+    const repo = await tempRepo(true);
+    const h = build(repo, { implement: { agent }, reviewers: [{ agent: "claude" }] }, {
+      worker: async (o) => { await write(o, ["src/a.ts"]); await $`git push -q origin HEAD:refs/heads/${(await $`git rev-parse --abbrev-ref HEAD`.cwd(o.cwd).text()).trim()}`.cwd(o.cwd).quiet(); },
+    });
+    const task = await h.run();
+    await until(() => task().status === "blocked");
+    expect(task().note).toContain("pushed");
+  });
+}
+
+const sneak = (o: SessionOptions) => $`git commit -q --allow-empty -m sneaky`.cwd(o.cwd).quiet().then(() => {});
+
+test("a Claude read-only step or reviewer that commits fails the step", async () => {
+  const cases: [Partial<Workflow>, Behaviour][] = [
+    [{ research: { agent: "claude", checks: [] } }, { research: sneak }],
+    [{ reviewers: [{ agent: "claude" }] }, { reviewer: sneak }],
+  ];
+  for (const [workflow, behaviour] of cases) {
+    const h = build(await tempRepo(), workflow, behaviour);
+    const task = await h.run();
+    await until(() => task().status === "blocked");
+    expect(task().note).toContain("is read-only, but it moved the branch");
+  }
 });
 
-test("a Codex worker that pushes the branch blocks the task", async () => {
-  const repo = await tempRepo(true);
-  const h = build(repo, { implement: codex(), reviewers: [{ agent: "claude" }] }, {
-    worker: async (o) => { await write(o, ["src/a.ts"]); await $`git push -q origin HEAD:refs/heads/${(await $`git rev-parse --abbrev-ref HEAD`.cwd(o.cwd).text()).trim()}`.cwd(o.cwd).quiet(); },
-  });
+test("a spec agent that writes in your checkout fails the step, naming the file, which stays", async () => {
+  const repo = await tempRepo();
+  const h = build(repo, {}, { spec: (o) => write(o, ["oops.txt"]) });
   const task = await h.run();
   await until(() => task().status === "blocked");
-  expect(task().note).toContain("pushed");
+  expect(task().note).toContain("oops.txt changed in your checkout");
+  expect(existsSync(join(repo, "oops.txt"))).toBe(true);
 });
 
 test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {

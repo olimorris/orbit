@@ -6,7 +6,7 @@ import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
-import { UsageLimitError, usageLimit } from "../acp/limits.ts";
+import { limitOf } from "../acp/limits.ts";
 import { parseOwnedPaths } from "./spec.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
@@ -61,8 +61,8 @@ const STEP_PROMPTS = {
   design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_design with { design }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
 };
 
-/** A session Ratchet prompts for a stage. watch is set for a read-only one in the worktree: Ratchet checks afterwards that it left it alone. */
-type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; agent: AgentKind }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+/** A session Ratchet prompts for a stage. watch is set for a read-only one: Ratchet checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
+type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
 type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
 type Worker = Seat & { task: Task; agent: AgentKind; extra: string[] };
@@ -137,6 +137,11 @@ export class Engine {
   private announced = new Map<string, string>();
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: { task?: number; run?: number } = {};
+  private agents = new WeakMap<Grant, AgentKind>();
+  private metered = new WeakSet<Grant>();
+  private warnedUnmetered = new Set<AgentKind>();
+  /** Where Ratchet's own updates of your base branch left HEAD. */
+  private synced = new Set<string>();
   private configError?: string;
   private pumping: Promise<void> = Promise.resolve();
   /** What the orchestrator said when it sent a task back, for the worker's next turn. */
@@ -605,7 +610,7 @@ export class Engine {
         prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
-        const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task };
+        const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task, watch: { cwd: this.repo, checkout: true } };
         const opened = await this.openSession(task, "spec", "spec agent", {
           cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, spec.instructions].filter(Boolean).join("\n\n"),
           headless: true,
@@ -721,7 +726,7 @@ export class Engine {
   /**
    * How a role's session starts: its agent, model and effort, and what keeps it from editing. Claude gets the
    * PreToolUse hook (the owned paths, or none for a read-only role). Codex has no hooks, so its sandbox mode does it,
-   * and Ratchet checks the worktree after each of its turns.
+   * and Ratchet checks what every agent left after each of its turns.
    */
   private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "model" | "effort" | "access" | "settings"> & { agent: AgentKind } {
     return { agent: ref.agent, model: ref.model, effort: ref.effort, access, ...(ref.agent === "claude" ? { settings: guardSettings(owned) } : {}) };
@@ -730,7 +735,7 @@ export class Engine {
   /**
    * Sends the worker one message and returns the summary it hands in with submit_build. Then Ratchet checks the turn,
    * whichever agent the worker is: files the turn changed outside the owned paths are put back, and the worker gets one prompt
-   * naming them. A second time blocks the task. A Codex worker's branch must also be where Ratchet left it.
+   * naming them. A second time blocks the task. The worker's branch must also be where Ratchet left it.
    * extra names files outside the owned paths that this turn may change, such as ones a rebase conflicted in.
    * A rejoined turn is given the flow it was saved with, and its message isn't sent again.
    */
@@ -739,7 +744,7 @@ export class Engine {
     w.task = task;
     const joined = w.join ? flow : undefined;
     this.on.feed(task.id, { kind: "text", text: "\n" });
-    const before = joined ? joined.codex : w.agent === "codex" ? { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) } : undefined;
+    const before = joined ? joined.codex : { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) };
     w.flow = { ...flow, putBack: joined?.putBack ?? false, codex: before, extra };
     // The note is in this turn's message now.
     this.store.patchState(task.id, (s) => { delete s.note; });
@@ -800,30 +805,65 @@ export class Engine {
     const head = await git.headSha(wt);
     if (before.head && head && head !== before.head) {
       log("engine", "head_moved", { from: before.head, to: head }, task.id);
-      throw new Error(`The worker moved ${task.branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Ratchet commits, and Codex's sandbox should have refused it. Look at the branch in ${wt}, then retry.`);
+      throw new Error(`The worker moved the branch ${task.branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Ratchet commits. Look at the branch in ${wt}, then retry.`);
     }
     const pushed = await git.remoteHead(wt, task.branch!);
     if (before.pushed !== undefined && pushed !== undefined && pushed !== before.pushed) {
       log("engine", "pushed_by_agent", { from: before.pushed, to: pushed }, task.id);
-      throw new Error(`The worker pushed ${task.branch} to the remote. Only Ratchet pushes, and Codex's sandbox should have had no network. Check the remote branch, then retry.`);
+      throw new Error(`The worker pushed ${task.branch} to the remote. Only Ratchet pushes. Check the remote branch, then retry.`);
     }
   }
 
-  /** What a read-only session's worktree looks like before its turn, so afterwards Ratchet can tell what the turn changed. */
+  /** What a read-only session's folder looks like before its turn, so afterwards Ratchet can tell what the turn changed. */
   private async snapshot(watch: NonNullable<Seat["watch"]>) {
-    return { dirty: new Set(await git.dirtyFiles(watch.cwd)), head: watch.agent === "codex" ? await git.headSha(watch.cwd) : undefined };
+    return { dirty: new Set(await this.dirty(watch)), head: await git.headSha(watch.cwd) };
   }
 
-  /** After a read-only turn: anything it changed in the worktree is put back, and the step fails. */
+  /** The uncommitted files a watch looks at. In the user's checkout, what Ratchet writes there itself is left out. */
+  private async dirty(watch: NonNullable<Seat["watch"]>): Promise<string[]> {
+    const files = await git.dirtyFiles(watch.cwd);
+    if (!watch.checkout) return files;
+    // The orchestrator can write the roadmap while a spec is drafted.
+    const roadmap = await loadSettings(this.repo).then((s) => s.roadmap.replace(/^\.\//, ""), () => undefined);
+    return files.filter((f) => !f.startsWith(".ratchet/state/") && f !== roadmap);
+  }
+
+  /** After a read-only turn: anything it changed fails the step. In a worktree it's put back too. */
   private async untouched(task: Task, who: string, watch: NonNullable<Seat["watch"]>, before: Awaited<ReturnType<Engine["snapshot"]>>) {
-    const changed = (await git.dirtyFiles(watch.cwd)).filter((f) => !before.dirty.has(f));
+    const changed = (await this.dirty(watch)).filter((f) => !before.dirty.has(f));
     if (changed.length) {
+      if (watch.checkout) {
+        log("engine", "read_only_changed_checkout", { who, files: changed }, task.id);
+        throw new Error(`The ${who} is read-only, but ${changed.join(", ")} changed in your checkout during its turn. Ratchet left your files as they are. Check them, then retry.`);
+      }
       await git.revertPaths(watch.cwd, changed);
       log("engine", "reverted_read_only", { who, files: changed }, task.id);
       throw new Error(`The ${who} is read-only, but it changed ${changed.join(", ")}. Ratchet put that back and failed the step. Retry it.`);
     }
-    const head = watch.agent === "codex" ? await git.headSha(watch.cwd) : undefined;
-    if (before.head && head && head !== before.head) throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
+    const head = await git.headSha(watch.cwd);
+    if (!before.head || !head || head === before.head) return;
+    if (watch.checkout) {
+      // Ratchet's own update of your base branch, after a merge, moves HEAD too.
+      await this.hooksIdle();
+      if (this.synced.has(head)) return;
+    }
+    log("engine", "head_moved", { who, from: before.head, to: head }, task.id);
+    throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
+  }
+
+  /** Remembers which agent a session runs, and whether its turn reported tokens. */
+  private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void): (e: AgentEvent) => void {
+    this.agents.set(grant, agent);
+    return (e) => { if (e.kind === "tokens") this.metered.add(grant); onEvent(e); };
+  }
+
+  /** A turn ended with no usage. With a budget set, says once per agent that budgets can't see it. */
+  async unmetered(agent: AgentKind, only?: "run") {
+    const budget = await this.budget();
+    if (!(only ? budget.run : budget.task || budget.run) || this.warnedUnmetered.has(agent)) return;
+    this.warnedUnmetered.add(agent);
+    log("engine", "no_token_usage", { agent });
+    this.on.notice(`${agent} reports no token usage, so its tokens aren't counted and budgets can't stop it.`, "bad");
   }
 
   /** rejoined: a research or design session from before a reload is taken over, so no session closes first. */
@@ -954,7 +994,7 @@ export class Engine {
     const joined = w ? (w.flow as StepFlow) : undefined;
     this.steps.delete(task.id);
     if (!w) {
-      const seat: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: step.agent } };
+      const seat: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
       const opened = await this.openSession(task, name, `${name} agent`, {
         cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], step.instructions].filter(Boolean).join("\n\n"),
         headless: true,
@@ -1134,6 +1174,7 @@ export class Engine {
       const agent = seatOf.agent ?? this.workflow.implement.agent;
       let onEvent: (e: AgentEvent) => void;
       if (role === "spec") {
+        seat.watch = { cwd: this.repo, checkout: true };
         const holder = Object.assign(seat, { task });
         this.specs.set(task.id, holder);
         onEvent = this.specEvents(holder);
@@ -1141,17 +1182,17 @@ export class Engine {
         this.workers.set(task.id, Object.assign(seat, { task, agent, extra: seatOf.extra ?? [] }));
         onEvent = this.feed(task, "implement");
       } else if (role === "review") {
-        seat.watch = { cwd: task.worktree!, agent };
+        seat.watch = { cwd: task.worktree! };
         const holder: Reviewer = { seat, head: seatOf.head!, task };
         const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
         this.reviewers.set(task.id, open.set(label, holder));
         onEvent = this.reviewEvents(holder);
       } else {
-        seat.watch = { cwd: task.worktree!, agent };
+        seat.watch = { cwd: task.worktree! };
         this.steps.set(task.id, seat);
         onEvent = this.stepEvents(task, role, seat);
       }
-      const { session, turn } = l.attach(onEvent);
+      const { session, turn } = l.attach(this.meter(grant, agent, onEvent));
       turn?.catch(() => {});
       this.live.add(session);
       seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); } };
@@ -1361,7 +1402,7 @@ export class Engine {
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
           const holder = { task } as Reviewer;
-          holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree!, agent: r.agent } };
+          holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           const opened = await this.openSession(task, "review", name, {
             cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
             onEvent: this.reviewEvents(holder),
@@ -1377,7 +1418,7 @@ export class Engine {
           if (this.handingOver && e instanceof Paused) throw e;
           open.delete(name); seat.seat.session.close();
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.closing || e instanceof UsageLimitError || e instanceof BudgetError || e instanceof Paused) throw e;
+          if (this.closing || limitOf(e) !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
@@ -1643,7 +1684,7 @@ export class Engine {
     const w = this.workers.get(task.id)!;
     // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
     const dirty = new Set(joined ? joined.dirty : await git.dirtyFiles(wt));
-    const before = joined ? joined.codex : w.agent === "codex" ? { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) } : undefined;
+    const before = joined ? joined.codex : { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) };
     w.flow = { then: "conflict", onto, files, dirty: [...dirty], round, codex: before, merge: this.merges.get(task.id)! };
     await this.submission(task, "worker", w, intro + `Ratchet is rebasing your branch onto ${onto} ${task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.`);
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
@@ -1809,6 +1850,7 @@ export class Engine {
     }
     return this.serial(task, async () => {
       const r = await syncBase(this.repo, base, task.id);
+      if (r.moved) this.synced.add((await git.headSha(this.repo))!);
       if (r.kept) {
         const { ref, message } = r.kept;
         this.on.notice(`${r.moved ? `Updated local ${base} to origin, but your` : "Your"} uncommitted changes conflicted when put back. `
@@ -1938,7 +1980,7 @@ export class Engine {
     if (this.draining) throw new Paused("Ratchet is reloading");
     const grant = this.stages.open(task.id, role, label, context);
     try {
-      const options: StageSessionOptions = { ...opts, role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
+      const options: StageSessionOptions = { ...opts, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
       const session = await this.startAgent(options);
       this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent }; });
       // The caller doesn't hold the session yet, so a failed save has to close it here.
@@ -1953,7 +1995,7 @@ export class Engine {
   /**
    * Prompts a stage agent and returns what it hands in through its tool (or report_blocked). An agent that ends its turn
    * without calling it gets one reminder in the same session. Past that, this throws. What the agent says is never read
-   * as a result, only for a usage limit. `who` names it in messages.
+   * as a result. `who` names it in messages.
    */
   private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Handoff> {
     let join = w.join;
@@ -1967,6 +2009,9 @@ export class Engine {
     for (let attempt = join?.attempt ?? 0; attempt < 2; attempt++) {
       let before: Awaited<ReturnType<Engine["snapshot"]>> | undefined;
       let run: () => Promise<void>;
+      // A rejoined turn's tokens may have been counted before the reload, so it can't tell.
+      const sentNow = !join || !!join.unsent;
+      this.metered.delete(w.grant);
       if (join && !join.unsent) {
         before = join.before && { dirty: new Set(join.before.dirty), head: join.before.head };
         run = join.run;
@@ -1994,8 +2039,8 @@ export class Engine {
         const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
         if (result) this.on.report?.(task.id, result);
         if (w.watch && before) await this.untouched(task, who, w.watch, before);
-        const limit = usageLimit(w.text);
-        if (limit) throw new UsageLimitError(limit);
+        const agent = this.agents.get(w.grant);
+        if (sentNow && agent && !this.metered.has(w.grant)) await this.unmetered(agent);
         await this.settle(task);
       } catch (e) {
         // A turn handed over is still running, so its grant and record stay.
