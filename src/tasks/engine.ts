@@ -523,6 +523,14 @@ export class Engine {
     return JSON.parse((await this.store.read(id, "review.json")) ?? "[]");
   }
 
+  /** How a note about a finished build opens: the review the task actually got. Read from review.json, as callers may hold none. */
+  private async reviewOutcome(task: Task): Promise<string> {
+    const verdicts = await this.verdictsOf(task.id);
+    if (!verdicts.length) return `${task.id} had no review`;
+    if (!combine(verdicts).pass) return `${task.id}'s reviewers wanted changes`;
+    return task.overruled ? `${task.id}'s last changes had no review` : `${task.id} passed review`;
+  }
+
   /** A task that stopped at review because reviewers still want changes, or an error saying what the orchestrator can do. */
   private async atReview(id: string, move: string): Promise<{ task: Task; verdicts: Verdict[] }> {
     const task = await this.store.load(id);
@@ -1487,7 +1495,7 @@ export class Engine {
       if (!(await git.hasRemote(task.worktree!))) {
         await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
         this.on.notice(`${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`, "good");
-        this.stopped(task, `${task.id} passed review. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`);
+        this.stopped(task, `${await this.reviewOutcome(task)}. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`);
         this.taskDone(task);
         return this.cleanUp(task);
       }
@@ -1775,7 +1783,7 @@ export class Engine {
     if (result.merged) {
       await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
       this.on.notice(`${task.id} merged: ${task.pr}`, "good");
-      this.stopped(task, `${task.id} passed review and Ratchet merged its PR: ${task.pr}${reviewed}`);
+      this.stopped(task, `${await this.reviewOutcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`);
       // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
       this.inflight++;
       this.tidying++;
@@ -1793,7 +1801,7 @@ export class Engine {
     const why = result.reasons.map(reasonText).join("; ");
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200) });
     this.postHeld(task, holdText(result.reasons));
-    this.stopped(task, `${task.id} passed review and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+    this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
   }
 
   /**
