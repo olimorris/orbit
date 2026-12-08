@@ -848,6 +848,10 @@ export class Engine {
       if (this.synced.has(head)) return;
     }
     log("engine", "head_moved", { who, from: before.head, to: head }, task.id);
+    if (watch.checkout) {
+      // Your own commit or pull, or a hook, moves it too. Ratchet can't tell who did.
+      throw new Error(`The ${who} is read-only, but HEAD in your checkout moved from ${before.head.slice(0, 7)} to ${head.slice(0, 7)} during its turn. This may be your own commit or pull, or a hook. Check it, then retry.`);
+    }
     throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
   }
 

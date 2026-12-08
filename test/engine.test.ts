@@ -723,6 +723,25 @@ test("the spec agent gets the brief and the template, its model and instructions
   expect(JSON.stringify(seen[0]!.settings)).toContain("PreToolUse");
 });
 
+test("HEAD moving in your checkout during a spec turn fails the step without blaming the spec agent", async () => {
+  const repo = await tempRepo();
+  const agents: StartAgent = async (o) => ({
+    async prompt() {
+      await $`git commit -q --allow-empty -m mine`.cwd(repo).quiet();
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const h = harness(repo, agents);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  const note = h.tasks.get(t.id)!.note!;
+  expect(note).toContain("HEAD in your checkout moved from");
+  expect(note).toContain("your own commit or pull, or a hook");
+  expect(note).not.toContain("moved the branch");
+});
+
 test("tokens are recorded per step: input, cache writes and output count, cache reads are kept apart", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 100 }), 3, {});
