@@ -584,7 +584,8 @@ export function App(props: AppProps) {
   /** A click on a task opens it, and the panel takes focus. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
   const openedTask = () => s.tasks.find((t) => t.id === s.thread);
-  const position = () => { const order = m.taskOrder(); return order.length > 1 ? `${order.findIndex((t) => t.id === s.thread) + 1}/${order.length}` : undefined; };
+  // A folded task has no row in the list, so it has no position.
+  const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
 
   // Ratchet owns shutdown: onQuit stops its agents and server, then closes the renderer.
@@ -678,6 +679,7 @@ export function App(props: AppProps) {
       { key: "up", cmd: () => moveThread(-1) },
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
@@ -817,7 +819,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={PANEL_WIDTH} flexDirection="column" onMouseDown={enterPanel} border={["left"]} borderColor={panelFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Show when={s.screen === "chat"} fallback={<TaskList groups={m.taskGroups()} selected={s.thread} width={PANEL_WIDTH - 3} onOpen={openTask} />}>
+            <Show when={s.screen === "chat"} fallback={<TaskList groups={m.taskGroups()} selected={s.thread} showDone={s.showDone} width={PANEL_WIDTH - 3} onOpen={openTask} />}>
               <>
                 <box flexDirection="row" height={1}>
                   <Tab label="Factory" active={s.view === "factory"} onClick={() => { if (s.view !== "factory") m.toggleView(); }} />
