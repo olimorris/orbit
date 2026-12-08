@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { createServer, serveMcp } from "../src/mcp/server.ts";
+import { createRouter, createServer, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 
 const servers: { stop(): void }[] = [];
@@ -195,4 +195,27 @@ test("serveMcp answers POSTs over HTTP, and refuses other methods and bad JSON",
     expect(get.status).toBe(405);
     expect(get.headers.get("Allow")).toBe("POST");
   } finally { stop(); }
+});
+
+test("the router picks the tools by path, and answers 404 for an unknown stage token, with no HTTP", async () => {
+  const { engine, store } = await setup();
+  const router = createRouter(engine, store);
+  const list = async (path: string) => ((await router.handle(path, { id: 1, method: "tools/list" })).body as any).result.tools.map((t: any) => t.name);
+  const knowledge = ["knowledge_search", "knowledge_read", "knowledge_add"];
+  expect(await list("/knowledge")).toEqual(knowledge);
+  expect(await list("/mcp")).toContain("create_task");
+  expect(await list("/anything")).toContain("create_task");
+
+  engine.stages.base = "http://unused";
+  const grant = engine.stages.open("T1", "implement", "s1");
+  const staged = await list(`/stage/${grant.token}`);
+  expect(staged).toContain("submit_build");
+  expect(staged).not.toContain("create_task");
+
+  engine.stages.revoke(grant.token);
+  expect(await router.handle(`/stage/${grant.token}`, { id: 7, method: "ping" })).toEqual({
+    status: 404,
+    body: { jsonrpc: "2.0", id: 7, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } },
+  });
+  expect(await router.handle("/mcp", { method: "notifications/initialized" })).toEqual({ status: 202 });
 });

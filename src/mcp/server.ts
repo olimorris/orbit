@@ -306,14 +306,39 @@ export function createServer(engine: Engine, store: TaskStore, scope: "all" | "k
 }
 
 /**
- * Serves Ratchet's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
- * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
- * session's tools and ties each call to its task and role. A token that isn't open (wrong, or its session is over) gets a 404.
+ * Answers a JSON-RPC message by its path, with no HTTP. /knowledge has only the knowledge tools. /stage/<token> has
+ * that grant's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
+ * tool. No body means the message takes no answer, which is a 202.
  */
-export function serveMcp(engine: Engine, store: TaskStore): { url: string; agentUrl: string; stop(): void } {
+export function createRouter(engine: Engine, store: TaskStore) {
   const server = createServer(engine, store);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
+  async function handle(path: string, message: any): Promise<{ status: number; body?: object }> {
+    let target = path === "/knowledge" ? agents : server;
+    if (path.startsWith("/stage/")) {
+      const grant = engine.stages.find(path.slice("/stage/".length));
+      if (!grant) {
+        log("mcp", "stage_denied", { error: "unknown or expired token", method: message?.method, tool: message?.params?.name });
+        return { status: 404, body: { jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } } };
+      }
+      let s = staged.get(grant);
+      if (!s) staged.set(grant, (s = createServer(engine, store, grant)));
+      target = s;
+    }
+    const body = await target.respond(message);
+    return body ? { status: 200, body } : { status: 202 };
+  }
+  return { handle };
+}
+
+/**
+ * Serves Ratchet's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
+ * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
+ * session's tools and ties each call to its task and role.
+ */
+export function serveMcp(engine: Engine, store: TaskStore): { url: string; agentUrl: string; stop(): void } {
+  const router = createRouter(engine, store);
   const http = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -323,20 +348,8 @@ export function serveMcp(engine: Engine, store: TaskStore): { url: string; agent
       let message: any;
       try { message = await req.json(); }
       catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, { status: 400 }); }
-      const path = new URL(req.url).pathname;
-      let target = path === "/knowledge" ? agents : server;
-      if (path.startsWith("/stage/")) {
-        const grant = engine.stages.find(path.slice("/stage/".length));
-        if (!grant) {
-          log("mcp", "stage_denied", { error: "unknown or expired token", method: message?.method, tool: message?.params?.name });
-          return Response.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } }, { status: 404 });
-        }
-        let s = staged.get(grant);
-        if (!s) staged.set(grant, (s = createServer(engine, store, grant)));
-        target = s;
-      }
-      const reply = await target.respond(message);
-      return reply ? Response.json(reply) : new Response(null, { status: 202 });
+      const { status, body } = await router.handle(new URL(req.url).pathname, message);
+      return body ? Response.json(body, { status }) : new Response(null, { status });
     },
   });
   engine.stages.base = `http://127.0.0.1:${http.port}`;
