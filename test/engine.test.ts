@@ -677,6 +677,24 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
   expect(spent((await h.store.load(t.id))!)).toBe(0);
 });
 
+test("the run count starts from the budget reset's baseline, never below zero", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { run: 1000 });
+  h.store.addOrchestratorTokens({ input: 1500, output: 0, cacheRead: 0 });
+  h.store.saveBaseline(1200);
+  expect((await h.engine.usage()).tokens).toBe(300);
+  h.store.saveBaseline(9999);
+  expect((await h.engine.usage()).tokens).toBe(0);
+  await Bun.write(join(repo, ".ratchet/state/budget.json"), "{ nope");
+  expect((await h.engine.usage()).tokens).toBe(1500);
+  // Over the budget in total, under it above the baseline: work starts.
+  h.store.saveBaseline(1500);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await until(() => h.tasks.get(t.id)?.status === "done");
+  expect(h.notices.some((n) => n.includes("run's token budget"))).toBe(false);
+});
+
 test("a task that hits its token budget is blocked, with a message in the Inbox", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { task: 500 });

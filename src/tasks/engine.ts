@@ -9,7 +9,7 @@ import { UsageLimitError, usageLimit } from "../acp/limits.ts";
 import { parseOwnedPaths } from "./spec.ts";
 import { combine, trim, verdictText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
-import { counted, spent, type Task, type TaskStore } from "./store.ts";
+import { spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
 import { changedSource, SOURCE, syncBase } from "../merge/sync.ts";
@@ -191,9 +191,9 @@ export class Engine {
     return { tokens: await this.runTokens(), budget: (await this.budget()).run };
   }
 
-  /** Counted tokens this run: every task's plus the orchestrator's saved total. */
+  /** Counted tokens this run: every task's plus the orchestrator's saved total, above the last budget reset's baseline. */
   private async runTokens(all?: Task[]): Promise<number> {
-    return (all ?? await this.store.list()).reduce((n, t) => n + spent(t), 0) + counted(await this.store.orchestratorTokens());
+    return Math.max(0, await this.store.lifetimeTokens(all) - this.store.baseline());
   }
 
   private overTask(task: Task, budget: number | undefined): string | undefined {
@@ -349,7 +349,7 @@ export class Engine {
       const byId = new Map(all.map((t) => [t.id, t]));
       const budget = await this.budget();
       const runOver = budget.run !== undefined && (await this.runTokens(all)) >= budget.run;
-      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json to go on.`, "bad");
+      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json, or run ratchet budget reset, to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);
       // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
