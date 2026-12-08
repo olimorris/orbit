@@ -24,7 +24,7 @@ const tmp = () => mkdtemp(join(tmpdir(), "ratchet-queue-"));
 /** A repo with one commit. With remote, it has a bare origin with main pushed, so rebases have a base to fetch. */
 async function repoWith(remote = false) {
   const dir = await tmp();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && mkdir docs && printf 'spec\n' > docs/GLOSSARY.md && git add . && git commit -qm init`.cwd(dir).quiet();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && printf 'spec\n' > GLOSSARY.md && git add . && git commit -qm init`.cwd(dir).quiet();
   if (remote) {
     const origin = await tmp();
     await $`git init -q --bare -b main`.cwd(origin).quiet();
@@ -290,10 +290,11 @@ test("a refused command declines rather than cancelling the turn", () => {
 
 // 8. Shared docs.
 
-test("tasks that share only docs/GLOSSARY.md run at once", () => {
-  expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/b.ts", "docs/GLOSSARY.md"], defaultWorkflow.shared)).toBe(false);
-  expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/a.ts"], ["docs/GLOSSARY.md"])).toBe(true);
-  expect(overlaps(["docs/GLOSSARY.md"], ["docs/GLOSSARY.md"])).toBe(true);
+test("tasks that share only GLOSSARY.md run at once", () => {
+  expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/b.ts", "GLOSSARY.md"], defaultWorkflow.shared)).toBe(false);
+  expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/a.ts"], ["GLOSSARY.md"])).toBe(true);
+  expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/b.ts", "docs/GLOSSARY.md"], ["docs/GLOSSARY.md"])).toBe(false);
+  expect(overlaps(["GLOSSARY.md"], ["GLOSSARY.md"])).toBe(true);
 });
 
 type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; owned?: string[]; land?: (repo: string) => Promise<void>; during?: (cwd: string) => Promise<void>; worker?: Workflow["implement"] };
@@ -315,7 +316,7 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
   }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: o.owned ?? [...Object.keys(files.t2)] });
-  // Both own docs/GLOSSARY.md, and both build at once.
+  // Both own GLOSSARY.md, and both build at once.
   await until(() => h.status("T1") === "working" && h.status("T2") === "working");
   await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-"))).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify([...h.tasks.values()].map((t) => [t.id, t.stage, t.status, t.note]))}`); });
   const t1 = (await h.store.load("T1"))!;
@@ -330,17 +331,17 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
   return { repo, h, f };
 }
 
-test("a rebase that conflicts only in docs/GLOSSARY.md goes to the worker, and the PR opens", async () => {
+test("a rebase that conflicts only in GLOSSARY.md goes to the worker, and the PR opens", async () => {
   const { repo, h, f } = await docsConflict(
-    { t1: { "docs/GLOSSARY.md": "spec\none\n", "a.txt": "a\n" }, t2: { "docs/GLOSSARY.md": "spec\ntwo\n", "b.txt": "b\n" } },
-    { "docs/GLOSSARY.md": "spec\none\ntwo\n" },
+    { t1: { "GLOSSARY.md": "spec\none\n", "a.txt": "a\n" }, t2: { "GLOSSARY.md": "spec\ntwo\n", "b.txt": "b\n" } },
+    { "GLOSSARY.md": "spec\none\ntwo\n" },
   );
   const t2 = (await h.store.load("T2"))!;
   expect(t2.status).not.toBe("blocked");
   expect(f.opened.find((o) => o.branch === t2.branch)?.base).toBe("main");
-  expect(await $`git show ${t2.branch}:docs/GLOSSARY.md`.cwd(repo).text()).toBe("spec\none\ntwo\n");
+  expect(await $`git show ${t2.branch}:GLOSSARY.md`.cwd(repo).text()).toBe("spec\none\ntwo\n");
   const worker = h.seen.find((s) => s.role === "worker" && s.task === "T2")!;
-  expect(worker.prompts.at(-1)).toContain("conflict markers: docs/GLOSSARY.md");
+  expect(worker.prompts.at(-1)).toContain("conflict markers: GLOSSARY.md");
 });
 
 const code = { t1: { "a.txt": "a\n" }, t2: { "README.md": "two\n" } };
