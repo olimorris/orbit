@@ -1,5 +1,5 @@
-import { For, Index, Match, Show, Switch, createMemo } from "solid-js";
-import { TextAttributes } from "@opentui/core";
+import { For, Index, Match, Show, Switch, createEffect, createMemo, on } from "solid-js";
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import type { FeedItem } from "../tasks/engine.ts";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
 import { counted, spent } from "../tasks/store.ts";
@@ -280,14 +280,16 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number 
 /** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
 const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
 
-/** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped. */
+const rowId = (task: string) => "task-row-" + task;
+
+/** The Tasks tab's list, where the task panel sits: waiting on you, running, queued, then done or dropped. It scrolls when it's taller than the panel, and keeps the selected row in view. */
 export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] }; selected: string | null; width: number; onOpen: (id: string) => void }) {
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
     const idColour = () => (p.t.status === "needs-you" ? colour.needsYou : p.t.status === "blocked" ? colour.blocked : p.t.status === "queued" || p.t.status === "dropped" ? colour.dim : colour.text);
     return (
-      <text wrapMode="none" onMouseDown={() => props.onOpen(p.t.id)}>
+      <text id={rowId(p.t.id)} wrapMode="none" onMouseDown={() => props.onOpen(p.t.id)}>
         <span style={{ fg: p.t.status === "done" ? colour.dim : markColour(p.t), bg: bg() }}>{mark[p.t.status] + " "}</span>
         <span style={{ fg: on() ? colour.text : idColour(), bg: bg(), attributes: on() ? TextAttributes.BOLD : 0 }}>{p.t.id.padEnd(5)}</span>
         <span style={{ fg: on() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, props.width - 7), props.width - 7)}</span>
@@ -302,14 +304,24 @@ export function TaskList(props: { groups: { waiting: Task[]; running: Task[]; qu
   );
   const g = () => props.groups;
   const none = () => g().waiting.length + g().running.length + g().queued.length + g().finished.length === 0;
+  let list: ScrollBoxRenderable | undefined;
+  // Where the selected row sits, so the list follows it when it moves, and otherwise stays where you scrolled it.
+  const place = () => [g().waiting, g().running, g().queued, g().finished].flat().findIndex((t) => t.id === props.selected);
+  createEffect(on([() => props.selected, place], ([id, at]) => {
+    const box = list;
+    if (!box || !id || at < 0) return;
+    // The first row scrolls to the top, so its group's header shows too.
+    box.afterLayout(() => (at === 0 ? box.scrollTo(0) : box.scrollChildIntoView(rowId(id))));
+  }));
+  // A scrollbox, because a plain column that's too tall squeezes its one-line texts to nothing.
   return (
-    <box flexDirection="column">
+    <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
       <Group title="◆ Needs you" tasks={g().waiting} colour={colour.needsYou} first />
       <Group title="Running" tasks={g().running} colour={colour.dim} first={g().waiting.length === 0} />
       <Group title="Queued" tasks={g().queued} colour={colour.dim} first={g().waiting.length + g().running.length === 0} />
       <Group title="Done" tasks={g().finished} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
-    </box>
+    </scrollbox>
   );
 }
 
