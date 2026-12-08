@@ -65,15 +65,15 @@ Most valuable to turn into code or config first. Each rule is written so you can
 
 ### 4. Widening Owned paths for tests and docs
 
-- **Count:** 7 of 16 widenings were for existing tests that checked old or broken behaviour (T43, T48, T70, T73, T75 twice, T81). 1 more added README.md as the new home for a doc (T46). Every request after the tool existed was granted. Before it existed, T3 was dropped and T18 skipped its doc line.
+- **Count:** 7 of 16 widenings were for existing tests that checked old or broken behaviour (T43, T48, T70, T73, T75 twice, T81). 1 more added README.md as the new home for a doc (T46). After the tool existed, 3 tasks were refused a path: T44 and T45 were told to skip `docs/SPEC.md` because it was being removed, and T77 was held until main was fixed. Before it existed, T3 was dropped and T18 skipped its doc line.
 - **Verdict:** config.
-- **Reason:** it was always granted, and each one cost a block, two tool calls and a new worker turn.
+- **Reason:** the requests for tests were granted bar one (T77, see pattern 9), and each one cost a block, two tool calls and a new worker turn.
 - **Rule:** a worker asking for a path that matches the list gets it at once, noted in the thread.
-- **Setting:** `owned.autoWiden`, default `[test/**, README.md, docs/**]`. Reviewers still check that no test was weakened.
+- **Setting:** `owned.autoWiden`, default `[test/**, README.md]`. Leave `docs/**` out: the doc requests were about a moved or removed file (pattern 5), and some were refused. Reviewers still check that no test was weakened.
 
 ### 5. Owned paths that point at a moved file
 
-- **Count:** 5 widenings after `SPEC.md` moved or was removed (T39, T41, T43, T46, T63). The same block hit T44 and T45.
+- **Count:** 5 widenings after `SPEC.md` moved or was removed (T39, T41, T43, T46, T63). The same block hit T44 and T45, which were told to skip the edit instead.
 - **Verdict:** code.
 - **Reason:** there's nothing to judge.
 - **Rule:** when main renames a file, Ratchet updates the Owned paths of every open task to the new name.
@@ -169,7 +169,7 @@ Most valuable to turn into code or config first. Each rule is written so you can
 
 | Call | Count | Reason |
 |---|---|---|
-| Overruling reviewers | `overrule` 0. In chat the orchestrator disagreed with a reviewer on T4, and planned to on T12, then reversed. | Rare, and it needs reading the code. The "a reviewer was overruled" holds (26 tasks) came from the review cap in code, not from the orchestrator. |
+| Overruling reviewers | `overrule` 0. In chat the orchestrator disagreed with a reviewer on T4, and planned to on T12, then reversed. | Rare, and it needs reading the code. Code wrote "a reviewer was overruled" on 29 held tasks: 26 at the review cap, 2 after a send-back that followed a passed review (T75, T76) and 1 where the PR was opened despite reviewers or checks (T59). None used `overrule`. |
 | Widening for a missed code file | 3 (T30, T44, T71), plus the engine file on T75 | Scope can grow, so someone should look. |
 | Send-back notes that name a fix | 3 (T51, T56, T63) | Picking which finding matters is the orchestrator's job. |
 | `prioritise` | 5 (T13, T17, T32, T79, T81), each a fix that was holding up other tasks | Pattern 9 takes the broken-main case. The rest is a call on cost. |
@@ -186,7 +186,7 @@ Most valuable to turn into code or config first. Each rule is written so you can
 | Fixing found issues without asking | The user's message on 7 Dec 20:50 | The orchestrator waits for agreement, as the prompt says. |
 | Specs advancing on their own | `stages.spec.advance: auto`, set by the user after T29 and T32 stalled | Every task waits for them to approve its spec. |
 | README.md kept in step | `AGENTS.md`, `done.criteria` and a knowledge note | No docs update unless their own rules ask for one. |
-| Merge holds and review count | `maxReviews: 2`, `perRun: 3`, a long `protect` list. `perRun` alone held 20 PRs. | Different PRs held, for different reasons. |
+| Merge holds and review count | `maxReviews: 2`, `perRun: 3`, a long `protect` list. `perRun` was a hold reason on 20 tasks, and the only one on 4 (T34, T40, T66, T79). | Different PRs held, for different reasons. |
 | Ratchet bugs fixed as tasks | T13, T50, T59, T81 were possible because this repo is Ratchet | The same bug with no way to fix it, only workarounds. |
 | Accepting Claude-only proof | The user said they no longer use Codex (T46, T54) | Tasks stay blocked or held. |
 | The agent's own permission checks | A permission check refused the orchestrator's drop (T14, 7 Dec 21:18) and a task plus roadmap update (8 Dec 08:43) | Refusals at other points, or none, depending on their agent and its mode. |
