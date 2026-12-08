@@ -207,12 +207,12 @@ export const clip = (s: string, n: number) => {
 };
 
 /**
- * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens, and how full its context
+ * What sits on the input's rule: tasks working, the orchestrator's adapter and model, tokens spent, and how full its context
  * is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
  */
 export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋", context?: number): string {
   const parts = (withW: boolean, withAgent: boolean, withContext: boolean) =>
-    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
+    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " spent", withContext && context !== undefined ? context + "% of context" : ""].filter(Boolean).join(" · ");
   const fits = [parts(true, true, true), parts(false, true, true), parts(false, false, true)].find((p) => p.length + 2 <= room);
   return fits ?? parts(false, false, false);
 }
@@ -705,7 +705,7 @@ export function App(props: AppProps) {
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
                     <>
-                      <ThreadHeader task={t()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
+                      <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
                       <ThreadStatus task={t()} events={s.threads[t().id]} width={chatWidth()} />
                       <scrollbox ref={(el: ScrollBoxRenderable) => (threadScroll = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }} visible={!s.breakdown}>
                         <ThreadBody model={m} taskId={t().id} width={chatWidth()} />

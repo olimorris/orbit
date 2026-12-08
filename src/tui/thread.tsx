@@ -87,27 +87,60 @@ export function Divider(props: { stage: Stage; label: string; at: number; width:
   );
 }
 
+export type HeaderParts = { title: string; stage: string; agent: string; gap: string; right: string };
+
 /**
- * The thread's header line: ID, title, stage, the agent and model on the task now, and the task's counted tokens. It
- * never wraps. A short line cuts the title first, and drops the position, then the agent, then the tokens before it
- * cuts the stage.
+ * The thread header's first line: ID, title, stage and the agent and model on the task now, then the position and the
+ * task's counted tokens at the right end. It never wraps. A short line cuts the title first, and drops the position,
+ * then the agent, then the tokens before it cuts the stage.
  */
-export function threadHeader(task: Task, agent: string | undefined, width: number, position?: string): { title: string; tail: string } {
+export function threadHeader(task: Task, agent: string | undefined, width: number, position?: string): HeaderParts {
   const total = spent(task);
   const tokens = total ? shortTokens(total) + " tokens" : undefined;
-  const tails = [[task.stage, agent, tokens, position], [task.stage, agent, tokens], [task.stage, tokens], [task.stage]].map((p) => "  " + p.filter(Boolean).join(" · "));
-  const tail = tails.find((t) => task.id.length + 1 + Math.min(task.title.length, 12) + t.length <= width) ?? tails[3]!;
-  return { title: clip(task.title, width - task.id.length - 1 - tail.length), tail };
+  const options = ([[agent, position, tokens], [agent, undefined, tokens], [undefined, undefined, tokens], []] as (string | undefined)[][]).map(([a, p, t]) => ({
+    agent: a ? " · " + a : "",
+    right: [p, t].filter(Boolean).join(" · "),
+  }));
+  // ID, space, title, two spaces, stage and agent, then at least two spaces before the right end.
+  const rest = (o: { agent: string; right: string }) => task.id.length + 3 + task.stage.length + Bun.stringWidth(o.agent) + (o.right ? 2 + Bun.stringWidth(o.right) : 0);
+  const o = options.find((x) => rest(x) + Math.min(Bun.stringWidth(task.title), 12) <= width) ?? options[3]!;
+  const title = clip(task.title, width - rest(o));
+  const stage = clip(task.stage, width - task.id.length - 3);
+  const left = task.id.length + 3 + Bun.stringWidth(title) + Bun.stringWidth(stage) + Bun.stringWidth(o.agent);
+  return { title, stage, agent: o.agent, gap: o.right ? " ".repeat(Math.max(2, width - left - Bun.stringWidth(o.right))) : "", right: o.right };
 }
 
-export function ThreadHeader(props: { task: Task; agent?: string; width: number; position?: string }) {
+/** What a working task is doing, by its stage. */
+const doing: Record<Stage, string> = { plan: "Planning", spec: "Writing the spec", build: "Building", review: "Reviewing", merge: "Merging" };
+const standing: Record<Exclude<Task["status"], "working">, string> = { queued: "Queued", "needs-you": "Needs you", blocked: "Blocked", done: "Done", dropped: "Dropped" };
+
+/** The header's second line: the message waiting on you, or else where the task stands. */
+export function neededLine(task: Task, message: Message | undefined, width: number): { text: string; colour: string } {
+  if (message && !message.answer) {
+    const prefix = `${task.id} ${task.title} - `;
+    const what = message.title.startsWith(prefix) ? message.title.slice(prefix.length) : message.title;
+    return { text: clip(`${mark["needs-you"]} Needs you - ${what.replace(/\s+/g, " ")}`, width), colour: colour.needsYou };
+  }
+  const state = task.status === "working" ? doing[task.stage] : standing[task.status];
+  return { text: clip(`${mark[task.status]} ${state}`, width), colour: markColour(task) };
+}
+
+/** The open thread's two-line header: which task it is, on a band, then what it needs from you. */
+export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string }) {
   const h = () => threadHeader(props.task, props.agent, props.width, props.position);
+  const needed = () => neededLine(props.task, props.message, props.width);
   return (
-    <text fg={colour.dim} wrapMode="none" flexShrink={0}>
-      <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{props.task.id + " " + h().title}</span>
-      <span style={{ fg: stageColour[props.task.stage] }}>{h().tail.slice(0, 2 + props.task.stage.length)}</span>
-      {h().tail.slice(2 + props.task.stage.length)}
-    </text>
+    <>
+      <box height={1} flexShrink={0} backgroundColor={colour.band ?? colour.faint}>
+        <text fg={colour.dim} wrapMode="none" flexShrink={0}>
+          <span style={{ fg: markColour(props.task) }}>{props.task.id}</span>
+          <span style={{ fg: colour.text, bold: true }}>{" " + h().title}</span>
+          <span style={{ fg: stageColour[props.task.stage] }}>{"  " + h().stage}</span>
+          {h().agent + h().gap + h().right}
+        </text>
+      </box>
+      <text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text>
+    </>
   );
 }
 

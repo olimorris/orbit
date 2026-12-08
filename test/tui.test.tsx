@@ -1,3 +1,4 @@
+import { RGBA, TextAttributes } from "@opentui/core";
 import { afterEach, expect, test } from "bun:test";
 import type { ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
@@ -230,7 +231,7 @@ test("the input's rule names the task a reply goes to, only on the Tasks tab", a
   await settle(t);
   expect(label()!.text).toContain(" reply to T3 ");
   expect(label()!.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
-  expect(t.captureCharFrame()).toMatch(/─ reply to T3 ─.*tokens ─/);
+  expect(t.captureCharFrame()).toMatch(/─ reply to T3 ─.*spent ─/);
   t.mockInput.pressKey("i");
   await settle(t);
   expect(label()!.text).toContain(" reply to T3 ");
@@ -349,10 +350,10 @@ test("tokens sit on the input's rule, the keys hint in the header, and tasks wor
   const wide = (await setup(130)).captureCharFrame();
   expect(wide.split("\n")[0]).toContain("? keys");
   expect(wide.split("\n")[0]).not.toContain("tokens");
-  expect(ruleOf(wide)).toContain("0 tokens");
+  expect(ruleOf(wide)).toContain("0 spent");
   expect(ruleOf(wide)).not.toContain("working");
   const narrow = (await setup(110)).captureCharFrame();
-  expect(ruleOf(narrow)).toMatch(/3 working · 0 tokens/);
+  expect(ruleOf(narrow)).toMatch(/3 working · 0 spent/);
 });
 
 test("there's no status line: the input is the last thing on screen", async () => {
@@ -367,9 +368,9 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   expect(shortTokens(45_200)).toBe("45k");
   expect(shortTokens(1_234_567)).toBe("1.2M");
   const a = "claude (opus)";
-  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M tokens");
-  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
-  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
+  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M spent");
+  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M spent");
+  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M spent");
 });
 
 /** Where each of the words starts on screen. */
@@ -577,25 +578,25 @@ test("the rule ends with how full the context is, and drops it after working and
   const { ruleStatus } = await import("../src/tui/app.tsx");
   const a = "claude (opus)";
   const status = (room: number, context?: number) => ruleStatus(room, 3, 45_000, a, "⠋", context);
-  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k tokens · 38% context");
-  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k tokens");
-  expect(status(80, 0)).toEndWith("· 0% context");
-  expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
-  expect(status(30, 38)).toBe("45k tokens · 38% context");
-  expect(status(20, 38)).toBe("45k tokens");
-  expect(status(5, 38)).toBe("45k tokens");
+  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k spent · 38% of context");
+  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k spent");
+  expect(status(80, 0)).toEndWith("· 0% of context");
+  expect(status(45, 38)).toBe("claude (opus) · 45k spent · 38% of context");
+  expect(status(30, 38)).toBe("45k spent · 38% of context");
+  expect(status(20, 38)).toBe("45k spent");
+  expect(status(5, 38)).toBe("45k spent");
 });
 
 test("the thread's header shows the task's counted tokens, and drops position, then agent, then tokens", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
   const tokens = { implement: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 }, review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 } };
   const task: Task = { id: "T2", title: "Add login to the app", stage: "build", status: "working", owned: [], tokens };
-  const tail = (width: number) => threadHeader(task, "claude (opus)", width, "2/12").tail;
-  expect(tail(100)).toBe("  build · claude (opus) · 120k tokens · 2/12");
-  expect(tail(55)).toBe("  build · claude (opus) · 120k tokens");
-  expect(tail(45)).toBe("  build · 120k tokens");
-  expect(tail(30)).toBe("  build");
-  expect(threadHeader({ ...task, tokens: undefined }, "claude (opus)", 100).tail).toBe("  build · claude (opus)");
+  const parts = (width: number) => { const h = threadHeader(task, "claude (opus)", width, "2/12"); return [h.stage + h.agent, h.right]; };
+  expect(parts(100)).toEqual(["build · claude (opus)", "2/12 · 120k tokens"]);
+  expect(parts(55)).toEqual(["build · claude (opus)", "120k tokens"]);
+  expect(parts(45)).toEqual(["build", "120k tokens"]);
+  expect(parts(30)).toEqual(["build", ""]);
+  expect(threadHeader({ ...task, tokens: undefined }, "claude (opus)", 100).right).toBe("");
 });
 
 test("an open thread's header follows the task's tokens as the engine adds to them", async () => {
@@ -605,23 +606,56 @@ test("an open thread's header follows the task's tokens as the engine adds to th
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
   await t.renderOnce();
-  expect(t.captureCharFrame()).toContain("build · 1k tokens");
+  expect(t.captureCharFrame()).toMatch(/T1 Add login  build +1k tokens/);
   task.tokens!.implement!.input = 120_000;
   model.upsertTask({ ...task });
   await t.renderOnce();
-  expect(t.captureCharFrame()).toContain("build · 120k tokens");
+  expect(t.captureCharFrame()).toMatch(/T1 Add login  build +120k tokens/);
   t.renderer.destroy();
 });
 
 test("the thread's header never wraps: it cuts the title, then drops the agent", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
   const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [] };
-  for (const width of [30, 50, 80, 120]) {
-    const h = threadHeader(task, "claude (opus)", width, "2/12");
-    expect(("T12 " + h.title + h.tail).length).toBeLessThanOrEqual(width);
-  }
-  expect(threadHeader(task, "claude (opus)", 120).tail).toBe("  review · claude (opus)");
-  expect(threadHeader(task, "claude (opus)", 36).tail).toBe("  review");
+  const line = (width: number) => { const h = threadHeader(task, "claude (opus)", width, "2/12"); return "T12 " + h.title + "  " + h.stage + h.agent + h.gap + h.right; };
+  for (const width of [10, 12, 30, 50, 80, 120]) expect(line(width).length).toBeLessThanOrEqual(width);
+  expect(line(120)).toMatch(/review · claude \(opus\) {2,}2\/12$/);
+  expect(line(120).length).toBe(120);
+  expect(threadHeader(task, "claude (opus)", 36).agent).toBe("");
+  expect(threadHeader(task, "claude (opus)", 10).stage).toBe("rev…");
+});
+
+test("the header's second line names the waiting message, or else the task's state", async () => {
+  const { neededLine } = await import("../src/tui/thread.tsx");
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const task: Task = { id: "T2", title: "Add login", stage: "merge", status: "needs-you", owned: [] };
+  const message = { id: "T2-review-a", taskId: "T2", stage: "merge" as const, from: "Ratchet", title: "T2 Add login - pr held for you", summary: "", at: 0 };
+  expect(neededLine(task, message, 80)).toEqual({ text: "◆ Needs you - pr held for you", colour: colour.needsYou });
+  expect(neededLine(task, message, 20).text).toBe("◆ Needs you - pr he…");
+  const states = (["plan", "spec", "build", "review", "merge"] as const).map((stage) => neededLine({ ...task, stage, status: "working" }, undefined, 80).text);
+  expect(states).toEqual(["● Planning", "● Writing the spec", "● Building", "● Reviewing", "● Merging"]);
+  const others = (["queued", "blocked", "done", "dropped"] as const).map((status) => neededLine({ ...task, status }, undefined, 80));
+  expect(others.map((x) => x.text)).toEqual(["◌ Queued", "■ Blocked", "✓ Done", "✗ Dropped"]);
+  expect(others.map((x) => x.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
+});
+
+test("the header's first line is a band with the ID, bold title and stage in their colours, and the tokens dim", async () => {
+  const { colour, stageColour, useMode } = await import("../src/tui/theme.ts");
+  useMode("dark");
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { implement: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+  await t.renderOnce();
+  const spans = t.captureSpans().lines[1]!.spans;
+  const find = (text: string) => spans.find((x) => x.text.includes(text))!;
+  const ints = (hex: string) => RGBA.fromHex(hex).toInts();
+  expect(find("T1").fg.toInts()).toEqual(ints(colour.blocked));
+  expect(find("Add login").attributes & TextAttributes.BOLD).toBeTruthy();
+  expect(find("build").fg.toInts()).toEqual(ints(stageColour.build));
+  expect(find("1k tokens").fg.toInts()).toEqual(ints(colour.dim));
+  for (const text of ["T1", "Add login", "build", "1k tokens"]) expect(find(text).bg.toInts()).toEqual(ints(colour.band!));
+  t.renderer.destroy();
 });
 
 test("! runs a shell command and shows it in the chat's dimmed block, and the orchestrator hears of it with your next message", async () => {
@@ -716,11 +750,11 @@ test("a notice takes the rule's place for a moment", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
   await t.renderOnce();
-  expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 tokens");
+  expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 spent");
   t.mockInput.pressKey("c", { ctrl: true });
   await t.renderOnce();
   expect(ruleOf(t.captureCharFrame())).toContain("ctrl+c again to quit");
-  expect(ruleOf(t.captureCharFrame())).not.toContain("tokens");
+  expect(ruleOf(t.captureCharFrame())).not.toContain("spent");
 });
 
 test("the key list comes from the keymap's own bindings", async () => {
@@ -976,7 +1010,7 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
 });
 
 /** The thread's first row: the one under its header and status line. */
-const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 2]!; };
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 3]!; };
 /** T3 with 40 events you've seen and 40 you haven't. */
 const unread = async () => {
   const t = await setup(130);
@@ -1429,18 +1463,18 @@ test("the status line stays under the header in the cost view", async () => {
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
   expect(t.captureCharFrame()).toContain("cache reads");
-  expect(lines[2]).toContain("build → review · waiting on you");
+  expect(lines[3]).toContain("build → review · waiting on you");
 });
 
 test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
   const t = await setup(130, 24);
   for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
   await toTasks(t);
-  const top = () => t.captureCharFrame().split("\n").slice(1, 3);
+  const top = () => t.captureCharFrame().split("\n").slice(1, 4);
   const before = top();
   expect(before[0]).toContain("T3 ACP session wrapper");
-  expect(before[1]).toContain("build → review · waiting on you");
-  const span = t.captureSpans().lines[2]!.spans.find((x) => x.text.includes("waiting on you"))!;
+  expect(before[2]).toContain("build → review · waiting on you");
+  const span = t.captureSpans().lines[3]!.spans.find((x) => x.text.includes("waiting on you"))!;
   const { colour } = await import("../src/tui/theme.ts");
   const { parseColor } = await import("@opentui/core");
   expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
