@@ -2,57 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
-import type { Task } from "../src/tui/model.ts";
+import { heavyTasks, loadHeavyDemo } from "../src/tui/demo.ts";
 import { fitIds } from "../src/tui/panel.tsx";
-import { stages } from "../src/tui/theme.ts";
 
-// A heavy run at every width: 26 tasks, long titles, a full Tasks tab, tokens in the millions.
+// A heavy run at every width: the heavy demo, with 26 tasks, long titles, a full Tasks tab and tokens in the millions.
 // A one-line element that wraps, or that is cut with no "…", fails the test.
 
 const open: { renderer: { destroy(): void } }[] = [];
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
 
-// Plenty finished, so the footer has more IDs than fit.
-const statuses = ["done", "done", "done", "dropped", "dropped", "working", "needs-you", "blocked", "queued"] as const;
-const long = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
-const tasks: Task[] = Array.from({ length: 26 }, (_, i) => ({
-  id: "T" + (i + 1), title: i % 2 ? long : "Short " + i, owned: [],
-  stage: stages[i % stages.length]!, status: statuses[i % statuses.length]!,
-  // T2, whose thread the views open, has used millions. The others have recorded none.
-  ...(i === 1 ? {
-    tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
-    models: { implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
-  } : {}),
-}));
+const tasks = heavyTasks;
 
 function heavy() {
-  const model = createModel({ planning: false, tokens: 1_234_567 });
-  model.setTasks(tasks.map((t) => ({ ...t })));
-  model.say("Build it");
-  model.stream("Working on it.");
-  for (const t of tasks.slice(0, 12)) {
-    model.message({ id: t.id + "-m", taskId: t.id, stage: t.stage, from: "Reviewers and the orchestrator", title: t.id + " " + long + " - review ready",
-      actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
-  }
-  // Threads with a brief, moves and answers, and the open task's agent at work with a long tool call.
-  for (const t of tasks) {
-    model.addThread(t.id, { kind: "brief", text: long });
-    model.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
-  }
-  model.answer("yes", "approved", "T1-m");
-  model.answer("no", "rejected", "T2-m");
-  // A turn in the chat with long tool calls.
-  model.setBusy(true);
-  for (let i = 0; i < 14; i++) model.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
-  model.setBusy(false);
-  // Rounds with dividers, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
-  model.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: Date.now() + 1 });
-  model.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
-  model.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
-  model.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
-  model.loadSeen({ T2: 1, T1: 1 });
-  for (let i = 0; i < 12; i++) model.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress" });
-  model.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
+  const model = createModel({ planning: false });
+  loadHeavyDemo(model);
   return model;
 }
 
@@ -85,7 +48,9 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
     if (!node.plainText.startsWith("› ") && ((node.virtualLineCount ?? lines) > lines || need > (node.width ?? Infinity)))
       out.push(node.plainText);
   }
-  for (const c of node.getChildren?.() ?? []) wrapped(c, prose, out);
+  // Your chat message is prose too: its "› " is a text of its own, and the message is the one after it.
+  let prev: Node | undefined;
+  for (const c of node.getChildren?.() ?? []) { wrapped(c, prose || prev?.plainText === "› ", out); prev = c; }
   return out;
 }
 

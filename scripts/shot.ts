@@ -3,6 +3,7 @@
 // It runs Ratchet in a hidden Rex session, presses keys, captures the screen with its colours and has headless Chrome turn it into a PNG.
 //
 //   bun run shot                                  the demo at 130x36, saved to .ratchet/shots/shot.png
+//   bun run shot --heavy                          the worst case (ratchet --demo heavy)
 //   bun run shot --keys "tab j a"                 press keys first (Rex key names: tab, enter, ctrl+c, left)
 //   bun run shot --keys "type:hello enter wait:2000"
 //   bun run shot --size 100x30 --light --out /tmp/x.png
@@ -17,7 +18,7 @@ const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
 const dash = argv.indexOf("--");
 const flags = dash < 0 ? argv : argv.slice(0, dash);
-const command = dash < 0 ? [join(root, "bin/ratchet"), "--demo"] : argv.slice(dash + 1);
+const command = dash < 0 ? [join(root, "bin/ratchet"), "--demo", ...(flags.includes("--heavy") ? ["heavy"] : [])] : argv.slice(dash + 1);
 const flag = (name: string) => { const i = flags.indexOf(name); return i < 0 ? undefined : flags[i + 1]; };
 
 const [columns, rows] = (flag("--size") ?? "130x36").split("x").map(Number) as [number, number];

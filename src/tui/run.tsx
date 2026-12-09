@@ -13,7 +13,7 @@ import type { SupervisorClient } from "../supervisor/client.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
 
-export async function run(opts: { cwd: string; demo: boolean; supervisor?: SupervisorClient }) {
+export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; supervisor?: SupervisorClient }) {
   const rt = await startRuntime(opts).catch((e) => {
     if (!(e instanceof UnknownAgentError)) throw e;
     console.error(e.message);

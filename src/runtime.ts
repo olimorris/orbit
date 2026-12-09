@@ -1,5 +1,5 @@
 import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
-import { loadDemo } from "./tui/demo.ts";
+import { loadDemo, loadHeavyDemo } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, UnknownAgentError } from "./config/workflow.ts";
@@ -68,6 +68,8 @@ const MCP_USAGE = "Usage: /mcp add <name> <url>, or /mcp add <name> <command> [a
 export async function startRuntime(opts: {
   cwd: string;
   demo: boolean;
+  /** With demo: load the worst case (`ratchet --demo heavy`) instead of the sample tasks. */
+  heavy?: boolean;
   /** Replaces the agent processes. Tests pass fakes. `start` runs workers, reviewers and spec agents, `orchestrator` the orchestrator. */
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
   /** Where the personal config lives. Tests pass a temp directory. */
@@ -81,7 +83,7 @@ export async function startRuntime(opts: {
   const problems = opts.demo ? { unknownAgents: [], skipped: [] } : await checkConfig(opts.cwd, home);
   if (problems.unknownAgents.length) throw new UnknownAgentError(problems.unknownAgents.map((p) => p.message).join(" "));
   const model = createModel();
-  if (opts.demo) loadDemo(model);
+  if (opts.demo) (opts.heavy ? loadHeavyDemo : loadDemo)(model);
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 

@@ -74,7 +74,7 @@ ratchet           # open the TUI
 5. Answer what's under "Needs you".
 6. Read the morning summary with `ratchet summary`.
 
-By default, you merge every PR. To look around with sample tasks and nothing running, use `ratchet --demo`.
+By default, you merge every PR. To look around with sample tasks and nothing running, use `ratchet --demo`. `ratchet --demo heavy` shows the worst case: 26 tasks, long titles and full threads.
 
 ### Tasks and threads
 
