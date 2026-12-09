@@ -21,7 +21,9 @@ Usage:
   ratchet            Open the TUI in this repo
   ratchet --demo     Open the TUI with sample tasks, to look around. Nothing runs
   ratchet --demo heavy
-                     The worst case: 26 tasks, long titles, full threads, tokens in the millions
+                     The worst case: 32 tasks, long titles, full threads, tokens in the millions
+  ratchet --demo halted|spent|reloading|outdated
+                     The header in a state that stops work. Add heavy for the worst case
   ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites)
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
@@ -178,7 +180,12 @@ if (cmd === undefined || cmd === "--demo") {
     // bunfig.toml's preload only applies when Bun runs from this folder, so load the JSX transform here.
     await import("@opentui/solid/preload");
     const { run } = await import("./tui/run.tsx");
-    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: cmd === "--demo" && rest[0] === "heavy", supervisor });
+    const words = cmd === "--demo" ? rest : [];
+    const { demoStates } = await import("./tui/demo.ts");
+    const state = demoStates.find((s) => words.includes(s));
+    const unknown = words.find((w) => w !== "heavy" && !(demoStates as readonly string[]).includes(w));
+    if (unknown) { console.error(`Unknown demo: ${unknown}. Use heavy, ${demoStates.join(", ")}.`); process.exit(1); }
+    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor });
   } catch (e) {
     failed(e);
   }

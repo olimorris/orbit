@@ -9,7 +9,7 @@ import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadE
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, askKind, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
+import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -230,9 +230,7 @@ const standing: Record<Exclude<Task["status"], "working">, string> = { queued: "
 /** The header's second line: the message waiting on you, or else where the task stands. */
 export function neededLine(task: Task, message: Message | undefined, width: number): { text: string; colour: string } {
   if (message && !message.answer) {
-    const prefix = `${task.id} ${task.title} - `;
-    const what = message.title.startsWith(prefix) ? message.title.slice(prefix.length) : message.title;
-    return { text: clip(`${mark["needs-you"]} Needs you - ${what.replace(/\s+/g, " ")}`, width), colour: colour.needsYou };
+    return { text: clip(`${mark["needs-you"]} Needs you - ${askText(task, message)}`, width), colour: colour.needsYou };
   }
   const state = task.status === "working" ? doing[task.stage] : standing[task.status];
   return { text: clip(`${mark[task.status]} ${state}`, width), colour: markColour(task) };

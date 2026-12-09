@@ -12,6 +12,10 @@ export const markColour = (t: Task) =>
   : t.status === "queued" ? colour.dim
   : stageColour[t.stage];
 
+/** A task waiting on you shows ◆, or ■ when blocked, whatever it's doing: the ask is what you need to see. */
+export const askMark = (t: Task) => (t.status === "blocked" ? mark.blocked : mark["needs-you"]);
+export const askColour = (t: Task) => (t.status === "blocked" ? colour.blocked : colour.needsYou);
+
 /** The IDs that fit in room columns, one space apart, and how many are left over for "+N". */
 export function fitIds(ids: string[], room: number): { shown: string[]; more: number } {
   const width = (n: number) => ids.slice(0, n).join(" ").length;
@@ -96,23 +100,25 @@ export function Rail(props: {
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
-    const markOf = () => (beingWorked(p.t) ? (props.spinner ?? mark.working) : mark[p.t.status]);
+    const asked = () => props.groups.waiting.includes(p.t);
+    const markOf = () => (asked() ? askMark(p.t) : beingWorked(p.t) ? (props.spinner ?? mark.working) : mark[p.t.status]);
+    const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
       if (!props.wide) return undefined;
       if (p.t.status === "queued") { const ids = waitsOn(p.t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
-      return props.groups.waiting.includes(p.t) ? props.asks[p.t.id] : undefined;
+      return asked() ? props.asks[p.t.id] : undefined;
     };
     const cells = () => [...track(p.t, markOf())];
     const cellColour = (i: number) => {
       const at = stages.indexOf(p.t.stage);
-      return i < at ? stageColour[stages[i]!] : i === at ? markColour(p.t) : colour.faint;
+      return i < at ? stageColour[stages[i]!] : i === at ? markFg() : colour.faint;
     };
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
         <text wrapMode="none">
-          <span style={{ fg: markColour(p.t), bg: bg() }}>{markOf() + " "}</span>
+          <span style={{ fg: markFg(), bg: bg() }}>{markOf() + " "}</span>
           <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
           <span style={{ bg: bg() }}>{" "}</span>
           <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, titleWidth()), titleWidth())}</span>
@@ -184,7 +190,8 @@ export type StripPart = { text: string; fg: string };
 export function stripParts(groups: Groups, width: number): StripPart[] {
   const sep = " │ ";
   const all = [groups.waiting, groups.running, groups.queued, groups.finished].filter((g) => g.length);
-  const items = all.flatMap((g, gi) => g.map((t, i) => ({ t, lead: i > 0 ? " " : gi > 0 ? sep : "", text: mark[t.status] + t.id })));
+  const asked = (t: Task) => groups.waiting.includes(t);
+  const items = all.flatMap((g, gi) => g.map((t, i) => ({ t, lead: i > 0 ? " " : gi > 0 ? sep : "", text: (asked(t) ? askMark(t) : mark[t.status]) + t.id })));
   const cost = (n: number) => items.slice(0, n).reduce((w, x) => w + Bun.stringWidth(x.lead + x.text), 0);
   const left = (n: number) => items.length - n;
   let n = items.length;
@@ -193,7 +200,7 @@ export function stripParts(groups: Groups, width: number): StripPart[] {
   const out: StripPart[] = [];
   for (const x of items.slice(0, n)) {
     if (x.lead) out.push({ text: x.lead, fg: colour.faint });
-    out.push({ text: x.text, fg: markColour(x.t) });
+    out.push({ text: x.text, fg: asked(x.t) ? askColour(x.t) : markColour(x.t) });
   }
   if (left(n)) out.push({ text: (n ? " " : "") + "+" + left(n), fg: colour.dim });
   return out;

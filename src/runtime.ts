@@ -1,5 +1,5 @@
 import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
-import { loadDemo, loadHeavyDemo } from "./tui/demo.ts";
+import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, UnknownAgentError } from "./config/workflow.ts";
@@ -70,6 +70,8 @@ export async function startRuntime(opts: {
   demo: boolean;
   /** With demo: load the worst case (`ratchet --demo heavy`) instead of the sample tasks. */
   heavy?: boolean;
+  /** With demo: open in a header state that stops work (`ratchet --demo halted`). */
+  state?: DemoState;
   /** Replaces the agent processes. Tests pass fakes. `start` runs workers, reviewers and spec agents, `orchestrator` the orchestrator. */
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
   /** Where the personal config lives. Tests pass a temp directory. */
@@ -284,6 +286,8 @@ export async function startRuntime(opts: {
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
   model.setOutOfDate(!!restart);
+  // After the real states are set, so the demo's one wins.
+  if (opts.demo && opts.state) setDemoState(model, opts.state);
   // The header shows the run's tokens against its budget.
   const showUsage = () => { if (!opts.demo) void engine.usage().then((u) => model.setRun(u.tokens, u.budget)).catch(() => {}); };
   showUsage();

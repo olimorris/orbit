@@ -10,10 +10,11 @@ import { log } from "../log.ts";
 import { UnknownAgentError, tuiThreads } from "../config/workflow.ts";
 import { RELOAD_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
+import type { DemoState } from "./demo.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
 
-export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; supervisor?: SupervisorClient }) {
+export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient }) {
   const rt = await startRuntime(opts).catch((e) => {
     if (!(e instanceof UnknownAgentError)) throw e;
     console.error(e.message);
