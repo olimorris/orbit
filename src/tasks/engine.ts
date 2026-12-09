@@ -369,6 +369,8 @@ export class Engine {
         await this.closePr(task);
       }
     } else if (kind === "merge") {
+      // A stale card, say from a PR Ratchet is rebasing now, must not act on a task that isn't held.
+      if (task.stage !== "merge" || task.status !== "needs-you") return;
       if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeHeld(task); }
       else {
         await this.update(task, { status: "done", note: `PR left open for you to merge: ${task.pr}` });
@@ -1884,6 +1886,7 @@ export class Engine {
         this.taskDone(task);
         if (await merged) this.on.reload?.();
         await this.cleanUp(task);
+        await this.rebaseHeld(task);
       } finally { this.inflight--; this.tidying--; this.checkDrained(); }
       return;
     }
@@ -1895,6 +1898,69 @@ export class Engine {
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
     this.postHeld(task, holdText(result.reasons));
     this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+  }
+
+  /**
+   * After a merge, rebases each other task's held PR that GitHub says now conflicts. The worker resolves the conflicts,
+   * and the PR goes back through the gate. A PR that doesn't conflict, or whose answer is still UNKNOWN after the wait,
+   * is left as it is. So is one whose branch on origin has commits the task's lacks.
+   */
+  private async rebaseHeld(merged: Task) {
+    let tasks: Task[];
+    try { tasks = await this.store.list(); } catch (e) { return logError("engine", "rebase_held", e, merged.id); }
+    for (const held of tasks) {
+      if (held.id === merged.id || held.stage !== "merge" || held.status !== "needs-you" || !held.pr || !held.worktree || !held.branch || !held.base) continue;
+      try {
+        if (this.draining) return;
+        const view = await this.mergeableView(held.pr);
+        if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING") continue;
+        const task = (await this.store.load(held.id)) ?? held;
+        // Someone may have acted on it during the wait.
+        if (task.stage !== "merge" || task.status !== "needs-you") continue;
+        if (!(await this.originKept(task))) continue;
+        this.merges.set(task.id, { path: "gate", verdicts: this.merges.get(task.id)?.verdicts ?? [] });
+        await this.update(task, { status: "working" });
+        this.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
+        let head: string | undefined;
+        try { head = await this.unconflict(task, view.base ?? task.prBase); } catch (e) {
+          if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, task.id); continue; }
+          logError("engine", "rebase_held", e, task.id);
+          await this.blocked(task, "Couldn't rebase the PR after another merge. " + String(e instanceof Error ? e.message : e));
+          continue;
+        }
+        if (!head) { await this.update(task, { status: "needs-you" }); continue; }
+        this.on.thread?.(task.id, `${merged.id}'s merge made this PR conflict with its base. Ratchet rebased it and pushed it.`);
+        await this.update(task, { gate: undefined });
+        await this.gate(task, "", task.approved, head, true);
+      } catch (e) {
+        if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, held.id); continue; }
+        logError("engine", "rebase_held", e, held.id);
+      }
+    }
+  }
+
+  /** The PR's view once GitHub has worked out `mergeable`. Still UNKNOWN after the wait comes back as it is. */
+  private async mergeableView(pr: string) {
+    const wait = this.limits.checkWait ?? { total: 30_000, every: 2_000 };
+    let view = await this.forge.view(this.repo, pr).catch(() => undefined);
+    for (let waited = 0; view && view.mergeable === "UNKNOWN" && waited < wait.total; waited += wait.every) {
+      await new Promise((r) => setTimeout(r, wait.every));
+      view = (await this.forge.view(this.repo, pr).catch(() => undefined)) ?? view;
+    }
+    return view;
+  }
+
+  /** Whether the task's branch has everything its PR branch has on origin. If not, the thread says why and nothing is pushed. */
+  private async originKept(task: Task): Promise<boolean> {
+    const wt = task.worktree!, branch = task.branch!;
+    const pushed = await git.remoteHead(wt, branch);
+    const head = await git.headSha(wt);
+    if (!pushed || !head || pushed === head) return true;
+    const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
+    await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
+    if (await contains(pushed, head)) return true;
+    this.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was.`);
+    return false;
   }
 
   /**
