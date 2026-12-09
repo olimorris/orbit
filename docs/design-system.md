@@ -1,0 +1,158 @@
+# Design system
+
+How the TUI looks and behaves. Every change to what the TUI shows follows it. Change this file in the same piece of work as the UI.
+
+Some parts are **planned**: designed but not built yet. Build them as described here. Until then, the current part beside them stays, and its rules still hold.
+
+## Principles
+
+- **Least space by default.** Show the smallest form that tells the user what they need. The rest is one key away. A paste is one placeholder, a turn's tool calls are one line, a finished task is one count.
+- **What needs the user is loudest.** A task waiting on the user is always on screen, with what it wants. Everything else steps back.
+- **The chrome stays put.** Content changes size. The header, rail, dock, key row and input never move or resize because of content.
+- **Prose wraps, everything else is one line.** Prose is what a person or agent wrote to be read. Every other element is a **one-line element** with a **width budget** and a set way to shrink.
+- **Every state has a glyph and a colour.** Never colour alone. The same state looks the same everywhere: rail, header, thread, dock, keys.
+- **The terminal's own colours.** Draw on the terminal's background and foreground, with the 16 ANSI colours (ADR 0009).
+
+## Colour and emphasis
+
+- **Foreground, bold** is for what the user must read: IDs, titles, the ask, your messages, keys that act now.
+- **Foreground** is for prose: the orchestrator's words, message bodies, spec criteria.
+- **Dim (8)** is for what supports it: times, labels, tool calls, stage lines, counts, hints.
+- **The band** (a background, `colour.band`) marks the selection and your own messages. Inverse text vanishes on some themes.
+
+| Meaning | ANSI | Used for |
+| --- | --- | --- |
+| plan | 5 | Stage name and mark |
+| spec | 4 | Stage name and mark |
+| build | 6 | Stage name and mark |
+| review | 13 | Stage name and mark |
+| merge, done, pass | 2 | ✓, additions, passing checks |
+| needs you | 3 | ◆, the ask, its keys |
+| blocked, failed, dropped | 1 | ■, ✗, removals, failing checks |
+| dim | 8 | Everything that supports |
+
+Under `NO_COLOR` every glyph still says its state.
+
+## Glyphs
+
+| Glyph | State |
+| --- | --- |
+| `◆` | Needs you |
+| `■` | Blocked |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Working, one shared timer. `●` when motion is off |
+| `◌` | Queued |
+| `✓` | Merged, done, passed |
+| `✗` | Dropped, failed |
+| `━` `·` | A track's passed and future stages |
+| `…` | Cut. A cut with no `…` is a bug |
+| `+N` | N more that don't fit |
+| `↑` `↓` | More above or below |
+| `⏎ +N lines` | A multi-line command or paste, folded |
+
+Every glyph is one cell wide. No emoji.
+
+## Layout
+
+```
+ header                                                         run state   ? keys
+                                                          │ rail
+ main pane: the chat, or the open task's thread           │   ◆ Needs you
+                                                          │   Running
+                                                          │   Queued
+ dock: the open ask, pinned                               │   Done
+ key row                                                  │
+ ─ input rule ─────────────────────────────────────────── │
+ › input                                                  │
+```
+
+| Width | Rail |
+| --- | --- |
+| 120 columns and up | 36 columns, two lines for each task that needs you |
+| 90 to 119 | 28 columns, one line per task |
+| Under 90 | Gone. The strip replaces it, and the Tasks tab is a full-width list |
+| Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running |
+
+## Parts
+
+### Header
+
+One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`). Right: the run state, tokens against the run budget, `? keys`. A state that stops work (halted, budget spent, reloading, supervisor out of date) replaces the run state. Shrinks by dropping tokens, then queued, then the words beside the counts.
+
+### Rail (planned)
+
+Every task, in one place, the same in the chat and in Tasks. It replaces the Factory and the Dashboard. Groups: Needs you, Running, Queued, Done.
+
+- A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
+- The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
+- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). Queued tasks get one saying why they wait (`waits on T3`).
+- Needs you always shows in full. Running shows up to 6, then `+ N more` and their IDs. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it.
+
+### Strip (planned)
+
+The rail under 90 columns: one line under the header of marks and IDs, grouped by `│`. Needs you first. Cut from the right with `+N`.
+
+### Thread header
+
+Two lines, each the main pane's width.
+
+- Line 1: ID, title, then position and tokens at the right end, at least two spaces from the rest. It cuts the title, then drops the position, then the agent, then the tokens, before it cuts the stage.
+- Line 2, now: the stage and agents, cut with `…`.
+- Line 2, planned: the **ladder**, every stage with its glyph (`✓ spec ── ◆ review ── · merge`), and the agents at the right end.
+
+### Thread history
+
+- A stage is one dim line saying how it went: build steps, rounds, verdicts, tokens. No empty dividers.
+- Your messages wrap inside the band.
+- In a scrolled thread, a sticky line at the top names the section and lines shown (`lines 31–52 of 118`). `↓ N more lines` sits right-aligned above the dock.
+
+### Dock (planned)
+
+The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls.
+
+- Line 1 is the ask and who sent it. It is never cut.
+- Then the evidence, one line per row, label column first. Review: PR size, checks, each reviewer's verdict, risk, the policy's reason. Blocked: the failing command, its first 3 errors, rounds used, owned paths, a cause when code can tell. Spec: size and changes since the last version, since the spec itself is in the thread.
+- Lists stop at 3, then `+ N more · l for the full log`.
+- A running task has no dock. It has the **live line**: stage, step, round, time on the step, and in the full view the file being edited.
+
+### Key row
+
+One line above the input. Only the keys that work right now. Keys that answer the ask take its colour. Drops dim keys first.
+
+### Input
+
+- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut.
+- What you type is one line now. Planned: it grows to 6 lines, then scrolls inside itself, and the rule shows the line count.
+- A pasted image is `[Image N]`. Planned: pasted text over 10 lines is `[Pasted N lines]`. The agent gets the whole text.
+
+### Factory and Dashboard (current, replaced by the rail)
+
+- A station's second row and the done and dropped footers end in `+N`.
+- The Dashboard's rows cut the title with `…`.
+
+## Overflow
+
+| Content | Rule |
+| --- | --- |
+| Prose | Wraps. Bullets and numbered criteria keep a hanging indent |
+| Code blocks in prose | Never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`. Dim, behind a `│` gutter |
+| A tool call | One line: time, verb, target, result. The target is cut at the end. The result is never cut |
+| A shell command | Newlines and runs of spaces become one space. The `cd <worktree> &&` prefix goes. A heredoc shows its first line and `⏎ +N lines`. Cut at the end |
+| A path | Cut in the middle, keeping the first folder and the file: `src/tui/…/render.tsx` |
+| Reads in a row | One line: `read 14 files`, the names that fit, `+N` |
+| A turn's tool calls | One fold line of counts by verb, failures in red. `ctrl+t` unfolds the last 12, older ones behind `↑ N earlier` |
+| Numbers | `950`, `45k`, `1.2M` |
+
+Set `wrapMode="none"` on every one-line element.
+
+## Quiet view (planned)
+
+A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
+
+Quiet keeps the header, ladder, brief, one line per stage, messages to the user, their answers, the dock and the live line without the file. It hides tool calls and the worker's own words. Full shows everything, with tool calls folded.
+
+## Verifying a UI change
+
+1. Add every new view or one-line element to `test/layout.test.tsx`. It renders a heavy run at 80, 100, 130 and 170 columns and fails when a one-line element wraps or is cut with no `…`.
+2. Give the demo (`src/tui/demo.ts`) the state your change draws, so a screenshot can show it. The worst case counts: long titles, long commands, many tasks.
+3. Screenshot it with `bun run shot`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
+4. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.

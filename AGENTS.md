@@ -35,7 +35,7 @@ The core model:
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
 - **docs/adr/** records why the big decisions went the way they did. Read the ADRs before reversing one of those decisions. To change one, write a new ADR and mark the old one superseded.
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
-- **docs/style.md** sets the TUI's layout rules. Every one-line element has a width budget, and `test/layout.test.tsx` enforces it.
+- **docs/design-system.md** is the TUI's design system: principles, colours, glyphs, layout, width budgets and how to check a change. Follow it in every change to what the TUI shows.
 
 ## Agent-agnostic
 
@@ -53,7 +53,7 @@ Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 - Test the TUI with OpenTUI's `testRender`, as `test/tui.test.tsx` does. The user runs the real app themselves, so end with what they should try and what to look for.
 - Ratchet logs every session, prompt, tool call, state change, check and git command to `.ratchet/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo (`RATCHET_TEST_DIR`, default `/Users/Oli/Code/Try/ratchet-test`) to a clean start before one.
 - An agent can run a live test with no TUI: scaffold first, then `ratchet serve` in the test repo, and drive it with `ratchet say`, `status`, `decide`, `reply` and `wait` (README.md, Headless).
-- `bun run shot` screenshots the TUI (the demo by default, `--keys` to press keys first). Look at it after a TUI change, before you hand it to the user.
+- After a TUI change, screenshot it and look before you hand it to the user, as docs/design-system.md's "Verifying a UI change" says.
 - Agent sessions are tested with fakes. Say plainly what hasn't been checked against a live agent.
 
 ## Git

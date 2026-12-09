@@ -4,8 +4,8 @@
     "model": "opus"
   },
   "budget": {
-    "task": 1000000,
-    "run": 10000000
+    "task": 1000000000,
+    "run": 1000000000000
   },
   "workers": {
     "max": 2
