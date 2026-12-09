@@ -1589,3 +1589,23 @@ for (const main of ["pass", "unreadable", "missing"] as const) {
     expect(r.prompts[1]).toContain("FAILING OUTPUT");
   });
 }
+
+test("after a restart a PR held for an open fix task keeps waiting, with no block and no card", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
+  await h.store.save({ id: "T2", title: "fix", stage: "build", status: "queued", owned: [], mainFix: true });
+  await h.engine.resume();
+  expect(h.cards).toEqual([]);
+  expect((await h.store.load("T1"))).toMatchObject({ status: "working", heldBy: "T2" });
+});
+
+test("after a restart a hold on a fix task that finished meanwhile is released", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2" });
+  await h.store.save({ id: "T2", title: "fix", stage: "merge", status: "done", owned: [], mainFix: true });
+  await h.engine.resume();
+  await until(() => !h.tasks.get("T1")?.heldBy && h.tasks.get("T1")?.heldBy !== "T2");
+  expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
+});

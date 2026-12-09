@@ -1174,9 +1174,14 @@ export class Engine {
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
     const carried: Task[] = [];
+    const heldBehind = new Set<string>();
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
         continue;
+      } else if (task.status === "working" && task.heldBy) {
+        // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
+        if (task.parked) await this.update(task, { parked: undefined });
+        heldBehind.add(task.heldBy);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
@@ -1199,6 +1204,11 @@ export class Engine {
         this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
           summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
       }
+    }
+    // A fix task that finished while Ratchet was closed never released its holds.
+    for (const id of heldBehind) {
+      const fix = await this.store.load(id);
+      if (!fix || fix.status === "done" || fix.status === "dropped") void this.releaseHeld(fix ?? { id, status: "dropped" } as Task);
     }
     if (!haltRefusal(this.repo) && (await this.store.list()).some((t) => t.status === "blocked" && t.halted)) await this.lifted();
     const open = (await this.store.list()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
