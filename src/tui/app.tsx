@@ -812,9 +812,9 @@ export function App(props: AppProps) {
                 {(t) => (
                   <Show when={!s.breakdown}>
                     <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} />
-                    {/* The thread is always full until the quiet view exists, so the file shows. */}
+                    {/* Quiet leaves out the file being edited. */}
                     <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
-                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full />
+                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
                     </Show>
                   </Show>
                 )}

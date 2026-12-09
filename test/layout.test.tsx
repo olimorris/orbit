@@ -76,7 +76,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   held: { setup: (m) => m.openThread("T2") },
   block: { setup: (m) => m.openThread("T8") },
   "revised spec": { setup: (m) => m.openThread("T7") },
-  working: { setup: (m) => m.openThread("T24") },
+  working: { setup: (m) => { m.setQuiet(false); m.openThread("T24"); } },
 };
 
 for (const width of [60, 80, 89, 100, 130, 170]) {
@@ -95,6 +95,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // Quiet leaves out tool calls and progress lines. Full has them.
       if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/tool calls? · ctrl\+t|Edit src\/tui\/deeply|track width was read/);
+      // T24 is working: its live line names the file being edited in full, and not in quiet.
+      if (name === "quiet storm") expect(t.captureCharFrame()).not.toMatch(/editing /);
+      if (name === "full storm") expect(t.captureCharFrame()).toMatch(/editing /);
       if (name === "full thread") expect(t.captureCharFrame()).toMatch(/tool calls · ctrl\+t to show/);
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
