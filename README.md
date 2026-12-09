@@ -165,6 +165,7 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+| `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
 | `!` | Run a shell command from the chat |
 | `/` | List slash commands in the chat |
@@ -280,6 +281,8 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
+
+`tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
 `defaultAgent`, `"claude"` or `"codex"`, in either `config.json` picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
 

@@ -1106,10 +1106,39 @@ test("a thread is stage lines by round, answered messages as one line, and the m
   expect(folded.some((i) => i.kind === "tool")).toBe(false);
   expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · ctrl+t to show" }]);
   expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "notice")).toBe(false);
+
+  // Quiet drops tool calls, the folded-tools line and progress lines, and keeps the rest.
+  const withProgress = [...events, { kind: "progress", at: 8, stage: "build", role: "implement", text: "working" }, { kind: "result", at: 9, stage: "build", role: "implement", text: "Done." }] as const;
+  for (const showTools of [true, false]) {
+    const kinds = threadItems([...withProgress], messages, feed, undefined, showTools, undefined, true).map((i) => i.kind);
+    expect(kinds).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "result", "message"]);
+  }
+  expect(threadItems([...withProgress], messages, feed).map((i) => i.kind)).toContain("progress");
+});
+
+test("v switches threads between quiet and full, and ctrl+t still folds tool calls in full", async () => {
+  const model = createModel({ planning: false });
+  loadHeavyDemo(model);
+  expect(model.state.quiet).toBe(true);
+  model.openThread("T24");
+  const t = await render(() => <App model={model} agent="claude" agentFor={() => "claude"} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 50 });
+  try {
+    await t.renderOnce();
+    expect(t.captureCharFrame()).not.toMatch(/tool calls? ·|Read src\/tui\/panel\.tsx|track width was read/);
+    t.mockInput.pressKey("v");
+    await Bun.sleep(10); await t.renderOnce();
+    expect(model.state.quiet).toBe(false);
+    expect(t.captureCharFrame()).toMatch(/tool calls · ctrl\+t to show/);
+    expect(t.captureCharFrame()).toMatch(/track width was read/);
+    t.mockInput.pressKey("v");
+    await Bun.sleep(10); await t.renderOnce();
+    expect(model.state.quiet).toBe(true);
+  } finally { t.renderer.destroy(); }
 });
 
 test("ctrl+t folds and shows tool calls, a title with newlines is one line, and ctrl+d scrolls while j still moves", async () => {
   const t = await setup(130);
+  t.model.setQuiet(false);
   t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
   await toTasks(t);
   const f0 = t.captureCharFrame();
@@ -1679,6 +1708,7 @@ test("ctrl+t toggles on a thread and in its reply input, and plain t doesn't", a
 
 test("the chat and threads share the tool-call toggle, both ways", async () => {
   const t = await setup(130, 40);
+  t.model.setQuiet(false);
   t.model.setBusy(true);
   t.model.tool("chat1", "Read chat.ts", "completed");
   t.model.setBusy(false);
@@ -1745,7 +1775,7 @@ test("results and progress lines show under their round's stage line", async () 
   expect(items.map((i) => i.kind)).toEqual(["stage", "progress", "result", "result", "stage"]);
   expect(items[3]).toMatchObject({ label: "Review from codex · changes · medium risk" });
   for (const width of [80, 100, 130, 170]) {
-    const model = createModel({ planning: false });
+    const model = createModel({ planning: false, quiet: false });
     model.setTasks([{ id: "T1", title: "a", stage: "review", status: "working", owned: [] }]);
     for (const e of events) model.addThread("T1", e);
     model.openThread("T1");

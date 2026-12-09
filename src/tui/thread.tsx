@@ -42,9 +42,10 @@ export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} Â
 /**
  * A thread's events as items, in time order. A stage move is a stage line, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
- * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`.
+ * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
+ * tool calls, the folded-tools line and the worker's progress lines, and keeps the rest.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number, showTools = true, tokens?: Task["tokens"]): ThreadItem[] {
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
   const out: ThreadItem[] = [];
   const lines = stageLines(events, tokens);
   let waiting: { id: string; at: number } | undefined;
@@ -68,10 +69,11 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
     else add(e.at, { kind: "stage", stage: e.stage, at: e.at, parts: lines.get(e) ?? [] });
   }
   const tools = feed.filter((x) => x.kind === "tool");
-  if (showTools) { for (const f of tools.slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status }); }
+  if (quiet) {}
+  else if (showTools) { for (const f of tools.slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status }); }
   else if (tools.length) out.push({ kind: "notice", text: foldedTools(tools.length) });
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
-  return out;
+  return quiet ? out.filter((i) => i.kind !== "progress") : out;
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -377,7 +379,7 @@ export const NEW_MARKER_ID = "thread-new";
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
 export function ThreadBody(props: { model: Model; taskId: string; width: number }) {
   const s = props.model.state;
-  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId], s.showTools, s.tasks.find((t) => t.id === props.taskId)?.tokens));
+  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId], s.showTools, s.tasks.find((t) => t.id === props.taskId)?.tokens, s.quiet));
   const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>

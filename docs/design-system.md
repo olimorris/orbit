@@ -166,11 +166,11 @@ One line above the input. Only the keys that work right now. Keys that answer th
 
 Set `wrapMode="none"` on every one-line element.
 
-## Quiet view (planned)
+## Quiet view
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, messages to the user, their answers, the dock and the live line without the file. It hides tool calls and the worker's own words. Full shows everything, with tool calls folded.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the folded-tools line and the worker's own progress lines. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

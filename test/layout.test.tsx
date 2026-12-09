@@ -60,8 +60,13 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
     m.setTasks(tasks.map((t) => ({ ...t, status: t.id === "T2" ? "needs-you" : t.status })));
     m.openThread("T2");
   } },
-  folded: { setup: (m) => m.openThread("T2") },
-  expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
+  // Threads open quiet. Full shows the tool calls (folded, or listed after ctrl+t) and the worker's progress lines.
+  quiet: { setup: (m) => m.openThread("T2") },
+  "quiet storm": { setup: (m) => m.openThread("T24") },
+  folded: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); } },
+  expanded: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); m.toggleTools(); } },
+  "full storm": { setup: (m) => { m.setQuiet(false); m.openThread("T24"); m.toggleTools(); } },
+  "full thread": { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 52 },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
   finished: { setup: (m) => m.openThread("T1") },
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
@@ -88,6 +93,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       await Bun.sleep(10);
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+      // Quiet leaves out tool calls and progress lines. Full has them.
+      if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/tool calls? · ctrl\+t|Edit src\/tui\/deeply|track width was read/);
+      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/tool calls · ctrl\+t to show/);
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
