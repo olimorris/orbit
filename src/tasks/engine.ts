@@ -2167,8 +2167,25 @@ export class Engine {
       } else if (r.moved) this.on.notice(`Updated local ${base} to origin.`);
       if (!r.moved && r.skipped) this.on.notice(`${task.id} merged, but local ${base} wasn't updated: ${notSynced(r.skipped, base)}`, "bad");
       if (!r.moved) return false;
+      await this.followRenames(r.renames).catch((e) => log("engine", "owned_rename_failed", { error: String(e) }, task.id));
       return changedSource(this.repo, r.files, this.source);
     }, false);
+  }
+
+  /** Switches an open task's owned path to a file's new name when main renamed it. Folders, globs and removed files are left. */
+  private async followRenames(renames: git.Rename[]) {
+    if (!renames.length) return;
+    for (const task of await this.store.list()) {
+      if (task.status === "done" || task.status === "dropped") continue;
+      let owned = task.owned;
+      for (const { from, to } of renames) {
+        if (!owned.includes(from)) continue;
+        owned = [...new Set(owned.flatMap((p) => (p === from ? [to] : [p])))];
+        log("engine", "owned_path_renamed", { from, to }, task.id);
+        this.on.thread?.(task.id, `Owned path ${from} is now ${to}: it was renamed on main.`);
+      }
+      if (owned !== task.owned) await this.update(task, { owned });
+    }
   }
 
   /** Resolves once every hook queued so far has run. */

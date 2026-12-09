@@ -348,8 +348,11 @@ export async function trackedChanges(cwd: string): Promise<string> {
   return (await $`git status --porcelain --untracked-files=no`.cwd(cwd).quiet().text()).trim();
 }
 
+/** A file git saw moved between two commits. */
+export type Rename = { from: string; to: string };
+
 export type FastForward =
-  | { from: string; to: string; files: string[] }
+  | { from: string; to: string; files: string[]; renames: Rename[] }
   | { skipped: "diverged" | "merge failed"; error?: string };
 
 /**
@@ -365,7 +368,11 @@ export async function fastForward(cwd: string, base: string): Promise<FastForwar
   if (r.exitCode !== 0) return { skipped: "merge failed", error: reason(r.stderr.toString() + r.stdout.toString()) };
   const to = await revParse(cwd, "HEAD");
   const files = (await $`git diff --name-only --no-renames -z ${from} ${to}`.cwd(cwd).quiet().text()).split("\0").filter(Boolean);
-  return { from, to, files };
+  const raw = (await $`git diff --name-status -M --diff-filter=R -z ${from} ${to}`.cwd(cwd).quiet().nothrow().text()).split("\0").filter(Boolean);
+  const renames: Rename[] = [];
+  // With -z, each rename is three fields: R<score>, old path, new path.
+  for (let i = 0; i + 2 < raw.length; i += 3) renames.push({ from: raw[i + 1]!, to: raw[i + 2]! });
+  return { from, to, files, renames };
 }
 
 /** Whether a merge, cherry-pick or revert is waiting to be finished. A stash would forget it. */
