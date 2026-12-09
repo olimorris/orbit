@@ -1,4 +1,4 @@
-import { For, Show, createEffect, on } from "solid-js";
+import { For, Show, createEffect, createMemo, on } from "solid-js";
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour, stages } from "./theme.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
@@ -98,14 +98,16 @@ export function Rail(props: {
   /** The app's current spinner glyph. */
   spinner?: string;
 }) {
-  const layout = () => railLayout(props.groups, props.showDone, props.selected);
-  const rows = () => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; };
-  const idWidth = () => Math.max(2, ...rows().map((t) => t.id.length));
+  // Memos, worked out once per change: every row reads them.
+  const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected));
+  const rows = createMemo(() => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; });
+  const idWidth = createMemo(() => Math.max(2, ...rows().map((t) => t.id.length)));
+  const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
 
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
-    const asked = () => props.groups.waiting.includes(p.t);
+    const asked = () => askedIds().has(p.t.id);
     // Only the header spins. A working row is a still mark in its stage's colour.
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));

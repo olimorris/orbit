@@ -533,6 +533,9 @@ export function Item(props: { item: ChatItem; model: Model; youBg?: string; last
 export function App(props: AppProps) {
   const m = props.model;
   const s = m.state;
+  // Worked out once per change: the rail reads it for every row, so reading the model's on each made a thread switch
+  // cost the square of the task count. The model can't hold the memo: without the TUI, Solid's server build never updates one.
+  const groups = createMemo(() => m.taskGroups());
   const dims = useTerminalDimensions();
   let input: TextareaRenderable | undefined;
   const [inputLines, setInputLines] = createSignal(1);
@@ -911,7 +914,7 @@ export function App(props: AppProps) {
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
-  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (m.taskGroups().waiting.length ? " ◆ " + m.taskGroups().waiting.length : "") + " ");
+  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ");
   const runState = () => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
     running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length,
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
@@ -934,19 +937,19 @@ export function App(props: AppProps) {
       <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
         <Tab label="Chat" active={s.screen === "chat"} onClick={() => { if (s.screen !== "chat") m.toggleScreen(); }} />
         {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Tab label="Tasks" count={m.taskGroups().waiting.length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
+        <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
         <box flexGrow={1} />
         <RunState parts={runState()} />
         <Show when={runState().length}><text>{"  "}</text></Show>
         <Keys keys={[["?", "keys"]]} />
       </box>
-      <Show when={narrow()}><Strip groups={m.taskGroups()} width={dims().width - 2} /></Show>
+      <Show when={narrow()}><Strip groups={groups()} width={dims().width - 2} /></Show>
 
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "chat"} fallback={
             <Show when={!listing()} fallback={
-              <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
+              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
@@ -1034,7 +1037,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
+            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
           </box>
         </Show>
       </box>
