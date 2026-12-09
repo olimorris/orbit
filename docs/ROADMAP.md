@@ -8,46 +8,20 @@ The orchestrator creates tasks from this list, starting each from `main`, and us
 
 **Agents.** The user no longer uses Codex. Claude-only live tests are enough to merge. Ratchet itself stays agent-agnostic.
 
-## CI
+## Determinism
 
-- **T79 - Fix the worktree race that flakes CI.** Prioritised: flaky timeouts are failing unrelated PRs.
+Goal: two users asking for the same thing get the same kind of result, and the same calls are made by code or put to them the same way. The orchestrator keeps only real judgement calls.
 
-## Works in any repo (from the T61 audit)
-
-- **T61 - Audit.** PR #69, held for you. The list is in `docs/findings.md`.
-- **T60 - Shared-docs default.** After T56 (merged). Default to no shared docs; this repo sets `docs/GLOSSARY.md`.
-- **T62 - Close a dropped task's PR and delete its remote branch.**
-- **T63 - Update local main even with uncommitted changes.** Stash, fast-forward, restore.
-- **T72 - Write the roadmap to `docs/ROADMAP.md`, as a setting.**
-- **T73 - Require a GitHub `origin`, checked by doctor.** Plus the draft retry and real default branch.
-- **T74 - Make the prompts and help fit any repo.**
-- **T75 - Agent config: refuse unknown agents, no Claude-only doctor checks.**
-- **T76 - Guard every agent the same way.** Branch checks, spec agent check, usage limits, `bun` hook.
-- **T77 - Say in the chat when Ratchet skips something.** After T63.
-- **T78 - Worktree setup hook, commit format setting, clearer rules-API reason.**
-
-## Orchestrator moves
-
-- **T59 - Give the worker a turn when a merge-stage task is sent back.**
-
-## Supervisor (ADR 0019)
-
-Keeps agents running across a reload. Codex parts of the ADR are dropped.
-
-- **T64 - Wire protocol.** PR #70, held for you.
-- **T65 - Sessions.** After T64.
-- **T66 - MCP.** After T64.
-- **T67 - Client.** After T64.
-- **T68 - Engine rejoins live sessions.** After T67.
-- **T69 - Runtime rejoins the orchestrator.** After T67.
-- **T70 - Switch over.** After T65, T66, T68, T69.
-- **T71 - Restart notice and Claude live check.** After T70.
+- **T83 - Research: the orchestrator's judgement calls.** List every call the orchestrator made across T1-T82 (send-backs, overrules, path widening, drops and recreates, asks, briefs) and mark each as code, config or judgement. Output is a doc the user picks from.
+- **T84 - Say "merged without a review" when no reviewer ran.** Ratchet's notes say "passed review" from the merge and PR-open paths even with no verdicts. Also add the review-cap hold reason to README.md.
+- Tasks from T83's list, once the user picks.
 
 ## Backlog
 
 - **Low-severity audit items.** Windows (`sh`), image paste off macOS, `serve` socket path length, the `overrule` example name.
 - **Conventional commits in other repos.** `main` only gets a conventional commit if the repo allows squash merges. Should `ratchet doctor` warn when they're off?
 - **Tasks tab hint when everything is done.** j/k do nothing until `d` shows the Done group.
+- **UI changes.** The user has a few in mind.
 
 ## Done
 
@@ -94,3 +68,20 @@ Keeps agents running across a reload. Codex parts of the ADR are dropped.
 - **T56 - Fold a slim SPEC.md into AGENTS.md.** ADR 0020, PR #67.
 - **T57 - Fix the flaky chat-scroll test.** PR #66.
 - **T58 - Remove the hardcoded `src/acp/` merge hold.** PR #68.
+- **T59 - Give the worker a turn when a merge-stage task is sent back.** PR #73.
+- **T60 - Shared-docs default.** PR #71.
+- **T61 - Audit for repo- and agent-specific rules.** PR #69.
+- **T62 - Close a dropped task's PR and delete its remote branch.** PR #72.
+- **T63 - Update local main even with uncommitted changes.** PR #74.
+- **T64 to T71 - Supervisor (ADR 0019).** PRs #70, #75, #76, #77, #81, #80, #84, #89.
+- **T72 - Write the roadmap to `docs/ROADMAP.md`, as a setting.** PR #79.
+- **T73 - Require a GitHub `origin`, checked by doctor.** PR #82.
+- **T74 - Make the prompts and help fit any repo.** PR #83.
+- **T75 - Agent config: refuse unknown agents, no Claude-only doctor checks.** PR #85.
+- **T76 - Guard every agent the same way.** PR #88.
+- **T77 - Say in the chat when Ratchet skips something.** PR #86.
+- **T78 - Worktree setup hook, commit format setting, clearer rules-API reason.** PR #90, merged without a review. The user chose not to review it after the fact.
+- **T79 - Fix the worktree race that flakes CI.** PR #78.
+- **T80 - Never force-push over commits on a task's PR branch.** PR #87.
+- **T81 - Never skip review when a task re-enters it.** PR #91.
+- **T82 - README catch-up, and don't blame the spec agent for a branch it didn't move.** PR #92.
