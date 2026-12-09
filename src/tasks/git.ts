@@ -488,3 +488,20 @@ export async function withMarkers(cwd: string, files: string[]): Promise<string[
   }
   return out;
 }
+
+/** A task's scratch folder, outside its worktree. Agents get it as TMPDIR. */
+export function taskTmp(repo: string, id: string): string {
+  return join(repo, ".ratchet/state/tmp", id);
+}
+
+/** Creates the task's scratch folder and returns its path. */
+export function makeTaskTmp(repo: string, id: string): string {
+  const dir = taskTmp(repo, id);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Deletes the task's scratch folder, if there is one. */
+export function removeTaskTmp(repo: string, id: string): void {
+  rmSync(taskTmp(repo, id), { recursive: true, force: true });
+}

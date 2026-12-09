@@ -2192,7 +2192,11 @@ export class Engine {
 
   /** Removes worktrees left by tasks that finished before this run, such as from an older Ratchet. */
   async sweep() {
-    for (const t of await this.store.list()) if ((t.status === "done" || t.status === "dropped") && t.worktree) await this.cleanUp(t, true);
+    for (const t of await this.store.list()) {
+      if (t.status !== "done" && t.status !== "dropped") continue;
+      if (t.worktree) await this.cleanUp(t, true);
+      else git.removeTaskTmp(this.repo, t.id);
+    }
   }
 
   /** Closes a dropped task's open PR and deletes its remote branch. A failure is noted in its thread, never thrown. */
@@ -2218,6 +2222,7 @@ export class Engine {
     this.active.delete(task.id);
     void this.pump();
     if (task.mainFix) void this.releaseHeld(task);
+    try { git.removeTaskTmp(this.repo, task.id); } catch (e) { log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, task.id); }
     if (!task.worktree) return;
     if (await git.removeWorktree(this.repo, task.worktree)) return this.update(task, { worktree: undefined });
     log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
@@ -2289,7 +2294,8 @@ export class Engine {
     if (this.draining) throw new Paused("Ratchet is reloading");
     const grant = this.stages.open(task.id, role, label, context);
     try {
-      const options: StageSessionOptions = { ...opts, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
+      const TMPDIR = git.makeTaskTmp(this.repo, task.id);
+      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
       const session = await this.startAgent(options);
       this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent }; });
       // The caller doesn't hold the session yet, so a failed save has to close it here.
