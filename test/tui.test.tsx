@@ -127,7 +127,7 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(lines[keys - 1]!.trim()).toBe("");
   expect(f).toContain("a approve");
   expect(f).toContain("i reply to the orchestrator");
-  // The list sits where the task panel was, waiting first, then running, then finished.
+  // The list sits where the rail was, waiting first, then running, then finished.
   expect(f).toContain("◆ Needs you  2");
   expect(f).toContain("Running  4");
   expect(f).toContain("Done  1");
@@ -876,7 +876,8 @@ test("the rail groups tasks, each with a five-cell track", async () => {
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
   expect(rail).toMatch(/◆ T3 +ACP session wrapper +━━━◆·/);
   expect(rail).toMatch(/■ T6 +Key bar and modes +━━■··/);
-  expect(rail).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T7 +Task drawer +━[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]···/);
+  // A working task in its spec stage shows the plain mark, not the spinner.
+  expect(rail).toMatch(/● T7 +Task drawer +━●···/);
   // A task that needs you says what it wants on a second dim line.
   expect(rail).toMatch(/T3 .*\n +review ready/);
   expect(rail).toMatch(/T6 .*\n +blocked/);
@@ -911,7 +912,7 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
   expect(rail).not.toContain("T27 Title T27");
   expect(rail).toMatch(/\+ 2 more T27 T28/);
   expect(rail).toContain("Queued  3");
-  // T20 isn't a task here, so only T1 holds T9 back.
+  // T20 isn't a task here, so only T21 holds T31 back.
   expect(rail).toMatch(/T31 +Title T31 +━━◌·· *\n +waits on T21/);
   expect(rail).not.toContain("Title T33");
   expect(rail).toMatch(/\+ 1 more T33/);
@@ -1621,7 +1622,7 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   expect(f.indexOf("shell output")).toBeLessThan(f.indexOf("Here is what I found."));
 });
 
-test("ctrl+t shows and folds tool calls from the chat's input and the task panel, without typing", async () => {
+test("ctrl+t shows and folds tool calls from the chat's input and the rail, without typing", async () => {
   const t = await chat();
   t.model.say("go");
   t.model.setBusy(true);

@@ -23,7 +23,6 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
 
 /** A worker is on it now. Spec work is the orchestrator's, so it doesn't count. */
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
-const spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /** The rail's width, wide and narrow. Under RAIL_MIN_COLUMNS it's gone. */
 export const RAIL_WIDE = 36;
@@ -87,12 +86,9 @@ const idColour = (t: Task) =>
  */
 export function Rail(props: {
   groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void;
+  /** The app's current spinner glyph. */
+  spinner?: string;
 }) {
-  // One timer for every spinning mark.
-  const [frame, setFrame] = createSignal(0);
-  const timer = setInterval(() => { if (props.tasks.some((t) => t.status === "working")) setFrame((n) => n + 1); }, 80);
-  onCleanup(() => clearInterval(timer));
-
   const layout = () => railLayout(props.groups, props.showDone, props.selected);
   const rows = () => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; };
   const idWidth = () => Math.max(2, ...rows().map((t) => t.id.length));
@@ -100,7 +96,7 @@ export function Rail(props: {
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
-    const markOf = () => (p.t.status === "working" ? spin[frame() % spin.length]! : mark[p.t.status]);
+    const markOf = () => (beingWorked(p.t) ? (props.spinner ?? mark.working) : mark[p.t.status]);
     const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
