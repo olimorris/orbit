@@ -324,7 +324,7 @@ for (const width of [60, 89]) {
       const lines = t.captureCharFrame().split("\n");
       // The strip: one line, Needs you first, groups split by │, ending in +N, within the width.
       const strip = lines[1]!;
-      expect(strip).toMatch(/^ ●T6 .* │ .* \+\d+ *$/);
+      expect(strip).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
       expect(strip.indexOf("◆T7")).toBeLessThan(strip.indexOf("│"));
       expect(Bun.stringWidth(strip.trimEnd())).toBeLessThanOrEqual(width);
       // The header: tabs and ? keys, on the one line.

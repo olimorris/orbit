@@ -20,6 +20,18 @@ const began = (t: Task): Task => ({ ...t, ...(t.stepAt ? { stepAt: Date.now() - 
 /** A message that was answered a while ago, so a thread has history to read. */
 type Past = { id: string; stage: "spec" | "review"; from: string; title: string; summary: string; ago: number; answer: ["yes" | "no" | "reply", string] };
 
+/** The header states a demo can open in, to see each one: `ratchet --demo halted`. */
+export const demoStates = ["halted", "spent", "reloading", "outdated"] as const;
+export type DemoState = (typeof demoStates)[number];
+
+/** Puts the header in a state that stops work: halted, budget spent, reloading, or the supervisor out of date. */
+export function setDemoState(m: Model, s: DemoState) {
+  if (s === "halted") m.setHalted(true);
+  else if (s === "spent") { const budget = m.state.run.budget ?? 500_000; m.setRun(budget, budget); }
+  else if (s === "reloading") m.setReloading(true);
+  else m.setOutOfDate(true);
+}
+
 export function loadDemo(m: Model) {
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);

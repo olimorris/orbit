@@ -2061,15 +2061,15 @@ test("under 90 columns a strip under the header lists every task, Needs you firs
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   const strip = () => t.captureCharFrame().split("\n")[1]!;
-  expect(strip()).toMatch(/^ ●T6 .* │ .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
   expect(strip().indexOf("◆T7")).toBeLessThan(strip().indexOf("│"));
   t.mockInput.pressTab();
   await settle(t);
-  expect(strip()).toMatch(/^ ●T6 .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ◆T6 .* \+\d+ *$/);
   // From 90 columns the rail takes over and there is no strip.
   const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height: 30 });
   await wide.renderOnce();
-  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/●T6 ●T2/);
+  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/◆T6 ◆T2/);
 });
 
 test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes back to the list, then the chat", async () => {
@@ -2440,4 +2440,16 @@ test("the input grows to 6 lines then scrolls, and the rule shows the line count
   expect(rows.slice(rule + 1).filter((r) => r.trim()).length).toBeLessThanOrEqual(6);
   expect(f).toContain("eight");
   expect(f).not.toMatch(/^ one +/m);
+});
+
+test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing, and the header's ask drops an old title", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  await t.renderOnce();
+  // T6 is working with a review ask open.
+  expect(t.captureCharFrame().split("\n")[1]).toMatch(/^ ◆T6 ◆T2 ◆T7 ■T8/);
+  const { neededLine } = await import("../src/tui/thread.tsx");
+  const task = model.state.tasks.find((x) => x.id === "T7")!;
+  expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80).text).toBe("◆ Needs you - approve the spec");
 });
