@@ -63,6 +63,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
     else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
     else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text });
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
+    else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else add(e.at, { kind: "stage", stage: e.stage, at: e.at, parts: lines.get(e) ?? [] });
   }
   const tools = feed.filter((x) => x.kind === "tool");
@@ -75,6 +76,12 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
 const messageNoun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
 
+/**
+ * A `move` event that isn't a stage change: the engine's notes (a push warning, say) come in as moves tagged "build". Only
+ * "Moved to <stage>", "Done" and "Dropped" are stage lines. A note is a line of its own, and never starts a round.
+ */
+export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |Done\b|Dropped\b)/.test(e.text);
+
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];
 /** The token steps each stage's line adds up. */
@@ -85,7 +92,7 @@ const STAGE_TOKENS: Partial<Record<Stage, string[]>> = { spec: ["spec"], build: 
  * verdict, "round N" when the stage was entered before, and on the stage's latest line its tokens. A part with nothing to say is left out.
  */
 export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<ThreadEvent, string[]> {
-  const moves = events.map((e, i) => [e, i] as const).filter(([e]) => e.kind === "move") as [Extract<ThreadEvent, { kind: "move" }>, number][];
+  const moves = events.map((e, i) => [e, i] as const).filter(([e]) => e.kind === "move" && !isNote(e)) as [Extract<ThreadEvent, { kind: "move" }>, number][];
   const out = new Map<ThreadEvent, string[]>();
   const entered: Partial<Record<Stage, number>> = {};
   moves.forEach(([e, i], n) => {
@@ -94,6 +101,8 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
     const round = entered[e.stage]!;
     const stretch = events.slice(i + 1, moves[n + 1]?.[1] ?? events.length).filter((x): x is Extract<ThreadEvent, { kind: "result" }> => x.kind === "result" && x.stage === e.stage);
     const parts: string[] = [];
+    // Done and Dropped stay in their stage and may carry a note: "Done: merged by hand".
+    if (!/^Moved to /.test(e.text)) parts.push(e.text.replace(/\s+/g, " "));
     if (e.stage === "build") {
       const steps = BUILD_STEPS.filter((s) => stretch.some((r) => r.role === s));
       if (steps.length) parts.push(steps.join(", "));

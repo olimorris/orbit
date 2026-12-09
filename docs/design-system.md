@@ -106,6 +106,7 @@ Three lines, each the main pane's width. The needed line and the status line sta
 ### Thread history
 
 - Each stage move is one dim **stage line**, with no `──` rule and no blank line: the stage name in its colour, the time, then what is worth saying, left out when empty: build steps that handed in (`research, design, implement`), each reviewer's verdict (`codex changes, claude pass`), `round N` once the stage has been entered before, and on the stage's latest line its tokens (`33k tokens`). It never wraps and is cut with `…`.
+- A `Done` or `Dropped` note stays on its stage's line. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your messages wrap inside the band.
 - In a scrolled thread, a sticky line at the top names the section and lines shown (`lines 31–52 of 118`). `↓ N more lines` sits right-aligned above the dock.
 

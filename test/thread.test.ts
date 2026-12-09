@@ -135,7 +135,27 @@ test("a review stage line gives each reviewer's verdict, the round, and its toke
     ["build", []],
     ["review", ["codex pass, claude pass", "round 2", "12k tokens"]],
     ["merge", []],
-    // Staying in a stage (Done) is the same round.
-    ["merge", []],
+    // Staying in a stage (Done) is the same round, and says what happened.
+    ["merge", ["Done"]],
   ]);
+});
+
+test("an engine note sent as a move is its own line, and never a round or the latest line of a stage", () => {
+  const events = [
+    ev({ kind: "move", stage: "build", text: "Moved to build" }, 1),
+    ev({ kind: "result", stage: "build", role: "implement", text: "i" }, 2),
+    ev({ kind: "move", stage: "review", text: "Moved to review" }, 3),
+    // The engine tags its notes "build", even mid-review.
+    ev({ kind: "move", stage: "build", text: "Push failed, retrying" }, 4),
+    ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 5),
+    ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
+  ];
+  const items = threadItems(events, [], [], undefined, true, { implement: tok(4000) });
+  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "stage", "stage"]);
+  expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
+  // The build line keeps its tokens and has no round, and the note doesn't take the review's results.
+  expect(items[0]).toMatchObject({ stage: "build", parts: ["implement", "4k tokens"] });
+  expect(items[2]).toMatchObject({ stage: "review", parts: [] });
+  // Done keeps its note on the line, in the same round.
+  expect(items[5]).toMatchObject({ stage: "merge", parts: ["Done: merged by hand"] });
 });
