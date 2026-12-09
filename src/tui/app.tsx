@@ -11,7 +11,7 @@ import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task } from "./model.ts";
-import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railLayout, railWidth } from "./panel.tsx";
+import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railWidth } from "./panel.tsx";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { AnswerKeys, Breakdown, NEW_MARKER_ID, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
@@ -749,7 +749,7 @@ export function App(props: AppProps) {
   const working = () => (showPanel() ? 0 : s.tasks.filter(beingWorked).length);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (working() || s.tasks.some((t) => t.status === "working") || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (working() || s.tasks.some(beingWorked) || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
@@ -790,7 +790,7 @@ export function App(props: AppProps) {
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "chat"} fallback={
             <Show when={!listing()} fallback={
-              <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} />
+              <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
@@ -875,7 +875,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} />
+            <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
           </box>
         </Show>
       </box>
