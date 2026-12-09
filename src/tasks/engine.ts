@@ -288,6 +288,8 @@ export class Engine {
     // The dock's live line counts the time on the step from here.
     const stepMoved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.step !== undefined && patch.step !== task.step);
     if (stepMoved) patch = { ...patch, stepAt: Date.now() };
+    // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
+    if (saved && !("owned" in patch)) task.owned = saved.owned;
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
     // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
     if (this.parkedAll && task.status === "working") task.parked = true;
@@ -2184,7 +2186,10 @@ export class Engine {
         log("engine", "owned_path_renamed", { from, to }, task.id);
         this.on.thread?.(task.id, `Owned path ${from} is now ${to}: it was renamed on main.`);
       }
-      if (owned !== task.owned) await this.update(task, { owned });
+      if (owned === task.owned) continue;
+      await this.update(task, { owned });
+      // Running copies are other objects: the edit guard and the next save read these.
+      for (const live of [this.workers.get(task.id)?.task, this.specs.get(task.id)?.task]) if (live) live.owned = owned;
     }
   }
 

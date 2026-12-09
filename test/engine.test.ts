@@ -1243,6 +1243,19 @@ test("owned paths follow a file renamed on main, for open tasks only", async () 
   ]);
 });
 
+test("a running task's own copy keeps the renamed owned path when it saves", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const running: Task = { id: "T1", title: "T1", stage: "build", status: "working", owned: ["SPEC.md"] };
+  await h.store.save({ ...running });
+  const spy = spyOn(sync, "syncBase").mockResolvedValue({ moved: true, files: [], renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }] });
+  try {
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ ...running, id: "T9", owned: [] }, "main", "abc");
+  } finally { spy.mockRestore(); }
+  await (h.engine as unknown as { update(t: Task, p: Partial<Task>): Promise<void> }).update(running, { note: "going" });
+  expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md"]);
+  expect(running.owned).toEqual(["docs/SPEC.md"]);
+});
+
 test("a dropped task whose worktree is kept says where it is, once", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
