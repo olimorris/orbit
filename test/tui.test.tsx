@@ -2189,8 +2189,12 @@ test("the live line has the stage, step, round, time on the step and the file", 
   expect(liveParts(task, 1000 + 192_000, "src/a.ts")).toEqual(["build", "implement", "round 2", "3m12s", "src/a.ts"]);
   expect(liveParts({ ...task, step: undefined, rounds: undefined, stepAt: undefined }, 5)).toEqual(["build", "round 1"]);
   expect([onStep(8000), onStep(192_000), onStep(3_900_000)]).toEqual(["8s", "3m12s", "1h05m"]);
-  const feed = [{ kind: "tool" as const, id: "1", title: "Edit src/old.ts" }, { kind: "tool" as const, id: "2", title: "Run bun test" }, { kind: "tool" as const, id: "3", title: "Write src/new.ts" }, { kind: "tool" as const, id: "4", title: "Read src/x.ts" }];
+  const t = (id: string, toolKind: string, path?: string) => ({ kind: "tool" as const, id, title: "x" + id, toolKind, ...(path ? { locations: [{ path, line: 3 }, { path: "other.ts" }] } : {}) });
+  const feed = [t("1", "edit", "src/old.ts"), t("2", "execute"), t("3", "edit", "src/new.ts"), t("4", "read", "src/x.ts")];
   expect(editedFile(feed)).toBe("src/new.ts");
+  expect(editedFile([t("1", "edit", "src/old.ts"), t("2", "edit")])).toBe("src/old.ts");
+  expect(editedFile([t("1", "edit")])).toBeUndefined();
+  expect(editedFile([{ kind: "tool", id: "1", title: "Edit src/a.ts" }])).toBeUndefined();
   expect(editedFile([{ kind: "text", text: "hi" }])).toBeUndefined();
   expect(midCut("src/tui/deeply/nested/render.tsx", 20)).toBe("src/…/render.tsx");
   expect(midCut("src/a.ts", 20)).toBe("src/a.ts");
@@ -2211,6 +2215,8 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
   expect(f).toMatch(/┃ rounds {4}2\/2/);
   // The dock sits just above the keys.
   expect(f.indexOf("┃ rounds")).toBeLessThan(f.indexOf("a retry"));
+  // Threads open quiet, which hides the file, so show everything first.
+  t.model.setQuiet(false);
   t.model.openThread("T4");
   await until(t, "editing src/tui/panel.tsx");
   const g = t.captureCharFrame();

@@ -27,7 +27,7 @@ export function agentCommand(text: string, commands: SlashCommand[]): SlashComma
 }
 
 /** A task's live feed. A tool call carries when the TUI first saw it. */
-export type Feed = Exclude<FeedItem, { kind: "tool" }> | { kind: "tool"; id: string; title: string; status?: string; at?: number };
+export type Feed = Exclude<FeedItem, { kind: "tool" }> | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[]; at?: number };
 
 /** The lines a tool call group is made of beside the calls: a turn's or thread's folded calls as counts by verb, and "↑ N earlier". */
 export type ToolSummary = { kind: "fold"; tools: { title: string; status?: string }[] } | { kind: "earlier"; n: number };
@@ -416,7 +416,7 @@ export function createModel(init: Partial<State> = {}) {
         if (item.kind === "text" && last?.kind === "text") last.text += item.text;
         else if (item.kind === "tool") {
           const t = f.find((x) => x.kind === "tool" && x.id === item.id);
-          if (t && t.kind === "tool") { if (item.title) t.title = item.title; if (item.status) t.status = item.status; }
+          if (t && t.kind === "tool") { if (item.title) t.title = item.title; if (item.status) t.status = item.status; if (item.toolKind) t.toolKind = item.toolKind; if (item.locations?.length) t.locations = item.locations; }
           else f.push({ ...item, at: Date.now() });
         } else f.push({ ...item });
         if (f.length > 500) f.splice(0, f.length - 500);

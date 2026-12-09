@@ -129,12 +129,11 @@ export function onStep(ms: number): string {
   return s < 60 ? s + "s" : s < 3600 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`;
 }
 
-/** The file the agent is editing: the newest edit or write tool call in its feed. */
+/** The file the agent is editing: the first location of the newest tool call of kind edit that has one (ACP fields, not titles). */
 export function editedFile(feed: FeedItem[] = []): string | undefined {
   for (let i = feed.length - 1; i >= 0; i--) {
     const f = feed[i]!;
-    const m = f.kind === "tool" && /^(Edit|Write|MultiEdit|NotebookEdit)\s+(\S+)/.exec(f.title);
-    if (m) return m[2];
+    if (f.kind === "tool" && f.toolKind === "edit" && f.locations?.length) return f.locations[0]!.path;
   }
   return undefined;
 }

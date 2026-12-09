@@ -32,12 +32,32 @@ test("headless agents don't get the terminal's identity", () => {
   expect(env).toEqual({ PATH: "/bin", HOME: "/h" });
 });
 
+test("a tool call's ACP kind and locations ride on the tool event, only when the update has them", async () => {
+  // Wrap the fake agent so its Read update says it is an edit with two locations, one with a line and an empty one on the next update.
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-wrap-"));
+  const wrapper = join(dir, "wrap.ts");
+  const agent = JSON.stringify(fake[1]);
+  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+process.stdout.write = ((c: any, ...r: any[]) => w(typeof c === "string" ? c.replace('"kind":"read"', '"kind":"edit","locations":[{"path":"/w/src/a.ts","line":7},{"path":"/w/src/b.ts"}]').replace('"toolCallId":"t2"', '"toolCallId":"t2","locations":[]') : c, ...r)) as any;
+await import(${agent});
+`);
+  const { session, events, until } = await start({ command: ["bun", wrapper] });
+  await session.prompt("ok");
+  await until(() => events.some((e) => e.kind === "done"));
+  expect(events).toContainEqual({ kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "edit", locations: [{ path: "/w/src/a.ts", line: 7 }, { path: "/w/src/b.ts" }] });
+  // The later update has neither, so it carries neither. Empty locations are left off.
+  const later = events.filter((e) => e.kind === "tool" && e.id === "t1" && e.status === "completed");
+  expect(later).toEqual([{ kind: "tool", id: "t1", title: "", status: "completed", detail: undefined }]);
+  const empty = events.find((e) => e.kind === "tool" && e.id === "t2") as Extract<AgentEvent, { kind: "tool" }>;
+  expect(empty.locations).toBeUndefined();
+});
+
 test("a prompt streams the agent's text, tool calls and usage, then reports the turn's tokens", async () => {
   const { session, events, text, until } = await start();
   await session.prompt("ok");
   await until(() => events.some((e) => e.kind === "done"));
   expect(text()).toBe("hello world");
-  expect(events).toContainEqual({ kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined });
+  expect(events).toContainEqual({ kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "read" });
   expect(events).toContainEqual({ kind: "tool", id: "t1", title: "", status: "completed", detail: undefined });
   // A failed tool call carries what went wrong.
   const failed = events.find((e) => e.kind === "tool" && e.status === "failed") as Extract<AgentEvent, { kind: "tool" }>;

@@ -216,7 +216,7 @@ test("a task PR opens as a draft and Ratchet's code merges it when the gate pass
   expect(f.calls.filter((c) => c.startsWith("open")).length).toBe(1);
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   expect(h.cards.some((c) => c.id.includes("-merge-"))).toBe(false);
-  expect(h.updates.join("\n")).toContain("T1 passed review and Ratchet merged its PR");
+  await until(() => h.updates.some((u) => u.includes("T1 passed review and Ratchet merged its PR")));
 });
 
 test("with maxRisk none the PR waits on you with the rule in its thread, and a merges it", async () => {
@@ -231,7 +231,7 @@ test("with maxRisk none the PR waits on you with the rule in its thread, and a m
   expect(card.actions).toEqual(["merge", "leave it"]);
   expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
-  expect(h.updates.join("\n")).toContain("T1 passed review and its draft PR is open");
+  await until(() => h.updates.some((u) => u.includes("T1 passed review and its draft PR is open")));
   await h.engine.decide(card.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
@@ -249,10 +249,10 @@ for (const [name, maxReviews, opening] of [["no review ran", 0, "T1 had no revie
     const h = engineWith(await remoteRepo(), {}, fakeForge().forge, wanting, { maxReviews });
     await approvedTask(h);
     await until(() => h.cards.some((c) => c.id.includes("-merge-")));
-    expect(h.updates.join("\n")).toContain(`${opening} and its draft PR is open`);
+    await until(() => h.updates.some((u) => u.includes(`${opening} and its draft PR is open`)));
     await h.engine.decide(h.cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
     await until(() => h.tasks.get("T1")?.status === "done");
-    expect(h.updates.join("\n")).toContain(`${opening} and Ratchet merged its PR`);
+    await until(() => h.updates.some((u) => u.includes(`${opening} and Ratchet merged its PR`)));
     expect(h.updates.join("\n")).not.toContain("passed review");
   });
 }
@@ -326,7 +326,7 @@ for (const parked of [undefined, true]) {
     expect(saved.parked).toBeUndefined();
     expect(h.cards).toMatchObject([{ taskId: "T1", actions: ["retry", "drop"] }]);
     expect(h.wakes).toEqual([]);
-    expect(h.updates.join("\n")).toContain("Picked up from the last run: T1 is blocked at merge");
+    await until(() => h.updates.some((u) => u.includes("Picked up from the last run: T1 is blocked at merge")));
   });
 }
 
