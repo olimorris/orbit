@@ -8,7 +8,7 @@
     "ratchet": "bin/ratchet"
   },
   "scripts": {
-    "test": "bun test",
+    "test": "bun test --parallel",
     "typecheck": "tsc --noEmit",
     "dev": "bun src/cli.ts",
     "scaffold": "bun scripts/scaffold.ts",
