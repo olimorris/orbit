@@ -98,23 +98,27 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(t.model.state.screen).toBe("tasks");
   expect(t.model.state.thread).toBe("T3");
   expect(t.model.typing()).toBe(false);
-  // The header line: ID, title, stage.
-  expect(f).toContain("T3 ACP session wrapper  review");
+  // The header: ID and title on line 1, then the ladder, with no stage or agent on line 1.
+  expect(f).toContain("T3 ACP session wrapper");
+  expect(f).toContain("✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge");
   // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
   expect(f).toContain("Brief from the orchestrator");
   expect(f).toContain("› Also cover the case where initialize fails.");
-  // Answered messages are one dim line with the answer and time. A stage move is a divider with its time.
+  // Answered messages are one dim line with the answer and time. A stage move is a dim stage line with its time.
   expect(f).toMatch(/✓ You approved the spec · \d\d:\d\d/);
   expect(f).not.toContain("approve the revised spec");
-  expect(f).toMatch(/── build · \d\d:\d\d ──/);
+  expect(f).toMatch(/build · \d\d:\d\d/);
+  expect(f).not.toContain("── build");
   expect(f).not.toContain("Moved to");
   // The message waiting on you is last, set apart as "Needs you", with the time.
   expect(f).toMatch(/Needs you · From Reviewers · \d\d:\d\d · review/);
   expect(f).toContain("Both reviewers pass.");
   // You last had T3 open half an hour ago: the review round is new.
   expect(f).toContain("── new ──");
-  expect(f.indexOf("── new ──")).toBeLessThan(f.indexOf("── review"));
-  expect(f.indexOf("── review")).toBeLessThan(f.indexOf("Needs you ·"));
+  const stageLine = f.search(/^ review · \d\d:\d\d/m);
+  expect(stageLine).toBeGreaterThan(0);
+  expect(f.indexOf("── new ──")).toBeLessThan(stageLine);
+  expect(stageLine).toBeLessThan(f.indexOf("Needs you ·"));
   // The keys have a blank row above them and their own row.
   const lines = f.split("\n").map((l) => l.slice(0, 90));
   const keys = lines.findIndex((l) => l.includes("a approve"));
@@ -661,16 +665,16 @@ test("the rule ends with how full the context is, and drops it after working and
   expect(status(5, 38)).toBe("45k tokens");
 });
 
-test("the thread's header shows the task's counted tokens, and drops position, then agent, then tokens", async () => {
+test("line 1 of the thread's header is the ID and title, then the position and counted tokens; it drops the position, then the tokens", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
   const tokens = { implement: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 }, review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 } };
   const task: Task = { id: "T2", title: "Add login to the app", stage: "build", status: "working", owned: [], tokens };
-  const parts = (width: number) => { const h = threadHeader(task, "claude (opus)", width, "2/12"); return [h.stage + h.agent, h.right]; };
-  expect(parts(100)).toEqual(["build · claude (opus)", "2/12 · 120k tokens"]);
-  expect(parts(55)).toEqual(["build · claude (opus)", "120k tokens"]);
-  expect(parts(45)).toEqual(["build", "120k tokens"]);
-  expect(parts(30)).toEqual(["build", ""]);
-  expect(threadHeader({ ...task, tokens: undefined }, "claude (opus)", 100).right).toBe("");
+  const right = (width: number) => threadHeader(task, width, "2/12").right;
+  expect(right(100)).toBe("2/12 · 120k tokens");
+  expect(right(30)).toBe("120k tokens");
+  expect(right(25)).toBe("");
+  expect(threadHeader({ ...task, tokens: undefined }, 100).right).toBe("");
+  expect(threadHeader({ ...task, tokens: undefined }, 100, "2/12").right).toBe("2/12");
 });
 
 test("an open thread's header follows the task's tokens as the engine adds to them", async () => {
@@ -680,23 +684,82 @@ test("an open thread's header follows the task's tokens as the engine adds to th
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
   await t.renderOnce();
-  expect(t.captureCharFrame()).toMatch(/T1 Add login  build +1k tokens/);
+  expect(t.captureCharFrame()).toMatch(/T1 Add login {2,}1k tokens/);
   task.tokens!.implement!.input = 120_000;
   model.upsertTask({ ...task });
   await t.renderOnce();
-  expect(t.captureCharFrame()).toMatch(/T1 Add login  build +120k tokens/);
+  expect(t.captureCharFrame()).toMatch(/T1 Add login {2,}120k tokens/);
   t.renderer.destroy();
 });
 
-test("the thread's header never wraps: it cuts the title, then drops the agent", async () => {
+test("line 1 never wraps: it cuts the title with …, then drops the position, then the tokens", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
-  const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [] };
-  const line = (width: number) => { const h = threadHeader(task, "claude (opus)", width, "2/12"); return "T12 " + h.title + "  " + h.stage + h.agent + h.gap + h.right; };
-  for (const width of [10, 12, 30, 50, 80, 120]) expect(line(width).length).toBeLessThanOrEqual(width);
-  expect(line(120)).toMatch(/review · claude \(opus\) {2,}2\/12$/);
+  const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [], tokens: { implement: { input: 5000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  const line = (width: number) => { const h = threadHeader(task, width, "2/12"); return "T12 " + h.title + h.gap + h.right; };
+  for (const width of [10, 12, 20, 30, 50, 80, 120]) expect(line(width).length).toBeLessThanOrEqual(width);
+  expect(line(120)).toMatch(/…? {2,}2\/12 · 5k tokens$/);
   expect(line(120).length).toBe(120);
-  expect(threadHeader(task, "claude (opus)", 36).agent).toBe("");
-  expect(threadHeader(task, "claude (opus)", 10).stage).toBe("rev…");
+  // The title is cut first, with the right end whole.
+  expect(line(50)).toMatch(/^T12 Rework.*… {2,}2\/12 · 5k tokens$/);
+  // Then the position goes, then the tokens.
+  expect(threadHeader(task, 30, "2/12").right).toBe("5k tokens");
+  expect(threadHeader(task, 20, "2/12").right).toBe("");
+  expect(threadHeader(task, 10, "2/12").title).toBe("Rewor…");
+});
+
+test("line 2 is the ladder: every stage with its glyph, the task's own in its status, later ones dim", async () => {
+  const { ladder } = await import("../src/tui/thread.tsx");
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const { mark } = await import("../src/tui/panel.tsx");
+  const text = (task: Task, agent: string | undefined, width: number) => ladder(task, agent, width).map((r) => r.text).join("");
+  const base: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
+  // Working: the working mark on the stage, passed stages ✓, later ones ·.
+  expect(text(base, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ● review ── · merge");
+  expect(text({ ...base, status: "needs-you" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge");
+  expect(text({ ...base, status: "blocked", stage: "build" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ■ build ── · review ── · merge");
+  expect(text({ ...base, status: "dropped", stage: "spec" }, undefined, 100)).toBe("✓ plan ── ✗ spec ── · build ── · review ── · merge");
+  expect(text({ ...base, status: "done", stage: "merge" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ✓ review ── ✓ merge");
+  expect(mark.working).toBe("●");
+  // Colours: the stage's mark in its status colour and its name in the stage colour. Later stages and joiners are dim.
+  const runs = ladder({ ...base, status: "needs-you" }, undefined, 100);
+  expect(runs.find((r) => r.text === "◆")!.fg).toBe(colour.needsYou);
+  expect(runs.find((r) => r.text === "review")!.fg).toBe(stageColour.review);
+  expect(runs.find((r) => r.text === "merge")!.fg).toBe(colour.dim);
+  expect(runs.filter((r) => r.text === " ── ").every((r) => r.fg === colour.dim)).toBe(true);
+});
+
+test("the ladder puts the agent at the right end, cuts it with …, then drops it, then shrinks without losing a glyph", async () => {
+  const { ladder } = await import("../src/tui/thread.tsx");
+  const { colour } = await import("../src/tui/theme.ts");
+  const task: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
+  const line = (width: number, agent: string | null = "claude (opus), codex (gpt-6.2)") => ladder(task, agent ?? undefined, width).map((r) => r.text).join("");
+  const full = "✓ plan ── ✓ spec ── ✓ build ── ● review ── · merge";
+  const A = "claude (opus), codex (gpt-6.2)";
+  // Right-aligned, at least two spaces from the ladder, dim.
+  expect(line(100)).toBe(full + " ".repeat(100 - full.length - A.length) + A);
+  expect(ladder(task, "claude", 100).at(-1)).toEqual({ text: "claude", fg: colour.dim });
+  expect(line(full.length + 2 + A.length)).toEndWith("  claude (opus), codex (gpt-6.2)");
+  // Cut with …, then dropped.
+  expect(line(full.length + 2 + 10)).toBe(full + "  claude (o…");
+  expect(line(full.length + 2 + 3)).toBe(full + "  cl…");
+  expect(line(full.length + 2 + 2)).toBe(full);
+  expect(line(full.length)).toBe(full);
+  // No agent: nothing at the right.
+  expect(line(100, null)).toBe(full);
+  // Then the other stages lose their names, then the joiners lose their spaces, then the current name is cut.
+  expect(line(full.length - 1)).toBe("✓ ── ✓ ── ✓ ── ● review ── ·");
+  expect(line(28)).toBe("✓ ── ✓ ── ✓ ── ● review ── ·");
+  expect(line(27)).toBe("✓─✓─✓─● review─·");
+  expect(line(16)).toBe("✓─✓─✓─● review─·");
+  expect(line(15)).toBe("✓─✓─✓─● revi…─·");
+  expect(line(11)).toBe("✓─✓─✓─● …─·");
+  for (let w = 1; w <= 120; w++) {
+    const text = line(w);
+    expect(Bun.stringWidth(text)).toBeLessThanOrEqual(w);
+    // Anything below the glyphs' own width is cut with …, and above it every glyph stays.
+    if (w >= 11) for (const g of ["✓", "●", "·"]) expect(text).toContain(g);
+  }
+  expect(line(5)).toEndWith("…");
 });
 
 test("the header's second line names the waiting message, or else the task's state", async () => {
@@ -713,7 +776,7 @@ test("the header's second line names the waiting message, or else the task's sta
   expect(others.map((x) => x.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
 });
 
-test("the header's first line is a band with the ID, bold title and stage in their colours, and the tokens dim", async () => {
+test("the header's first line is a band with the ID and bold title in their colours, and the tokens dim", async () => {
   const { colour, stageColour, useMode } = await import("../src/tui/theme.ts");
   useMode("dark");
   const model = createModel();
@@ -726,9 +789,8 @@ test("the header's first line is a band with the ID, bold title and stage in the
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
   expect(find("T1").fg.toInts()).toEqual(ints(colour.blocked));
   expect(find("Add login").attributes & TextAttributes.BOLD).toBeTruthy();
-  expect(find("build").fg.toInts()).toEqual(ints(stageColour.build));
   expect(find("1k tokens").fg.toInts()).toEqual(ints(colour.dim));
-  for (const text of ["T1", "Add login", "build", "1k tokens"]) expect(find(text).bg.toInts()).toEqual(ints(colour.band!));
+  for (const text of ["T1", "Add login", "1k tokens"]) expect(find(text).bg.toInts()).toEqual(ints(colour.band!));
   t.renderer.destroy();
 });
 
@@ -1009,7 +1071,7 @@ test("on Tasks, the open thread's row sits on the band, and j moves it", async (
   expect(at("T3")).toBeUndefined();
 });
 
-test("a thread is dividers by stage round, answered messages as one line, and the message waiting on you last", async () => {
+test("a thread is stage lines by round, answered messages as one line, and the message waiting on you last", async () => {
   const { threadItems } = await import("../src/tui/thread.tsx");
   const msg = (id: string, at: number) => ({ id, taskId: "T1", stage: "spec" as const, from: "Spec agent", title: id, summary: "s", at });
   const a = msg("T1-spec-a", 2), b = msg("T1-review-a", 6);
@@ -1025,9 +1087,9 @@ test("a thread is dividers by stage round, answered messages as one line, and th
   const messages = [{ ...a, answer: { kind: "yes" as const, text: "approved" } }, b];
   const feed = [{ kind: "tool" as const, id: "x", title: "Read a.ts", status: "completed" }];
   const items = threadItems([...events], messages, feed);
-  expect(items.map((i) => i.kind)).toEqual(["brief", "answered", "divider", "divider", "orchestrator", "tool", "message"]);
+  expect(items.map((i) => i.kind)).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "tool", "message"]);
   expect(items[1]).toMatchObject({ text: "You approved the spec", at: 3 });
-  expect(items[2]).toMatchObject({ stage: "build", label: "build", at: 4 });
+  expect(items[2]).toMatchObject({ kind: "stage", stage: "build", at: 4, parts: [] });
   expect(items.at(-1)).toEqual({ kind: "message", id: "T1-review-a" });
   // "new" goes above the first event after the last time you had the thread open, and only once.
   const marked = threadItems([...events], messages, feed, 4).map((i) => i.kind);
@@ -1151,8 +1213,8 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   expect(t.model.state.thread).toBe("T3");
 });
 
-/** The thread's first row: the one under its header and status line. */
-const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 3]!; };
+/** The thread's first row: the one under its header (two lines), needed line and status line. */
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 4]!; };
 /** T3 with 40 events you've seen and 40 you haven't. */
 const unread = async () => {
   const t = await setup(130);
@@ -1644,18 +1706,18 @@ test("the status line stays under the header in the cost view", async () => {
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
   expect(t.captureCharFrame()).toContain("cache reads");
-  expect(lines[3]).toContain("build → review · waiting on you");
+  expect(lines[4]).toContain("build → review · waiting on you");
 });
 
 test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
   const t = await setup(130, 24);
   for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
   await toTasks(t);
-  const top = () => t.captureCharFrame().split("\n").slice(1, 4);
+  const top = () => t.captureCharFrame().split("\n").slice(1, 5);
   const before = top();
   expect(before[0]).toContain("T3 ACP session wrapper");
-  expect(before[2]).toContain("build → review · waiting on you");
-  const span = t.captureSpans().lines[3]!.spans.find((x) => x.text.includes("waiting on you"))!;
+  expect(before[3]).toContain("build → review · waiting on you");
+  const span = t.captureSpans().lines[4]!.spans.find((x) => x.text.includes("waiting on you"))!;
   const { colour } = await import("../src/tui/theme.ts");
   const { parseColor } = await import("@opentui/core");
   expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
@@ -1666,7 +1728,7 @@ test("the status line sits dim under the thread's header, and stays there as the
   expect(top()).toEqual(before);
 });
 
-test("results and progress lines show under their round's divider", async () => {
+test("results and progress lines show under their round's stage line", async () => {
   const { threadItems } = await import("../src/tui/thread.tsx");
   const events = [
     { kind: "move", at: 1, stage: "build", text: "Moved to build" },
@@ -1676,7 +1738,7 @@ test("results and progress lines show under their round's divider", async () => 
     { kind: "move", at: 5, stage: "review", text: "Moved to review" },
   ] as const;
   const items = threadItems([...events], [], []);
-  expect(items.map((i) => i.kind)).toEqual(["divider", "progress", "result", "result", "divider"]);
+  expect(items.map((i) => i.kind)).toEqual(["stage", "progress", "result", "result", "stage"]);
   expect(items[3]).toMatchObject({ label: "Review from codex · changes · medium risk" });
   for (const width of [80, 100, 130, 170]) {
     const model = createModel({ planning: false });

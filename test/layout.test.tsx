@@ -27,10 +27,12 @@ test("the done footer shows what fits, then +N", () => {
   expect(fitIds(["T1", "T2"], 27)).toEqual({ shown: ["T1", "T2"], more: 0 });
 });
 
-type Node = { constructor: { name: string }; getChildren?: () => Node[]; plainText?: string; virtualLineCount?: number; width?: number; lineInfo?: { maxLineWidth?: number }; wrapMode?: string };
+type Node = { constructor: { name: string }; getChildren?: () => Node[]; plainText?: string; virtualLineCount?: number; width?: number; lineInfo?: { maxLineWidth?: number }; wrapMode?: string; visible?: boolean };
 
 /** Walks the render tree. Prose lives in Markdown and the chat's own words, so it's skipped. */
 function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
+  // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
+  if (node.visible === false) return out;
   const name = node.constructor.name;
   const prose = inProse || /Markdown|Textarea/.test(name);
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
@@ -82,10 +84,32 @@ for (const width of [80, 100, 130, 170]) {
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
       // The thread's header carries the task's total, on its one line. A task with none has no token part.
-      if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .*  spec.* {2,}(\d+\/\d+ · )?3\.4M tokens/);
-      // Line 2 is the waiting message without its "ID title - " prefix, or the task's state.
-      if (name === "thread") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ ◆ Needs you - /);
-      if (name === "finished") expect(t.captureCharFrame().split("\n")[2]).toMatch(/^ ● Planning/);
+      if (name === "thread") expect(t.captureCharFrame()).toMatch(/T2 .* {2,}(\d+\/\d+ · )?3\.4M tokens/);
+      // Line 1 has no stage or agent. Line 2 is the ladder, cut with … where the agent doesn't fit, and never wrapped.
+      if (name === "thread") {
+        const lines = t.captureCharFrame().split("\n");
+        expect(lines[1]).not.toMatch(/review|claude/);
+        expect(lines[2]).toMatch(/^ ✓ plan/);
+        expect(lines[2]).toMatch(/[●◆] review/);
+        // The rail, from 90 columns, takes the right end of the frame.
+        const main = lines[2]!.split("│")[0]!.trimEnd();
+        expect(main).toMatch(/· merge/);
+        // The agent is whole where it fits, and cut with … where it doesn't.
+        if (width >= 130) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
+        else expect(main).toMatch(/merge {2,}claude.*…$/);
+        // Stage lines: no rule fill, and what each stage handed in.
+        const f = lines.join("\n");
+        expect(f).not.toMatch(/── (build|review) /);
+        // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
+        expect(f).toMatch(/review · \d\d:\d\d · codex changes, claude pass(?! ·)/);
+        expect(f).toMatch(/build · \d\d:\d\d · implement · round 2 · 3\.4M tokens/);
+        expect(f).toMatch(/review · \d\d:\d\d · codex pass, claude pass/);
+        // The latest round of a stage carries the tokens, so the earlier one doesn't.
+        expect(f).not.toMatch(/review · \d\d:\d\d · codex changes, claude pass.*tokens/);
+      }
+      // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
+      if (name === "thread") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ ◆ Needs you - /);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ ● Planning/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
         const f = t.captureCharFrame();
@@ -115,7 +139,7 @@ for (const width of [80, 100, 130, 170]) {
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
-      if (name === "history") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ \S+ → .*… · waiting on you/);
+      if (name === "history") expect(t.captureCharFrame().split("\n")[4]).toMatch(/^ \S+ → .*… · waiting on you/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/· 13 tool calls · ctrl\+t to show/);
       if (name === "expanded") {

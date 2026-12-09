@@ -44,6 +44,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
 | `━` `·` | A track's passed and future stages |
+| `──` | The ladder's joiner between stages, dim |
 | `…` | Cut. A cut with no `…` is a bug |
 | `+N` | N more that don't fit |
 | `↑` `↓` | More above or below |
@@ -95,15 +96,16 @@ The rail under 90 columns: one line under the header of marks and IDs, grouped b
 
 ### Thread header
 
-Two lines, each the main pane's width.
+Three lines, each the main pane's width. The needed line and the status line stay under the ladder until the dock replaces them.
 
-- Line 1: ID, title, then position and tokens at the right end, at least two spaces from the rest. It cuts the title, then drops the position, then the agent, then the tokens, before it cuts the stage.
-- Line 2, now: the stage and agents, cut with `…`.
-- Line 2, planned: the **ladder**, every stage with its glyph (`✓ spec ── ◆ review ── · merge`), and the agents at the right end.
+- Line 1: ID, title, then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
+- Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
+- The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
+- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─✓─● review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
 
-- A stage is one dim line saying how it went: build steps, rounds, verdicts, tokens. No empty dividers.
+- Each stage move is one dim **stage line**, with no `──` rule and no blank line: the stage name in its colour, the time, then what is worth saying, left out when empty: build steps that handed in (`research, design, implement`), each reviewer's verdict (`codex changes, claude pass`), `round N` once the stage has been entered before, and on the stage's latest line its tokens (`33k tokens`). It never wraps and is cut with `…`.
 - Your messages wrap inside the band.
 - In a scrolled thread, a sticky line at the top names the section and lines shown (`lines 31–52 of 118`). `↓ N more lines` sits right-aligned above the dock.
 

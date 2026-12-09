@@ -41,7 +41,8 @@ export function loadDemo(m: Model) {
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process.\n\nOwned paths you approve: src/acp/session.ts" });
   past("T3", { id: "T3-spec-b", stage: "spec", from: "Spec agent", title: "T3 ACP session wrapper - approve the revised spec", ago: 74, answer: ["yes", "approved"],
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process, also when `initialize` fails.\n\nOwned paths you approve: src/acp/session.ts" });
-  move("T3", "build", 73); move("T3", "review", 9);
+  move("T3", "build", 73);
+  move("T3", "review", 9);
   m.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 ACP session wrapper - review ready", actions: ["approve", "reject"], at: at(4),
     summary: "Both reviewers pass. Sonnet flags one nit: the session leaks its process if initialize fails. Opus agrees, low risk." });
 
@@ -91,8 +92,9 @@ export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
   ...(i === 1 ? {
-    tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
-    models: { implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
+    stage: "review" as const,
+    tokens: { spec: { input: 5_000, output: 1_000, cacheRead: 0, cacheWrite: 0 }, research: { input: 8_000, output: 2_000, cacheRead: 0, cacheWrite: 0 }, design: { input: 6_000, output: 3_000, cacheRead: 0, cacheWrite: 0 }, implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
+    models: { spec: ["claude/claude-opus-5-5"], research: ["claude/claude-sonnet-5-5"], design: ["claude/claude-opus-5-5"], implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
   } : {}),
 }));
 
@@ -111,7 +113,8 @@ export function loadHeavyDemo(m: Model) {
   // Threads with a brief, moves and answers, and T2's agent at work with a long tool call.
   for (const t of heavyTasks) {
     m.addThread(t.id, { kind: "brief", text: long });
-    m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+    // T2's own rounds are below.
+    if (t.id !== "T2") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
   }
   m.answer("yes", "approved", "T1-m");
   m.answer("no", "rejected", "T2-m");
@@ -119,8 +122,20 @@ export function loadHeavyDemo(m: Model) {
   m.setBusy(true);
   for (let i = 0; i < 14; i++) m.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
   m.setBusy(false);
-  // Rounds with dividers, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
-  m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: Date.now() + 1 });
+  // T2: a build round, a review that asks for changes, a fix round and a second review, with long reviewer names.
+  const now = Date.now();
+  const done = (stage: "build" | "review", role: "research" | "design" | "implement", k: number) => m.addThread("T2", { kind: "result", stage, role, at: now + k, text: "Done." });
+  const review = (reviewer: string, verdict: string, k: number) => m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", at: now + k, text: "Reviewed." });
+  m.addThread("T2", { kind: "move", stage: "spec", text: "Moved to spec", at: now });
+  m.addThread("T2", { kind: "move", stage: "build", text: "Moved to build", at: now + 1 });
+  done("build", "research", 2); done("build", "design", 3); done("build", "implement", 4);
+  m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: now + 5 });
+  review("codex/gpt-6.2-codex-max", "changes", 6); review("claude/claude-opus-5-5", "pass", 7);
+  m.addThread("T2", { kind: "move", stage: "build", text: "Moved to build", at: now + 8 });
+  done("build", "implement", 9);
+  // Rounds with stage lines, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
+  m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: now + 10 });
+  review("codex/gpt-6.2-codex-max", "pass", 11); review("claude/claude-opus-5-5-" + "long".repeat(8), "pass", 12);
   m.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
   m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
   m.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
