@@ -98,9 +98,19 @@ test("a merge: block that doesn't read turns merging off", () => {
 test("parseMerge reads every setting and defaults to the user merging", () => {
   expect(parseMerge(undefined)).toEqual(defaultMerge);
   expect(defaultMerge.maxRisk).toBe("none");
-  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true })).toEqual({
-    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true,
+  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
+    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3,
   });
+});
+
+test("parseMerge reads checkRetries: missing is 1, a whole number 0 or more is kept, anything else is a problem", () => {
+  expect(parseMerge({ maxRisk: "low" }).checkRetries).toBe(1);
+  expect(defaultMerge.checkRetries).toBe(1);
+  expect(parseMerge({ maxRisk: "low", checkRetries: 0 })).toMatchObject({ checkRetries: 0, maxRisk: "low" });
+  expect(parseMerge({ maxRisk: "low", checkRetries: 4 }).checkRetries).toBe(4);
+  for (const bad of [-1, 1.5, "2", null, true]) {
+    expect(parseMerge({ maxRisk: "low", checkRetries: bad })).toMatchObject({ maxRisk: "none", problem: expect.stringContaining("merge.checkRetries") });
+  }
 });
 
 test("the hold message names each rule in words", () => {

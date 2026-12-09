@@ -494,6 +494,22 @@ export class Engine {
   }
 
   /**
+   * Ratchet's own send-back for a required check that still fails after its reruns. The same path as sendBack, but it
+   * doesn't count against MAX_ROUNDS. It happens once per task: a check that fails after it holds the PR for the user.
+   */
+  private async sendBackForChecks(task: Task, checks: string[], output: string) {
+    const names = checks.join(", ");
+    const note = `The PR's required ${checks.length > 1 ? "checks" : "check"} ${names} failed, and failed again after a rerun. Fix what they report, then finish with submit_build.\n\n${output}`;
+    await this.update(task, { checkSentBack: true, gate: undefined });
+    log("engine", "check_send_back", { pr: task.pr, checks }, task.id);
+    this.on.thread?.(task.id, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
+    await this.choice(task, "send_back", note, { by: "ratchet", checks });
+    this.feedback.set(task.id, note);
+    this.store.patchState(task.id, (s) => { s.note = note; });
+    await this.queue(task, `Ratchet sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
+  }
+
+  /**
    * The orchestrator's move for a blocked task whose worker needs more files. The task stays blocked until send_back.
    * A running worker's edit guard holds the old paths, so its session closes and the next round starts a new one.
    */
@@ -1831,6 +1847,27 @@ export class Engine {
         return this.blocked(task, "Couldn't merge the PR. " + String(e instanceof Error ? e.message : e));
       }
       if (head) result = await attempt(head);
+    }
+    // A failed check is rerun, then sent back to the worker, before the PR waits for you.
+    while (!byUser && !("error" in result) && !result.merged) {
+      const failed = result.reasons.find((r) => r.why === "failed-checks");
+      const head = result.head;
+      if (!failed || failed.why !== "failed-checks" || !head) break;
+      const used = task.checkReruns?.head === head ? task.checkReruns.count : 0;
+      if (used < this.workflow.merge.checkRetries) {
+        if (!this.forge.rerun) break;
+        const err = await this.forge.rerun(this.repo, task.pr!, failed.checks);
+        if (err) { log("engine", "check_rerun_failed", { pr: task.pr, checks: failed.checks, error: err }, task.id); break; }
+        await this.update(task, { checkReruns: { head, count: used + 1 } });
+        log("engine", "check_rerun", { pr: task.pr, checks: failed.checks, head, count: used + 1 }, task.id);
+        this.on.thread?.(task.id, `Reran failed ${failed.checks.length > 1 ? "checks" : "check"} ${failed.checks.join(", ")} (rerun ${used + 1} of ${this.workflow.merge.checkRetries}).`);
+        result = await attempt(head);
+        continue;
+      }
+      if (task.checkSentBack || !this.forge.failures) break;
+      const output = await this.forge.failures(this.repo, task.pr!, failed.checks);
+      if (!output) break;
+      return this.sendBackForChecks(task, failed.checks, output);
     }
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {

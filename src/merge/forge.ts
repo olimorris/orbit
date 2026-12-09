@@ -16,6 +16,13 @@ export type Forge = {
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
   merge(cwd: string, pr: string, sha: string): Promise<string | undefined>;
+  /**
+   * Reruns the named failed checks on the PR's head. Returns why it couldn't (a check that isn't a GitHub Actions run, say),
+   * or undefined once they're running again. A forge without it can't rerun.
+   */
+  rerun?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
+  /** The output of the named failed checks, trimmed, or undefined when it can't be read. A forge without it can't send a check back. */
+  failures?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
   /** Closes the PR and deletes its branch on the remote. The local branch stays. Returns what failed, or undefined. */
   close(cwd: string, pr: string, branch: string): Promise<string | undefined>;
 };
@@ -72,7 +79,50 @@ async function mergeMethod(cwd: string): Promise<"squash" | "merge" | "rebase"> 
   return a?.squashMergeAllowed ? "squash" : a?.mergeCommitAllowed ? "merge" : a?.rebaseMergeAllowed ? "rebase" : "squash";
 }
 
+const LOG_LIMIT = 6000;
+const runOf = (url?: string) => url?.match(/\/actions\/runs\/(\d+)/)?.[1];
+
+/** The workflow run of each named failed check, or the name of one that has none (not a GitHub Actions check). */
+async function runsOf(cwd: string, pr: string, names: string[]): Promise<{ runs: string[] } | { missing: string }> {
+  const v = await ghJson(cwd, ["pr", "view", pr, "--json", "statusCheckRollup"]);
+  const rollup: (Rollup & { detailsUrl?: string })[] = v?.statusCheckRollup ?? [];
+  const runs = new Set<string>();
+  for (const n of names) {
+    const run = rollup.filter((c) => (c.name || c.context) === n && c.__typename !== "StatusContext").map((c) => runOf(c.detailsUrl)).find(Boolean);
+    if (!run) return { missing: n };
+    runs.add(run);
+  }
+  return { runs: [...runs] };
+}
+
 export const ghForge: Forge = {
+  async rerun(cwd, pr, names) {
+    const found = await runsOf(cwd, pr, names);
+    if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Ratchet can't rerun it`;
+    for (const run of found.runs) {
+      const r = await gh(cwd, ["run", "rerun", run, "--failed"]);
+      if (r.exitCode !== 0) return `couldn't rerun run ${run}: ` + (r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`);
+    }
+    // GitHub takes a moment to show the new run. Until it does, the gate would read the old failure.
+    for (let i = 0; i < 15; i++) {
+      await Bun.sleep(2000);
+      const v = await ghForge.view(cwd, pr);
+      if (v && !v.checks.some((c) => names.includes(c.name) && c.state === "fail")) break;
+    }
+    return undefined;
+  },
+  async failures(cwd, pr, names) {
+    const found = await runsOf(cwd, pr, names);
+    if ("missing" in found) return undefined;
+    const out: string[] = [];
+    for (const run of found.runs) {
+      const r = await gh(cwd, ["run", "view", run, "--log-failed"]);
+      if (r.exitCode === 0) out.push(r.stdout.toString().trim());
+    }
+    const text = out.filter(Boolean).join("\n\n");
+    // The end of a log is where the failure is.
+    return text ? (text.length > LOG_LIMIT ? "...\n" + text.slice(-LOG_LIMIT) : text) : undefined;
+  },
   open: openPr,
   async view(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,mergeable,statusCheckRollup"]);
