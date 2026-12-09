@@ -620,6 +620,28 @@ export class Engine {
   }
 
   /**
+   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths and `after`.
+   * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
+   */
+  async recreateTask(id: string, reason: string): Promise<{ old: Task; copy: Task; waiting: string[] }> {
+    const old = await this.store.load(id);
+    if (!old) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (old.status === "done") throw new Error(`${id} is already done, so it can't be recreated.`);
+    const brief = (await this.store.read(id, "brief.md")) ?? "";
+    const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
+    const copy = await this.createTask({ title: old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: old.after });
+    // Dependents move to the copy first, or dropping the old task would block them.
+    const waiting: string[] = [];
+    for (const t of await this.store.list()) {
+      if (t.id === id || t.id === copy.id || t.status === "done" || t.status === "dropped" || !t.after?.includes(id)) continue;
+      await this.update(t, { after: [...new Set(t.after.map((a) => (a === id ? copy.id : a)))], status: t.status });
+      waiting.push(t.id);
+    }
+    if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`);
+    return { old, copy, waiting };
+  }
+
+  /**
    * The spec agent drafts the spec from the brief, or revises it after the user's reply. It hands the spec in by
    * calling submit_spec: it's stored as spec.md, and comes to the user as a new message. The session stays open for
    * the user's next reply.

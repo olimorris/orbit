@@ -1469,3 +1469,36 @@ test("a failed check the forge can't rerun is held for the user", async () => {
   expect(r.prompts.length).toBe(1);
   expect((await r.store.load("T1"))!.checkSentBack).toBeUndefined();
 });
+
+test("recreate_task drops the task, copies it, and moves a queued dependent to the copy", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: ownFile, slow: 100 }));
+  await h.engine.createTask({ title: "a", brief: "Do a.", owned: ["src/T1.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => !!h.tasks.get("T1")?.branch);
+  const old = (await h.store.load("T1"))!;
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "queued", owned: ["src/T2.ts"], after: ["T1"] });
+  const r = await h.engine.recreateTask("T1", "wrong approach");
+  expect(r.copy.id).toBe("T3");
+  expect(r.waiting).toEqual(["T2"]);
+  expect((await h.store.load("T1"))?.status).toBe("dropped");
+  expect(await h.store.load("T3")).toMatchObject({ title: "a", owned: ["src/T1.ts"] });
+  expect(await h.store.read("T3", "brief.md")).toBe(`Do a.\n\nRecreated from T1, because wrong approach. Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.\n`);
+  await Bun.sleep(100);
+  const dep = (await h.store.load("T2"))!;
+  expect(dep.after).toEqual(["T3"]);
+  expect(dep.status).toBe("queued");
+  expect(dep.note ?? "").not.toContain("dropped");
+});
+
+test("recreate_task refuses a done or missing task, and copies an already dropped one", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "done", owned: ["src/a.ts"] });
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "dropped", owned: ["src/b.ts"], after: ["T1"] });
+  await h.store.write("T2", "brief.md", "Do b.");
+  await expect(h.engine.recreateTask("T1", "x")).rejects.toThrow("T1 is already done");
+  await expect(h.engine.recreateTask("T9", "x")).rejects.toThrow("There's no task T9");
+  expect((await h.store.list()).map((t) => t.id)).toEqual(["T1", "T2"]);
+  const r = await h.engine.recreateTask("T2", "back");
+  expect(r.copy).toMatchObject({ title: "b", owned: ["src/b.ts"], after: ["T1"] });
+  expect(await h.store.read(r.copy.id, "brief.md")).toBe("Do b.\n\nRecreated from T2, because back.\n");
+});
