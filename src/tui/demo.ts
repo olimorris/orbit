@@ -146,7 +146,9 @@ export function loadHeavyDemo(m: Model) {
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
   m.stream("Here's the split. Three things to know first:\n\n- T12 and T13 both own src/engine/queue.ts, so T13 waits on T12. The task list says \"waits on T12\" under it.\n- Shared docs stay out of the overlap check.\n- The log shows the fight started at 14:02:\n\n```\n14:02:11 queue_wait T13 paths=[src/engine/queue.ts,docs/GLOSSARY.md,docs/ROADMAP.md,src/engine/locks.ts,src/engine/queue/nested/part-3.ts] holder=T12\n14:02:11 queue_wait T12 paths=[docs/GLOSSARY.md] holder=T13\n```");
   m.say("Build it");
-  m.stream("Working on it.");
+  // A reply with a short code block and a long log block, whose lines are longer than any terminal.
+  const log = Array.from({ length: 12 }, (_, i) => `14:0${i % 10}:${10 + i} queue: T13 held by T12, both own src/engine/queue.ts, so ${"T13 stays queued, ".repeat(6)}step ${i}`).join("\n");
+  m.stream("Working on it. The first check is the queue's own test:\n\n```sh\nbun test test/queue.test.ts\n```\n\nAnd this is the log from the fight, which shows why T13 waited:\n\n```\n" + log + "\n```\n\nI'll start with T12.");
   for (const t of heavyTasks.slice(0, 12)) {
     m.message({ id: t.id + "-m", taskId: t.id, stage: t.stage, from: "Reviewers and the orchestrator", title: t.id + " " + long + " - review ready",
       actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
@@ -162,6 +164,8 @@ export function loadHeavyDemo(m: Model) {
   // A turn in the chat with long tool calls.
   m.setBusy(true);
   for (let i = 0; i < 14; i++) m.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
+  m.tool("chat-run", "Run cd /Users/oli/work/ratchet/.ratchet/state/worktrees/T12 && bun test test/queue.test.ts test/engine.test.ts --timeout 20000 --bail --coverage --reporter=junit --reporter-outfile=/tmp/junit/queue-and-engine-results.xml", "completed");
+  m.tool("chat-bad", "Edit src/engine/queue.ts", "failed");
   m.setBusy(false);
   // T2: a build round, a review that asks for changes, a fix round and a second review, with long reviewer names.
   const now = Date.now();
@@ -215,7 +219,7 @@ function heavyExtras(m: Model) {
     summary: "Checks failed on the last round: `bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx` exits 2.\n\n```\n" + errors + "\n```" });
   // A worker's storm of tool calls: long pipelines, a heredoc, a deep path, failures.
   const calls = [
-    "Run rg -n \"createSignal\\(\" src/tui | grep -v test | awk -F: '{print $1}' | sort | uniq -c | sort -rn | head -20",
+    "Run cd /Users/oli/work/ratchet/.ratchet/state/worktrees/T24 && rg -n \"createSignal\\(\" src/tui | grep -v test | awk -F: '{print $1}' | sort | uniq -c | sort -rn | head -20",
     "Run bun test test/panel.test.tsx test/layout.test.tsx --timeout 20000 --bail",
     "Edit src/tui/components/thread/very/deeply/nested/message-renderer.tsx",
     "Write test/fixtures/heavy-run/tasks/T26/thread-with-every-kind-of-message.jsonl",
@@ -223,6 +227,7 @@ function heavyExtras(m: Model) {
     "Run git diff --stat origin/main...HEAD -- src/tui",
     "Fetch https://github.com/sst/opentui/blob/main/packages/core/src/renderables/Text.ts#L212",
     "Read src/tui/panel.tsx",
+    "Run bun test " + Array.from({ length: 14 }, (_, i) => `test/queue-${i}.test.ts`).join(" ") + " --timeout 20000",
   ];
   for (let i = 0; i < 142; i++) m.feed("T24", { kind: "tool", id: "s" + i, title: calls[i % calls.length]!, status: i % 37 === 1 ? "failed" : "completed" });
   m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The track width was read from the theme before the palette loaded, so every track came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });

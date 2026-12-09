@@ -10,10 +10,12 @@ import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
-import type { Task } from "./model.ts";
+import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railWidth } from "./panel.tsx";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
+import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, ThreadStatus, answerColour, answerMark } from "./thread.tsx";
+export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
 export { RAIL_NARROW, RAIL_WIDE, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
@@ -108,10 +110,35 @@ function createMarkdownStyle() {
   }, renderer.nativeScene); made.push(s); return s; });
 }
 
-export function Md(props: { text: string; streaming?: boolean; marginTop?: number }) {
+/** A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6 and counts the rest. */
+function CodeBlock(props: { lines: string[]; width: number; marginTop?: number }) {
+  const shown = () => codeRows(props.lines, props.width - 2);
+  return (
+    <box flexDirection="column" marginTop={props.marginTop}>
+      <Index each={shown().rows}>{(r) => <text fg={colour.dim} wrapMode="none">{"│ " + r()}</text>}</Index>
+      <Show when={shown().more}><text fg={colour.dim} wrapMode="none">{"│ … " + shown().more + " more lines"}</text></Show>
+    </box>
+  );
+}
+
+/** Markdown. Prose wraps in `width`. A fenced code block never wraps: see CodeBlock. */
+export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number }) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs the App's MarkdownStyle");
-  return <markdown content={props.text} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={props.marginTop} />;
+  const blocks = createMemo(() => mdBlocks(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  return (
+    <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
+      <Index each={blocks()}>
+        {(b, i) => (
+          <Show when={b().kind === "code" ? (b() as { lines: string[] }) : undefined} fallback={
+            <markdown content={(b() as { text: string }).text} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
+          }>
+            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} />}
+          </Show>
+        )}
+      </Index>
+    </box>
+  );
 }
 
 
@@ -127,7 +154,9 @@ const inputKeys: KeyBinding[] = [
 /** The input's own keys, for the key list. */
 const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
 /** The message box grows with what you type, up to this many lines. */
-const MAX_INPUT_LINES = 8;
+const MAX_INPUT_LINES = 6;
+/** A text paste over this many lines goes in as [Pasted N lines]. */
+const PASTE_LINES = 10;
 
 /** Under these the screen only says to make the terminal bigger. */
 export const MIN_COLUMNS = 60;
@@ -200,20 +229,6 @@ function Welcome(props: { width: number }) {
 /** Tokens, short: 950, 45k, 1.2M. */
 export const shortTokens = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(1) + "M");
 
-/** Shortens s to n columns with an ellipsis. */
-const graphemes = new Intl.Segmenter();
-export const clip = (s: string, n: number) => {
-  if (n <= 0) return "";
-  if (Bun.stringWidth(s) <= n) return s;
-  let out = "", w = 0;
-  for (const { segment: ch } of graphemes.segment(s)) {
-    const cw = Bun.stringWidth(ch);
-    if (w + cw > n - 1) break;
-    out += ch; w += cw;
-  }
-  return out + "…";
-};
-
 /**
  * What sits on the input's rule: tasks working, the orchestrator's adapter and model, the tokens in its context now, and how full that
  * context is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
@@ -226,7 +241,7 @@ export function ruleStatus(room: number, working: number, tokens: number, agent 
 }
 
 /** Ratchet's and the orchestrator's background steps: tool calls, notices and records of your answers. */
-const background = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "shell";
+const background = (k: string) => k === "tool" || k === "fold" || k === "earlier" || k === "notice" || k === "record" || k === "shell";
 
 /**
  * Splits the chat into what you read and what went on in the background. Consecutive background steps share one
@@ -243,17 +258,32 @@ export function groupItems(kinds: string[]): { activity: boolean; items: number[
 }
 
 /** One thing the chat draws: an item, by its index, or a turn's folded tool calls. */
-export type ChatEntry = { kind: ChatItem["kind"]; at: number; folded?: number };
+export type ChatEntry = { kind: ChatItem["kind"]; at: number; folded?: number; turn?: number; earlier?: number };
 
-/** The chat as drawn. Folded, each turn's tool calls are one entry, where its first call was. */
+/**
+ * The chat as drawn. Folded, each turn's tool calls are one entry, where its first call was. Shown, each turn lists its
+ * last 12 calls, under an `↑ N earlier` entry when there are more.
+ */
 export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] {
   const out: ChatEntry[] = [];
   const folds = new Map<number | undefined, ChatEntry>();
+  const total = new Map<number | undefined, number>();
+  for (const item of items) if (item.kind === "tool") total.set(item.turn, (total.get(item.turn) ?? 0) + 1);
+  const seen = new Map<number | undefined, number>();
   items.forEach((item, at) => {
-    if (item.kind !== "tool" || showTools) { out.push({ kind: item.kind, at }); return; }
+    if (item.kind !== "tool") { out.push({ kind: item.kind, at }); return; }
+    if (showTools) {
+      const n = seen.get(item.turn) ?? 0;
+      seen.set(item.turn, n + 1);
+      const hidden = Math.max(0, total.get(item.turn)! - TOOLS_SHOWN);
+      if (n < hidden) return;
+      if (hidden && n === hidden) out.push({ kind: "tool", at, earlier: hidden });
+      out.push({ kind: "tool", at });
+      return;
+    }
     const fold = folds.get(item.turn);
     if (fold) { fold.folded!++; return; }
-    const first: ChatEntry = { kind: "tool", at, folded: 1 };
+    const first: ChatEntry = { kind: "tool", at, folded: 1, turn: item.turn };
     folds.set(item.turn, first);
     out.push(first);
   });
@@ -275,8 +305,21 @@ export function Tab(props: { label: string; active: boolean; count?: number; onC
   );
 }
 
+/** One tool call, one line: time, verb, target, then the result at the right end. */
+function ToolLine(props: { item: ToolRef; width: number }) {
+  const l = () => toolLine(props.item, props.width);
+  return (
+    <text fg={colour.dim} wrapMode="none">
+      {l().time}
+      <span style={{ fg: colour.text }}>{l().verb}</span>
+      {l().target + l().gap}
+      <span style={{ fg: l().failed ? colour.blocked : colour.dim }}>{l().result}</span>
+    </text>
+  );
+}
+
 /** One background step. With a width, it stays on one line and is cut with …, like a list row. */
-export function ActivityLine(props: { item: ChatItem; width?: number }) {
+export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const wrap = () => (props.width ? "none" : "word");
@@ -291,7 +334,17 @@ export function ActivityLine(props: { item: ChatItem; width?: number }) {
         )}
       </Match>
       <Match when={props.item.kind === "tool" && props.item}>
-        {(it) => <text fg={colour.faint} wrapMode={wrap()}>{fit((it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + oneLine(it().title))}</text>}
+        {(it) => <ToolLine item={it()} width={props.width ?? 80} />}
+      </Match>
+      <Match when={props.item.kind === "fold" && props.item}>
+        {(it) => (
+          <text fg={colour.dim} wrapMode="none">
+            <For each={foldSpans((it() as { tools: ToolRef[] }).tools, props.width ?? 80)}>{(s) => <span style={{ fg: s.fail ? colour.blocked : colour.dim }}>{s.text}</span>}</For>
+          </text>
+        )}
+      </Match>
+      <Match when={props.item.kind === "earlier" && props.item}>
+        {(it) => <text fg={colour.dim} wrapMode="none">{clip(earlierText((it() as { n: number }).n), props.width ?? 80)}</text>}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => (
@@ -375,7 +428,7 @@ function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; widt
   );
 }
 
-export function Item(props: { item: ChatItem; model: Model; youBg?: string; last: boolean }) {
+export function Item(props: { item: ChatItem; model: Model; youBg?: string; last: boolean; width: number }) {
   return (
     <Switch>
       <Match when={props.item.kind === "you" && props.item}>
@@ -387,10 +440,7 @@ export function Item(props: { item: ChatItem; model: Model; youBg?: string; last
         )}
       </Match>
       <Match when={props.item.kind === "orchestrator" && props.item}>
-        {(it) => <Md text={it().text} marginTop={1} streaming={props.last && props.model.state.busy} />}
-      </Match>
-      <Match when={props.item.kind === "tool" && props.item}>
-        {(it) => <text fg={colour.dim}>{"  " + (it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title}</text>}
+        {(it) => <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />}
       </Match>
       <Match when={props.item.kind === "warning" && props.item}>
         {(it) => <text fg={colour.needsYou} marginTop={1}>{"⚠ " + it().text}</text>}
@@ -427,7 +477,17 @@ export function App(props: AppProps) {
   let pasted: Image[] = [];
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
   let draft = 0;
-  const clearInput = () => { draft++; input?.setText(""); pasted = []; };
+  // Text pastes over PASTE_LINES lines, which stand in the input as [Pasted N lines]. Cleared like the images.
+  let longPastes: { lines: number; text: string }[] = [];
+  const clearInput = () => { draft++; input?.setText(""); pasted = []; longPastes = []; };
+  /** The text pastes whose placeholders are still in the text, put back. A placeholder takes the oldest unused paste of its length. */
+  const pastesIn = (text: string) => {
+    const left = [...longPastes];
+    return text.replace(/\[Pasted (\d+) lines\]/g, (all, n) => {
+      const at = left.findIndex((p) => p.lines === Number(n));
+      return at === -1 ? all : left.splice(at, 1)[0]!.text;
+    });
+  };
   /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
     const used = new Map<number, number>();
@@ -460,6 +520,15 @@ export function App(props: AppProps) {
   };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
     const text = new TextDecoder().decode(e.bytes);
+    // A long text goes in as a placeholder. The agent gets the whole text when the message is sent.
+    const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
+    if (lines > PASTE_LINES) {
+      e.preventDefault();
+      longPastes.push({ lines, text });
+      log("tui", "paste_text", { lines, chars: text.length });
+      input?.insertText(`[Pasted ${lines} lines]`);
+      return;
+    }
     // Text that isn't an image's path pastes as usual.
     if (!mayBeImage(text)) return;
     e.preventDefault();
@@ -468,7 +537,8 @@ export function App(props: AppProps) {
   const send = () => {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
-    const { text, images } = imagesIn(typed);
+    const { text: shown, images } = imagesIn(typed);
+    const text = pastesIn(shown);
     // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
     const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     const matches = s.screen === "chat" && mcpArgs === undefined ? slashMatches(text, s.commands) : [];
@@ -521,7 +591,7 @@ export function App(props: AppProps) {
   let threadScroll: ScrollBoxRenderable | undefined;
   /** An input you emptied is a new draft. */
   const onEdit = () => {
-    if (!input?.plainText) { pasted = []; draft++; }
+    if (!input?.plainText) { pasted = []; longPastes = []; draft++; }
     measureInput();
   };
   const measureInput = () => {
@@ -754,7 +824,9 @@ export function App(props: AppProps) {
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
+  // Past one line, the rule says how many lines the input has.
+  const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (m.waitingTasks().length ? " ◆ " + m.waitingTasks().length : "") + " ");
   const runState = () => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
@@ -824,12 +896,12 @@ export function App(props: AppProps) {
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
               <Index each={groups()}>
                 {(g) => (
-                  <Show when={g().activity} fallback={<Item item={s.items[g().entries[0]!.at]!} model={m} youBg={colour.you} last={g().entries[0]!.at === s.items.length - 1} />}>
+                  <Show when={g().activity} fallback={<Item item={s.items[g().entries[0]!.at]!} model={m} youBg={colour.you} last={g().entries[0]!.at === s.items.length - 1} width={chatWidth()} />}>
                     <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                       <Index each={g().entries}>
                         {(e) => (
-                          <Show when={e().folded} fallback={<ActivityLine item={s.items[e().at]!} width={s.items[e().at]!.kind === "tool" ? chatWidth() - 2 : undefined} />}>
-                            {(n) => <ActivityLine item={{ kind: "notice", text: foldedTools(n()) }} width={chatWidth() - 4} />}
+                          <Show when={e().folded || e().earlier} fallback={<ActivityLine item={s.items[e().at]!} width={s.items[e().at]!.kind === "tool" ? chatWidth() - 2 : undefined} />}>
+                            <ActivityLine item={e().folded ? { kind: "fold", tools: s.items.flatMap((x) => (x.kind === "tool" && x.turn === e().turn ? [{ title: x.title, status: x.status }] : [])) } : { kind: "earlier", n: e().earlier! }} width={chatWidth() - 2} />
                           </Show>
                         )}
                       </Index>
@@ -863,7 +935,7 @@ export function App(props: AppProps) {
               <Show when={replyLabel()}>
                 <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying ? colour.needsYou : colour.dim} />
               </Show>
-              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
+              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
             </box>
             <textarea
               ref={(el: TextareaRenderable) => (input = el)}
