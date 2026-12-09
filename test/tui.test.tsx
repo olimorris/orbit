@@ -1289,10 +1289,10 @@ test("a thread with unread events opens with the new marker at the top on tab, a
   await toTasks(t);
   await settle(t);
   atMarker(t);
-  const opened = t.captureCharFrame();
+  const opened = still(t.captureCharFrame());
   t.mockInput.pressKey("d", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).not.toBe(opened);
+  expect(still(t.captureCharFrame())).not.toBe(opened);
   expect(t.captureCharFrame()).not.toContain("── new ──");
   expect(t.captureCharFrame()).not.toContain("old 39");
 });
@@ -1586,7 +1586,8 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   const t = await setup(130);
   t.model.openThread("T3");
   await settle(t);
-  const thread = t.captureCharFrame();
+  // The spinners turn on a timer, so frames are compared with them stilled.
+  const thread = still(t.captureCharFrame());
   expect(thread).not.toContain("cache reads");
   t.mockInput.pressKey("c");
   await settle(t);
@@ -1594,7 +1595,7 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   expect(t.captureCharFrame()).toMatch(/total +176k +1\.6M/);
   t.mockInput.pressKey("c");
   await settle(t);
-  expect(t.captureCharFrame()).toBe(thread);
+  expect(still(t.captureCharFrame())).toBe(thread);
   t.mockInput.pressKey("c");
   await settle(t);
   t.mockInput.pressKey(KeyCodes.ESCAPE);
@@ -1788,10 +1789,10 @@ test("the status line sits dim under the thread's header, and stays there as the
   const { colour } = await import("../src/tui/theme.ts");
   const { parseColor } = await import("@opentui/core");
   expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
-  const body = t.captureCharFrame();
+  const body = still(t.captureCharFrame());
   t.mockInput.pressKey("u", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).not.toBe(body);
+  expect(still(t.captureCharFrame())).not.toBe(body);
   expect(top()).toEqual(before);
 });
 
