@@ -5,7 +5,7 @@ import { isConflict, type Forge, type PrView } from "./forge.ts";
 import { mergeGate, reasonText, type Change, type Check, type MergeConfig, type Reason, type Risk } from "./gate.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
-export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[]; checks?: Check[] }
+export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
   /** conflict is there when the PR conflicts with its base, naming that branch. */
   | { error: string; conflict?: { base?: string } };
 
@@ -101,7 +101,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
       merge: o.merge, risk: o.risk, overruled: o.overruled, required, checks: settled.checks, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
-    if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks);
+    if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);
     return finish(o, settled, "gate");
   });
 }
@@ -118,9 +118,9 @@ async function conflicted(o: AttemptInput, view: PrView): Promise<Attempt> {
   return { error, conflict: { base } };
 }
 
-function hold(o: AttemptInput, reasons: Reason[], checks?: Check[]): Attempt {
+function hold(o: AttemptInput, reasons: Reason[], checks?: Check[], head?: string): Attempt {
   log("engine", "gate_hold", { pr: o.pr, risk: o.risk, reasons: reasons.map(reasonText) }, o.task);
-  return { merged: false, reasons, ...(checks ? { checks } : {}) };
+  return { merged: false, reasons, ...(checks ? { checks } : {}), ...(head ? { head } : {}) };
 }
 
 async function finish(o: AttemptInput, view: PrView, by: "gate" | "user"): Promise<Attempt> {

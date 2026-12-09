@@ -1393,3 +1393,79 @@ test("a task a halt stopped carries on at start when the halt was lifted while R
   expect(h.cards).toEqual([]);
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
 });
+
+/** A task whose PR the gate holds on a failed check `ci`. `fails` says whether ci still fails, given the reruns so far. */
+async function failedCheckRun(o: { retries: number; fails: (reruns: number) => boolean; rerun?: boolean; failures?: boolean }) {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  const calls = { reruns: 0, merges: 0 };
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.fails(calls.reruns) ? "fail" : "pass" }] }),
+    required: async () => ["ci"],
+    merge: async () => { calls.merges++; return undefined; },
+    close: async () => undefined,
+    ...(o.rerun === false ? {} : { rerun: async () => { calls.reruns++; return undefined; } }),
+    ...(o.failures === false ? {} : { failures: async () => "FAILING OUTPUT: expected 1, got 2" }),
+  };
+  const cards: Card[] = [];
+  const thread: string[] = [];
+  const prompts: string[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: o.retries } }, store,
+    fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {}, thread: (_id, t) => thread.push(t) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  return { calls, cards, thread, prompts, tasks, store };
+}
+
+test("a failed check that passes after a rerun is merged by the gate, with no send-back and no question", async () => {
+  const r = await failedCheckRun({ retries: 1, fails: (n) => n < 1 });
+  await until(() => r.tasks.get("T1")?.status === "done");
+  expect(r.calls).toEqual({ reruns: 1, merges: 1 });
+  expect(r.cards.filter((c) => c.id.includes("-merge-"))).toEqual([]);
+  expect(r.prompts.length).toBe(1);
+  expect(r.thread.some((t) => t.startsWith("Reran failed check ci"))).toBe(true);
+  const t = (await r.store.load("T1"))!;
+  expect(t.sentBack ?? 0).toBe(0);
+  expect(t.checkReruns).toEqual({ head: "abc123", count: 1 });
+});
+
+test("a check that fails again after its reruns goes back to the worker, once, without using a send-back", async () => {
+  const r = await failedCheckRun({ retries: 1, fails: () => true });
+  // The worker's second prompt is the send-back. After it the check fails again, and the PR waits for the user.
+  await until(() => r.cards.some((c) => c.id.includes("-merge-")));
+  expect(r.prompts.length).toBe(2);
+  expect(r.prompts[1]).toContain("ci");
+  expect(r.prompts[1]).toContain("FAILING OUTPUT: expected 1, got 2");
+  expect(r.calls.reruns).toBe(1);
+  expect(r.thread.some((t) => t.startsWith("Sent back to the worker"))).toBe(true);
+  const t = (await r.store.load("T1"))!;
+  expect(t.sentBack ?? 0).toBe(0);
+  expect(t.checkSentBack).toBe(true);
+  expect(t.gate?.reasons).toContainEqual({ why: "failed-checks", checks: ["ci"] });
+  expect(r.calls.merges).toBe(0);
+});
+
+test("with checkRetries 0 a failed check is sent back at once, with no rerun", async () => {
+  const r = await failedCheckRun({ retries: 0, fails: () => true });
+  await until(() => r.prompts.length === 2);
+  expect(r.calls.reruns).toBe(0);
+  expect(r.prompts[1]).toContain("FAILING OUTPUT");
+});
+
+test("a failed check the forge can't rerun is held for the user", async () => {
+  const r = await failedCheckRun({ retries: 1, fails: () => true, rerun: false });
+  await until(() => r.cards.some((c) => c.id.includes("-merge-")));
+  expect(r.prompts.length).toBe(1);
+  expect((await r.store.load("T1"))!.checkSentBack).toBeUndefined();
+});

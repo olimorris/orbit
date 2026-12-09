@@ -67,6 +67,10 @@ export type Task = {
   priority?: number;
   /** When the stage or step the task is in began, in ms. */
   stepAt?: number;
+  /** Reruns of failed checks Ratchet made on the PR's head `head`. A new head starts again. */
+  checkReruns?: { head: string; count: number };
+  /** Ratchet already sent the task back for a failed check. It does so once: a check that fails after it holds the PR for you. */
+  checkSentBack?: boolean;
   /** What the merge gate saw when it held the PR. */
   gate?: GateEvidence;
   /** The check that failed last. */

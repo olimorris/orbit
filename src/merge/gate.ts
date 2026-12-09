@@ -16,6 +16,8 @@ export type MergeConfig = {
   cooldown: number;
   /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
   required?: string[];
+  /** Times Ratchet reruns a failed check on a PR's head before sending the task back. 0 means no rerun. */
+  checkRetries: number;
   /** A repo with no required checks and no CI merges on the reviewers' word alone. */
   withoutChecks: boolean;
   /** Set when the block couldn't be read. Merging is off until it's fixed. */
@@ -23,7 +25,7 @@ export type MergeConfig = {
 };
 
 export const DEFAULT_PER_RUN = 3;
-export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun: DEFAULT_PER_RUN, cooldown: 0, withoutChecks: false };
+export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun: DEFAULT_PER_RUN, cooldown: 0, withoutChecks: false, checkRetries: 1 };
 
 /** Reads the `merge:` block. A bad value turns merging off, so a typo never lets Ratchet merge. */
 export function parseMerge(raw: unknown): MergeConfig {
@@ -38,9 +40,9 @@ export function parseMerge(raw: unknown): MergeConfig {
     if (v === undefined) return undefined;
     return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
   };
-  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), perRun = count("perRun", 1);
+  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), perRun = count("perRun", 1), checkRetries = count("checkRetries", 0);
   const cooldown = m.cooldown === undefined ? 0 : m.cooldown;
-  for (const v of [maxLines, maxFiles, perRun]) if (v instanceof Error) return bad(v.message);
+  for (const v of [maxLines, maxFiles, perRun, checkRetries]) if (v instanceof Error) return bad(v.message);
   if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
   const list = (key: string): string[] | undefined | Error => {
     const v = m[key];
@@ -58,6 +60,7 @@ export function parseMerge(raw: unknown): MergeConfig {
     cooldown,
     ...(required ? { required: required as string[] } : {}),
     withoutChecks: m.withoutChecks === true,
+    checkRetries: (checkRetries as number | undefined) ?? 1,
   };
 }
 

@@ -104,6 +104,8 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.
 
+When a required check fails, Ratchet reruns it on GitHub, up to `merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
+
 The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Ratchet updates the open PR.
 
 ### Hooks
@@ -317,6 +319,7 @@ stages:
     maxRisk: low       # the default, none, means you merge every PR
     protect: [".github/workflows/**"]
     maxLines: 400
+    checkRetries: 1    # reruns of a failed check before it goes back to the worker. The default is 1
 ```
 
 `commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. `plain` uses the title as written. Any other value counts as `conventional`.
