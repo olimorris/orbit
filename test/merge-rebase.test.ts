@@ -1,0 +1,143 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import type { Forge, PrView } from "../src/merge/forge.ts";
+import { push } from "../src/tasks/git.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { githubOrigin } from "./fixtures/origin.ts";
+
+setDefaultTimeout(60_000);
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+const tmp = () => mkdtemp(join(tmpdir(), "ratchet-mr-"));
+const until = async (f: () => boolean, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!f()) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
+};
+const remote = async (repo: string, branch: string) => (await $`git ls-remote --heads origin ${branch}`.cwd(repo).text()).split("\t")[0]!;
+
+/** T1 and T2 both held at merge. Approving T1 merges it on a fake forge, which moves main and says what T2's PR is. */
+async function two(mergeable: string[]) {
+  const repo = await tmp();
+  const origin = await tmp();
+  await $`git init -q --bare -b main`.cwd(origin).quiet();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
+  await githubOrigin(repo, origin);
+  await push(repo, "main");
+
+  const branches = new Map<string, { cwd: string; branch: string }>();
+  let moved = false;
+  const asked: string[] = [];
+  const rebased: { sha?: string } = {};
+  const merges: string[] = [];
+  const forge: Forge = {
+    async open(cwd, branch) { await push(cwd, branch); const url = `https://example.test/pr/${branches.size + 1}`; branches.set(url, { cwd, branch }); return url; },
+    async view(_cwd, pr): Promise<PrView> {
+      const b = branches.get(pr)!;
+      const sha = await remote(b.cwd, b.branch);
+      if (pr.endsWith("/2") && moved) { rebased.sha ??= sha; asked.push(sha); }
+      // After T1's merge, T2's PR reads each answer in turn, then the last one for good.
+      // Once T2's branch has been rebased, it merges cleanly.
+      const m = pr.endsWith("/2") && moved && sha === rebased.sha ? mergeable[Math.min(asked.length - 1, mergeable.length - 1)] : "MERGEABLE";
+      return { state: "OPEN", sha, base: "main", mergeable: m, checks: [{ name: "ci", state: "pass" }] };
+    },
+    async required() { return ["ci"]; },
+    async merge(_cwd, pr, sha) {
+      merges.push(pr + "@" + sha);
+      if (pr.endsWith("/1")) {
+        await Bun.write(join(repo, "README.md"), "main\n");
+        await $`git add . && git commit -qm moved`.cwd(repo).quiet();
+        await push(repo, "main");
+        moved = true;
+      }
+      return undefined;
+    },
+    async close() { return undefined; },
+  };
+  const prompts: string[] = [];
+  const cards: Card[] = [];
+  const thread: string[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const agents: StartAgent = async (a) => ({
+    async prompt(text: string) {
+      if (a.instructions?.includes("You are a spec agent")) await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
+      else if (a.instructions?.includes("You are a reviewer")) await callTool(a, "submit_verdict", verdictArgs("approve"));
+      else {
+        prompts.push(text);
+        await Bun.write(join(a.cwd, "README.md"), text.includes("Ratchet is rebasing") ? "both\n" : "task\n");
+        await callTool(a, "submit_build", { summary: "Done." });
+      }
+      a.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
+  });
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [] } };
+  const engine = new Engine(repo, workflow, store, agents,
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 2, checkWait: { total: 3, every: 1 } }, forge);
+  servers.push(serveMcp(engine, store));
+  await engine.createTask({ title: "Add a", brief: "a", owned: ["README.md"] });
+  await engine.createTask({ title: "Add b", brief: "b", owned: ["README.md"] });
+  await until(() => cards.some((c) => c.id.startsWith("T1-merge-")) && cards.some((c) => c.id.startsWith("T2-merge-")));
+  const t2 = (await store.load("T2"))!;
+  const before = await remote(repo, t2.branch!);
+  const mergeT1 = async () => {
+    await engine.decide(cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
+    await until(() => tasks.get("T1")?.status === "done");
+  };
+  return { repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow };
+}
+
+test("a held PR that a merge makes conflict is rebased, resolved by the worker and sent through the gate", async () => {
+  const s = await two(["CONFLICTING"]);
+  await s.mergeT1();
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(true);
+  expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
+  expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect((await s.store.load("T2"))!.sentBack ?? 0).toBe(0);
+  expect(s.thread.some((t) => t.startsWith("T2:") && t.includes("made this PR conflict"))).toBe(true);
+});
+
+test("a PR that's UNKNOWN at first is rebased once GitHub says it conflicts", async () => {
+  const s = await two(["UNKNOWN", "CONFLICTING"]);
+  await s.mergeT1();
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
+});
+
+for (const answer of ["MERGEABLE", "UNKNOWN"]) {
+  test(`a held PR that's ${answer} is left alone`, async () => {
+    const s = await two([answer]);
+    const cards = s.cards.length;
+    await s.mergeT1();
+    await Bun.sleep(300);
+    expect(await remote(s.repo, s.t2.branch!)).toBe(s.before);
+    expect(s.cards.length).toBe(cards);
+    expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you", note: s.t2.note });
+    expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(false);
+  });
+}
+
+test("a PR branch with commits the task lacks isn't rebased or pushed to", async () => {
+  const s = await two(["CONFLICTING"]);
+  const clone = await tmp();
+  const url = (await $`git remote get-url origin`.cwd(s.repo).text()).trim();
+  await $`git clone -q -b ${s.t2.branch!} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`.cwd(clone).quiet();
+  await push(clone, s.t2.branch!);
+  const theirs = await remote(s.repo, s.t2.branch!);
+  await s.mergeT1();
+  await until(() => s.thread.some((t) => t.startsWith("T2:") && t.includes("has commits the task's branch lacks")));
+  expect(await remote(s.repo, s.t2.branch!)).toBe(theirs);
+  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(false);
+  expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
+});

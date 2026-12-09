@@ -87,7 +87,7 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count.
 
-A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it.
+A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it. When a merge makes another task's held PR conflict, Ratchet rebases that PR at once, its worker resolves the conflicts, and the PR goes through the merge gate again. A PR whose branch on origin has commits the task lacks is left as it is, and so is one GitHub hasn't yet said conflicts.
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back.
 
