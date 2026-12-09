@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type ThreadEvent } from "../src/tasks/thread.ts";
-import { fitStatus, threadItems, type SpecItem } from "../src/tui/thread.tsx";
+import { threadItems, type SpecItem } from "../src/tui/thread.tsx";
 import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
@@ -90,19 +90,11 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
   expect(taskStatus(task("blocked", { note: "one\ntwo", reviews: 2 }), events)).toBe("build → review → build, 2 reviews · blocked: one two");
 });
 
-test("a narrow status keeps the cut marker for as long as it fits beside where the task stands", () => {
-  const fit = (width: number) => fitStatus(task("blocked", { note: "tests fail" }), moves, width);
-  const stands = "blocked: tests fail";
-  expect(fit(stands.length + 4)).toBe("… · " + stands);
-  expect(fit(stands.length + 3)).toBe("…· " + stands);
-  expect(fit(stands.length + 2)).toBe(stands);
-  expect(fit(8)).toBe("blocked…");
-});
-
-test("the header's status line leaves out what the header says: a working task's step, a bare standing, one stage", () => {
-  expect(fitStatus(task("working"), [move("build")], 80)).toBe("");
-  expect(fitStatus(task("needs-you"), moves, 80)).not.toContain("waiting on you");
-  expect(fitStatus(task("done", { pr: "https://x/pull/1" }), [move("build")], 80)).toBe("done PR https://x/pull/1");
+test("the header's third line says where the task ended up: the PR it merged as, what it waits on, why it stopped", async () => {
+  const { neededLine } = await import("../src/tui/thread.tsx");
+  expect(neededLine(task("done", { pr: "https://github.com/o/r/pull/109" }), undefined, 80).text).toBe("✓ Done · merged as PR #109");
+  expect(neededLine(task("queued", { after: ["T3"] }), undefined, 80).text).toBe("◌ Queued after T3");
+  expect(neededLine(task("blocked", { note: "tests\nfail" }), undefined, 80).text).toBe("■ Blocked: tests fail");
 });
 
 const ev = (e: object, at: number) => ({ ...e, at }) as ThreadEvent;
@@ -110,7 +102,7 @@ const stageParts = (events: ThreadEvent[], tokens?: Task["tokens"]) =>
   threadItems(events, [], [], undefined, true, tokens).flatMap((i) => (i.kind === "stage" ? [[i.stage, i.parts] as const] : []));
 const tok = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0 });
 
-test("a build stage line names the steps that handed in, and the latest line carries the stage's tokens", () => {
+test("a build stage heading names the steps that handed in, and the latest line carries the stage's tokens", () => {
   const events = [
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 1),
     ev({ kind: "result", stage: "build", role: "research", text: "r" }, 2),
@@ -130,7 +122,7 @@ test("a build stage line names the steps that handed in, and the latest line car
   expect(stageParts(events.slice(0, 1))).toEqual([["build", []]]);
 });
 
-test("a review stage line gives each reviewer's verdict, the round, and its tokens only on the latest line", () => {
+test("a review heading counts its reviewers, gives the round, and its tokens only on the latest round", () => {
   const review = (reviewer: string, verdict: string, at: number) => ev({ kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", text: "t" }, at);
   const events = [
     ev({ kind: "move", stage: "review", text: "Moved to review" }, 1),
@@ -142,13 +134,13 @@ test("a review stage line gives each reviewer's verdict, the round, and its toke
     ev({ kind: "move", stage: "merge", text: "Done" }, 9),
   ];
   expect(stageParts(events, { review: tok(12_000), spec: tok(9) })).toEqual([
-    ["review", ["codex changes, claude pass"]],
+    ["review", ["2 reviewers"]],
     ["build", []],
-    ["review", ["codex pass, claude pass", "round 2", "12k tokens"]],
+    ["review", ["2 reviewers", "round 2", "12k tokens"]],
+    // Staying in a stage (Done) is the same section, so it's no heading: it ends the section with a line of its own.
     ["merge", []],
-    // Staying in a stage (Done) is the same round, and says what happened.
-    ["merge", ["Done"]],
   ]);
+  expect(threadItems(events, [], []).at(-1)).toMatchObject({ kind: "outcome", text: "Done", dropped: false });
 });
 
 test("an engine note sent as a move is its own line, and never a round or the latest line of a stage", () => {
@@ -163,14 +155,15 @@ test("an engine note sent as a move is its own line, and never a round or the la
     ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
   ];
   const items = threadItems(events, [], [], undefined, true, { implement: tok(4000) });
-  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "stage"]);
+  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "outcome"]);
   expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
   // The build line keeps its tokens and has no round, and the note doesn't take the review's results.
   expect(items[0]).toMatchObject({ stage: "build", parts: ["implement", "4k tokens"] });
   expect(items[2]).toMatchObject({ stage: "review", parts: [] });
-  // Done keeps its note on the line, in the same round.
+  // Done ends its section with its note, in the same round.
   expect(items[4]).toMatchObject({ text: "Dropped, but Ratchet couldn't close the PR" });
-  expect(items[6]).toMatchObject({ stage: "merge", parts: ["Done: merged by hand"] });
+  expect(items[5]).toMatchObject({ stage: "merge", parts: [] });
+  expect(items[6]).toMatchObject({ kind: "outcome", text: "Merged by hand", dropped: false });
 });
 
 const specText = (criteria: string[], paths: string[]) =>

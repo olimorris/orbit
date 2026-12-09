@@ -40,7 +40,10 @@ export function loadDemo(m: Model) {
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);
   m.say("Build the TUI shell for Ratchet");
+  m.setBusy(true);
   m.stream("Split into 7 tasks. T1 has merged. T3's review is ready for you.");
+  m.replyTokens(12_300);
+  m.setBusy(false);
 
   /** Answers quietly: the demo's chat keeps only the lines above. */
   const past = (taskId: string, p: Past) => {
@@ -160,11 +163,17 @@ export function loadHeavyDemo(m: Model) {
   m.setRun(1_234_567, 5_000_000);
   m.setTasks(heavyTasks.map(began));
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
+  m.setBusy(true);
   m.stream("Here's the split. Three things to know first:\n\n- T12 and T13 both own src/engine/queue.ts, so T13 waits on T12. The task list says \"waits on T12\" under it.\n- Shared docs stay out of the overlap check.\n- The log shows the fight started at 14:02:\n\n```\n14:02:11 queue_wait T13 paths=[src/engine/queue.ts,docs/GLOSSARY.md,docs/ROADMAP.md,src/engine/locks.ts,src/engine/queue/nested/part-3.ts] holder=T12\n14:02:11 queue_wait T12 paths=[docs/GLOSSARY.md] holder=T13\n```");
+  m.replyTokens(41_800);
+  m.setBusy(false);
   m.say("Build it");
   // A reply with a short code block and a long log block, whose lines are longer than any terminal.
   const log = Array.from({ length: 12 }, (_, i) => `14:0${i % 10}:${10 + i} queue: T13 held by T12, both own src/engine/queue.ts, so ${"T13 stays queued, ".repeat(6)}step ${i}`).join("\n");
+  m.setBusy(true);
   m.stream("Working on it. The first check is the queue's own test:\n\n```sh\nbun test test/queue.test.ts\n```\n\nAnd this is the log from the fight, which shows why T13 waited:\n\n```\n" + log + "\n```\n\nI'll start with T12.");
+  m.replyTokens(2_150);
+  m.setBusy(false);
   for (const t of heavyTasks.slice(0, 12)) {
     if (!["T1", "T2"].includes(t.id) && t.status !== "working" && t.status !== "needs-you") continue;
     m.message({ id: t.id + "-m", taskId: t.id, stage: t.stage, from: "Reviewers and the orchestrator", title: t.id + " " + long + " - review ready",
@@ -195,7 +204,7 @@ export function loadHeavyDemo(m: Model) {
   review("codex/gpt-6.2-codex-max", "changes", 6); review("claude/claude-opus-5-5", "pass", 7);
   m.addThread("T2", { kind: "move", stage: "build", text: "Moved to build", at: now + 8 });
   done("build", "implement", 9);
-  // Rounds with stage lines, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
+  // Rounds with stage headings, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
   m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: now + 10 });
   review("codex/gpt-6.2-codex-max", "pass", 11); review("claude/claude-opus-5-5-" + "long".repeat(8), "pass", 12);
   m.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });

@@ -17,8 +17,9 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 
 - **Foreground, bold** is for what the user must read: IDs, titles, the ask, your messages, keys that act now.
 - **Foreground** is for prose: the orchestrator's words, message bodies, spec criteria.
-- **Dim (8)** is for what supports it: times, labels, tool calls, stage lines, counts, hints.
-- **The band** (a background, `colour.band`) marks the selection and your own messages. Inverse text vanishes on some themes.
+- **Dim (8)** is for what supports it: times, labels, tool calls, stage headings, counts, hints.
+- **The band** (a background, `colour.band`) marks the selection and your messages in a thread. Inverse text vanishes on some themes.
+- **A section heading** opens each part of a thread or the chat: its name bold in its colour, the time, what's worth saying, then a faint `─` rule to the edge. What's under it is indented 2. Blank lines go between sections, not inside them.
 
 | Meaning | ANSI | Used for |
 | --- | --- | --- |
@@ -39,7 +40,8 @@ Under `NO_COLOR` every glyph still says its state.
 | --- | --- |
 | `◆` | Needs you |
 | `■` | Blocked |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Working, one shared timer. `●` when motion is off |
+| `▸` | Working, still, in the stage's colour |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: the header, the input rule and the orchestrator thinking. One shared timer. Never on a task's row |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
@@ -89,35 +91,45 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 
 - A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
 - The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
-- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). Queued tasks get one saying why they wait (`waits on T3`).
+- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`).
 - Needs you always shows in full. Running shows up to 6, then `+ N more` and the IDs that fit. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past a cap.
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
 
 ### Strip
 
-The rail under 90 columns: one line under the header, on both tabs. Every task as its mark and ID (`◆T3 ●T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.
+The rail under 90 columns: one line under the header, on both tabs. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.
 
 ### Thread header
 
-Up to four lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line and the status line go.
+Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes.
 
 - Line 1: ID, title, then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
-- Line 3 says where the task stands. Line 4, the **status line**, holds only what the lines above don't: a history of more than one stage or any rounds (`build → review, 1 review`), and a standing with more in it (`blocked: …`, `done PR …`, `queued after T3`). A working task's step is the live line's. With nothing left, there's no status line.
+- Line 3 says where the task stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`. A working task's step is the live line's. The history is the thread's sections, so there's no status line.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
-- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─✓─● review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
+- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─✓─▸ review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
 
-- Each stage move is one dim **stage line**, with no `──` rule and no blank line: the stage name in its colour, the time, then what is worth saying, left out when empty: build steps that handed in (`research, design, implement`), each reviewer's verdict (`codex changes, claude pass`), `round N` once the stage has been entered before, and on the stage's latest line its tokens (`33k tokens`). It never wraps and is cut with `…`.
-- A `Done` or `Dropped` note stays on its stage's line. An engine note (a push warning) is its own `› ` line and never starts a round.
+- Each stage move opens a **stage section**: a section heading with the stage name, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
+- A review leads with its verdict: `✓` or `✗`, the reviewer in bold, `· pass · low risk` dim, then the reviewer's words indented under it.
+- A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
+- Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
+- Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them.
 - Your messages wrap inside the band.
 - A notice from Ratchet is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
-- **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage line, a result label, `Spec vN` or `Brief`. The section is cut with `…` first.
+- **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage section, `Spec vN` or `Brief`. The section is cut with `…` first.
 - `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
 - **At the bottom** neither shows. The sticky row is always there, blank at the bottom, so the body never moves when it fills. Both are one-line elements.
+
+### Chat
+
+The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `RATCHET` (dim) holds Ratchet's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. While the orchestrator thinks, the last section is its own, with the spinner under it.
+
+- Lists are tight: no blank line between items, even when the agent wrote one.
+- The input rule keeps the session's total. A heading shows only its own turn's.
 
 ### Spec
 

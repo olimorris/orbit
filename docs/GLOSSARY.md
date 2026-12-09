@@ -206,9 +206,9 @@ _Avoid_: task panel, sidebar, side panel
 Line 2 of the open **Thread**'s header: all five **Stages** in order, each with its glyph, joined by `──`, and the task's agent at the right end. Stages passed are `✓`, the task's own shows its status mark, and later ones are `·`.
 _Avoid_: progress bar, breadcrumb
 
-**Stage line**:
-One dim line in a **Thread** for each **Move**: the stage and time, then the build steps that handed in, each reviewer's verdict, the round and, on the latest line of a stage, its tokens.
-_Avoid_: divider, separator
+**Stage section**:
+The part of a **Thread** for one **Move**, under a heading: the stage name in its colour, the time, then the build step, the reviewer count, the round and, on the latest heading of a stage, its tokens, ruled to the edge. What happened in that stage is indented under it. The chat has sections too, one per turn: `YOU`, `ORCHESTRATOR` and `RATCHET`.
+_Avoid_: stage line, divider, separator
 
 **Track**:
 The five cells on a **Rail** row, one for each **Stage**. Stages passed are `━`, the task's own stage shows its mark, and later stages are `·`.

@@ -4,7 +4,7 @@ import { colour, stageColour, stages } from "./theme.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
 import { clip } from "./app.tsx";
 
-export const mark: Record<TaskStatus, string> = { queued: "◌", working: "●", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
+export const mark: Record<TaskStatus, string> = { queued: "◌", working: "▸", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
 export const markColour = (t: Task) =>
   t.halted && t.status === "blocked" ? colour.dim
   : t.status === "needs-you" ? colour.needsYou
@@ -106,7 +106,8 @@ export function Rail(props: {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
     const asked = () => props.groups.waiting.includes(p.t);
-    const markOf = () => (asked() ? askMark(p.t) : beingWorked(p.t) ? (props.spinner ?? mark.working) : statusMark(p.t));
+    // Only the header spins. A working row is a still mark in its stage's colour.
+    const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
@@ -114,6 +115,7 @@ export function Rail(props: {
       if (!props.wide) return undefined;
       if (p.t.halted && p.t.status === "blocked") return "stopped by the halt";
       if (p.t.status === "queued") { const ids = waitsOn(p.t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
+      if (!asked() && p.t.status === "working") return p.t.step && p.t.step !== p.t.stage ? p.t.stage + " · " + p.t.step : p.t.stage;
       return asked() ? props.asks[p.t.id] : undefined;
     };
     const cells = () => [...track(p.t, markOf())];
@@ -131,7 +133,7 @@ export function Rail(props: {
           <span style={{ bg: bg() }}>{" "}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <Show when={second()}>{(s) => <text fg={colour.dim} wrapMode="none">{"  " + clip(s(), props.width - 2)}</text>}</Show>
+        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none">{"  " + clip(s(), props.width - 2)}</text>}</Show>
       </box>
     );
   };

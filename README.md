@@ -78,7 +78,7 @@ By default, you merge every PR. To look around with sample tasks and nothing run
 
 ### Tasks and threads
 
-The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move.
+The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move. Each stage is a section under its own heading, and each review leads with its verdict. Lines that are new since you last looked carry a yellow bar in the margin.
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.
 - Answer a message with `a` or `r`.
@@ -186,6 +186,8 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 
 ### In the chat
 
+The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `RATCHET`, each with its time. Your `!` commands sit under `YOU`. Ratchet's notices and the record of each answer you gave sit under `RATCHET`.
+
 Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
 
 | Command | What it does |
@@ -218,7 +220,7 @@ A change to the supervisor's own code takes effect only after you quit and start
 
 ### Tokens
 
-The line above the input shows the orchestrator's tokens and how full its context is. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
+The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
 Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
 

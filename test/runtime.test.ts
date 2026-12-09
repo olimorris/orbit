@@ -212,7 +212,7 @@ test("changed supervisor files are said in red, and nothing is said without any"
     return r.model.state.items.filter((i) => i.kind === "notice");
   };
   expect(await notices([])).toEqual([]);
-  expect(await notices(["bun.lock", "src/log.ts"])).toEqual([
+  expect(await notices(["bun.lock", "src/log.ts"])).toMatchObject([
     { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Quit and start Ratchet again to use it.", tone: "bad" },
   ]);
 });

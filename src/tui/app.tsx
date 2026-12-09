@@ -15,7 +15,7 @@ import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } fro
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, ThreadStatus, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -291,6 +291,63 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
     out.push(first);
   });
   return out;
+}
+
+/** Who says a chat item: you (your messages and ! commands), the orchestrator (its words and tool calls) or Ratchet (its notices, warnings and the records of your answers). */
+export type Speaker = "you" | "orchestrator" | "ratchet";
+const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "tool" ? "orchestrator" : "ratchet");
+const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", ratchet: "RATCHET" };
+const speakerColour = (who: Speaker) => (who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim);
+
+/** The chat as sections, one per turn: what one speaker said in a row sits under one heading. */
+export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: ChatEntry[] }[] {
+  const out: { who: Speaker; entries: ChatEntry[] }[] = [];
+  for (const e of entries) {
+    const who = speakerOf(e.kind);
+    const last = out[out.length - 1];
+    if (last?.who === who) last.entries.push(e);
+    else out.push({ who, entries: [e] });
+  }
+  return out;
+}
+
+/** A line of its own in a section, with no gap between it and the one before when that's one too. */
+const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "warning";
+
+/** One thing said in a chat section. */
+function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number }) {
+  const s = props.model.state;
+  const item = () => s.items[props.entry.at]!;
+  const gap = () => (props.prev && !(lineKind(props.prev.kind) && lineKind(props.entry.kind)) ? 1 : 0);
+  return (
+    <Switch>
+      <Match when={props.entry.folded || props.entry.earlier}>
+        <box marginTop={gap()}>
+          <ActivityLine item={props.entry.folded ? { kind: "fold", tools: s.items.flatMap((x) => (x.kind === "tool" && x.turn === props.entry.turn ? [{ title: x.title, status: x.status }] : [])) } : { kind: "earlier", n: props.entry.earlier! }} width={props.width} />
+        </box>
+      </Match>
+      <Match when={item().kind === "you" && (item() as { text: string })}>
+        {(it) => <text id={"said-" + props.entry.at} fg={colour.text} marginTop={gap()}>{it().text}</text>}
+      </Match>
+      <Match when={item().kind === "shell" && (item() as Extract<ChatItem, { kind: "shell" }>)}>
+        {(it) => (
+          <box flexDirection="column" marginTop={gap()}>
+            <text fg={colour.needsYou}>{"! " + it().command}</text>
+            <Show when={it().output}><text fg={colour.dim} paddingLeft={2}>{shellTail(it().output)}</text></Show>
+          </box>
+        )}
+      </Match>
+      <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
+        {(it) => <Md text={it().text} width={props.width} marginTop={gap()} streaming={props.entry.at === s.items.length - 1 && s.busy} />}
+      </Match>
+      <Match when={item().kind === "warning" && (item() as { text: string })}>
+        {(it) => <text fg={colour.needsYou} marginTop={gap()}>{"⚠ " + it().text}</text>}
+      </Match>
+      <Match when={true}>
+        <box marginTop={gap()}><ActivityLine item={item()} width={oneLiner(item()) ? props.width : undefined} /></box>
+      </Match>
+    </Switch>
+  );
 }
 
 /** The last lines of a command's output, which is all the chat shows. */
@@ -646,11 +703,24 @@ export function App(props: AppProps) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   });
-  // Only the kinds and fold counts decide the grouping, so streamed text doesn't rebuild it.
-  const groups = createMemo(() => {
-    const entries = chatEntries(s.items, s.showTools);
-    return groupItems(entries.map((x) => x.kind)).map((g) => ({ activity: g.activity, entries: g.items.map((i) => entries[i]!) }));
+  // Only the kinds and fold counts decide the sections, so streamed text doesn't rebuild them. While the orchestrator
+  // thinks, the last section is its own, so the spinner sits under ORCHESTRATOR.
+  const sections = createMemo(() => {
+    const out = chatSections(chatEntries(s.items, s.showTools));
+    return s.busy && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out;
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  /** When a section started: its first item's time. */
+  const sectionAt = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { at?: number } | undefined)?.at).find(Boolean);
+  /** The orchestrator's turn a section ends on, when no later section carries on with it, so its tokens show once. */
+  const turnOf = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { turn?: number } | undefined)?.turn).findLast((t) => t !== undefined);
+  const sectionParts = (i: number) => {
+    const all = sections();
+    if (all[i]!.who !== "orchestrator") return [];
+    const turn = turnOf(all[i]!.entries);
+    if (turn === undefined || all.slice(i + 1).some((x) => turnOf(x.entries) === turn)) return [];
+    const n = s.replies[turn];
+    return n ? [shortTokens(n) + " tokens"] : [];
+  };
   const rail = () => railWidth(dims().width);
   /** Under STRIP_COLUMNS the strip replaces the rail, and Tasks opens on a full-width list. */
   const narrow = () => dims().width < STRIP_COLUMNS;
@@ -883,7 +953,6 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
-                      <Show when={!(m.current() && !m.current()!.answer)}><ThreadStatus task={t()} events={s.threads[t().id]} width={chatWidth()} /></Show>
                       <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
@@ -907,22 +976,17 @@ export function App(props: AppProps) {
           }>
             <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
-              <Index each={groups()}>
-                {(g) => (
-                  <Show when={g().activity} fallback={<Item item={s.items[g().entries[0]!.at]!} model={m} youBg={colour.you} last={g().entries[0]!.at === s.items.length - 1} width={chatWidth()} />}>
-                    <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
-                      <Index each={g().entries}>
-                        {(e) => (
-                          <Show when={e().folded || e().earlier} fallback={<ActivityLine item={s.items[e().at]!} width={oneLiner(s.items[e().at]!) ? chatWidth() - 2 : undefined} />}>
-                            <ActivityLine item={e().folded ? { kind: "fold", tools: s.items.flatMap((x) => (x.kind === "tool" && x.turn === e().turn ? [{ title: x.title, status: x.status }] : [])) } : { kind: "earlier", n: e().earlier! }} width={chatWidth() - 2} />
-                          </Show>
-                        )}
-                      </Index>
+              <Index each={sections()}>
+                {(sec, i) => (
+                  <box flexDirection="column" flexShrink={0} marginTop={1}>
+                    <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
+                    <box paddingLeft={2} flexDirection="column">
+                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} width={chatWidth() - 2} />}</Index>
+                      <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                     </box>
-                  </Show>
+                  </box>
                 )}
               </Index>
-              <Show when={s.busy}><Spinner label="thinking" /></Show>
             </scrollbox>
           </Show>
           <Show when={slash().length}>
