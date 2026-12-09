@@ -363,7 +363,8 @@ test("sweep removes worktrees of tasks that finished earlier, and keeps their br
   await $`git worktree add -b ratchet/t9 .ratchet/state/worktrees/T9`.cwd(repo).quiet();
   await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree: join(repo, ".ratchet/state/worktrees/T9"), branch: "ratchet/t9" });
   await h.engine.sweep();
-  expect(await $`git worktree list`.cwd(repo).text()).not.toContain("T9");
+  // The worktree's own path, since the temp repo's random name can hold "T9" too.
+  expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T9");
   expect(await $`git branch --list ratchet/t9`.cwd(repo).text()).toContain("ratchet/t9");
 });
 
