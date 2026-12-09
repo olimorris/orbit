@@ -33,13 +33,28 @@ async function setup(width: number, height = 30) {
   return { model, sent, decided, replies, ...t };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
-const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce">) => { t.mockInput.pressTab(); await settle(t); };
+const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce" | "captureCharFrame">) => { t.mockInput.pressTab(); await settle(t); };
 /** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
 const intoRail = async (t: Setup) => {
   await t.mockMouse.click(t.renderer.width - 4, t.renderer.height - 5);
   await settle(t);
 };
-const settle = async (t: { renderOnce(): Promise<void> }) => { await Bun.sleep(10); await t.renderOnce(); };
+/** A frame with the spinners stilled: they turn on a timer, so two captures of the same screen can differ only there. */
+const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
+/**
+ * Renders until the frame stops changing. One render can leave layout half done (a scroll box measuring its content),
+ * which a loaded machine, like CI running files in parallel, catches more often.
+ */
+const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): string }) => {
+  await Bun.sleep(10);
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    await t.renderOnce();
+    const f = still(t.captureCharFrame());
+    if (f === last) return;
+    last = f;
+  }
+};
 
 test("wide terminal shows chat, the rail and the key hint", async () => {
   const { captureCharFrame } = await setup(130);
@@ -1240,7 +1255,6 @@ test("pressing a opens the next waiting task's thread", async () => {
 });
 
 /** A frame with the spinner frozen, so a tick between two captures is no difference. */
-const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
 
 test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   const t = await setup(130);
