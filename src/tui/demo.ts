@@ -46,6 +46,12 @@ export function loadDemo(m: Model) {
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process.\n\nOwned paths you approve: src/acp/session.ts" });
   past("T3", { id: "T3-spec-b", stage: "spec", from: "Spec agent", title: "T3 ACP session wrapper - approve the revised spec", ago: 74, answer: ["yes", "approved"],
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process, also when `initialize` fails.\n\nOwned paths you approve: src/acp/session.ts" });
+  // Each version the spec agent drafted is in the thread. The second adds a criterion and a path, rewords one and drops one.
+  const specChecks = ["bun test", "bun run typecheck"];
+  m.addThread("T3", { kind: "result", stage: "spec", role: "spec", at: at(79), checks: specChecks, owned: ["src/acp/session.ts"],
+    text: "# ACP session wrapper\n\n## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process.\n3. A failed call comes back as one `AgentError`.\n\n## Owned paths\n- `src/acp/session.ts`\n\n## Out of scope\n- The orchestrator's prompts.\n" });
+  m.addThread("T3", { kind: "result", stage: "spec", role: "spec", at: at(75), checks: specChecks, owned: ["src/acp/session.ts", "test/session.test.ts"],
+    text: "# ACP session wrapper\n\n## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process, also when `initialize` fails.\n3. A test starts a fake agent and checks both.\n\n## Owned paths\n- `src/acp/session.ts`\n- `test/session.test.ts`\n\n## Out of scope\n- The orchestrator's prompts.\n" });
   move("T3", "build", 73);
   move("T3", "review", 9);
   m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "pass", risk: "low", at: at(5), text: "Looks right." });
@@ -188,6 +194,18 @@ function heavyExtras(m: Model) {
   m.message({ id: "T7-spec-a", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"], at: Date.now() - 3_600_000,
     summary: "## What to build\nA queue that orders ready tasks by priority.\n\n## Acceptance criteria\n1. A task whose owned paths overlap a running task's waits.\n\nOwned paths you approve: src/engine/queue.ts" });
   m.answer("reply", "Add the dependency order and say why a task waits.", "T7-spec-a", true, Date.now() - 3_000_000);
+  // T7's spec as two versions in the thread: 40 criteria and 21 deep paths, then a revision that changes some of both.
+  const criterion = (i: number, extra = "") => `A task whose owned paths overlap a running task's waits, and its row in the task list says which task it waits on, in under 30 characters, case ${i}${extra}.`;
+  const deep = (i: number) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`;
+  const longChecks = ["bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", "bunx eslint --max-warnings 0 --config .eslintrc.heavy.json src/engine src/tui test/fixtures/heavy-run/tasks/T26/thread-with-every-kind-of-message.jsonl"];
+  const specText = (cs: string[], ps: string[]) => `# Queue engine rewrite\n\n## What to build\nA queue that orders ready tasks by priority, dependencies and owned paths, and says why each waits.\n\n## Acceptance criteria\n${cs.map((c, i) => `${i + 1}. ${c}`).join("\n")}\n\n## Owned paths\n${ps.map((p) => `- \`${p}\``).join("\n")}\n\n## Out of scope\n- The task list's layout.\n`;
+  const v1 = Array.from({ length: 40 }, (_, i) => criterion(i + 1));
+  const p1 = Array.from({ length: 21 }, (_, i) => deep(i));
+  // v2: criteria 5 and 9 reworded, 12 removed (so every later one is renumbered), two added at the end. One path out, two in.
+  const v2 = [...v1.filter((_, i) => i !== 11).map((c, i) => (i === 4 || i === 8 ? c.replace(/\.$/, ", and it says so in the thread.") : c)), criterion(41, " when two tasks wait on each other"), criterion(42, " when a task's path is a glob")];
+  const p2 = [...p1.slice(1), "src/engine/queue/priority.ts", "src/engine/queue/**/why-waiting.ts"];
+  m.addThread("T7", { kind: "result", stage: "spec", role: "spec", at: Date.now() - 3_500_000, text: specText(v1, p1), owned: p1, checks: longChecks });
+  m.addThread("T7", { kind: "result", stage: "spec", role: "spec", at: Date.now() - 2_900_000, text: specText(v2, p2), owned: p2, checks: longChecks });
   const criteria = Array.from({ length: 40 }, (_, i) => `${i + 1}. A task whose owned paths overlap a running task's waits, and its row in the task list says which task it waits on, in under 30 characters, case ${i + 1}.`).join("\n");
   const paths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`).join(", ");
   m.message({ id: "T7-spec-big", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"],

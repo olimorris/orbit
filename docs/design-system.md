@@ -112,7 +112,39 @@ Three lines, each the main pane's width. The needed line and the status line sta
 - Each stage move is one dim **stage line**, with no `──` rule and no blank line: the stage name in its colour, the time, then what is worth saying, left out when empty: build steps that handed in (`research, design, implement`), each reviewer's verdict (`codex changes, claude pass`), `round N` once the stage has been entered before, and on the stage's latest line its tokens (`33k tokens`). It never wraps and is cut with `…`.
 - A `Done` or `Dropped` note stays on its stage's line. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your messages wrap inside the band.
-- In a scrolled thread, a sticky line at the top names the section and lines shown (`lines 31–52 of 118`). `↓ N more lines` sits right-aligned above the dock.
+- Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
+- **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage line, a result label, `Spec vN` or `Brief`. The section is cut with `…` first.
+- `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
+- **At the bottom** neither shows. The sticky row is always there, blank at the bottom, so the body never moves when it fills. Both are one-line elements.
+
+### Spec
+
+Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Only the latest is in full. Earlier versions fold to one dim line: `Spec v1 · 12 criteria · 4 paths · replaced`.
+
+```
+Spec v2 · 2 added, 1 removed
+## What to build
+...prose...
+## Acceptance criteria
+  1. The first criterion, which wraps
+     under its own number.
++ 2. A reworded criterion.
+- 2. The criterion as it was before.
+## Owned paths
+  src/engine/queue.ts
++ src/engine/priority.ts
+- src/engine/old.ts
+## Checks
+  bun run typecheck
+  bun test
+```
+
+- The **label line** is dim and one line: `Spec v2 · 2 added, 1 removed`, cut with `…`. Version 1 has no count. A version that changes nothing says `no changes`.
+- The prose is Md. Numbered criteria keep a hanging indent. Order: prose and criteria, then owned paths, then checks.
+- **Owned paths**: one per line, each a one-line element cut with `…`.
+- **Checks**: the commands the build must pass, one per line, dim, each a one-line element cut with `…`. With none, the block says `Checks: none`.
+- **What changed** is compared with the version before. Criteria compare by their text, with the number and spacing ignored, so a renumbered criterion is the same one. Paths compare exactly. An added or reworded criterion and an added path get a `+` gutter mark in the pass colour (2). A removed criterion or path is listed after its section with a `-` in the failed colour (1). A reworded criterion is one added and one removed. The glyph is always there, never colour alone.
+- The block reads only what Ratchet saved: the spec markdown, its parsed owned paths and the build checks. A draft that fails the spec checks is retried and never shown.
 
 ### Dock
 

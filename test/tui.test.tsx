@@ -297,8 +297,8 @@ test("a newer message about a task replaces the one waiting", async () => {
 });
 
 test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
-  // Tall enough for the dock under the thread, so the brief at its top still shows.
-  const t = await setup(130, 36);
+  // Tall enough for the dock and T3's two spec versions, so the brief at the top of its thread still shows.
+  const t = await setup(130, 70);
   const { model, mockInput, renderOnce, captureCharFrame } = t;
   await intoRail(t);
   expect(model.state.focus).toBe("rail");
@@ -1246,8 +1246,8 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   expect(t.model.state.thread).toBe("T3");
 });
 
-/** The thread's first row: the one under its header (two lines), needed line and status line. */
-const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 4]!; };
+/** The thread's first row: the one under its header (two lines), needed line, status line and the sticky row. */
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 5]!; };
 /** T3 with 40 events you've seen and 40 you haven't. */
 const unread = async () => {
   const t = await setup(130);
@@ -2189,4 +2189,76 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
   const g = t.captureCharFrame();
   expect(g).toMatch(/● build · implement · round 2 · 3m\d\ds/);
   expect(g).not.toContain("┃");
+});
+
+test("a thread with two spec versions shows the latest in full, with what changed, and the earlier one as a line", async () => {
+  const t = await setup(130, 70);
+  t.model.openThread("T3");
+  await settle(t);
+  const f = t.captureCharFrame();
+  const rows = f.split("\n").map((l) => l.split("│")[0]!.trimEnd());
+  // The earlier version is one dim line, and the latest has its label with the counts.
+  expect(rows).toContain(" Spec v1 · 3 criteria · 1 path · replaced");
+  expect(rows).toContain(" Spec v2 · 3 added, 2 removed");
+  expect(f).not.toContain("A failed call comes back as one AgentError.\n\n## Owned paths");
+  // Added criteria carry +, removed ones -, and the unchanged one neither.
+  expect(rows).toContain("   1. prompt streams text and tool calls.");
+  expect(rows).toContain(" + 2. close stops the process, also when initialize fails.");
+  expect(rows).toContain(" + 3. A test starts a fake agent and checks both.");
+  expect(rows).toContain(" - 2. close stops the process.");
+  expect(rows).toContain(" - 3. A failed call comes back as one AgentError.");
+  // Owned paths one per line, the added one with +. Then the checks one per line.
+  const paths = rows.indexOf(" Owned paths");
+  expect(rows.slice(paths + 1, paths + 3)).toEqual(["   src/acp/session.ts", " + test/session.test.ts"]);
+  const checks = rows.indexOf(" Checks");
+  expect(rows.slice(checks + 1, checks + 3)).toEqual(["   bun test", "   bun run typecheck"]);
+  // The prose stays, and the spec shows once: the old v1 text isn't drawn in full.
+  expect(rows).toContain(" One class that owns an agent process and its session.");
+  expect(f.match(/Acceptance criteria/g)).toHaveLength(1);
+});
+
+test("a spec message's card leaves its body out when the thread holds a spec version, and keeps it otherwise", async () => {
+  const t = await setup(130, 70);
+  const waiting = (taskId: string) => t.model.message({ id: taskId + "-spec-x", taskId, stage: "spec", from: "Spec agent", title: `${taskId} thing - approve the spec`, actions: ["approve", "reject"], summary: "THE SPEC BODY" });
+  waiting("T3");
+  waiting("T6");
+  t.model.openThread("T3");
+  await settle(t);
+  // The dock may quote the spec's lines, so only the card's own rows count: its body sits behind the card's rail.
+  const inCard = () => t.captureCharFrame().split("\n").some((l) => l.startsWith(" │ THE SPEC BODY"));
+  expect(t.captureCharFrame()).toContain("Needs you · From Spec agent");
+  expect(inCard()).toBe(false);
+  t.model.openThread("T6");
+  await settle(t);
+  expect(inCard()).toBe(true);
+});
+
+test("a scrolled thread names its section and lines at the top and counts the lines below, and neither shows at the bottom", async () => {
+  const t = await setup(130, 40);
+  for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
+  t.model.loadSeen({ T3: Date.now() + 1000 });
+  await toTasks(t);
+  const frame = async () => { await Bun.sleep(150); await t.renderOnce(); await Bun.sleep(10); await t.renderOnce(); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
+  const sticky = (rows: string[]) => rows.find((l) => /lines \d+–\d+ of \d+/.test(l));
+  const more = (rows: string[]) => rows.find((l) => /↓ \d+ more lines?$/.test(l));
+  const bottom = await frame();
+  expect(sticky(bottom)).toBeUndefined();
+  expect(more(bottom)).toBeUndefined();
+  for (let i = 0; i < 6; i++) await t.mockMouse.scroll(20, 8, "up");
+  const up = await frame();
+  // The section is the nearest heading above the top line, here a review's result label.
+  expect(sticky(up)).toMatch(/^ Review from claude \(sonnet\) · pass · low risk · lines \d+–\d+ of \d+$/);
+  const [from, to, total] = /lines (\d+)–(\d+) of (\d+)/.exec(sticky(up)!)!.slice(1).map(Number) as [number, number, number];
+  expect(to).toBeGreaterThan(from);
+  expect(to).toBeLessThan(total);
+  // Below the body, right-aligned, and it counts what the view leaves out.
+  const row = more(up)!;
+  expect(row).toMatch(/^ *↓ \d+ more lines$/);
+  expect(row.length).toBeGreaterThan(80);
+  expect(Number(/↓ (\d+)/.exec(row)![1])).toBe(total - to);
+  // The sticky row is the one above the body, so the body is where it was at the bottom.
+  for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
+  const end = await frame();
+  expect(sticky(end)).toBeUndefined();
+  expect(more(end)).toBeUndefined();
 });

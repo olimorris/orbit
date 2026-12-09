@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
-import { TextAttributes } from "@opentui/core";
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import type { FeedItem } from "../tasks/engine.ts";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
 import { counted, spent } from "../tasks/store.ts";
@@ -8,6 +8,7 @@ import { colour, stageColour, stages } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
+import { diffSpec, parseSpec, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
@@ -33,8 +34,25 @@ export type ThreadItem =
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
   | { kind: "new" }
   | { kind: "result"; label: string; text: string }
+  | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string };
+
+/**
+ * One version of a task's spec. Only the latest is drawn in full, with what changed since the version before. An
+ * earlier one is a single line.
+ */
+export type SpecItem = {
+  kind: "spec";
+  version: number;
+  latest: boolean;
+  /** The label line of the latest version, or the whole line of an earlier one. */
+  label: string;
+  spec: ParsedSpec;
+  checks: string[];
+  /** Against the version before. Absent for v1. */
+  diff?: SpecDiff;
+};
 
 /** What folded tool calls say, in a thread and in the chat. */
 export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} · ctrl+t to show`;
@@ -48,6 +66,8 @@ export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} �
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
   const out: ThreadItem[] = [];
   const lines = stageLines(events, tokens);
+  const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
+  const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
   let marked = since === undefined;
   const add = (at: number, ...items: ThreadItem[]) => {
@@ -63,6 +83,13 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
       else add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + a.text + (/^(approved|rejected)$/.test(a.text) ? " the " + (messageNoun(e.id) ?? "message") : "") });
     }
     else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
+    else if (e.kind === "result" && e.role === "spec") {
+      const version = specs.indexOf(e) + 1;
+      const spec = parsedSpecs[version - 1]!;
+      const latest = version === specs.length;
+      const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
+      add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
+    }
     else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text });
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
@@ -123,11 +150,11 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
 }
 
 /** A stage line, dim, with the stage in its colour: "build · 15:42 · research, design · round 2 · 45k tokens". It never wraps. */
-export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number }) {
+export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string }) {
   const name = () => clip(props.stage, props.width);
   const rest = () => clip([" · " + clock(props.at), ...props.parts].join(" · "), props.width - name().length);
   return (
-    <text fg={colour.dim} wrapMode="none">
+    <text id={props.id} fg={colour.dim} wrapMode="none">
       <span style={{ fg: stageColour[props.stage] }}>{name()}</span>
       {rest()}
     </text>
@@ -298,7 +325,7 @@ export function Breakdown(props: { task: Task; width: number }) {
 }
 
 /** The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. */
-function MessageCard(props: { message?: Message; width: number }) {
+function MessageCard(props: { message?: Message; width: number; bare?: boolean }) {
   return (
     <Show when={props.message}>
       {(m) => {
@@ -311,7 +338,8 @@ function MessageCard(props: { message?: Message; width: number }) {
               {clip(" · From " + m().from + " · " + clock(m().at), props.width - 2 - label.length - stage().length)}
               <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
             </text>
-            <Md text={m().summary} marginTop={1} />
+            {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
+            <Show when={!(props.bare && m().stage === "spec")}><Md text={m().summary} marginTop={1} /></Show>
           </box>
         );
       }}
@@ -319,20 +347,100 @@ function MessageCard(props: { message?: Message; width: number }) {
   );
 }
 
-function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: number }) {
+/** The mark in a spec's gutter, and its colour: `+` added, `-` removed. A glyph always says it, never colour alone. */
+const GUTTER = 2;
+type Gutter = { text: string; fg: string };
+/** Getters, so the colours follow the terminal's palette once Ratchet has read it. */
+const marks = {
+  get added(): Gutter { return { text: "+ ", fg: stageColour.merge }; },
+  get removed(): Gutter { return { text: "- ", fg: colour.blocked }; },
+  get none(): Gutter { return { text: "  ", fg: colour.dim }; },
+};
+
+/** A criterion in its gutter: the mark, the number, then the text, which wraps under itself. */
+function CriterionRow(props: { item: Criterion; gutter: Gutter; labelWidth: number }) {
+  return (
+    <box flexDirection="row">
+      <text fg={props.gutter.fg} wrapMode="none" flexShrink={0}>{props.gutter.text}</text>
+      <text fg={colour.dim} wrapMode="none" flexShrink={0}>{props.item.label.padEnd(props.labelWidth) + " "}</text>
+      <box flexGrow={1} flexShrink={1} minWidth={0}><Md text={props.item.text} /></box>
+    </box>
+  );
+}
+
+/** A path or a command on one line in its gutter, cut with `…`. */
+function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined; width: number }) {
+  return (
+    <text fg={props.fg} wrapMode="none">
+      <span style={{ fg: props.gutter.fg }}>{props.gutter.text}</span>
+      {clip(props.text, props.width - GUTTER)}
+    </text>
+  );
+}
+
+/**
+ * One version of the spec. An earlier one is a dim line. The latest is its label line, its prose and criteria, its owned
+ * paths one per line, then its checks one per line. What changed since the version before has a `+` or `-` gutter mark.
+ */
+function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
+  const it = () => props.item;
+  const added = () => new Set(it().diff?.added);
+  const labelWidth = () => Math.max(1, ...it().spec.criteria.map((c) => c.label.length), ...(it().diff?.removed.map((c) => c.label.length) ?? []));
+  return (
+    <Show when={it().latest} fallback={<text id={props.id} fg={colour.dim} wrapMode="none" marginTop={1}>{clip(it().label, props.width)}</text>}>
+      <box id={props.id} flexDirection="column" marginTop={1}>
+        <text fg={colour.dim} wrapMode="none">{clip(it().label, props.width)}</text>
+        <For each={it().spec.blocks}>
+          {(b) => (
+            <Show when={b.kind === "criteria" ? b : undefined} fallback={<Md text={(b as { text: string }).text} />}>
+              {(c) => {
+                const items = () => (c() as { items: Criterion[] }).items;
+                const first = () => it().spec.criteria.indexOf(items()[0]!);
+                const last = () => it().spec.criteria.indexOf(items()[items().length - 1]!);
+                return (
+                  <>
+                    <For each={items()}>
+                      {(row, i) => <CriterionRow item={row} labelWidth={labelWidth()} gutter={added().has(first() + i()) ? marks.added : marks.none} />}
+                    </For>
+                    {/* The criteria the version before had, after the section's last item. */}
+                    <Show when={last() === it().spec.criteria.length - 1}>
+                      <For each={it().diff?.removed ?? []}>{(row) => <CriterionRow item={row} labelWidth={labelWidth()} gutter={marks.removed} />}</For>
+                    </Show>
+                  </>
+                );
+              }}
+            </Show>
+          )}
+        </For>
+        <Show when={it().spec.paths.length || it().diff?.removedPaths.length}>
+          <Md text="## Owned paths" />
+          <For each={it().spec.paths}>{(p) => <SpecLine gutter={it().diff?.addedPaths.includes(p) ? marks.added : marks.none} text={p} fg={colour.text} width={props.width} />}</For>
+          <For each={it().diff?.removedPaths ?? []}>{(p) => <SpecLine gutter={marks.removed} text={p} fg={colour.text} width={props.width} />}</For>
+        </Show>
+        <Show when={it().checks.length} fallback={<text fg={colour.dim} wrapMode="none" marginTop={1}>Checks: none</text>}>
+          <Md text="## Checks" />
+          <For each={it().checks}>{(c) => <SpecLine gutter={marks.none} text={c} fg={colour.dim} width={props.width} />}</For>
+        </Show>
+      </box>
+    </Show>
+  );
+}
+
+function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: number; index: number; spec: boolean }) {
+  const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
   return (
     <Switch fallback={<Item item={props.item as ChatItem} model={props.model} youBg={colour.you} last={props.last} />}>
       <Match when={props.item.kind === "brief" && props.item}>
         {(it) => (
-          <box flexDirection="column" marginTop={1}>
+          <box id={id()} flexDirection="column" marginTop={1}>
             <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
             <Md text={(it() as { text: string }).text} />
           </box>
         )}
       </Match>
       <Match when={props.item.kind === "stage" && props.item}>
-        {(it) => <StageLine {...(it() as { stage: Stage; at: number; parts: string[] })} width={props.width} />}
+        {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} width={props.width} />}
       </Match>
       <Match when={props.item.kind === "answered" && props.item}>
         {(it) => {
@@ -349,12 +457,15 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         {(it) => {
           const r = () => it() as { label: string; text: string };
           return (
-            <box flexDirection="column" marginTop={1}>
+            <box id={id()} flexDirection="column" marginTop={1}>
               <text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text>
               <Md text={r().text} />
             </box>
           );
         }}
+      </Match>
+      <Match when={props.item.kind === "spec" && props.item}>
+        {(it) => <SpecBlock item={it() as SpecItem} width={props.width} id={id()} />}
       </Match>
       <Match when={props.item.kind === "progress" && props.item}>
         {(it) => {
@@ -367,7 +478,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         <text id={NEW_MARKER_ID} fg={colour.needsYou} wrapMode="none" marginTop={1}>── new ──</text>
       </Match>
       <Match when={props.item.kind === "message" && props.item}>
-        {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} />}
+        {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} bare={props.spec} />}
       </Match>
     </Switch>
   );
@@ -376,17 +487,37 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
 /** The "new" marker's element, so a thread can open with it at the top. */
 export const NEW_MARKER_ID = "thread-new";
 
+/** The id of the element that heads item `n`, so the scroll lines can find where each section starts. */
+const SECTION_ID = "thread-section-";
+
+/** What an item heads, for the sticky line: the label of a stage line, a result, a spec version or the brief. Other items head nothing. */
+export function sectionLabel(item: ThreadItem): string | undefined {
+  switch (item.kind) {
+    case "brief": return "Brief";
+    case "stage": return item.stage;
+    case "result": return item.label;
+    case "spec": return `Spec v${item.version}`;
+    default: return undefined;
+  }
+}
+
+/** A task's thread as items: what the thread draws, and what its scroll lines read. */
+export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
+  const s = model.state;
+  return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, s.tasks.find((t) => t.id === taskId)?.tokens, s.quiet);
+}
+
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
-export function ThreadBody(props: { model: Model; taskId: string; width: number }) {
-  const s = props.model.state;
-  const items = createMemo(() => threadItems(s.threads[props.taskId] ?? [], s.messages, s.feeds[props.taskId] ?? [], s.since[props.taskId], s.showTools, s.tasks.find((t) => t.id === props.taskId)?.tokens, s.quiet));
+export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[] }) {
+  const items = createMemo(() => (props.items ? props.items() : threadItemsOf(props.model, props.taskId)));
+  const hasSpec = createMemo(() => items().some((x) => x.kind === "spec"));
   const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
       <Show when={items().length === 0}><text fg={colour.dim} marginTop={1}>Nothing in this thread yet.</text></Show>
       <Index each={groups()}>
         {(g) => (
-          <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={props.width} />}>
+          <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={props.width} index={g().items[0]!} spec={hasSpec()} />}>
             <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
               <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={props.width - 2} />}</Index>
             </box>
@@ -394,6 +525,79 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number 
         )}
       </Index>
     </>
+  );
+}
+
+/** Where a scrolled thread is: the section holding its top line, the lines shown, and how many lines are below. */
+export type ScrollView = { section: string; from: number; to: number; total: number; more: number };
+
+/**
+ * Reads a thread's scrollbox. `more` is the lines below the view, and counts the row the "more lines" line takes when
+ * it shows (`moreShown`), so the numbers hold still when that row comes and goes. A thread at the bottom has no view.
+ */
+export function scrollView(box: ScrollBoxRenderable, items: ThreadItem[], moreShown: boolean): ScrollView | undefined {
+  const top = Math.round(box.scrollTop), total = Math.round(box.scrollHeight);
+  const height = box.viewport.height + (moreShown ? 1 : 0);
+  const more = Math.max(0, total - top - height);
+  if (!more) return undefined;
+  // The nearest heading at or above the top line. Above the first one, the first.
+  let section: string | undefined;
+  for (const [i, item] of items.entries()) {
+    const label = sectionLabel(item);
+    const el = label === undefined ? undefined : box.content.findDescendantById(SECTION_ID + i);
+    if (!el) continue;
+    section ??= label;
+    if (el.y - box.content.y <= top) section = label;
+  }
+  return { section: section ?? "Thread", from: top + 1, to: Math.min(total, top + height), total, more };
+}
+
+/** The sticky line: `Spec v2 · lines 31–52 of 118`. The section is cut with `…` first. */
+export function stickyLine(v: ScrollView, width: number): string {
+  const lines = `lines ${v.from}–${v.to} of ${v.total}`;
+  const room = width - Bun.stringWidth(lines) - 3;
+  return room >= 2 ? clip(v.section, room) + " · " + lines : clip(lines, width);
+}
+
+/** `↓ 12 more lines`, right-aligned in the width. */
+export const moreLine = (more: number, width: number) => clip(`↓ ${more} more line${more === 1 ? "" : "s"}`, width).padStart(width);
+
+/**
+ * The open thread's scrollbox. Scrolled up, the row above it names the section and the lines shown
+ * (`Spec v2 · lines 31–52 of 118`), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
+ * always there, blank at the bottom, so the body never moves when it fills.
+ */
+export function ThreadScroll(props: { model: Model; taskId: string; width: number; visible: boolean; ref?: (el: ScrollBoxRenderable) => void }) {
+  const items = createMemo(() => threadItemsOf(props.model, props.taskId));
+  let box: ScrollBoxRenderable | undefined;
+  const [view, setView] = createSignal<ScrollView | undefined>();
+  const read = () => {
+    if (!box || box.isDestroyed || !props.visible) return setView(undefined);
+    const next = scrollView(box, items(), !!view());
+    if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
+  };
+  // Scrolling, a resize and new content all move the numbers. The timer catches what has no event of its own.
+  const timer = setInterval(read, 100);
+  onCleanup(() => clearInterval(timer));
+  return (
+    <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column" visible={props.visible}>
+      <box height={1} flexShrink={0}>
+        <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none">{clip(stickyLine(v(), props.width), props.width)}</text>}</Show>
+      </box>
+      <scrollbox
+        ref={(el: ScrollBoxRenderable) => {
+          box = el;
+          props.ref?.(el);
+          el.verticalScrollBar.on("change", read);
+          el.viewport.on("resize", read);
+          el.content.on("resize", read);
+        }}
+        flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}
+      >
+        <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} />
+      </scrollbox>
+      <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
+    </box>
   );
 }
 

@@ -47,13 +47,13 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   return out;
 }
 
-const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string; height?: number }> = {
+const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
   chat: {},
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
-  // Taller: T2's dock takes a dozen rows, and the earlier rounds must still show above it.
-  thread: { setup: (m) => m.openThread("T2"), height: 52 },
+  // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
+  thread: { setup: (m) => m.openThread("T2"), height: 54 },
   // Enough rounds that the status line is wider than any thread.
   history: { setup: (m) => {
     for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
@@ -77,6 +77,9 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   block: { setup: (m) => m.openThread("T8") },
   "revised spec": { setup: (m) => m.openThread("T7") },
   working: { setup: (m) => { m.setQuiet(false); m.openThread("T24"); } },
+  // T7's spec: two versions, 40 criteria, 21 deep paths and long checks. At the bottom, then scrolled up into it.
+  spec: { setup: (m) => m.openThread("T7"), height: 52 },
+  "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
 };
 
 for (const width of [60, 80, 89, 100, 130, 170]) {
@@ -92,6 +95,14 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (v.press) t.mockInput.pressKey(v.press);
       await Bun.sleep(10);
       await t.renderOnce();
+      // The scroll lines read the scrollbox on a timer, so they catch up after a pause.
+      if (v.scroll) {
+        for (let i = 0; i < v.scroll; i++) { await t.mockMouse.scroll(20, 12, "up"); await t.renderOnce(); }
+        await Bun.sleep(150);
+        await t.renderOnce();
+        await Bun.sleep(10);
+        await t.renderOnce();
+      }
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // Quiet leaves out tool calls and progress lines. Full has them.
       if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/tool calls? · ctrl\+t|Edit src\/tui\/deeply|track width was read/);
@@ -187,6 +198,22 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toMatch(/┃ size {6}\d+ lines · [\d.]+k? words/);
         expect(f).toMatch(/┃ changes {3}\+\d+ −\d+ lines since the last version/);
         expect(f).toMatch(/┃ {11}\+ /);
+      }
+      if (name === "spec") {
+        const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+        // The latest version's end: the owned paths with their marks, then the checks cut with …. No scroll lines at the bottom.
+        expect(rows).toContain(" + src/engine/queue/priority.ts");
+        expect(rows.some((l) => /^ - src\/engine\/queue\/part-0\.ts/.test(l))).toBe(true);
+        expect(rows.some((l) => /^   (bun run typecheck && bun test|bunx eslint).*…$/.test(l))).toBe(true);
+        expect(rows.some((l) => /lines \d+–\d+ of \d+/.test(l) || /↓ \d+ more/.test(l))).toBe(false);
+      }
+      if (name === "scrolled spec") {
+        const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+        // Scrolled up: the section and the lines at the top, the count below, right-aligned and one line each.
+        expect(rows.some((l) => /^ .+ · lines \d+–\d+ of \d+$/.test(l))).toBe(true);
+        const more = rows.find((l) => /↓ \d+ more lines$/.test(l));
+        expect(more).toBeDefined();
+        expect(more!.length).toBeGreaterThan(width - 40 - 10);
       }
       if (name === "working") {
         const f = t.captureCharFrame();

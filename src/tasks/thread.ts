@@ -32,8 +32,11 @@ export type ThreadEvent =
   /** Your words outside an answer, or the orchestrator's reply to them. */
   | { kind: "say"; at: number; from: "you" | "orchestrator"; text: string }
   | { kind: "move"; at: number; stage: Stage; text: string }
-  /** What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. */
-  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string }
+  /**
+   * What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. A spec draft also
+   * names its owned paths and the checks the build must pass.
+   */
+  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string; owned?: string[]; checks?: string[] }
   /** One line a stage agent posted while it worked. */
   | { kind: "progress"; at: number; stage: Stage; role: StageRole; reviewer?: string; text: string };
 
