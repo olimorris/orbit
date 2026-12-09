@@ -34,9 +34,12 @@ export type Workflow = {
   /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
   commits?: CommitFormat;
 };
+/** What the orchestrator does with an issue an agent finds outside its task. */
+export type FoundIssues = "ask" | "roadmap" | "task";
+export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === "task" ? v : "roadmap");
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[] };
+  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; foundIssues?: FoundIssues };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -58,7 +61,7 @@ export const defaultWorkflow: Workflow = {
   hooks: {},
   commits: "conventional",
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 } };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 } };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -206,7 +209,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,

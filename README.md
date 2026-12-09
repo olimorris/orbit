@@ -336,7 +336,7 @@ And a `config.json`:
 
 ```json
 {
-  "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium", "foundIssues": "roadmap" },
   "budget": { "task": 2000000, "run": 20000000 },
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
@@ -347,3 +347,9 @@ And a `config.json`:
 `checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
+
+`orchestrator.foundIssues` sets what the orchestrator does when an agent reports an issue outside its task. The default is `roadmap`. Any other value counts as `roadmap`. Your personal file wins.
+
+- `ask`: it tells you in the chat and asks whether to add the issue to the roadmap or make it a task. It does neither until you answer.
+- `roadmap`: it adds the issue to the roadmap with `update_roadmap` and tells you in a line. It creates no task.
+- `task`: it creates a fix task with `create_task` and tells you in a line.
