@@ -102,7 +102,7 @@ const stageParts = (events: ThreadEvent[], tokens?: Task["tokens"]) =>
   threadItems(events, [], [], undefined, true, tokens).flatMap((i) => (i.kind === "stage" ? [[i.stage, i.parts] as const] : []));
 const tok = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0 });
 
-test("a build stage line names the steps that handed in, and the latest line carries the stage's tokens", () => {
+test("a build stage heading names the steps that handed in, and the latest line carries the stage's tokens", () => {
   const events = [
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 1),
     ev({ kind: "result", stage: "build", role: "research", text: "r" }, 2),

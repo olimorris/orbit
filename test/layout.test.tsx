@@ -27,14 +27,15 @@ test("the done footer shows what fits, then +N", () => {
   expect(fitIds(["T1", "T2"], 27)).toEqual({ shown: ["T1", "T2"], more: 0 });
 });
 
-type Node = { constructor: { name: string }; getChildren?: () => Node[]; plainText?: string; virtualLineCount?: number; width?: number; lineInfo?: { maxLineWidth?: number }; wrapMode?: string; visible?: boolean };
+type Node = { id?: string; constructor: { name: string }; getChildren?: () => Node[]; plainText?: string; virtualLineCount?: number; width?: number; lineInfo?: { maxLineWidth?: number }; wrapMode?: string; visible?: boolean };
 
 /** Walks the render tree. Prose lives in Markdown and the chat's own words, so it's skipped. */
 function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
   if (node.visible === false) return out;
   const name = node.constructor.name;
-  const prose = inProse || /Markdown|Textarea/.test(name);
+  // What you said in the chat is prose too: its text's ID starts "said-".
+  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-/.test(node.id ?? "");
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
@@ -55,7 +56,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
   thread: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 54 },
-  // Enough rounds that the status line is wider than any thread.
+  // Enough rounds that the thread's history is longer than any screen.
   history: { setup: (m) => {
     for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
     // No ask open, so the header's third line shows: with an ask the dock says it all.

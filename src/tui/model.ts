@@ -33,19 +33,20 @@ export type Feed = Exclude<FeedItem, { kind: "tool" }> | { kind: "tool"; id: str
 export type ToolSummary = { kind: "fold"; tools: { title: string; status?: string }[] } | { kind: "earlier"; n: number };
 
 export type ChatItem =
-  | { kind: "you"; text: string }
-  | { kind: "orchestrator"; text: string }
+  | { kind: "you"; text: string; at?: number }
+  /** turn: the orchestrator turn it's from, whose tokens its section's heading shows. */
+  | { kind: "orchestrator"; text: string; at?: number; turn?: number }
   /** turn counts the orchestrator's turns, so each one's tool calls fold on their own. */
   | { kind: "tool"; id: string; title: string; status?: string; turn?: number; at?: number }
 
   /** A one-line record of an answer in a thread, so the chat stays the record. */
-  | { kind: "record"; answer: Answer["kind"]; text: string }
+  | { kind: "record"; answer: Answer["kind"]; text: string; at?: number }
   /** A shell command you ran with !, and what it printed. */
-  | { kind: "shell"; command: string; output: string; code: number }
+  | { kind: "shell"; command: string; output: string; code: number; at?: number }
   /** Ratchet's own line in the chat. tone marks an outcome: good (passed review, merged) or bad (blocked, failed). */
   /** ids: the tasks of a run of the same notice, merged into one line (see noticeShape). */
-  | { kind: "notice"; text: string; tone?: Tone; ids?: string[] }
-  | { kind: "warning"; text: string };
+  | { kind: "notice"; text: string; tone?: Tone; ids?: string[]; at?: number }
+  | { kind: "warning"; text: string; at?: number };
 
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
 export type Screen = "chat" | "tasks";
@@ -72,6 +73,8 @@ export type State = {
   /** The orchestrator agent's slash commands, less any named like one of Ratchet's. Not saved. */
   commands: SlashCommand[];
   items: ChatItem[];
+  /** The tokens each orchestrator turn counted, by turn. Its reply's heading shows them. Not saved. */
+  replies: Record<number, number>;
   messages: Message[];
   screen: Screen;
   /** The task whose thread is open in the Tasks tab, by ID. */
@@ -104,7 +107,26 @@ export type State = {
 export const past: Record<string, string> = { approve: "approved", reject: "rejected", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
 
 /** What the chat's one-line record says about an answer. */
-const noun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
+/** What a message asks you to approve, from its ID: T3-spec-1 is a spec. */
+const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[id.split("-")[1] ?? ""];
+
+/** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
+export function answerWords(text: string, id: string): string {
+  const noun = messageNoun(id) ?? "message";
+  const words: Record<string, string> = {
+    approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
+    merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
+    "open PR anyway": "opened the PR anyway", stop: "stopped it",
+  };
+  return words[text] ?? text;
+}
+
+/** The same, naming the task, for the chat: "approved T3's spec", "retried T3". */
+export function answerWordsFor(text: string, id: string, taskId: string): string {
+  const words = answerWords(text, id);
+  if (words === text) return `${text} ${taskId}`;
+  return / the /.test(words) ? words.replace(/ the /, ` ${taskId}'s `) : words.replace(/ it$/, " " + taskId);
+}
 
 /**
  * A reply is saved when its turn ends, so it's on disk after anything that landed while it streamed. This moves each
@@ -134,7 +156,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -195,7 +217,7 @@ export function createModel(init: Partial<State> = {}) {
   /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
   const itemAt: number[] = [];
   const touched = () => { const last = state.items.length - 1; while (itemAt.length < last) itemAt.push(Date.now()); if (last >= 0) itemAt[last] = Date.now(); };
-  const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text }]); touched(); };
+  const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text, at: Date.now() }]); touched(); };
 
   return {
     state,
@@ -231,18 +253,20 @@ export function createModel(init: Partial<State> = {}) {
     unlist() { if (!state.listed) return; set("listed", false); if (state.screen === "tasks") enter(); },
     /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
-    say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
+    say(text: string) { set("items", (xs) => [...xs, { kind: "you", text, at: Date.now() }]); touched(); },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.
       const last = state.items[state.items.length - 1];
       const ids = taskIds(text);
       if (last?.kind === "notice" && last.tone === tone && ids.length === 1 && noticeShape(last.text) === noticeShape(text)) {
         const all = [...new Set([...(last.ids ?? taskIds(last.text)), ...ids])];
-        if (all.length > 1) { set("items", state.items.length - 1, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}) }); touched(); return; }
+        if (all.length > 1) { set("items", state.items.length - 1, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}), ...(last.at ? { at: last.at } : {}) }); touched(); return; }
       }
-      set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched();
+      set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() }]); touched();
     },
-    warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text }]); touched(); },
+    warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text, at: Date.now() }]); touched(); },
+    /** Adds to the tokens the orchestrator's turn in hand counted. */
+    replyTokens(n: number) { if (n > 0) set("replies", turn, (t) => (t ?? 0) + n); },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
     chatSince(since?: number): ChatItem[] { return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since); },
     /** A command you ran with !. The orchestrator hears of it with your next message. */
@@ -250,7 +274,7 @@ export function createModel(init: Partial<State> = {}) {
       const lines = output.replace(/\n+$/, "").split("\n");
       const kept = lines.slice(-100).join("\n");
       ran.push({ command, output: kept });
-      set("items", (xs) => [...xs, { kind: "shell", command, output: kept, code }]);
+      set("items", (xs) => [...xs, { kind: "shell", command, output: kept, code, at: Date.now() }]);
       touched();
     },
     /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
@@ -264,7 +288,7 @@ export function createModel(init: Partial<State> = {}) {
       set(produce((s) => {
         const last = s.items[s.items.length - 1];
         if (last?.kind === "orchestrator") last.text += text;
-        else s.items.push({ kind: "orchestrator", text });
+        else s.items.push({ kind: "orchestrator", text, at: Date.now(), turn });
       }));
       touched();
     },
@@ -340,7 +364,7 @@ export function createModel(init: Partial<State> = {}) {
       set("messages", i, "answer", { kind, text });
       if (kind !== "reply") set("tasks", (t) => t.id === msg.taskId, "status", "working");
       addThread(msg.taskId, { kind: "answer", id: msg.id, answer: { kind, text }, at });
-      if (!quiet) record(kind, kind === "reply" ? `You replied about ${msg.taskId}` : `You ${text} ${msg.taskId}${/^(approved|rejected)$/.test(text) ? "'s " + (noun(msg.id) ?? "message") : ""}`);
+      if (!quiet) record(kind, kind === "reply" ? `You replied about ${msg.taskId}` : `You ${answerWordsFor(text, msg.id, msg.taskId)}`);
       return msg;
     },
     /**

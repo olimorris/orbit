@@ -146,12 +146,25 @@ export function codeRows(lines: string[], width: number): { rows: string[]; more
 export type MdBlock = { kind: "prose"; text: string } | { kind: "code"; lines: string[] };
 
 /** Splits Markdown at its fenced code blocks. A fence that never closes runs to the end, as a streaming reply's does. */
+/** A list item's first line: "- ", "* ", "+ " or "1. ". */
+const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
+
+/** Drops the blank lines between a list's items, so a loose list reads as tight as one written tight. */
+export function tightLists(lines: string[]): string[] {
+  return lines.filter((l, i) => {
+    if (l.trim()) return true;
+    const before = lines.slice(0, i).findLast((x) => x.trim());
+    const after = lines.slice(i + 1).find((x) => x.trim());
+    return !(before !== undefined && after !== undefined && LIST_ITEM.test(after) && (LIST_ITEM.test(before) || /^\s+\S/.test(before)));
+  });
+}
+
 export function mdBlocks(text: string): MdBlock[] {
   const out: MdBlock[] = [];
   let prose: string[] = [];
   let code: string[] | undefined;
   let fence = "";
-  const flush = () => { if (prose.some((l) => l.trim())) out.push({ kind: "prose", text: prose.join("\n") }); prose = []; };
+  const flush = () => { if (prose.some((l) => l.trim())) out.push({ kind: "prose", text: tightLists(prose).join("\n") }); prose = []; };
   for (const line of text.split("\n")) {
     if (!code) {
       const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);

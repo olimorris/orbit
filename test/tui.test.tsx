@@ -208,7 +208,7 @@ test("i writes a reply, which goes to the orchestrator, and the chat gets one li
   expect(t.replies).toEqual(["T3: fix the leak first"]);
   expect(t.sent).toEqual([]);
   expect(t.model.typing()).toBe(false);
-  expect(t.model.state.items.at(-1)).toEqual({ kind: "record", answer: "reply", text: "You replied about T3" });
+  expect(t.model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "reply", text: "You replied about T3" });
   // The reply answers nothing: the view stays, and the message still waits with its rail and keys.
   expect(t.model.state.thread).toBe("T3");
   expect(t.model.waitingTasks()).toEqual(["T3", "T6"]);
@@ -308,7 +308,7 @@ test("a newer message about a task replaces the one waiting", async () => {
   expect(model.waiting().map((x) => x.title)).toEqual(["T1 a - still blocked"]);
   model.handled("T1", "the orchestrator sent back: try again");
   expect(model.waiting()).toEqual([]);
-  expect(model.state.items.at(-1)).toEqual({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
+  expect(model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
 });
 
 test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
@@ -400,7 +400,7 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
     const read = await up();
     expect(read).not.toContain("line 59");
     add("a new event");
-    // The status line above the thread may change, so only the scrolled rows are compared.
+    // The header above the thread may change, so only the scrolled rows are compared.
     const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 94)).filter((l) => /line \d+|a new event/.test(l));
     expect(rows(await shown())).toEqual(rows(read));
     for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
@@ -486,7 +486,8 @@ test("every line of your multi-line message lines up under the first, in the cha
   const check = () => {
     const f = t.captureCharFrame();
     const [first, second, third] = columns(f, ["first", "second", "third"]);
-    expect(f).toContain("› first");
+    // Under YOU, indented like every section.
+    expect(f).toMatch(/^ {3}first/m);
     expect([second, third]).toEqual([first, first]);
   };
   check();
@@ -1096,7 +1097,7 @@ test("on Tasks, the open thread's row sits on the band, and j moves it", async (
   expect(at("T3")).toBeUndefined();
 });
 
-test("a thread is stage lines by round, answered messages as one line, and the message waiting on you last", async () => {
+test("a thread is stage headings by round, answered messages as one line, and the message waiting on you last", async () => {
   const { threadItems } = await import("../src/tui/thread.tsx");
   const msg = (id: string, at: number) => ({ id, taskId: "T1", stage: "spec" as const, from: "Spec agent", title: id, summary: "s", at });
   const a = msg("T1-spec-a", 2), b = msg("T1-review-a", 6);
@@ -1662,7 +1663,7 @@ async function chat() {
   await t.renderOnce();
   return { model, sent, decided: [] as string[], replies: [] as string[], ...t };
 }
-const folds = (f: string) => [...f.matchAll(/^ ?│? ?((?:\w+ \d+(?: · )?)+)(?: · \d+ failed)? · ctrl\+t/gm)].map((x) => x[1]);
+const folds = (f: string) => [...f.matchAll(/^ *│? ?((?:\w+ \d+(?: · )?)+)(?: · \d+ failed)? · ctrl\+t/gm)].map((x) => x[1]);
 
 test("the chat folds each turn's tool calls into one line, counting live, and keeps the rest of the block", async () => {
   const t = await chat();
@@ -1795,7 +1796,7 @@ test("the header's third line stays under the ladder in the cost view and as the
   expect(top()).toEqual(before);
 });
 
-test("results and progress lines show under their round's stage line", async () => {
+test("results and progress lines show under their round's stage heading", async () => {
   const { threadItems } = await import("../src/tui/thread.tsx");
   const events = [
     { kind: "move", at: 1, stage: "build", text: "Moved to build" },
@@ -2501,4 +2502,53 @@ test("quiet folds an approved spec to one line, the full view shows it, and its 
   const { stageColour } = await import("../src/tui/theme.ts");
   expect(span.fg.toInts()).toEqual(parseColor(stageColour.plan).toInts());
   expect(span.attributes & 1).toBe(1);
+});
+
+test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens, and RATCHET between them", async () => {
+  const t = await chat();
+  t.model.say("go");
+  t.model.shell("ls", "a.ts", 0);
+  t.model.setBusy(true);
+  t.model.stream("On it.\n\n- one\n\n- two");
+  t.model.replyTokens(2_150);
+  t.model.setBusy(false);
+  t.model.notice("T1 merged: https://x/pull/1", "good");
+  await settle(t);
+  const main = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()).join("\n");
+  const f = main();
+  expect(f).toMatch(/^ YOU {2}\d\d:\d\d ─+/m);
+  // Your ! command sits under YOU, its output under it.
+  expect(f).toMatch(/^ {3}go\n\n {3}! ls\n {5}a\.ts/m);
+  expect(f).toMatch(/^ ORCHESTRATOR {2}\d\d:\d\d · 2k tokens ─+/m);
+  // A loose list reads tight.
+  expect(f).toMatch(/^ {3}- one\n {3}- two/m);
+  expect(f).toMatch(/^ RATCHET {2}\d\d:\d\d ─+\n {3}✓ T1 merged/m);
+  // The orchestrator thinking: its own section, with the spinner under it.
+  t.model.setBusy(true);
+  await settle(t);
+  expect(still(main())).toMatch(/^ ORCHESTRATOR +─+\n {3}⠋ thinking/m);
+});
+
+test("a reply's tokens show once, on the last section of its turn", async () => {
+  const t = await chat();
+  t.model.setBusy(true);
+  t.model.stream("First.");
+  t.model.notice("T1 started");
+  t.model.stream("Second.");
+  t.model.replyTokens(41_800);
+  t.model.setBusy(false);
+  await settle(t);
+  const heads = t.captureCharFrame().split("\n").filter((l) => /ORCHESTRATOR/.test(l));
+  expect(heads).toHaveLength(2);
+  expect(heads[0]).not.toContain("tokens");
+  expect(heads[1]).toContain("42k tokens");
+});
+
+test("the chat records your answers in plain words, naming the task", async () => {
+  const { answerWordsFor } = await import("../src/tui/model.ts");
+  expect(answerWordsFor("merge", "T96-merge-1", "T96")).toBe("approved T96's merge");
+  expect(answerWordsFor("approved", "T3-spec-1", "T3")).toBe("approved T3's spec");
+  expect(answerWordsFor("retry", "T3-blocked-1", "T3")).toBe("retried T3");
+  expect(answerWordsFor("leave it", "T3-merge-1", "T3")).toBe("left T3's PR for you to merge");
+  expect(answerWordsFor("ship", "T3-x-1", "T3")).toBe("ship T3");
 });

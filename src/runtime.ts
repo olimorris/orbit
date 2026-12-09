@@ -14,7 +14,7 @@ import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
-import { TaskStore } from "./tasks/store.ts";
+import { TaskStore, counted } from "./tasks/store.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, serveMcp } from "./mcp/server.ts";
@@ -322,6 +322,7 @@ export async function startRuntime(opts: {
       metered = true;
       // A replay of one already counted.
       if (opts.demo || e.seen) return;
+      if (!(inTurn && routed)) model.replyTokens(counted({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }));
       try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
     }
     else if (e.kind === "usage") {

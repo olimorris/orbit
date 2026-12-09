@@ -5,7 +5,7 @@ import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, stages } from "./theme.ts";
-import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadEvent } from "./model.ts";
+import { answerWords, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { resultLabel } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
@@ -23,7 +23,7 @@ export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.me
 export { clock };
 
 /**
- * What a thread shows: the chat's items, plus the brief, a stage line where each stage round starts, a line for each
+ * What a thread shows: the chat's items, plus the brief, a stage heading where each stage round starts, a line for each
  * answered message, the "new" marker, and last the message that needs you.
  */
 export type ThreadItem =
@@ -58,7 +58,7 @@ export type SpecItem = {
 };
 
 /**
- * A thread's events as items, in time order. A stage move is a stage line, and the round's replies and the current
+ * A thread's events as items, in time order. A stage move is a stage heading, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
@@ -120,7 +120,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   const shown = out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
   if (!waiting) return shown;
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
-  // brief, the earlier rounds and the stage lines are history.
+  // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
   if (work < 0) return shown.filter((i) => i.kind === "you" || i.kind === "orchestrator");
   // The round's heading stays, so its work sits in its section.
@@ -129,22 +129,9 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
-const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[id.split("-")[1] ?? ""];
-
-/** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
-export function answerWords(text: string, id: string): string {
-  const noun = messageNoun(id) ?? "message";
-  const words: Record<string, string> = {
-    approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
-    merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
-    "open PR anyway": "opened the PR anyway", stop: "stopped it",
-  };
-  return words[text] ?? text;
-}
-
 /**
  * A `move` event that isn't a stage change: the engine's notes (a push warning, say) come in as moves tagged "build". Only
- * "Moved to <stage>", "Done" and "Dropped" are stage lines. A note is a line of its own, and never starts a round.
+ * "Moved to <stage>", "Done" and "Dropped" are stage headings. A note is a line of its own, and never starts a round.
  */
 export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |(Done|Dropped)(: |$))/.test(e.text);
 
@@ -154,7 +141,7 @@ const BUILD_STEPS = ["research", "design", "implement"];
 const STAGE_TOKENS: Partial<Record<Stage, string[]>> = { spec: ["spec"], build: BUILD_STEPS, review: ["review"] };
 
 /**
- * What each `move` event's stage line says, besides the stage and time: the build steps that handed in, each reviewer's
+ * What each `move` event's stage heading says, besides the stage and time: the build steps that handed in, each reviewer's
  * verdict, "round N" when the stage was entered before, and on the stage's latest line its tokens. A part with nothing to say is left out.
  */
 export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<ThreadEvent, string[]> {
@@ -187,21 +174,32 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
 
 /** A stage section's heading: "BUILD  15:42 · research, design · round 2 · 45k tokens ───", ruled to the edge. */
 export function stageHeading(stage: Stage, at: number, parts: string[], width: number): { name: string; rest: string; rule: string } {
-  const name = clip(stage.toUpperCase(), width);
-  const rest = clip("  " + [clock(at), ...parts].join(" · ") + " ", width - name.length);
-  return { name, rest, rule: "─".repeat(Math.max(0, width - Bun.stringWidth(name + rest))) };
+  return sectionHeading(stage.toUpperCase(), at, parts, width);
 }
 
-/** A stage section's heading line. It never wraps. */
-export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string; first?: boolean }) {
-  const h = () => stageHeading(props.stage, props.at, props.parts, props.width);
+/** A section's heading: its name, the time it started and its parts, ruled to the edge. A thread's stage, a chat's turn. */
+export function sectionHeading(name: string, at: number | undefined, parts: string[], width: number): { name: string; rest: string; rule: string } {
+  const shown = clip(name, width);
+  const said = [...(at ? [clock(at)] : []), ...parts].join(" · ");
+  const rest = clip((said ? "  " + said : "") + " ", width - shown.length);
+  return { name: shown, rest, rule: "─".repeat(Math.max(0, width - Bun.stringWidth(shown + rest))) };
+}
+
+/** A section's heading line, its name bold in its colour. It never wraps. */
+export function SectionLine(props: { name: string; fg: string; at?: number; parts: string[]; width: number; id?: string; first?: boolean }) {
+  const h = () => sectionHeading(props.name, props.at, props.parts, props.width);
   return (
     <text id={props.id} fg={colour.dim} wrapMode="none" marginTop={props.first ? 0 : 1}>
-      <span style={{ fg: stageColour[props.stage], bold: true }}>{h().name}</span>
+      <span style={{ fg: props.fg, bold: true }}>{h().name}</span>
       {h().rest}
       <span style={{ fg: colour.faint }}>{h().rule}</span>
     </text>
   );
+}
+
+/** A stage section's heading line. */
+export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string; first?: boolean }) {
+  return <SectionLine name={props.stage.toUpperCase()} fg={stageColour[props.stage]} at={props.at} parts={props.parts} width={props.width} id={props.id} first={props.first} />;
 }
 
 export type HeaderParts = { title: string; gap: string; right: string };
@@ -578,7 +576,7 @@ export const NEW_MARKER_ID = "thread-new";
 /** The id of the element that heads item `n`, so the scroll lines can find where each section starts. */
 const SECTION_ID = "thread-section-";
 
-/** What an item heads, for the sticky line: the label of a stage line, a result, a spec version or the brief. Other items head nothing. */
+/** What an item heads, for the sticky line: the label of a stage heading, a spec version or the brief. Other items head nothing. */
 export function sectionLabel(item: ThreadItem): string | undefined {
   switch (item.kind) {
     case "brief": return "Brief";
