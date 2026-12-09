@@ -1,4 +1,5 @@
 import type { Model, Task } from "./model.ts";
+import { stages } from "./theme.ts";
 
 export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
@@ -75,4 +76,78 @@ export function loadDemo(m: Model) {
 
   // Last, since answering a message sets its task working. Copies, so one run's changes never leak into the next.
   m.setTasks(demoTasks.map((t) => ({ ...t })));
+}
+
+/** The worst case, for `ratchet --demo heavy` and the layout test: 26 tasks, long titles, full threads, long tool calls and tokens in the millions. */
+// Plenty finished, so the done footer has more IDs than fit.
+const heavyStatuses = ["done", "done", "done", "dropped", "dropped", "working", "needs-you", "blocked", "queued"] as const;
+export const heavyTitle = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
+export const heavyTasks: Task[] = Array.from({ length: 26 }, (_, i) => ({
+  id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
+  stage: stages[i % stages.length]!, status: heavyStatuses[i % heavyStatuses.length]!,
+  // T2, whose thread the layout test opens, has used millions. The others have recorded none.
+  ...(i === 1 ? {
+    tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
+    models: { implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
+  } : {}),
+}));
+
+export function loadHeavyDemo(m: Model) {
+  const long = heavyTitle;
+  m.setTokens(1_234_567);
+  m.setTasks(heavyTasks.map((t) => ({ ...t })));
+  m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
+  m.stream("Here's the split. Three things to know first:\n\n- T12 and T13 both own src/engine/queue.ts, so T13 waits on T12. The task list says \"waits on T12\" under it.\n- Shared docs stay out of the overlap check.\n- The log shows the fight started at 14:02:\n\n```\n14:02:11 queue_wait T13 paths=[src/engine/queue.ts,docs/GLOSSARY.md,docs/ROADMAP.md,src/engine/locks.ts,src/engine/queue/nested/part-3.ts] holder=T12\n14:02:11 queue_wait T12 paths=[docs/GLOSSARY.md] holder=T13\n```");
+  m.say("Build it");
+  m.stream("Working on it.");
+  for (const t of heavyTasks.slice(0, 12)) {
+    m.message({ id: t.id + "-m", taskId: t.id, stage: t.stage, from: "Reviewers and the orchestrator", title: t.id + " " + long + " - review ready",
+      actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
+  }
+  // Threads with a brief, moves and answers, and T2's agent at work with a long tool call.
+  for (const t of heavyTasks) {
+    m.addThread(t.id, { kind: "brief", text: long });
+    m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+  }
+  m.answer("yes", "approved", "T1-m");
+  m.answer("no", "rejected", "T2-m");
+  // A turn in the chat with long tool calls.
+  m.setBusy(true);
+  for (let i = 0; i < 14; i++) m.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
+  m.setBusy(false);
+  // Rounds with dividers, a long answer line, a new marker, and a message waiting on you at the end of T2's thread.
+  m.addThread("T2", { kind: "move", stage: "review", text: "Moved to review", at: Date.now() + 1 });
+  m.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
+  m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
+  m.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
+  m.loadSeen({ T2: 1, T1: 1 });
+  for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress" });
+  m.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
+
+  // The rest is the worst case beyond widths: long messages, a huge spec, a long failure and a tool-call storm.
+  // The layout test's assertions are about T1 and T2, so these stay off them.
+  heavyExtras(m);
+}
+
+function heavyExtras(m: Model) {
+  const criteria = Array.from({ length: 40 }, (_, i) => `${i + 1}. A task whose owned paths overlap a running task's waits, and its row in the task list says which task it waits on, in under 30 characters, case ${i + 1}.`).join("\n");
+  const paths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`).join(", ");
+  m.message({ id: "T7-spec-big", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"],
+    summary: `## What to build\nA queue that orders ready tasks by priority, dependencies and owned paths, and says why each waits.\n\n## Acceptance criteria\n${criteria}\n\nOwned paths you approve: ${paths}` });
+  const errors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`).join("\n");
+  m.message({ id: "T8-blocked-big", taskId: "T8", stage: "build", from: "Ratchet", title: "T8 " + heavyTitle + " - blocked", actions: ["retry", "drop"],
+    summary: "Checks failed on the last round: `bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx` exits 2.\n\n```\n" + errors + "\n```" });
+  // A worker's storm of tool calls: long pipelines, a heredoc, a deep path, failures.
+  const calls = [
+    "Run rg -n \"createSignal\\(\" src/tui | grep -v test | awk -F: '{print $1}' | sort | uniq -c | sort -rn | head -20",
+    "Run bun test test/panel.test.tsx test/layout.test.tsx --timeout 20000 --bail",
+    "Edit src/tui/components/thread/very/deeply/nested/message-renderer.tsx",
+    "Write test/fixtures/heavy-run/tasks/T26/thread-with-every-kind-of-message.jsonl",
+    "Run cat > /tmp/probe.ts <<'EOF'\nimport { stringWidth } from 'bun';\nconsole.log(stringWidth('◆'));\nEOF\nbun /tmp/probe.ts",
+    "Run git diff --stat origin/main...HEAD -- src/tui",
+    "Fetch https://github.com/sst/opentui/blob/main/packages/core/src/renderables/Text.ts#L212",
+    "Read src/tui/panel.tsx",
+  ];
+  for (let i = 0; i < 142; i++) m.feed("T24", { kind: "tool", id: "s" + i, title: calls[i % calls.length]!, status: i % 37 === 1 ? "failed" : "completed" });
+  m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The chip width was read from the theme before the palette loaded, so every chip came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
 }

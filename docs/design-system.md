@@ -153,6 +153,6 @@ Quiet keeps the header, ladder, brief, one line per stage, messages to the user,
 ## Verifying a UI change
 
 1. Add every new view or one-line element to `test/layout.test.tsx`. It renders a heavy run at 80, 100, 130 and 170 columns and fails when a one-line element wraps or is cut with no `…`.
-2. Give the demo (`src/tui/demo.ts`) the state your change draws, so a screenshot can show it. The worst case counts: long titles, long commands, many tasks.
-3. Screenshot it with `bun run shot`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
+2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`ratchet --demo`) shows the usual case. The heavy demo (`ratchet --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there.
+3. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
 4. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.

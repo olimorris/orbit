@@ -20,6 +20,8 @@ const help = `ratchet - plan with an orchestrator, then let Ratchet build, revie
 Usage:
   ratchet            Open the TUI in this repo
   ratchet --demo     Open the TUI with sample tasks, to look around. Nothing runs
+  ratchet --demo heavy
+                     The worst case: 26 tasks, long titles, full threads, tokens in the millions
   ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites)
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
@@ -176,7 +178,7 @@ if (cmd === undefined || cmd === "--demo") {
     // bunfig.toml's preload only applies when Bun runs from this folder, so load the JSX transform here.
     await import("@opentui/solid/preload");
     const { run } = await import("./tui/run.tsx");
-    await run({ cwd: process.cwd(), demo: cmd === "--demo", supervisor });
+    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: cmd === "--demo" && rest[0] === "heavy", supervisor });
   } catch (e) {
     failed(e);
   }
