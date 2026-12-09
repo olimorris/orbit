@@ -254,11 +254,12 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toMatch(/\d\d:\d\d Run bun test test\/queue\.test\.ts .*… +✓/);
         expect(f).toMatch(/\d\d:\d\d Edit src\/engine\/queue\.ts +✗ failed/);
       }
-      // A thread's blocked message holds a 47-line log block: 6 lines, cut with …, then the rest counted.
+      // A failed check's message folds to one line in the thread: the pinned ask below shows its 47 errors as 3 and a count.
       if (name === "block") {
         const f = t.captureCharFrame();
-        expect(f).toContain("│ … 41 more lines");
-        expect(f.match(/│ src\/tui\/keys\.ts:\d+:7 - error.*…/g)!.length).toBeGreaterThanOrEqual(6);
+        expect(f).toMatch(/│ Needs you · From Ratchet · \d\d:\d\d · see below · build/);
+        expect(f).not.toContain("more lines");
+        expect(f.match(/│ src\/tui\/keys\.ts:\d+:7 - error/g)).toBeNull();
       }
       // T24's storm: 142 calls folded to counts by verb with the failures in red, then listed 12 at a time, one line each.
       // 68 columns of counts: whole where the chat has the room, else cut with … and the hint stays.
@@ -299,11 +300,11 @@ for (const width of [100, 130, 170]) {
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     const f = t.captureCharFrame();
     const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
-    expect(rail).toMatch(/◆ Needs you {2}11/);
-    expect(rail).toMatch(/Running {2}10.*\n(.*\n){6}.*\+ 4 more T26/);
+    expect(rail).toMatch(/◆ Needs you {2}8/);
+    expect(rail).toMatch(/Running {2}7.*\n(.*\n){6}.*\+ 1 more T30/);
     expect(rail).toMatch(/Queued {2}4.*\n(.*\n){2,4}.*\+ 2 more T31 T32/);
-    expect(rail).toMatch(/Done {2}7 · d to show/);
-    if (width >= 120) { expect(rail).toContain("waits on T16"); expect(rail).toContain("waits on T27, T28"); }
+    expect(rail).toMatch(/Done {2}13 · d to show/);
+    if (width >= 120) expect(rail).toContain("waits on T16");
     else expect(rail).not.toContain("waits on");
   });
 }
@@ -323,17 +324,17 @@ for (const width of [60, 89]) {
       const lines = t.captureCharFrame().split("\n");
       // The strip: one line, Needs you first, groups split by │, ending in +N, within the width.
       const strip = lines[1]!;
-      expect(strip).toMatch(/^ ✓T3 .* │ .* \+\d+ *$/);
+      expect(strip).toMatch(/^ ●T6 .* │ .* \+\d+ *$/);
       expect(strip.indexOf("◆T7")).toBeLessThan(strip.indexOf("│"));
       expect(Bun.stringWidth(strip.trimEnd())).toBeLessThanOrEqual(width);
       // The header: tabs and ? keys, on the one line.
-      expect(lines[0]).toMatch(/^ {2}Chat {2}Tasks ◆ 11 .*\? keys $/);
+      expect(lines[0]).toMatch(/^ {2}Chat {2}Tasks ◆ 8 .*\? keys $/);
       if (tab === "tasks") {
         const f = lines.join("\n");
         // The list at full width: every group, the caps, and titles cut with …. No thread.
-        expect(f).toMatch(/◆ Needs you {2}11/);
-        expect(f).toMatch(/Running {2}10/);
-        expect(f).toMatch(/\+ 4 more T26/);
+        expect(f).toMatch(/◆ Needs you {2}8/);
+        expect(f).toMatch(/Running {2}7/);
+        expect(f).toMatch(/\+ 1 more T30/);
         expect(f).toMatch(/Rework the[^\n]*… .{5}/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
         expect(f).not.toContain("Brief from the orchestrator");

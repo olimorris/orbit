@@ -85,7 +85,7 @@ One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`).
 
 ### Rail
 
-Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done.
+Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
 
 - A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
 - The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
@@ -148,7 +148,7 @@ Spec v2 · 2 added, 1 removed
 
 ### Dock
 
-The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words.
+The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. A failed check's message folds to one line in the history (`Needs you · From Ratchet · 12:02 · see below · build`), since the dock shows its command, errors and cause.
 
 ```
 ┃ review ready · from Reviewers and the orchestrator

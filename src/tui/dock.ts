@@ -146,9 +146,8 @@ export function midCut(path: string, n: number): string {
   if (parts.length > 2) {
     const head = parts[0] + "/…/";
     if (Bun.stringWidth(head + file) <= n) return head + file;
-    // The file's own name is too long: keep its end.
-    if (n > Bun.stringWidth(head) + 2) return head + "…" + file.slice(-(n - Bun.stringWidth(head) - 1));
   }
+  // The file's own name is too long: keep the end of it, under one `…`.
   return n <= 1 ? "…" : "…" + path.slice(-(n - 1));
 }
 

@@ -9,7 +9,7 @@ import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadE
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
+import { LABEL_WIDTH, askKind, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -325,12 +325,16 @@ export function Breakdown(props: { task: Task; width: number }) {
   );
 }
 
-/** The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. */
+/**
+ * The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. A failed check
+ * folds to its label line, since the pinned ask below shows the command, errors and cause.
+ */
 function MessageCard(props: { message?: Message; width: number; bare?: boolean }) {
   return (
     <Show when={props.message}>
       {(m) => {
-        const stage = () => " · " + m().stage;
+        const folded = () => askKind(m()) === "block";
+        const stage = () => (folded() ? " · see below" : "") + " · " + m().stage;
         const label = "Needs you";
         return (
           <box flexDirection="column" marginTop={1} border={["left"]} borderColor={colour.needsYou} paddingLeft={1}>
@@ -340,7 +344,7 @@ function MessageCard(props: { message?: Message; width: number; bare?: boolean }
               <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
             </text>
             {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
-            <Show when={!(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
+            <Show when={!folded() && !(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
           </box>
         );
       }}

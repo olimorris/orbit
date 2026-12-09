@@ -133,7 +133,9 @@ export function createModel(init: Partial<State> = {}) {
    * ones, and done or dropped ones. Each task shows once, however often it's retried.
    */
   const taskGroups = () => {
-    const ids = waitingTasks();
+    // Tasks with an open message, then tasks whose status says they need you, so a blocked task never sits under Running.
+    const asks = waitingTasks();
+    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !asks.includes(t.id)).map((t) => t.id)];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
     return {
       waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
