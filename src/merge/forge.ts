@@ -23,6 +23,11 @@ export type Forge = {
   rerun?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
   /** The output of the named failed checks, trimmed, or undefined when it can't be read. A forge without it can't send a check back. */
   failures?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
+  /**
+   * The state of every check on the latest commit of a branch, with that commit's sha. Undefined when it can't be read.
+   * A forge without it can't tell a broken main from a broken PR.
+   */
+  branchChecks?(cwd: string, branch: string): Promise<{ sha: string; checks: Check[] } | undefined>;
   /** Closes the PR and deletes its branch on the remote. The local branch stays. Returns what failed, or undefined. */
   close(cwd: string, pr: string, branch: string): Promise<string | undefined>;
 };
@@ -122,6 +127,19 @@ export const ghForge: Forge = {
     const text = out.filter(Boolean).join("\n\n");
     // The end of a log is where the failure is.
     return text ? (text.length > LOG_LIMIT ? "...\n" + text.slice(-LOG_LIMIT) : text) : undefined;
+  },
+  async branchChecks(cwd, branch) {
+    const b = encodeURIComponent(branch);
+    const status = await ghJson(cwd, ["api", `repos/{owner}/{repo}/commits/${b}/status?per_page=100`]);
+    const sha = status?.sha;
+    if (typeof sha !== "string") return undefined;
+    const runs = await ghJson(cwd, ["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`]);
+    if (!Array.isArray(runs?.check_runs) || !Array.isArray(status.statuses)) return undefined;
+    const rollup: Rollup[] = [
+      ...runs.check_runs.map((c: any) => ({ name: c.name, status: String(c.status).toUpperCase(), conclusion: String(c.conclusion ?? "").toUpperCase() })),
+      ...status.statuses.map((c: any) => ({ __typename: "StatusContext", context: c.context, state: String(c.state).toUpperCase() })),
+    ];
+    return { sha, checks: checksOf(rollup) };
   },
   open: openPr,
   async view(cwd, pr) {

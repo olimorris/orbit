@@ -71,6 +71,10 @@ export type Task = {
   checkReruns?: { head: string; count: number };
   /** Ratchet already sent the task back for a failed check. It does so once: a check that fails after it holds the PR for you. */
   checkSentBack?: boolean;
+  /** A task Ratchet made to fix a broken base branch. At most one is open at a time. */
+  mainFix?: boolean;
+  /** The main-fix task this one's PR waits for. Cleared when that task is done or dropped. */
+  heldBy?: string;
   /** What the merge gate saw when it held the PR. */
   gate?: GateEvidence;
   /** The check that failed last. */
