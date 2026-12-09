@@ -317,7 +317,7 @@ export class Engine {
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[] }): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[] }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -331,7 +331,7 @@ export class Engine {
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: input.owned, ...(after.length ? { after } : {}) };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: input.owned, ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.update(task, {});
     this.on.brief?.(task.id, input.brief);
@@ -1191,9 +1191,14 @@ export class Engine {
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
     const carried: Task[] = [];
+    const heldBehind = new Set<string>();
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
         continue;
+      } else if (task.status === "working" && task.heldBy) {
+        // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
+        if (task.parked) await this.update(task, { parked: undefined });
+        heldBehind.add(task.heldBy);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
@@ -1216,6 +1221,11 @@ export class Engine {
         this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
           summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
       }
+    }
+    // A fix task that finished while Ratchet was closed never released its holds.
+    for (const id of heldBehind) {
+      const fix = await this.store.load(id);
+      if (!fix || fix.status === "done" || fix.status === "dropped") void this.releaseHeld(fix ?? { id, status: "dropped" } as Task);
     }
     if (!haltRefusal(this.repo) && (await this.store.list()).some((t) => t.status === "blocked" && t.halted)) await this.lifted();
     const open = (await this.store.list()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
@@ -1869,8 +1879,15 @@ export class Engine {
    */
   private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
     let changed: Change[] | undefined;
+    // While a main-fix task is open, only its own PR merges. Asked again just before the merge, in the gate's turn.
+    let waitsFor: string | undefined;
+    const others = async () => { const fix = byUser ? undefined : await this.openFix(); return fix && fix.id !== task.id ? fix.id : undefined; };
+    const forge: Forge = { ...this.forge, merge: async (cwd, pr, sha) => {
+      waitsFor = await others();
+      return waitsFor ? `Waiting for ${waitsFor}, which fixes the broken main` : this.forge.merge(cwd, pr, sha);
+    } };
     const attempt = (head?: string) => attemptMerge({
-      repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
+      repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge, risk: task.risk, overruled: task.overruled,
       changes: async () => (changed = await git.prChanges(this.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
       serial: <T>(f: () => Promise<T>) => {
         const next = this.merging.then(f, f);
@@ -1905,11 +1922,13 @@ export class Engine {
         result = await attempt(head);
         continue;
       }
+      if (!task.mainFix && (await this.mainBroken(task, failed.checks))) return;
       if (task.checkSentBack || !this.forge.failures) break;
       const output = await this.forge.failures(this.repo, task.pr!, failed.checks);
       if (!output) break;
       return this.sendBackForChecks(task, failed.checks, output);
     }
+    if (waitsFor && "error" in result) return this.holdForFix(task, waitsFor);
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {
       await this.update(task, { status: "done", gate: undefined, note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
@@ -1937,6 +1956,83 @@ export class Engine {
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
     this.postHeld(task, holdText(result.reasons));
     this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+  }
+
+  /** The open main-fix task: one that's not done or dropped. */
+  private async openFix(): Promise<Task | undefined> {
+    return (await this.store.list()).find((t) => t.mainFix && t.status !== "done" && t.status !== "dropped");
+  }
+
+  /**
+   * After reruns, a required check still fails on the PR. If the same check fails on the base branch's latest commit
+   * on GitHub, main is broken: the task waits behind the one fix task, and isn't sent back. Returns whether it held.
+   * Anything else, such as a check that passes there or a state that can't be read, returns false.
+   */
+  private async mainBroken(task: Task, checks: string[]): Promise<boolean> {
+    if (!this.forge.branchChecks) return false;
+    try {
+      const base = (await this.forge.view(this.repo, task.pr!))?.base ?? task.prBase ?? (await git.defaultBranch(this.repo));
+      const there = await this.forge.branchChecks(this.repo, base);
+      const broken = there ? checks.filter((n) => there.checks.some((c) => c.name === n && c.state === "fail")) : [];
+      if (!there || !broken.length) return false;
+      log("engine", "main_broken", { base, sha: there.sha, checks: broken }, task.id);
+      const fix = await this.fixMain(task, base, there.sha, broken);
+      if (!fix) return false;
+      await this.holdForFix(task, fix.id);
+      return true;
+    } catch (e) {
+      logError("engine", "main_broken", e, task.id);
+      return false;
+    }
+  }
+
+  private fixing: Promise<unknown> = Promise.resolve();
+
+  /** The open main-fix task, or a new one. One at a time, even when several tasks find the breakage together. */
+  private fixMain(found: Task, base: string, sha: string, checks: string[]): Promise<Task | undefined> {
+    const next = this.fixing.then(async () => {
+      const open = await this.openFix();
+      if (open) return open;
+      const names = checks.join(", ");
+      const brief = `# Fix the broken ${base}\n\nThe required ${checks.length > 1 ? "checks" : "check"} ${names} fail on \`${base}\` itself, at ${sha}. `
+        + `${found.id}'s PR found it, and fails them for the same reason. Fix ${base} so ${checks.length > 1 ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
+      const fix = await this.createTask({ title: `Fix the broken ${base}: ${names}`, brief, owned: [] }, { mainFix: true, priority: Date.now() });
+      log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, found.id);
+      this.on.notice(`${found.id}'s required ${checks.length > 1 ? "checks" : "check"} ${names} fail on ${base} too. Ratchet created ${fix.id} to fix it, first in line.`, "bad");
+      this.on.thread?.(found.id, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
+      return fix;
+    }).catch((e) => { logError("engine", "fix_main", e, found.id); return undefined; });
+    this.fixing = next;
+    return next;
+  }
+
+  /** The PR waits for the fix task. It isn't needs-you, raises no card and isn't sent back. */
+  private async holdForFix(task: Task, fixId: string) {
+    this.release(task.id);
+    const note = `Waiting for ${fixId}, which fixes the broken main`;
+    log("engine", "main_hold", { fix: fixId, pr: task.pr }, task.id);
+    if (task.heldBy !== fixId) this.on.thread?.(task.id, note + ".");
+    await this.update(task, { stage: "merge", status: "working", note, heldBy: fixId });
+  }
+
+  /** The fix task is done or dropped: each held task is rebased onto the new main, and goes through the gate again. */
+  private async releaseHeld(fix: Task) {
+    const held = (await this.store.list()).filter((t) => t.heldBy === fix.id && t.status !== "done" && t.status !== "dropped");
+    if (!held.length) return;
+    log("engine", "holds_released", { fix: fix.id, tasks: held.map((t) => t.id), fixStatus: fix.status });
+    for (const t of held) {
+      try {
+        this.on.thread?.(t.id, `${fix.id} ${fix.status === "done" ? "merged" : "was dropped"}. Bringing this PR up to ${t.prBase ?? "the base"} and running the merge gate again.`);
+        await this.update(t, { heldBy: undefined, status: "working", note: undefined });
+        this.merges.set(t.id, { path: "gate", verdicts: [] });
+        const head = fix.status === "done" ? await this.unconflict(t, t.prBase) : undefined;
+        await this.gate(t, "", false, head);
+      } catch (e) {
+        if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, t.id); continue; }
+        logError("engine", "release_held", e, t.id);
+        await this.blocked(t, "Couldn't merge the PR. " + String(e instanceof Error ? e.message : e));
+      }
+    }
   }
 
   /**
@@ -2121,6 +2217,7 @@ export class Engine {
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);
     void this.pump();
+    if (task.mainFix) void this.releaseHeld(task);
     if (!task.worktree) return;
     if (await git.removeWorktree(this.repo, task.worktree)) return this.update(task, { worktree: undefined });
     log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);

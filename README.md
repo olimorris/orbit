@@ -106,6 +106,8 @@ The task's thread says why. Press `a` to merge it, or `r` to leave it open.
 
 When a required check fails, Ratchet reruns it on GitHub, up to `merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
 
+If the check still fails, Ratchet looks at the same check on the latest commit of the PR's base branch on GitHub. If it failed there too, main is broken, not your task. Ratchet creates one fix task, first in line, and doesn't send the task back. Until the fix task merges, Ratchet merges no other PR. Each waits on its own, with a note naming the fix task and no question for you. Once the fix task merges (or is dropped), each waiting PR is rebased onto the new main and goes through the gate again. If the check passes on main, or can't be read there, the task is sent back as above.
+
 The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Ratchet updates the open PR.
 
 ### Hooks

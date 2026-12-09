@@ -65,7 +65,9 @@ function fakeAgents(opts: Fake): StartAgent {
     return {
       async prompt(text: string) {
         if (o.instructions?.includes("You are a spec agent")) {
-          owned ??= ownedFrom(text);
+          // A task with no rough owned paths, such as a main-fix task, gets them from its spec agent.
+          owned ??= ownedFrom(text).filter(Boolean);
+          if (!owned.length) owned = ["src/a.ts"];
           await callTool(o, "submit_spec", { markdown: specMarkdown(owned, "SPEC DRAFT\n" + briefOf(text)) });
           o.onEvent({ kind: "done", stopReason: "end_turn" });
           return;
@@ -1513,4 +1515,109 @@ test("recreate_task refuses a done or missing task, and copies an already droppe
   const r = await h.engine.recreateTask("T2", "back");
   expect(r.copy).toMatchObject({ title: "b", owned: ["src/b.ts"], after: ["T1"] });
   expect(await h.store.read(r.copy.id, "brief.md")).toBe("Do b.\n\nRecreated from T2, because back.\n");
+});
+
+/** PR 1 fails ci. `main` is what GitHub says about ci on the base branch. Later PRs pass ci. */
+async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  const s = { opened: 0, merged: [] as string[], reruns: 0, fixPr: "", ci: new Map<string, "fail" | "pass">(), main };
+  const forge: Forge = {
+    open: async (_c, _b, title) => { const pr = `https://example.test/pr/${++s.opened}`; s.ci.set(pr, s.opened === 1 ? "fail" : "pass"); if (/broken/i.test(title)) s.fixPr = pr; return pr; },
+    view: async (_c, pr) => ({ state: s.merged.includes(pr) ? "MERGED" : "OPEN", sha: "sha-" + pr.split("/").pop(), base: "main", checks: [{ name: "ci", state: s.ci.get(pr) ?? "pass" }] }),
+    required: async () => ["ci"],
+    merge: async (_c, pr) => { s.merged.push(pr); if (pr === s.fixPr) { s.ci.set("https://example.test/pr/1", "pass"); s.main = "pass"; } return undefined; },
+    close: async () => undefined,
+    rerun: async () => { s.reruns++; return undefined; },
+    failures: async () => "FAILING OUTPUT",
+    branchChecks: async () => s.main === "unreadable" ? undefined : { sha: "mainsha", checks: s.main === "missing" ? [] : [{ name: "ci", state: s.main }] },
+  };
+  const cards: Card[] = [];
+  const thread: [string, string][] = [];
+  const notices: string[] = [];
+  const prompts: string[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }, store,
+    fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (t) => notices.push(t), thread: (id, t) => thread.push([id, t]) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  const approve = async (id: string) => {
+    await until(() => cards.some((c) => c.id.startsWith(id + "-spec-")));
+    await engine.decide(cards.find((c) => c.id.startsWith(id + "-spec-"))!.id, "approve");
+  };
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await approve("T1");
+  return { s, cards, thread, notices, prompts, tasks, store, engine, approve };
+}
+
+test("a check that fails on the PR and on main creates one fix task, first in line, and holds the PR", async () => {
+  const r = await brokenMainRun("fail");
+  await until(() => r.tasks.get("T1")?.heldBy === "T2");
+  const t1 = (await r.store.load("T1"))!;
+  const t2 = (await r.store.load("T2"))!;
+  expect(t2.mainFix).toBe(true);
+  expect(t2.priority).toBeGreaterThan(0);
+  expect(t2.owned).toEqual([]);
+  expect(await Bun.file(join(r.store.dir("T2"), "brief.md")).text()).toMatch(/ci[^]*main[^]*mainsha[^]*T1/);
+  expect(t1.status).toBe("working");
+  expect(t1.note).toBe("Waiting for T2, which fixes the broken main");
+  expect(t1.sentBack ?? 0).toBe(0);
+  expect(t1.rounds ?? 0).toBe(0);
+  expect(t1.checkSentBack).toBeUndefined();
+  expect(r.prompts.length).toBe(1);
+  expect(r.cards.filter((c) => c.id.includes("-merge-"))).toEqual([]);
+  expect(r.thread.some(([id, t]) => id === "T1" && t.includes("T2"))).toBe(true);
+  expect(r.notices.some((n) => n.includes("created T2") || n.includes("create"))).toBe(true);
+});
+
+test("a second task failing the same way creates no task, other PRs wait, and all merge once the fix task merges", async () => {
+  const r = await brokenMainRun("fail");
+  await until(() => r.tasks.get("T1")?.heldBy === "T2");
+  await r.engine.createTask({ title: "Add b", brief: "y", owned: ["src"] });
+  await r.approve("T3");
+  await until(() => r.tasks.get("T3")?.heldBy === "T2");
+  expect(await r.store.load("T4")).toBeUndefined();
+  expect(r.tasks.get("T3")?.note).toBe("Waiting for T2, which fixes the broken main");
+  expect(r.s.merged).toEqual([]);
+  await r.approve("T2");
+  await until(() => ["T1", "T2", "T3"].every((id) => r.tasks.get(id)?.status === "done"));
+  expect(r.s.merged[0]).toBe(r.s.fixPr);
+  expect(r.s.merged.length).toBe(3);
+  expect(r.tasks.get("T1")?.heldBy).toBeUndefined();
+});
+
+for (const main of ["pass", "unreadable", "missing"] as const) {
+  test(`a check that fails on the PR and is ${main} on main is sent back as before`, async () => {
+    const r = await brokenMainRun(main);
+    await until(() => r.prompts.length === 2);
+    expect(await r.store.load("T2")).toBeUndefined();
+    expect(r.tasks.get("T1")?.heldBy).toBeUndefined();
+    expect(r.prompts[1]).toContain("FAILING OUTPUT");
+  });
+}
+
+test("after a restart a PR held for an open fix task keeps waiting, with no block and no card", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
+  await h.store.save({ id: "T2", title: "fix", stage: "build", status: "queued", owned: [], mainFix: true });
+  await h.engine.resume();
+  expect(h.cards).toEqual([]);
+  expect((await h.store.load("T1"))).toMatchObject({ status: "working", heldBy: "T2" });
+});
+
+test("after a restart a hold on a fix task that finished meanwhile is released", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2" });
+  await h.store.save({ id: "T2", title: "fix", stage: "merge", status: "done", owned: [], mainFix: true });
+  await h.engine.resume();
+  await until(() => !h.tasks.get("T1")?.heldBy && h.tasks.get("T1")?.heldBy !== "T2");
+  expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
 });
