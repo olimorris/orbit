@@ -33,13 +33,28 @@ async function setup(width: number, height = 30) {
   return { model, sent, decided, replies, ...t };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
-const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce">) => { t.mockInput.pressTab(); await settle(t); };
+const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce" | "captureCharFrame">) => { t.mockInput.pressTab(); await settle(t); };
 /** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
 const intoRail = async (t: Setup) => {
   await t.mockMouse.click(t.renderer.width - 4, t.renderer.height - 5);
   await settle(t);
 };
-const settle = async (t: { renderOnce(): Promise<void> }) => { await Bun.sleep(10); await t.renderOnce(); };
+/** A frame with the spinners stilled: they turn on a timer, so two captures of the same screen can differ only there. */
+const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
+/**
+ * Renders until the frame stops changing. One render can leave layout half done (a scroll box measuring its content),
+ * which a loaded machine, like CI running files in parallel, catches more often.
+ */
+const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): string }) => {
+  await Bun.sleep(10);
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    await t.renderOnce();
+    const f = still(t.captureCharFrame());
+    if (f === last) return;
+    last = f;
+  }
+};
 
 test("wide terminal shows chat, the rail and the key hint", async () => {
   const { captureCharFrame } = await setup(130);
@@ -1240,7 +1255,6 @@ test("pressing a opens the next waiting task's thread", async () => {
 });
 
 /** A frame with the spinner frozen, so a tick between two captures is no difference. */
-const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
 
 test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   const t = await setup(130);
@@ -1289,10 +1303,10 @@ test("a thread with unread events opens with the new marker at the top on tab, a
   await toTasks(t);
   await settle(t);
   atMarker(t);
-  const opened = t.captureCharFrame();
+  const opened = still(t.captureCharFrame());
   t.mockInput.pressKey("d", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).not.toBe(opened);
+  expect(still(t.captureCharFrame())).not.toBe(opened);
   expect(t.captureCharFrame()).not.toContain("── new ──");
   expect(t.captureCharFrame()).not.toContain("old 39");
 });
@@ -1586,7 +1600,8 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   const t = await setup(130);
   t.model.openThread("T3");
   await settle(t);
-  const thread = t.captureCharFrame();
+  // The spinners turn on a timer, so frames are compared with them stilled.
+  const thread = still(t.captureCharFrame());
   expect(thread).not.toContain("cache reads");
   t.mockInput.pressKey("c");
   await settle(t);
@@ -1594,7 +1609,7 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   expect(t.captureCharFrame()).toMatch(/total +176k +1\.6M/);
   t.mockInput.pressKey("c");
   await settle(t);
-  expect(t.captureCharFrame()).toBe(thread);
+  expect(still(t.captureCharFrame())).toBe(thread);
   t.mockInput.pressKey("c");
   await settle(t);
   t.mockInput.pressKey(KeyCodes.ESCAPE);
@@ -1788,10 +1803,10 @@ test("the status line sits dim under the thread's header, and stays there as the
   const { colour } = await import("../src/tui/theme.ts");
   const { parseColor } = await import("@opentui/core");
   expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
-  const body = t.captureCharFrame();
+  const body = still(t.captureCharFrame());
   t.mockInput.pressKey("u", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).not.toBe(body);
+  expect(still(t.captureCharFrame())).not.toBe(body);
   expect(top()).toEqual(before);
 });
 
@@ -2018,7 +2033,7 @@ test("the header shows running and queued counts, the run's tokens against its b
 const stateCases: [string, (m: ReturnType<typeof createModel>) => void, RegExp][] = [
   ["halted", (m) => m.setHalted(true), /■ halted/],
   ["out of run budget", (m) => m.setRun(5_000_000, 5_000_000), /■ budget spent/],
-  ["reloading", (m) => m.setReloading(true), /⠋ reloading/],
+  ["reloading", (m) => m.setReloading(true), /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] reloading/],
   ["a supervisor out of date", (m) => m.setOutOfDate(true), /◆ supervisor out of date/],
 ];
 for (const [name, set, want] of stateCases) {

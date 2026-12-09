@@ -100,6 +100,8 @@ test("a notification gets 202 and isn't forwarded", async () => {
 test("calls are held with no client, before ready and after reloading, then delivered in order", async () => {
   const { mcp, post, client } = setup();
   const answer = async (calls: McpCall[], responses: Promise<Response>[], ids: number[]) => {
+    // On a busy machine the last post can reach the server after ready, when it's delivered at once.
+    await until(() => calls.length >= ids.length);
     expect(calls.map((c) => (c.message as { id: number }).id)).toEqual(ids);
     for (const c of calls) mcp.reply(c.id, result((c.message as { id: number }).id));
     expect(await Promise.all(responses.map(async (r) => (await r).json()))).toEqual(ids.map(result));

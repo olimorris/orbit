@@ -8,6 +8,12 @@ import { fitStatus, threadItems, type SpecItem } from "../src/tui/thread.tsx";
 import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
+/** The thread's writes are fire-and-forget: this waits until n events are saved for the task, not a fixed time. */
+const savedThreads = async (store: TaskStore, id: string, n: number) => {
+  for (let i = 0; i < 200 && ((await store.threads())[id]?.length ?? 0) < n; i++) await Bun.sleep(10);
+  return store.threads();
+};
+
 test("a thread's events are saved to thread.jsonl and read back into a new model, answers included", async () => {
   const store = new TaskStore(await mkdtemp(join(tmpdir(), "ratchet-thread-")));
   const first = createModel();
@@ -17,8 +23,7 @@ test("a thread's events are saved to thread.jsonl and read back into a new model
   first.openThread("T1");
   recordDecision(first, "T1-spec-1", "reject");
   first.message({ id: "T1-spec-2", taskId: "T1", stage: "spec", from: "Spec agent", title: "T1 a - approve the revised spec", summary: "spec 2" });
-  await Bun.sleep(50);
-  const saved = await store.threads();
+  const saved = await savedThreads(store, "T1", 4);
   expect(saved["T1"]!.map((e) => e.kind)).toEqual(["brief", "message", "answer", "message"]);
   const second = createModel();
   second.loadThreads(saved);
@@ -36,8 +41,7 @@ test("a reply is saved as your words, and the message comes back still waiting",
   first.message(card);
   expect(recordReply(first, "T1", "shorter please")?.id).toBe("T1-spec-1");
   expect(first.waiting().map((x) => x.id)).toEqual(["T1-spec-1"]);
-  await Bun.sleep(50);
-  const saved = await store.threads();
+  const saved = await savedThreads(store, "T1", 2);
   expect(saved["T1"]!.map((e) => e.kind)).toEqual(["message", "say"]);
   const second = createModel();
   second.loadThreads(saved);

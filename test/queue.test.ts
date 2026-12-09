@@ -38,7 +38,7 @@ async function repoWith(remote = false) {
 }
 
 /** Waits for a condition, polling, so a busy machine only makes it slower. */
-const until = async (f: () => boolean | Promise<boolean>, ms = 15_000) => {
+const until = async (f: () => boolean | Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
 };
@@ -200,7 +200,10 @@ test("a prioritised task starts before other ready tasks, and keeps its place af
   const repo = await repoWith();
   const t1 = gate();
   const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
-  for (const n of [1, 2, 3]) await h.engine.createTask({ title: "t" + n, brief: "b", owned: [`T${n}.txt`] });
+  // T1 takes the one worker first. Its spec could otherwise finish after T2's, and T2 would run and finish unqueued.
+  await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
+  await until(() => h.status("T1") === "working");
+  for (const n of [2, 3]) await h.engine.createTask({ title: "t" + n, brief: "b", owned: [`T${n}.txt`] });
   await until(() => h.status("T2") === "queued" && h.status("T3") === "queued");
   await h.engine.prioritise("T3");
   expect((await h.store.load("T3"))!.priority).toBeGreaterThan(0);
