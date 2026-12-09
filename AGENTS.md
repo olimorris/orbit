@@ -49,7 +49,7 @@ Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 
 ## Verifying
 
-- `bun run test` and `bun run typecheck` both pass before you call work done. `bun run test` runs the test files in parallel (about 45s); a bare `bun test` runs them one at a time (over 3 minutes).
+- `bun test --parallel` and `bun run typecheck` both pass before you call work done. Without `--parallel`, the test files run one at a time and take over 3 minutes.
 - Test the TUI with OpenTUI's `testRender`, as `test/tui.test.tsx` does. The user runs the real app themselves, so end with what they should try and what to look for.
 - Ratchet logs every session, prompt, tool call, state change, check and git command to `.ratchet/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo (`RATCHET_TEST_DIR`, default `/Users/Oli/Code/Try/ratchet-test`) to a clean start before one.
 - An agent can run a live test with no TUI: scaffold first, then `ratchet serve` in the test repo, and drive it with `ratchet say`, `status`, `decide`, `reply` and `wait` (README.md, Headless).
