@@ -477,7 +477,7 @@ const done = (h: ReturnType<typeof harness>, id: string) => h.tasks.get(id)?.sta
 test("independent tasks run in parallel, up to the worker limit", async () => {
   const repo = await tempRepo();
   const peak = { now: 0, max: 0 };
-  const h = harness(repo, fakeAgents({ write: ownFile, slow: 150, peak }), 2);
+  const h = harness(repo, fakeAgents({ write: ownFile, slow: 800, peak }), 2);
   for (const n of ["1", "2", "3"]) await h.engine.createTask({ title: n, brief: n, owned: [`src/T${n}.ts`] });
   for (const id of ["T1", "T2", "T3"]) await h.engine.decide(await h.specCard(id), "approve");
   expect(h.tasks.get("T3")?.status).toBe("queued");
