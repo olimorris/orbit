@@ -448,6 +448,11 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   expect(shortTokens(950)).toBe("950");
   expect(shortTokens(45_200)).toBe("45k");
   expect(shortTokens(1_234_567)).toBe("1.2M");
+  expect(shortTokens(1_234_567_890)).toBe("1.2B");
+  expect(shortTokens(1_500_000_000_000)).toBe("1.5T");
+  expect(shortTokens(1_000_000_000_000)).toBe("1.0T");
+  const { shortTokens: fromDock } = await import("../src/tui/dock.ts");
+  expect(fromDock).toBe(shortTokens);
   const a = "claude (opus)";
   expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M tokens");
   expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
@@ -2023,6 +2028,12 @@ test("a state that stops work keeps its glyph and colour, and goes short before 
   expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart");
   expect(headerRun(4, base)).toEqual([]);
   expect(headerRun(80, { ...base, outOfDate: false, halted: true })[0]).toEqual({ text: "■ halted", fg: colour.blocked });
+});
+
+test("a budget of a trillion tokens reads 1T in the header", async () => {
+  const { headerRun } = await import("../src/tui/header.tsx");
+  const s = { running: 1, queued: 0, tokens: 2_100_000, budget: 1_000_000_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
+  expect(headerRun(120, s).map((p) => p.text).join("")).toContain("2.1M / 1T tokens");
 });
 
 test("the header drops tokens, then queued, then the words beside the counts, and keeps the tabs and ? keys", async () => {

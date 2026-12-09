@@ -12,6 +12,7 @@ import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railWidth } from "./panel.tsx";
+import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, ThreadStatus, answerColour, answerMark } from "./thread.tsx";
@@ -226,8 +227,8 @@ function Welcome(props: { width: number }) {
   );
 }
 
-/** Tokens, short: 950, 45k, 1.2M. */
-export const shortTokens = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(1) + "M");
+/** Tokens, short: 950, 45k, 1.2M, 1.2B, 1.2T. One function, shared with the dock. */
+export { shortTokens };
 
 /**
  * What sits on the input's rule: tasks working, the orchestrator's adapter and model, the tokens in its context now, and how full that
