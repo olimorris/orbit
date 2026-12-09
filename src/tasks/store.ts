@@ -4,10 +4,29 @@ import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { ThreadEvent } from "./thread.ts";
 import type { StepState } from "./live.ts";
+import type { Check, Reason } from "../merge/gate.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
 /** Tokens a stage or build step used. Cache reads are kept apart and don't count against budgets. */
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite?: number };
+/** What the merge gate saw when it held a PR. The dock shows it. Cleared when the PR is updated or merged. */
+export type GateEvidence = {
+  /** The PR's size. Missing when its changes couldn't be listed. */
+  files?: number;
+  /** Lines changed, over the files git could count. */
+  lines?: number;
+  checks: Check[];
+  reasons: Reason[];
+};
+/** The check that failed last. The dock shows it. Cleared when a check run passes. */
+export type CheckFailure = {
+  /** The failing command. Missing when the cause is not a command. */
+  cmd?: string;
+  /** Its error lines, the most telling first. */
+  lines: string[];
+  /** Why, when code can tell: files outside the owned paths, say. */
+  cause?: string;
+};
 export type Task = {
   id: string;
   title: string;
@@ -44,6 +63,12 @@ export type Task = {
   parked?: boolean;
   /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */
   priority?: number;
+  /** When the stage or step the task is in began, in ms. */
+  stepAt?: number;
+  /** What the merge gate saw when it held the PR. */
+  gate?: GateEvidence;
+  /** The check that failed last. */
+  failure?: CheckFailure;
   /** Tokens used, by stage or build step: research, design, implement, review. Saved with the task, so they survive a restart. */
   tokens?: Record<string, Tokens>;
   /** What ran each stage or build step, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */

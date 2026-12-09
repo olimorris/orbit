@@ -80,6 +80,7 @@ By default, you merge every PR. To look around with sample tasks and nothing run
 
 The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It holds the spec, every message that needs you, your answers and each stage move.
 
+- The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.
 - Answer a message with `a` or `r`.
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.

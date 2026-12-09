@@ -13,7 +13,7 @@ import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMAND
 import type { Task } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railWidth } from "./panel.tsx";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
-import { AnswerKeys, Breakdown, NEW_MARKER_ID, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
 export { RAIL_NARROW, RAIL_WIDE, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
@@ -807,6 +807,17 @@ export function App(props: AppProps) {
                   )}
                 </Show>
               </box>
+              <Show when={openedTask()}>
+                {(t) => (
+                  <Show when={!s.breakdown}>
+                    <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} />
+                    {/* The thread is always full until the quiet view exists, so the file shows. */}
+                    <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
+                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full />
+                    </Show>
+                  </Show>
+                )}
+              </Show>
               <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} />
             </Show>
           }>

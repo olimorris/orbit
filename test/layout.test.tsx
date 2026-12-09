@@ -47,12 +47,13 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   return out;
 }
 
-const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string }> = {
+const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string; height?: number }> = {
   chat: {},
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
-  thread: { setup: (m) => m.openThread("T2") },
+  // Taller: T2's dock takes a dozen rows, and the earlier rounds must still show above it.
+  thread: { setup: (m) => m.openThread("T2"), height: 52 },
   // Enough rounds that the status line is wider than any thread.
   history: { setup: (m) => {
     for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
@@ -66,6 +67,11 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
+  // The dock: a held PR (T2), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
+  held: { setup: (m) => m.openThread("T2") },
+  block: { setup: (m) => m.openThread("T8") },
+  "revised spec": { setup: (m) => m.openThread("T7") },
+  working: { setup: (m) => m.openThread("T24") },
 };
 
 for (const width of [60, 80, 89, 100, 130, 170]) {
@@ -73,7 +79,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
     test(`${name} at ${width} columns has no wrapped one-line element`, async () => {
       const model = heavy();
       v.setup?.(model);
-      const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+      const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
       open.push(t);
       await t.renderOnce();
       // Under 90 columns the strip is one more line under the header.
@@ -138,6 +144,44 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
           if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
           else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
         }
+      }
+      if (name === "held") {
+        const f = t.captureCharFrame();
+        // The bar, the ask and its sender, then a row for each piece of evidence.
+        expect(f).toMatch(/┃ review ready · from Reviewers and the orchestrator/);
+        expect(f).toMatch(/┃ size {6}148 files · 12k lines/);
+        expect(f).toMatch(/┃ checks {4}2 passed · 2 failed \(/);
+        expect(f).toMatch(/┃ review {4}(changes|pass) · (low|medium) risk · (codex|claude)/);
+        expect(f).toMatch(/┃ risk {6}medium/);
+        expect(f).toMatch(/┃ held by {3}/);
+        // Lists stop at 3. Each cut ends in …, and the rest is counted.
+        expect(f.match(/┃ {11}\+ \d+ more · l for the full log/g)).toHaveLength(2);
+        expect(f).toMatch(/┃ {1,}.*…/);
+      }
+      if (name === "block") {
+        const f = t.captureCharFrame();
+        expect(f).toMatch(/┃ blocked · from Ratchet/);
+        expect(f).toMatch(/┃ command {3}bun run typecheck && /);
+        // The first 3 errors only: the dock's rows, not the message above it.
+        expect(f.match(/┃ .{10}src\/tui\/keys\.ts:4\d/g)).toHaveLength(3);
+        expect(f).toMatch(/┃ rounds {4}2\/2/);
+        expect(f).toMatch(/┃ owned {5}src\/engine\/queue\/part-0\.ts/);
+        expect(f).toMatch(/┃ cause {5}3 files changed/);
+        expect(f).toMatch(/\+ 9 more · l for the full log/);
+        expect(f).toMatch(/\+ 18 more · l for the full log/);
+      }
+      if (name === "revised spec") {
+        const f = t.captureCharFrame();
+        expect(f).toMatch(/┃ approve the spec · from Spec agent/);
+        expect(f).toMatch(/┃ size {6}\d+ lines · [\d.]+k? words/);
+        expect(f).toMatch(/┃ changes {3}\+\d+ −\d+ lines since the last version/);
+        expect(f).toMatch(/┃ {11}\+ /);
+      }
+      if (name === "working") {
+        const f = t.captureCharFrame();
+        // The live line: stage, step, round, time on the step and the file, in the full view. No dock.
+        expect(f).toMatch(/● build · implement · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
+        expect(f).not.toContain("┃");
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.

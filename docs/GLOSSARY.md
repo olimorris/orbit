@@ -130,6 +130,14 @@ _Avoid_: gate, test (a test is one kind of check)
 How a stage agent gives Ratchet its result: it calls its stage's tool (`submit_spec`, `submit_research`, `submit_design`, `submit_build` or `submit_verdict`), and Ratchet checks it against a schema. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
 _Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
 
+**Dock**:
+The open **Message** pinned above the key row in a **Task**'s thread, with its evidence under it: a bar in the ask's colour, the ask and who sent it, then one row per piece of evidence. History scrolls above it and it never scrolls. Ratchet's code builds it from the task record, never from an agent's words.
+_Avoid_: footer, banner, pinned message
+
+**Live line**:
+The **Dock**'s place while a **Task** is being worked and nothing waits on the **User**: one line with the stage, step, round, time on the step and the file being edited.
+_Avoid_: status bar, spinner line
+
 **Move**:
 A **Task** going from one **Stage** to the next. A move is `auto` or `approve`.
 _Avoid_: transition, promotion

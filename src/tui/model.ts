@@ -384,7 +384,7 @@ export function createModel(init: Partial<State> = {}) {
       // The engine adds to a task's tokens and models in place, which the store can't see. A copy makes them show.
       // A JSON copy, since the task may come from this store, and structuredClone can't copy its proxies.
       const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
-      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}) };
+      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}), ...(task.gate ? { gate: copy(task.gate) } : {}), ...(task.failure ? { failure: copy(task.failure) } : {}) };
       const i = state.tasks.findIndex((x) => x.id === t.id);
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {

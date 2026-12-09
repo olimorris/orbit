@@ -1204,3 +1204,100 @@ test("research notes that can't be saved are said in the task's thread, and the 
   await until(() => prompts.some((p) => p.text.includes("You own:")));
   expect(thread.filter((l) => l.includes("research notes"))).toEqual([expect.stringContaining("T1: Couldn't save the research notes")]);
 });
+
+// What the dock shows is saved on the task record, so it survives a reload and a restart.
+
+test("the step's start time is saved when the stage or step changes", async () => {
+  const repo = await tempRepo();
+  const h = stepHarness(repo, {}, []);
+  const before = Date.now();
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => h.tasks.get(t.id)?.stage === "merge" || h.tasks.get(t.id)?.status === "blocked");
+  const saved = (await h.store.load(t.id))!;
+  expect(saved.stepAt).toBeGreaterThanOrEqual(before);
+  expect(saved.stepAt).toBeLessThanOrEqual(Date.now());
+});
+
+test("a failing check is saved with its command and error lines, and a passing run clears it", async () => {
+  const repo = await tempRepo();
+  // Always fails: the task comes to you with the evidence on its record.
+  const cmd = "echo 'error: first problem' >&2; echo noise; echo 'FAIL second problem'; exit 1";
+  const failing = stepHarness(repo, { done: { ...defaultWorkflow.done, checks: [cmd] } }, []);
+  const t = await failing.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => failing.tasks.get(t.id)?.status === "needs-you");
+  const saved = (await failing.store.load(t.id))!;
+  expect(saved.failure).toEqual({ cmd, lines: ["FAIL second problem", "error: first problem"] });
+  expect(saved.rounds).toBe(2);
+  // Fails once, then passes: the failure is gone when the check passes.
+  const repo2 = await tempRepo();
+  const once = stepHarness(repo2, { done: { ...defaultWorkflow.done, checks: ["if [ -e ran-once ]; then true; else touch ran-once; echo 'error: once' >&2; exit 1; fi"] } }, []);
+  const u = await once.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  // It passes on the second run, so the task moves on. This repo has no remote, so it finishes on its branch.
+  await until(() => once.tasks.get(u.id)?.status === "done");
+  const after = (await once.store.load(u.id))!;
+  expect(after.rounds).toBe(1);
+  expect(after.failure).toBeUndefined();
+});
+
+test("files outside the owned paths are a cause on the failure", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  const saved = (await h.store.load("T1"))!;
+  expect(saved.failure?.cause).toContain("docs/b.md");
+});
+
+test("the gate's evidence is saved when it holds a PR, and cleared when the PR merges", async () => {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  // The remote needs main, so Ratchet can find the repo's default branch.
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  let merged = false;
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: merged ? "pass" : "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }] }),
+    required: async () => ["ci"],
+    merge: async () => { merged = true; return undefined; },
+    close: async () => undefined,
+  };
+  const cards: Card[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }, store, fakeAgents({ write: ["src/a.ts"] }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await until(() => cards.some((c) => c.id.includes("-merge-")));
+  // The task record has what the gate saw: the PR's size, each check and each rule that held it.
+  const held = (await store.load("T1"))!;
+  expect(held.gate?.files).toBe(1);
+  expect(held.gate?.lines).toBeGreaterThan(0);
+  expect(held.gate?.checks).toEqual([{ name: "ci", state: "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }]);
+  expect(held.gate?.reasons).toContainEqual({ why: "failed-checks", checks: ["ci"] });
+  expect(held.gate?.reasons).toContainEqual({ why: "pending-checks", checks: ["e2e"] });
+  expect(held.stepAt).toBeGreaterThan(0);
+  // You approve: the PR merges and the evidence is stale.
+  await engine.decide(cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
+  await until(() => tasks.get("T1")?.status === "done");
+  expect((await store.load("T1"))!.gate).toBeUndefined();
+});
+
+test("the dock's evidence survives a TaskStore save and load", async () => {
+  const repo = await tempRepo();
+  const store = new TaskStore(repo);
+  const task: Task = {
+    id: "T1", title: "x", stage: "merge", status: "needs-you", owned: ["src"], stepAt: 1234,
+    gate: { files: 3, lines: 40, checks: [{ name: "ci", state: "fail" }], reasons: [{ why: "max-lines", lines: 40, max: 20 }] },
+    failure: { cmd: "bun test", lines: ["error: x"], cause: "1 file changed outside the owned paths: a" },
+  };
+  await store.save(task);
+  expect(await store.load("T1")).toEqual(task);
+});
