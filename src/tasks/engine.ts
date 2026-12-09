@@ -369,6 +369,8 @@ export class Engine {
         await this.closePr(task);
       }
     } else if (kind === "merge") {
+      // A stale card, say from a PR Ratchet is rebasing now, must not act on a task that isn't held.
+      if (task.stage !== "merge" || task.status !== "needs-you") return;
       if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeHeld(task); }
       else {
         await this.update(task, { status: "done", note: `PR left open for you to merge: ${task.pr}` });
@@ -1918,6 +1920,7 @@ export class Engine {
         if (!(await this.originKept(task))) continue;
         this.merges.set(task.id, { path: "gate", verdicts: this.merges.get(task.id)?.verdicts ?? [] });
         await this.update(task, { status: "working" });
+        this.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
         let head: string | undefined;
         try { head = await this.unconflict(task, view.base ?? task.prBase); } catch (e) {
           if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, task.id); continue; }

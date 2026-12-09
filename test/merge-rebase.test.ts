@@ -63,6 +63,7 @@ async function two(mergeable: string[]) {
   const prompts: string[] = [];
   const cards: Card[] = [];
   const thread: string[] = [];
+  const answered: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
@@ -81,7 +82,7 @@ async function two(mergeable: string[]) {
   });
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [] } };
   const engine = new Engine(repo, workflow, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text) },
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: 2, checkWait: { total: 3, every: 1 } }, forge);
   servers.push(serveMcp(engine, store));
@@ -94,7 +95,7 @@ async function two(mergeable: string[]) {
     await engine.decide(cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
     await until(() => tasks.get("T1")?.status === "done");
   };
-  return { repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow };
+  return { engine, answered, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow };
 }
 
 test("a held PR that a merge makes conflict is rebased, resolved by the worker and sent through the gate", async () => {
@@ -140,4 +141,18 @@ test("a PR branch with commits the task lacks isn't rebased or pushed to", async
   expect(await remote(s.repo, s.t2.branch!)).toBe(theirs);
   expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(false);
   expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
+});
+
+test("the held card is answered when Ratchet rebases the PR, and a stale one does nothing", async () => {
+  const s = await two(["CONFLICTING"]);
+  await s.mergeT1();
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(s.answered.some((a) => a.startsWith("T2:"))).toBe(true);
+  const stale = s.cards.find((c) => c.id.startsWith("T2-merge-"))!.id;
+  const merges = s.merges.length;
+  await s.store.save({ ...(await s.store.load("T2"))!, status: "working" });
+  await s.engine.decide(stale, "approve");
+  await s.engine.decide(stale, "reject");
+  expect((await s.store.load("T2"))!.status).toBe("working");
+  expect(s.merges.length).toBe(merges);
 });
