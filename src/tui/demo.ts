@@ -26,7 +26,11 @@ export type DemoState = (typeof demoStates)[number];
 
 /** Puts the header in a state that stops work: halted, budget spent, reloading, or the supervisor out of date. */
 export function setDemoState(m: Model, s: DemoState) {
-  if (s === "halted") m.setHalted(true);
+  if (s === "halted") {
+    m.setHalted(true);
+    // T5 was working when the halt came: it waits in line, with nothing for you to answer.
+    m.setTasks(m.state.tasks.map((t) => (t.id === "T5" ? { ...t, status: "blocked" as const, halted: true, note: "Stopped by ratchet halt (since 9 Dec 2026 at 12:43). It carries on when the halt is lifted." } : t)));
+  }
   else if (s === "spent") { const budget = m.state.run.budget ?? 500_000; m.setRun(budget, budget); }
   else if (s === "reloading") m.setReloading(true);
   else m.setOutOfDate(true);

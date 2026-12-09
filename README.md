@@ -229,7 +229,7 @@ The run budget counts from the last `ratchet budget reset`. The baseline is kept
 | `ratchet` | Open the TUI |
 | `ratchet init` | Write a starting `workflow.yaml` and `config.json` |
 | `ratchet doctor` | Check your agents, adapter versions, logins, `gh` and config. Says which agents can be workers and which take pasted images |
-| `ratchet halt` | Stop the run and turn merging off. `--lift` undoes it |
+| `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued, and carry on when `--lift` undoes it |
 | `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. See below |
 | `ratchet budget reset` | Count the run budget from now. See below |
 | `ratchet summary` | Print the morning summary |

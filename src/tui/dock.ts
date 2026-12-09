@@ -12,7 +12,8 @@ export type Tone = "text" | "dim" | "pass" | "fail";
 /** One evidence row: a label (blank on a list's later rows), then one line of text. */
 export type DockRow = { label: string; text: string; tone: Tone };
 /** The pinned open ask: what it is, who sent it, and the evidence under it. */
-export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; rows: DockRow[] };
+/** lead: why it's waiting on you, in a sentence or two. It wraps, and comes before the evidence. */
+export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; lead?: string; rows: DockRow[] };
 
 type Kind = "spec" | "block" | "review";
 
@@ -69,13 +70,15 @@ function reviewRows(task: Task, events: ThreadEvent[]): DockRow[] {
   rows.push(...list("review", verdicts.map((v) => `${v.verdict} · ${v.risk} risk · ${v.reviewer}`), "text"));
   const risk = task.risk ?? verdicts.map((v) => v.risk).filter((r) => RISKS.includes(r)).sort((a, b) => RISKS.indexOf(b) - RISKS.indexOf(a))[0];
   if (risk) rows.push({ label: "risk", text: risk, tone: risk === "high" ? "fail" : "text" });
-  if (g?.reasons.length) rows.push(...list("held by", g.reasons.map(reasonText), "text"));
+  if (task.pr) rows.push({ label: "PR", text: task.pr, tone: "dim" });
   return rows;
 }
 
 function blockRows(task: Task): DockRow[] {
   const rows: DockRow[] = [];
   const f = task.failure;
+  // A block with no failed check is its note alone, which the lead says.
+  if (!f) return rows;
   if (f?.cmd) rows.push({ label: "command", text: f.cmd.replace(/\s+/g, " "), tone: "text" });
   if (f?.lines.length) rows.push(...list("errors", f.lines, "fail"));
   rows.push({ label: "rounds", text: `${task.rounds ?? 0}/${MAX_ROUNDS}`, tone: "text" });
@@ -120,7 +123,27 @@ export function dockOf(task: Task, message: Message | undefined, events: ThreadE
   if (!message || message.answer) return undefined;
   const kind = askKind(message);
   const rows = kind === "spec" ? specRows(message, events) : kind === "block" ? blockRows(task) : kind === "review" ? reviewRows(task, events) : [];
-  return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, rows };
+  return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), rows };
+}
+
+/** A reason as a sentence: a capital, unless it starts with a name like merge.maxRisk, and a full stop. */
+const sentence = (s: string) => {
+  const t = s.trim().replace(/\s+/g, " ");
+  if (!t) return "";
+  const head = /^\S*[./]\S*/.test(t) ? t : t[0]!.toUpperCase() + t.slice(1);
+  return head + (/[.!?]$/.test(t) ? "" : ".");
+};
+
+/**
+ * Why the ask is waiting on you, from what Ratchet saved: what held the PR, or what stopped the task. A failed check
+ * says it in its rows. An ask with no evidence of its own (a question) is its message, to six lines.
+ */
+export function leadOf(kind: Kind | undefined, task: Task, message: Message): string | undefined {
+  if (kind === "spec") return undefined;
+  if (kind === "review") return task.gate?.reasons.length ? task.gate.reasons.map((r) => sentence(reasonText(r))).join(" ") : undefined;
+  if (kind === "block") return task.failure ? undefined : task.note ? sentence(task.note) : undefined;
+  const lines = message.summary.trim().split("\n");
+  return lines.slice(0, 6).join("\n") + (lines.length > 6 ? "\n…" : "");
 }
 
 /** Time on the step, short: 8s, 3m12s, 1h05m. */

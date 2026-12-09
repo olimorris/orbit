@@ -1083,8 +1083,15 @@ export class Engine {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     if (this.closing && (task.stage !== "merge" || note.includes("Ratchet is closing"))) return;
     const halted = haltRefusal(this.repo);
-    if (halted) note = `Stopped by ratchet halt (${halted}). Run ratchet halt --lift, then retry.`;
     if ((await this.store.load(task.id))?.status === "dropped") return;
+    // A halt is your call, not a problem: the task waits without a card and carries on when the halt is lifted.
+    if (halted) {
+      log("engine", "halted_task", { stage: task.stage }, task.id);
+      this.release(task.id);
+      this.forgetStep(task.id);
+      await this.update(task, { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` });
+      return;
+    }
     const again = task.note === note && task.status === "blocked";
     // A block that hasn't changed since the last one told you is only restored in the state, not announced again.
     const unchanged = this.announced.get(task.id) === note;
@@ -1100,6 +1107,20 @@ export class Engine {
     this.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
     this.stopped(task, `${task.id} is blocked at ${task.stage}: ${note}`, wake);
     void this.hook("taskBlocked", task);
+  }
+
+  /** The halt is lifted: every task it stopped carries on from where it was, and the queue starts again. */
+  async lifted() {
+    const stopped = (await this.store.list()).filter((t) => t.status === "blocked" && t.halted);
+    for (const task of stopped) {
+      await this.update(task, { halted: undefined, note: undefined });
+      log("engine", "halt_carried_on", { stage: task.stage, step: task.step }, task.id);
+      if (task.stage === "spec") void this.draftSpec(task);
+      else if (task.stage === "merge") void this.merge(task);
+      else await this.queue(task, false);
+    }
+    this.on.notice(stopped.length ? `Halt lifted. ${stopped.map((t) => t.id).join(", ")} ${stopped.length === 1 ? "carries" : "carry"} on from where ${stopped.length === 1 ? "it was" : "they were"}.` : "Halt lifted.");
+    await this.pump();
   }
 
   /**
@@ -1120,6 +1141,9 @@ export class Engine {
         carried.push(task);
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
+      } else if (task.status === "blocked" && task.halted) {
+        // No card: it carries on when the halt is lifted, below if it already has been.
+        continue;
       } else if (task.status === "blocked") {
         if (task.parked) await this.update(task, { parked: undefined });
         // The last run already told of this block.
@@ -1136,7 +1160,8 @@ export class Engine {
           summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
       }
     }
-    const open = (await this.store.list()).filter((t) => t.status === "blocked" || t.status === "needs-you");
+    if (!haltRefusal(this.repo) && (await this.store.list()).some((t) => t.status === "blocked" && t.halted)) await this.lifted();
+    const open = (await this.store.list()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
     if (open.length) this.on.update?.(`Picked up from the last run: ${open.map((t) => `${t.id} is ${t.status} at ${t.stage}`).join("; ")}.`);
     await this.sweep();
     // The copies their steps carry on with, so the next save doesn't mark one parked again.
