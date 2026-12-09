@@ -194,7 +194,7 @@ One line above the input. Only the keys that work right now. Keys that answer th
 | A path | Cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. Used for a tool call's target |
 | Reads in a row | Planned: one line, `read 14 files`, the names that fit, `+N`. Until then the fold line's counts cover reads |
 | A turn's tool calls | Folded: one line of counts by verb, lower-case, in the order first seen, failures in red: `read 14 · edit 3 · run 5 · 1 failed · ctrl+t`. Cut at the end, the `ctrl+t` hint stays. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
-| Numbers | `950`, `45k`, `1.2M` |
+| Numbers | `950`, `45k`, `1.2M`, `1.2B`, `1T` |
 
 Set `wrapMode="none"` on every one-line element.
 

@@ -41,8 +41,10 @@ function list(label: string, items: string[], tone: Tone = "text", total = items
   return rows;
 }
 
-/** Numbers as the design system has them: 950, 45k, 1.2M. */
-const short = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : (n / 1_000_000).toFixed(1) + "M");
+/** Numbers as the design system has them: 950, 45k, 1.2M, 1.2B, 1.2T. */
+export const shortTokens = (n: number) =>
+  n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : n < 1e9 ? (n / 1e6).toFixed(1) + "M" : n < 1e12 ? (n / 1e9).toFixed(1) + "B" : (n / 1e12).toFixed(1) + "T";
+const short = shortTokens;
 const RISKS = ["low", "medium", "high"];
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
