@@ -297,7 +297,8 @@ test("a newer message about a task replaces the one waiting", async () => {
 });
 
 test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
-  const t = await setup(130);
+  // Tall enough for the dock under the thread, so the brief at its top still shows.
+  const t = await setup(130, 36);
   const { model, mockInput, renderOnce, captureCharFrame } = t;
   await intoRail(t);
   expect(model.state.focus).toBe("rail");
@@ -2071,4 +2072,91 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
   expect(f).toContain("◆ Needs you  2");
   expect(f).not.toContain("Make the terminal");
   expect({ screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length }).toEqual(before);
+});
+
+// The dock: the open ask and its evidence, built from what the task record and thread hold.
+import { dockOf, editedFile, liveParts, midCut, onStep, specDiff } from "../src/tui/dock.ts";
+
+const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Ratchet", title, summary, at: 1 });
+const base = { id: "T1", title: "Add a", stage: "review" as const, status: "needs-you" as const, owned: ["src/a.ts"] };
+
+test("a review ask with no PR shows only the rows it has data for", () => {
+  const events = [{ kind: "result" as const, at: 1, stage: "review" as const, role: "review" as const, reviewer: "codex/gpt-6", verdict: "changes", risk: "medium", text: "" }];
+  const d = dockOf({ ...base }, msg("T1-review-a", "review", "T1 Add a - reviewers still want changes"), events)!;
+  expect(d.ask).toBe("reviewers still want changes");
+  expect(d.rows.map((r) => r.label)).toEqual(["review", "risk"]);
+  expect(d.rows[0]!.text).toBe("changes · medium risk · codex/gpt-6");
+});
+
+test("a held PR shows its size, checks, reviewers, risk and the gate's reasons", () => {
+  const task = { ...base, stage: "merge" as const, risk: "low" as const, gate: { files: 2, lines: 950, checks: [{ name: "ci", state: "fail" as const }, { name: "lint", state: "pass" as const }], reasons: [{ why: "max-risk" as const, risk: "low" as const, max: "low" as const }, { why: "user-merges" as const }] } };
+  const d = dockOf(task, msg("T1-merge-a", "merge", "T1 Add a - PR held for you"))!;
+  expect(d.rows.map((r) => [r.label, r.text])).toEqual([
+    ["size", "2 files · 950 lines"], ["checks", "1 passed · 1 failed (ci)"], ["risk", "low"],
+    ["held by", 'its risk is low (merge.maxRisk is "low")'], ["", 'merge.maxRisk is "none", so you merge every PR'],
+  ]);
+});
+
+test("a block shows the command, 3 errors, rounds and owned paths, and counts the rest", () => {
+  const task = { ...base, stage: "build" as const, status: "blocked" as const, rounds: 2, owned: ["a", "b", "c", "d", "e"], failure: { cmd: "bun test", lines: ["e1", "e2", "e3", "e4", "e5"], cause: "1 file outside the owned paths: x" } };
+  const d = dockOf(task, msg("T1-blocked-a", "build", "T1 Add a - blocked"))!;
+  expect(d.tone).toBe("blocked");
+  expect(d.rows.map((r) => [r.label, r.text])).toEqual([
+    ["command", "bun test"], ["errors", "e1"], ["", "e2"], ["", "e3"], ["", "+ 2 more · l for the full log"],
+    ["rounds", "2/2"], ["owned", "a"], ["", "b"], ["", "c"], ["", "+ 2 more · l for the full log"], ["cause", "1 file outside the owned paths: x"],
+  ]);
+  // Checks that still fail come as a needs-you, but have the block's evidence, in the needs-you colour.
+  const still = dockOf({ ...task, status: "needs-you" }, msg("T1-review-b", "build", "T1 Add a - checks still fail after 2 rounds"))!;
+  expect(still.tone).toBe("needsYou");
+  expect(still.rows[0]!.label).toBe("command");
+});
+
+test("a spec ask says it is the first version, or what changed since the last", () => {
+  const first = msg("T1-spec-a", "spec", "T1 Add a - approve the spec", "## A\nline one\nline two");
+  const events = [{ kind: "message" as const, at: 1, message: first }];
+  const d1 = dockOf({ ...base, stage: "spec" }, first, events)!;
+  expect(d1.rows.map((r) => [r.label, r.text])).toEqual([["size", "3 lines · 6 words"], ["changes", "first version"]]);
+  const second = msg("T1-spec-b", "spec", "T1 Add a - approve the revised spec", "## A\nline one\nline 2\nline three");
+  const d2 = dockOf({ ...base, stage: "spec" }, second, [...events, { kind: "message" as const, at: 2, message: second }])!;
+  expect(d2.rows.map((r) => r.text)).toEqual(["4 lines · 8 words", "+2 −1 lines since the last version", "+ line 2", "+ line three", "− line two"]);
+  expect(specDiff("a\nb\nb", "b\nc")).toEqual({ added: ["c"], removed: ["a", "b"] });
+});
+
+test("an answered or missing message has no dock", () => {
+  expect(dockOf(base, undefined)).toBeUndefined();
+  expect(dockOf(base, { ...msg("T1-blocked-a", "build", "x"), answer: { kind: "yes", text: "ok" } })).toBeUndefined();
+});
+
+test("the live line has the stage, step, round, time on the step and the file", () => {
+  const task = { ...base, stage: "build" as const, status: "working" as const, step: "implement" as const, rounds: 1, stepAt: 1000 };
+  expect(liveParts(task, 1000 + 192_000, "src/a.ts")).toEqual(["build", "implement", "round 2", "3m12s", "src/a.ts"]);
+  expect(liveParts({ ...task, step: undefined, rounds: undefined, stepAt: undefined }, 5)).toEqual(["build", "round 1"]);
+  expect([onStep(8000), onStep(192_000), onStep(3_900_000)]).toEqual(["8s", "3m12s", "1h05m"]);
+  const feed = [{ kind: "tool" as const, id: "1", title: "Edit src/old.ts" }, { kind: "tool" as const, id: "2", title: "Run bun test" }, { kind: "tool" as const, id: "3", title: "Write src/new.ts" }, { kind: "tool" as const, id: "4", title: "Read src/x.ts" }];
+  expect(editedFile(feed)).toBe("src/new.ts");
+  expect(editedFile([{ kind: "text", text: "hi" }])).toBeUndefined();
+  expect(midCut("src/tui/deeply/nested/render.tsx", 20)).toBe("src/…/render.tsx");
+  expect(midCut("src/a.ts", 20)).toBe("src/a.ts");
+});
+
+/** Renders until the frame has the text, so a loaded machine can't beat the first render. */
+async function until(t: { renderOnce(): Promise<void>; captureCharFrame(): string }, text: string) {
+  for (let i = 0; i < 100 && !t.captureCharFrame().includes(text); i++) { await Bun.sleep(20); await t.renderOnce(); }
+}
+
+test("a task's thread pins the ask above the keys, and a working task gets the live line", async () => {
+  const t = await setup(130, 40);
+  t.model.openThread("T6");
+  await until(t, "┃ rounds");
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/┃ blocked · from Ratchet/);
+  expect(f).toMatch(/┃ errors {4}src\/tui\/keys\.ts:41:7/);
+  expect(f).toMatch(/┃ rounds {4}2\/2/);
+  // The dock sits just above the keys.
+  expect(f.indexOf("┃ rounds")).toBeLessThan(f.indexOf("a retry"));
+  t.model.openThread("T4");
+  await until(t, "editing src/tui/panel.tsx");
+  const g = t.captureCharFrame();
+  expect(g).toMatch(/● build · implement · round 2 · 3m\d\ds/);
+  expect(g).not.toContain("┃");
 });

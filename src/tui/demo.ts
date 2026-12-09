@@ -4,14 +4,18 @@ import { stages } from "./theme.ts";
 export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
   { id: "T2", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
-  { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: [],
+  { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, implement: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], implement: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
-  { id: "T4", title: "Rail rows", stage: "build", status: "working", owned: [] },
+  { id: "T4", title: "Rail rows", stage: "build", status: "working", step: "implement", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
   { id: "T5", title: "Lifecycle track", stage: "build", status: "working", owned: [] },
-  { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", owned: [] },
+  { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
+    failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
   { id: "T7", title: "Task drawer", stage: "spec", status: "working", owned: [] },
 ];
+
+/** The demo tasks' stepAt is how long ago the step began, in ms. A copy turns it into a time, so a long-lived process doesn't age it. */
+const began = (t: Task): Task => ({ ...t, ...(t.stepAt ? { stepAt: Date.now() - t.stepAt } : {}) });
 
 /** A message that was answered a while ago, so a thread has history to read. */
 type Past = { id: string; stage: "spec" | "review"; from: string; title: string; summary: string; ago: number; answer: ["yes" | "no" | "reply", string] };
@@ -44,6 +48,8 @@ export function loadDemo(m: Model) {
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process, also when `initialize` fails.\n\nOwned paths you approve: src/acp/session.ts" });
   move("T3", "build", 73);
   move("T3", "review", 9);
+  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "pass", risk: "low", at: at(5), text: "Looks right." });
+  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (sonnet)", verdict: "pass", risk: "low", at: at(5), text: "One nit: the session leaks its process if initialize fails." });
   m.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 ACP session wrapper - review ready", actions: ["approve", "reject"], at: at(4),
     summary: "Both reviewers pass. Sonnet flags one nit: the session leaks its process if initialize fails. Opus agrees, low risk." });
 
@@ -77,7 +83,7 @@ export function loadDemo(m: Model) {
   m.loadSeen({ T3: at(30), T2: at(1) });
 
   // Last, since answering a message sets its task working. Copies, so one run's changes never leak into the next.
-  m.setTasks(demoTasks.map((t) => ({ ...t })));
+  m.setTasks(demoTasks.map(began));
 }
 
 /** The worst case, for `ratchet --demo heavy` and the layout test: 32 tasks, long titles, full threads, long tool calls and tokens in the millions. */
@@ -87,10 +93,36 @@ export const heavyTitle = "Rework the authentication middleware so session token
 // The last six push Running past its 6 rows and Queued past its 2, and two queued tasks wait on others.
 const extraStatuses = ["working", "working", "working", "queued", "queued", "queued"] as const;
 const waitsOn: Record<number, string[]> = { 17: ["T16"], 29: ["T27", "T28"], 30: ["T3"] };
+/**
+ * The dock's worst cases, by task number: T2's PR held by the gate with crowded checks and reasons, T8 blocked on a long
+ * command with 47 errors and 21 owned paths, and T24 working, for the live line, with a deep path being edited.
+ */
+const crowdedPaths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`);
+const crowdedErrors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`);
+const dockEvidence: Record<number, Partial<Task>> = {
+  2: {
+    risk: "medium", owned: crowdedPaths,
+    gate: {
+      files: 148, lines: 12_340,
+      checks: [{ name: "build", state: "pass" }, { name: "lint", state: "pass" }, { name: "test (ubuntu-latest, bun-1.3.1)", state: "fail" }, { name: "test (macos-latest, bun-1.3.1)", state: "fail" }, { name: "e2e", state: "pending" }],
+      reasons: [
+        { why: "failed-checks", checks: ["test (ubuntu-latest, bun-1.3.1)", "test (macos-latest, bun-1.3.1)"] },
+        { why: "max-lines", lines: 12_340, max: 800 },
+        { why: "max-files", files: 148, max: 25 },
+        { why: "protect", files: [".github/workflows/ci.yml", "package.json", "bun.lock"] },
+        { why: "max-risk", risk: "medium", max: "low" },
+      ],
+    },
+  },
+  7: { owned: crowdedPaths },
+  8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
+  24: { stage: "build", step: "implement", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
+};
 export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
   stage: stages[i % stages.length]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
+  ...dockEvidence[i + 1],
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
   ...(i === 1 ? {
     stage: "review" as const,
@@ -104,7 +136,7 @@ export function loadHeavyDemo(m: Model) {
   m.setTokens(1_234_567);
   // A run budget, so the header shows tokens against it. The 32 tasks fill the strip and overflow it.
   m.setRun(1_234_567, 5_000_000);
-  m.setTasks(heavyTasks.map((t) => ({ ...t })));
+  m.setTasks(heavyTasks.map(began));
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
   m.stream("Here's the split. Three things to know first:\n\n- T12 and T13 both own src/engine/queue.ts, so T13 waits on T12. The task list says \"waits on T12\" under it.\n- Shared docs stay out of the overlap check.\n- The log shows the fight started at 14:02:\n\n```\n14:02:11 queue_wait T13 paths=[src/engine/queue.ts,docs/GLOSSARY.md,docs/ROADMAP.md,src/engine/locks.ts,src/engine/queue/nested/part-3.ts] holder=T12\n14:02:11 queue_wait T12 paths=[docs/GLOSSARY.md] holder=T13\n```");
   m.say("Build it");
@@ -152,6 +184,10 @@ export function loadHeavyDemo(m: Model) {
 }
 
 function heavyExtras(m: Model) {
+  // The first version of T7's spec, so the big one is a revision with many changes.
+  m.message({ id: "T7-spec-a", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"], at: Date.now() - 3_600_000,
+    summary: "## What to build\nA queue that orders ready tasks by priority.\n\n## Acceptance criteria\n1. A task whose owned paths overlap a running task's waits.\n\nOwned paths you approve: src/engine/queue.ts" });
+  m.answer("reply", "Add the dependency order and say why a task waits.", "T7-spec-a", true, Date.now() - 3_000_000);
   const criteria = Array.from({ length: 40 }, (_, i) => `${i + 1}. A task whose owned paths overlap a running task's waits, and its row in the task list says which task it waits on, in under 30 characters, case ${i + 1}.`).join("\n");
   const paths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`).join(", ");
   m.message({ id: "T7-spec-big", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"],

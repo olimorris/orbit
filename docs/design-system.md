@@ -114,14 +114,32 @@ Three lines, each the main pane's width. The needed line and the status line sta
 - Your messages wrap inside the band.
 - In a scrolled thread, a sticky line at the top names the section and lines shown (`lines 31–52 of 118`). `↓ N more lines` sits right-aligned above the dock.
 
-### Dock (planned)
+### Dock
 
-The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls.
+The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words.
 
-- Line 1 is the ask and who sent it. It is never cut.
-- Then the evidence, one line per row, label column first. Review: PR size, checks, each reviewer's verdict, risk, the policy's reason. Blocked: the failing command, its first 3 errors, rounds used, owned paths, a cause when code can tell. Spec: size and changes since the last version, since the spec itself is in the thread.
-- Lists stop at 3, then `+ N more · l for the full log`.
-- A running task has no dock. It has the **live line**: stage, step, round, time on the step, and in the full view the file being edited.
+```
+┃ review ready · from Reviewers and the orchestrator
+┃ size      148 files · 12k lines
+┃ checks    2 passed · 2 failed (ci, e2e) · 1 pending
+┃ review    changes · medium risk · codex
+┃           pass · low risk · claude
+┃ risk      medium
+┃ held by   it changes 12340 lines (merge.maxLines is 800)
+┃           + 2 more · l for the full log
+```
+
+- Line 1 is the ask, without the `ID title -` the header shows, and who sent it. It is never cut.
+- Then the evidence, one row per line, label column first (10 columns). Each row is a one-line element cut with `…`. A label shows on a list's first row only. A row with no data is left out, so a review ask before any PR exists shows only the reviewers and risk.
+- Review (reviewers want changes, or the merge gate held the PR): PR size, checks, each reviewer's verdict and risk, the overall risk, the policy's reasons.
+- Block (blocked, or checks still fail after N rounds): the failing command, its first 3 errors, rounds used as `N/MAX`, owned paths, a cause when code can tell (files outside the owned paths). "Checks still fail" is a needs-you, so it keeps the yellow bar.
+- Spec: its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
+- Lists stop at 3, then `+ N more · l for the full log`. The `l` key isn't built yet, so the hint stands for a log viewer to come.
+- The dock is hidden while the cost breakdown shows.
+
+### Live line
+
+A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`, and in the full view `· editing <file>`. The time ticks each second. The file is the newest edit or write tool call, cut in the middle, and dropped when there's no room. Until the quiet view exists, a thread is always full, so the file always shows.
 
 ### Key row
 

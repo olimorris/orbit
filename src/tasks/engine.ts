@@ -10,13 +10,14 @@ import { limitOf } from "../acp/limits.ts";
 import { parseOwnedPaths } from "./spec.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
-import { spent, type Task, type TaskStore } from "./store.ts";
+import { failureOf } from "./failure.ts";
+import { spent, type GateEvidence, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { attemptMerge } from "../merge/deliver.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { holdText, reasonText } from "../merge/gate.ts";
+import { holdText, reasonText, type Change } from "../merge/gate.ts";
 import type { LiveEvent, LiveSession, MergeFlow, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
@@ -282,6 +283,9 @@ export class Engine {
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     if (patch.status === "working") this.announced.delete(task.id);
     const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
+    // The dock's live line counts the time on the step from here.
+    const stepMoved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.step !== undefined && patch.step !== task.step);
+    if (stepMoved) patch = { ...patch, stepAt: Date.now() };
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
     // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
     if (this.parkedAll && task.status === "working") task.parked = true;
@@ -644,10 +648,13 @@ export class Engine {
         if (await this.pastSpec(task.id)) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems: string[] = [];
+        const ran: { cmd: string; ok: boolean; output: string }[] = [];
         for (const c of spec.checks) {
           const r = await git.runCheck(this.repo, c, task.id);
+          ran.push({ cmd: c, ...r });
           if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
         }
+        await this.saveFailure(task, ran);
         if (!problems.length) break;
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
@@ -771,6 +778,7 @@ export class Engine {
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
     const again = await this.revertOutside(task, extra, held);
+    if (again.length) await this.update(task, { failure: { lines: [], cause: `the worker changed files outside the owned paths, even after it was told: ${again.join(", ")}` } });
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
   }
@@ -1023,10 +1031,13 @@ export class Engine {
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(name === "research" ? v.notes : v.design).trim();
         const problems: string[] = [];
+        const ran: { cmd: string; ok: boolean; output: string }[] = [];
         for (const c of step.checks) {
           const r = await git.runCheck(task.worktree!, c, task.id);
+          ran.push({ cmd: c, ...r });
           if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
         }
+        await this.saveFailure(task, ran);
         if (!problems.length) return result;
         if (round >= MAX_ROUNDS) throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` + problems.join("\n\n");
@@ -1276,6 +1287,13 @@ export class Engine {
     });
   }
 
+  /** Saves the check that failed, with its first error lines, on the task. A run that passes clears it. */
+  private async saveFailure(task: Task, ran: { cmd: string; ok: boolean; output: string }[], cause?: string) {
+    const failure = failureOf(ran, cause);
+    if (!failure && !task.failure) return;
+    await this.update(task, { failure });
+  }
+
   /** The diff check backstop and the done checks. Returns what failed. */
   private async check(task: Task, extra: string[] = []): Promise<string[]> {
     const problems: string[] = [];
@@ -1284,10 +1302,13 @@ export class Engine {
     const allowed = [...extra, ...(await this.unchecked(task)), ...(await this.resolvedOutside(task))];
     const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned) && !allowed.includes(f));
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
+    const ran: { cmd: string; ok: boolean; output: string }[] = [];
     for (const c of this.workflow.done.checks) {
       const r = await git.runCheck(task.worktree!, c, task.id);
+      ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
     }
+    await this.saveFailure(task, ran, outside.length ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}` : undefined);
     return problems;
   }
 
@@ -1517,7 +1538,11 @@ export class Engine {
         if ((await this.store.load(task.id))?.status === "dropped") return this.closePr({ ...task, pr });
         await this.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
-      } else head = await this.updatePr(task);
+      } else {
+        head = await this.updatePr(task);
+        // The held PR changed, so what the gate saw about it is stale.
+        if (head && task.gate) await this.update(task, { gate: undefined });
+      }
       this.opened(task.id);
       await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
     } catch (e) {
@@ -1759,9 +1784,10 @@ export class Engine {
    * A PR that conflicts with its base is rebased and tried once more.
    */
   private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
+    let changed: Change[] | undefined;
     const attempt = (head?: string) => attemptMerge({
       repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge: this.forge, risk: task.risk, overruled: task.overruled,
-      changes: () => git.prChanges(this.repo, task.base!, task.branch!), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
+      changes: async () => (changed = await git.prChanges(this.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
       serial: <T>(f: () => Promise<T>) => {
         const next = this.merging.then(f, f);
         this.merging = next.catch(() => {});
@@ -1781,7 +1807,7 @@ export class Engine {
     }
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {
-      await this.update(task, { status: "done", note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
+      await this.update(task, { status: "done", gate: undefined, note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
       this.on.notice(`${task.id} merged: ${task.pr}`, "good");
       this.stopped(task, `${await this.reviewOutcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`);
       // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
@@ -1799,7 +1825,10 @@ export class Engine {
     }
     this.release(task.id);
     const why = result.reasons.map(reasonText).join("; ");
-    await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200) });
+    // What the gate saw, kept for the dock. The size is from this attempt, so a gate that held before it listed the changes has none.
+    const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
+    const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
+    await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
     this.postHeld(task, holdText(result.reasons));
     this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
   }

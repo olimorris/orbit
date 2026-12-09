@@ -1,4 +1,4 @@
-import { For, Index, Match, Show, Switch, createMemo } from "solid-js";
+import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import type { FeedItem } from "../tasks/engine.ts";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
@@ -8,6 +8,7 @@ import { colour, stageColour, stages } from "./theme.ts";
 import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
+import { LABEL_WIDTH, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -308,7 +309,6 @@ function MessageCard(props: { message?: Message; width: number }) {
               {clip(" · From " + m().from + " · " + clock(m().at), props.width - 2 - label.length - stage().length)}
               <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
             </text>
-            <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(m().title, props.width - 2)}</text>
             <Md text={m().summary} marginTop={1} />
           </box>
         );
@@ -415,5 +415,61 @@ export function AnswerKeys(props: { message?: Message; task?: Task; width?: numb
         <Keys dim keys={keys()} />
       </box>
     </Show>
+  );
+}
+
+const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stageColour.merge : t === "fail" ? colour.blocked : colour.text);
+
+/**
+ * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
+ * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
+ */
+export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number }) {
+  const dock = createMemo(() => dockOf(props.task, props.message, props.events));
+  return (
+    <Show when={dock()}>
+      {(d) => {
+        const bar = () => (d().tone === "blocked" ? colour.blocked : colour.needsYou);
+        const room = () => props.width - 2 - LABEL_WIDTH;
+        return (
+          <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={bar()} paddingLeft={1}>
+            <text fg={colour.text} wrapMode="word">
+              <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
+              <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
+            </text>
+            <Index each={d().rows}>
+              {(r) => (
+                <text fg={colour.dim} wrapMode="none">
+                  {r().label.padEnd(LABEL_WIDTH)}
+                  <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room())}</span>
+                </text>
+              )}
+            </Index>
+          </box>
+        );
+      }}
+    </Show>
+  );
+}
+
+/** The live line: where a working task is, in one line. It ticks each second. The full view adds the file being edited. */
+export function LiveLine(props: { task: Task; feed?: FeedItem[]; width: number; full?: boolean }) {
+  const [now, setNow] = createSignal(Date.now());
+  const timer = setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(timer));
+  const text = () => {
+    const file = props.full ? editedFile(props.feed) : undefined;
+    const base = liveParts(props.task, now()).join(" · ");
+    const room = props.width - 2;
+    if (!file) return clip(base, room);
+    // The file gets what the rest leaves, cut in the middle.
+    const left = room - Bun.stringWidth(base + " · editing ");
+    return left >= 8 ? base + " · editing " + midCut(file, left) : clip(base, room);
+  };
+  return (
+    <text fg={colour.dim} wrapMode="none" flexShrink={0} marginTop={1}>
+      <span style={{ fg: markColour(props.task) }}>{mark.working + " "}</span>
+      {text()}
+    </text>
   );
 }

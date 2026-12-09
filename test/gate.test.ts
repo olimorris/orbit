@@ -123,3 +123,18 @@ test("an unreadable ruleset is put down to permissions or the plan, with merge.r
   for (const word of ["permission", "plan", "merge.required"]) expect(text).toContain(word);
   expect(text).not.toContain("gh auth status");
 });
+
+test("a held PR comes back with the checks the gate saw, for the dock", async () => {
+  const { attemptMerge } = await import("../src/merge/deliver.ts");
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const checks = [{ name: "ci", state: "fail" as const }, { name: "lint", state: "pass" as const }];
+  const forge = {
+    async open() { return "pr"; }, async view() { return { state: "OPEN", sha: "s", base: "main", checks }; },
+    async required() { return ["ci"]; }, async merge() { return undefined; }, async close() { return undefined; },
+  };
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-gate-"));
+  const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
+  expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
+});
