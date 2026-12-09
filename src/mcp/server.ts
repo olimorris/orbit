@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { syncRoadmap } from "../roadmap.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { defaultSettings } from "../config/workflow.ts";
@@ -140,13 +141,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "update_roadmap",
-      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. It's the only way you change a file. Call it when the plan changes, after the user agrees.`,
+      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Ratchet keeps task status: it moves done and dropped tasks to "## Done" with their PR, so send only the plan and start each task's item with its ID, like "- **T3 - Title.**". Don't move tasks to Done. It's the only way you change a file. Call it when the plan changes, after the user agrees.`,
       properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
       required: ["markdown"],
       async run(args) {
         const markdown = (args.markdown as string).trim();
         if (!markdown) throw new RpcError(-32602, "markdown can't be empty.");
-        await Bun.write(join(store.repo, roadmap), markdown + "\n");
+        const finished = (await store.list()).filter((t) => t.status === "done" || t.status === "dropped");
+        await Bun.write(join(store.repo, roadmap), syncRoadmap(markdown, finished));
         return `Wrote ${roadmap} (${markdown.split("\n").length} lines).`;
       },
     },

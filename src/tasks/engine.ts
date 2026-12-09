@@ -1,4 +1,6 @@
 import { $ } from "bun";
+import { join } from "node:path";
+import { syncRoadmap } from "../roadmap.ts";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
@@ -296,7 +298,22 @@ export class Engine {
     await this.store.save(task);
     await this.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
+    if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.on.task({ ...task });
+  }
+
+  /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
+  private async syncRoadmap(task: Task) {
+    try {
+      const path = join(this.repo, (await loadSettings(this.repo)).roadmap);
+      const file = Bun.file(path);
+      if (!(await file.exists())) return;
+      const before = await file.text();
+      const after = syncRoadmap(before, [task]);
+      if (after !== before) await Bun.write(path, after);
+    } catch (e) {
+      logError("engine", "roadmap_sync_failed", e, task.id);
+    }
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */

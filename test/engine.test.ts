@@ -267,6 +267,7 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   await h.engine.decide(first, "approve");
   await until(() => h.tasks.get("T1")?.stage === "merge" && h.tasks.get("T1")?.status === "done");
   expect(h.tasks.get("T1")?.note).toContain("No remote, so no PR");
+  expect(existsSync(join(repo, "docs/ROADMAP.md"))).toBe(false);
   expect(h.notices).toContain("Approved T1's spec. A worker is starting.");
   await until(() => h.tasks.get("T1")?.worktree === undefined);
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
@@ -609,6 +610,17 @@ test("drop_task stops a task for good, even mid-build", async () => {
   await Bun.sleep(200);
   expect((await h.store.load("T1"))?.status).toBe("dropped");
   expect(h.cards.filter((c) => c.title.includes("blocked"))).toEqual([]);
+});
+
+test("a dropped task's item moves to Done in the roadmap file", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }));
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await Bun.$`mkdir -p ${join(repo, "docs")}`;
+  await Bun.write(join(repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Plan\n\n- **T1 - a.** Do a.\n  - more\n- Other\n");
+  await h.engine.dropTask("T1", "Not needed");
+  const text = await Bun.file(join(repo, "docs/ROADMAP.md")).text();
+  expect(text).toBe("# Roadmap\n\n## Plan\n\n- Other\n\n## Done\n\n- **T1 - a.** Dropped: The orchestrator dropped it: Not needed.\n");
 });
 
 test("a reply about a spec goes to its spec agent, and the revised draft is a new message with its own ID", async () => {
