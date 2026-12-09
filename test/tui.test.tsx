@@ -1101,11 +1101,18 @@ test("a thread is stage lines by round, answered messages as one line, and the m
   expect(marked.indexOf("new")).toBe(3);
   expect(threadItems([...events], messages, feed, 99).some((i) => i.kind === "new")).toBe(false);
   expect(threadItems([...events], messages, feed).some((i) => i.kind === "new")).toBe(false);
-  // Folded, the tool calls become one summary line, and none means no line.
+  // Folded, the tool calls become one fold item, and none means no item.
   const folded = threadItems([...events], messages, [...feed, ...feed], undefined, false);
   expect(folded.some((i) => i.kind === "tool")).toBe(false);
-  expect(folded.filter((i) => i.kind === "notice")).toEqual([{ kind: "notice", text: "2 tool calls · ctrl+t to show" }]);
-  expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "notice")).toBe(false);
+  expect(folded.filter((i) => i.kind === "fold")).toEqual([{ kind: "fold", tools: [{ title: "Read a.ts", status: "completed" }, { title: "Read a.ts", status: "completed" }] }]);
+  expect(threadItems([...events], messages, [], undefined, false).some((i) => i.kind === "fold")).toBe(false);
+  // Shown, the last 12 are listed, under "↑ N earlier" when there are more.
+  const many = Array.from({ length: 15 }, (_, i) => ({ kind: "tool" as const, id: "m" + i, title: "Read f" + i + ".ts", status: "completed" }));
+  const listed = threadItems([...events], messages, many, undefined, true);
+  expect(listed.filter((i) => i.kind === "tool")).toHaveLength(12);
+  expect(listed.filter((i) => i.kind === "earlier")).toEqual([{ kind: "earlier", n: 3 }]);
+  expect(listed.findIndex((i) => i.kind === "earlier")).toBe(listed.findIndex((i) => i.kind === "tool") - 1);
+  expect(threadItems([...events], messages, many.slice(0, 12), undefined, true).some((i) => i.kind === "earlier")).toBe(false);
 
   // Quiet drops tool calls, the folded-tools line and progress lines, and keeps the rest.
   const withProgress = [...events, { kind: "progress", at: 8, stage: "build", role: "implement", text: "working" }, { kind: "result", at: 9, stage: "build", role: "implement", text: "Done." }] as const;
@@ -1124,11 +1131,11 @@ test("v switches threads between quiet and full, and ctrl+t still folds tool cal
   const t = await render(() => <App model={model} agent="claude" agentFor={() => "claude"} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 50 });
   try {
     await t.renderOnce();
-    expect(t.captureCharFrame()).not.toMatch(/tool calls? ·|Read src\/tui\/panel\.tsx|track width was read/);
+    expect(t.captureCharFrame()).not.toMatch(/ctrl\+t|Read src\/tui\/panel\.tsx|track width was read/);
     t.mockInput.pressKey("v");
     await Bun.sleep(10); await t.renderOnce();
     expect(model.state.quiet).toBe(false);
-    expect(t.captureCharFrame()).toMatch(/tool calls · ctrl\+t to show/);
+    expect(t.captureCharFrame()).toMatch(/run \d+ · edit \d+ · write \d+ · fetch \d+ · read \d+ · 4 failed · ctrl\+t/);
     expect(t.captureCharFrame()).toMatch(/track width was read/);
     t.mockInput.pressKey("v");
     await Bun.sleep(10); await t.renderOnce();
@@ -1142,17 +1149,17 @@ test("ctrl+t folds and shows tool calls, a title with newlines is one line, and 
   t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
   await toTasks(t);
   const f0 = t.captureCharFrame();
-  expect(f0).toContain("1 tool call · ctrl+t to show");
+  expect(f0).toContain("run 1 · ctrl+t");
   expect(f0).not.toContain("body line");
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.model.state.showTools).toBe(true);
   const f1 = t.captureCharFrame();
-  expect(f1).toContain("Run cat <<EOF body line more");
-  expect(f1).not.toContain("ctrl+t to show");
+  expect(f1).toMatch(/Run cat <<EOF ⏎ \+3 lines +✓/);
+  expect(f1).not.toContain("ctrl+t");
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).toContain("1 tool call · ctrl+t to show");
+  expect(t.captureCharFrame()).toContain("run 1 · ctrl+t");
   expect(t.model.state.thread).toBe("T3");
   t.mockInput.pressKey("j");
   await settle(t);
@@ -1330,10 +1337,16 @@ test("a long multiline tool title in the chat is one line ending with …", asyn
   t.model.toggleTools();
   t.model.tool("long1", "Run cat <<EOF\nbody line\n\n  " + "x".repeat(200), "completed");
   await settle(t);
-  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("Run cat <<EOF body line x"));
+  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("Run cat <<EOF"));
   expect(rows).toHaveLength(1);
-  expect(rows[0]!.trimEnd().endsWith("…")).toBe(true);
-  expect(t.captureCharFrame()).not.toContain("body line\n");
+  // The heredoc shows its first line and how many follow. The result at the right end is whole.
+  expect(rows[0]).toMatch(/\d\d:\d\d Run cat <<EOF ⏎ \+3 lines +✓/);
+  expect(t.captureCharFrame()).not.toContain("body line");
+  // A command with no heredoc is cut at the end, in front of its result.
+  t.model.tool("long2", "Run cd /tmp/work && bun test " + "x".repeat(200), "failed");
+  await settle(t);
+  const cut = t.captureCharFrame().split("\n").find((l) => l.includes("Run bun test"))!;
+  expect(cut).toMatch(/\d\d:\d\d Run bun test x+… +✗ failed/);
 });
 
 test("a done task's mark is dim in the rail, and a blocked task's mark keeps its red", async () => {
@@ -1621,7 +1634,7 @@ async function chat() {
   await t.renderOnce();
   return { model, sent, decided: [] as string[], replies: [] as string[], ...t };
 }
-const folds = (f: string) => [...f.matchAll(/· (\d+ tool calls?) · ctrl\+t to show/g)].map((x) => x[1]);
+const folds = (f: string) => [...f.matchAll(/^ ?│? ?((?:\w+ \d+(?: · )?)+)(?: · \d+ failed)? · ctrl\+t/gm)].map((x) => x[1]);
 
 test("the chat folds each turn's tool calls into one line, counting live, and keeps the rest of the block", async () => {
   const t = await chat();
@@ -1629,7 +1642,7 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   t.model.setBusy(true);
   t.model.tool("a", "Read a.ts", "completed");
   await settle(t);
-  expect(folds(t.captureCharFrame())).toEqual(["1 tool call"]);
+  expect(folds(t.captureCharFrame())).toEqual(["read 1"]);
   t.model.notice("T1 started");
   t.model.shell("ls", "shell output", 0);
   // A message sent mid-turn doesn't start a new turn.
@@ -1645,9 +1658,9 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   t.model.setBusy(false);
   await settle(t);
   const f = t.captureCharFrame();
-  expect(folds(f)).toEqual(["3 tool calls", "2 tool calls"]);
+  expect(folds(f)).toEqual(["read 3", "read 2"]);
   expect(f).not.toContain("Read a.ts");
-  expect(f.indexOf("3 tool calls")).toBeLessThan(f.indexOf("T1 started"));
+  expect(f.indexOf("read 3")).toBeLessThan(f.indexOf("T1 started"));
   expect(f.indexOf("T1 started")).toBeLessThan(f.indexOf("shell output"));
   expect(f.indexOf("shell output")).toBeLessThan(f.indexOf("Here is what I found."));
 });
@@ -1665,12 +1678,12 @@ test("ctrl+t shows and folds tool calls from the chat's input and the rail, with
   await settle(t);
   expect(t.model.state.showTools).toBe(true);
   const f = t.captureCharFrame();
-  expect(f).toContain("✓ Read a.ts");
-  expect(f).toContain("✓ Read b.ts");
+  expect(f).toMatch(/\d\d:\d\d Read a\.ts +✓/);
+  expect(f).toMatch(/\d\d:\d\d Read b\.ts +✓/);
   expect(folds(f)).toEqual([]);
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
-  expect(folds(t.captureCharFrame())).toEqual(["2 tool calls"]);
+  expect(folds(t.captureCharFrame())).toEqual(["read 2"]);
   // Plain t only types.
   t.mockInput.pressKey("t");
   await settle(t);
@@ -1730,7 +1743,7 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).not.toContain("Read chat.ts");
-  expect(f).toContain("1 tool call · ctrl+t to show");
+  expect(f).toContain("read 1 · ctrl+t");
 });
 
 test("the status line stays under the header in the cost view", async () => {
@@ -2261,4 +2274,150 @@ test("a scrolled thread names its section and lines at the top and counts the li
   const end = await frame();
   expect(sticky(end)).toBeUndefined();
   expect(more(end)).toBeUndefined();
+});
+
+// ---- Overflow: one-line tool calls, the fold line, code blocks, pasted text and the input's growth ----
+import { codeRows, foldCounts, foldSpans, mdBlocks, pathCut, shellTarget, splitTool, toolLine } from "../src/tui/tools.ts";
+
+test("a path is cut in the middle: as many leading folders as fit, then …, then the file", () => {
+  expect(pathCut("src/tui/deeply/nested/file3.ts", 40)).toBe("src/tui/deeply/nested/file3.ts");
+  expect(pathCut("src/tui/deeply/nested/file3.ts", 20)).toBe("src/tui/…/file3.ts");
+  expect(pathCut("src/tui/deeply/nested/file3.ts", 25)).toBe("src/tui/deeply/…/file3.ts");
+  // The first folder always stays, then the file's own end when even that is too long.
+  expect(pathCut("src/tui/deeply/nested/file3.ts", 14)).toBe("src/…/file3.ts");
+  expect(pathCut("src/a/very-long-file-name.ts", 14)).toBe("src/…/…name.ts");
+  // An absolute path keeps its first folder.
+  expect(pathCut("/Users/oli/work/ratchet/src/app.tsx", 24)).toBe("/Users/oli/…/app.tsx");
+  for (const n of [8, 14, 20, 30]) expect(Bun.stringWidth(pathCut("src/tui/deeply/nested/file3.ts", n))).toBeLessThanOrEqual(n);
+});
+
+test("a tool call is a verb and a target, and a shell target is one line", () => {
+  expect(splitTool("Read src/a.ts")).toEqual({ verb: "Read", target: "src/a.ts" });
+  expect(splitTool("Compact")).toEqual({ verb: "Compact", target: "" });
+  expect(shellTarget("cd /work/tree && bun   test\n  --bail")).toEqual({ text: "bun test --bail", more: 0 });
+  expect(shellTarget("cd '/my dir' && ls")).toEqual({ text: "ls", more: 0 });
+  expect(shellTarget("cat <<EOF > a.md\nline\n\nend\nEOF")).toEqual({ text: "cat <<EOF > a.md", more: 4 });
+  expect(shellTarget("cd x && cat > p.ts <<'EOF'\nbody\nEOF\nbun p.ts")).toEqual({ text: "cat > p.ts <<'EOF'", more: 3 });
+});
+
+test("a tool line keeps its time, verb and result whole and cuts the target", () => {
+  const at = new Date(2026, 0, 2, 9, 5).getTime();
+  const l = toolLine({ title: "Run " + "x".repeat(100), status: "failed", at }, 40);
+  expect(l.time + l.verb + l.target + l.gap + l.result).toMatch(/^09:05 Run x+… +✗ failed$/);
+  expect(Bun.stringWidth(l.time + l.verb + l.target + l.gap + l.result)).toBe(40);
+  expect(toolLine({ title: "Read src/tui/deeply/nested/file3.ts", status: "completed", at }, 50).target).toBe(" src/tui/deeply/nested/file3.ts");
+  expect(toolLine({ title: "Read src/tui/deeply/nested/file3.ts", status: "in_progress", at }, 40).target).toBe(" src/tui/…/file3.ts");
+  expect(toolLine({ title: "Run cat <<EOF\na\nb", status: "completed", at }, 60).target).toBe(" cat <<EOF ⏎ +2 lines");
+  // Seen with no time, it has none. A command that fits is whole.
+  expect(toolLine({ title: "Run ls", status: "completed" }, 30).time).toBe("");
+});
+
+test("the fold line counts by verb in the order first seen, with failures marked, and keeps its hint when cut", () => {
+  const tools = [
+    ...Array.from({ length: 14 }, () => ({ title: "Read a.ts", status: "completed" })),
+    ...Array.from({ length: 3 }, () => ({ title: "Edit a.ts", status: "completed" })),
+    ...Array.from({ length: 5 }, (_, i) => ({ title: "Run ls", status: i ? "completed" : "failed" })),
+  ];
+  expect(foldCounts(tools)).toEqual({ verbs: [["read", 14], ["edit", 3], ["run", 5]], failed: 1 });
+  const spans = foldSpans(tools, 80);
+  expect(spans.map((s) => s.text).join("")).toBe("read 14 · edit 3 · run 5 · 1 failed · ctrl+t");
+  expect(spans.filter((s) => s.fail).map((s) => s.text)).toEqual(["1 failed"]);
+  const cut = foldSpans(tools, 24).map((s) => s.text).join("");
+  expect(cut.endsWith("… · ctrl+t")).toBe(true);
+  expect(Bun.stringWidth(cut)).toBeLessThanOrEqual(24);
+});
+
+test("markdown splits at fenced code blocks, and a block shows 8 lines, or 6 and the rest counted", () => {
+  expect(mdBlocks("a\n\n```ts\nx\ny\n```\n\nb")).toEqual([{ kind: "prose", text: "a\n" }, { kind: "code", lines: ["x", "y"] }, { kind: "prose", text: "\nb" }]);
+  // A fence that never closes, as in a streaming reply, runs to the end.
+  expect(mdBlocks("go\n```\nx")).toEqual([{ kind: "prose", text: "go" }, { kind: "code", lines: ["x"] }]);
+  expect(mdBlocks("no code here")).toEqual([{ kind: "prose", text: "no code here" }]);
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => "line " + i + " " + "x".repeat(50));
+  const eight = codeRows(lines(8), 20);
+  expect(eight.rows).toHaveLength(8);
+  expect(eight.more).toBe(0);
+  expect(eight.rows.every((r) => r.endsWith("…") && Bun.stringWidth(r) === 20)).toBe(true);
+  const nine = codeRows(lines(9), 80);
+  expect(nine.rows).toHaveLength(6);
+  expect(nine.more).toBe(3);
+  expect(codeRows(["a", "", ""], 10)).toEqual({ rows: ["a"], more: 0 });
+});
+
+test("a code block in the orchestrator's reply never wraps and shows 6 lines of a long one", async () => {
+  const t = await setup(80, 40);
+  t.model.stream("Look:\n\n```\n" + Array.from({ length: 12 }, (_, i) => "row " + i + " " + "y".repeat(120)).join("\n") + "\n```\n\nDone.");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f.match(/│ row \d y+…/g)).toHaveLength(6);
+  expect(f).toContain("│ … 6 more lines");
+  expect(f).toContain("Done.");
+});
+
+test("pasting over 10 lines puts [Pasted N lines] in the input, and sending hands the whole text over", async () => {
+  const t = await pasting([]);
+  const long = Array.from({ length: 12 }, (_, i) => "pasted line " + i).join("\n");
+  await t.mockInput.typeText("see ");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("see [Pasted 12 lines]");
+  expect(f).not.toContain("pasted line 3");
+  await t.mockInput.typeText(" please");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "see " + long + " please", images: undefined }]);
+  // Ten lines or fewer go in as typed.
+  const short = Array.from({ length: 10 }, (_, i) => "short " + i).join("\n");
+  await t.mockInput.pasteBracketedText(short);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("short 9");
+  expect(t.captureCharFrame()).not.toContain("[Pasted");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent.at(-1)).toEqual({ text: short, images: undefined });
+});
+
+test("two long pastes each come back where their placeholder is, and a reply in a thread gets the full text too", async () => {
+  const t = await pasting([]);
+  const a = Array.from({ length: 11 }, (_, i) => "a" + i).join("\n");
+  const b = Array.from({ length: 13 }, (_, i) => "b" + i).join("\n");
+  await t.mockInput.pasteBracketedText(a);
+  await t.mockInput.typeText(" & ");
+  await t.mockInput.pasteBracketedText(b);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Pasted 11 lines] & [Pasted 13 lines]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent.at(-1)!.text).toBe(a + " & " + b);
+  // In a thread, the reply carries it.
+  t.model.setTasks([{ id: "T1", title: "One", stage: "build", status: "working", owned: [] }]);
+  t.model.openThread("T1");
+  t.mockInput.pressKey("i");
+  await settle(t);
+  await t.mockInput.pasteBracketedText(b);
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual([{ text: b, images: undefined }]);
+});
+
+test("the input grows to 6 lines then scrolls, and the rule shows the line count once there's more than one", async () => {
+  const t = await setup(100, 30);
+  await settle(t);
+  expect(t.captureCharFrame()).not.toMatch(/\d+ lines/);
+  await t.mockInput.typeText("one");
+  t.mockInput.pressKey("j", { ctrl: true });
+  await t.mockInput.typeText("two");
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/─ 2 lines · .*tokens ─/);
+  for (const w of ["three", "four", "five", "six", "seven", "eight"]) { t.mockInput.pressKey("j", { ctrl: true }); await t.mockInput.typeText(w); }
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/─ 8 lines · /);
+  // Six rows of text under the rule, then the screen's end: the first lines have scrolled out of view.
+  const rows = f.split("\n");
+  const rule = rows.findIndex((r) => /─ 8 lines · /.test(r));
+  expect(rows.slice(rule + 1).filter((r) => r.trim()).length).toBeLessThanOrEqual(6);
+  expect(f).toContain("eight");
+  expect(f).not.toMatch(/^ one +/m);
 });

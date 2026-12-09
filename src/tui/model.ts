@@ -26,11 +26,18 @@ export function agentCommand(text: string, commands: SlashCommand[]): SlashComma
   return commands.find((c) => c.name === name);
 }
 
+/** A task's live feed. A tool call carries when the TUI first saw it. */
+export type Feed = Exclude<FeedItem, { kind: "tool" }> | { kind: "tool"; id: string; title: string; status?: string; at?: number };
+
+/** The lines a tool call group is made of beside the calls: a turn's or thread's folded calls as counts by verb, and "↑ N earlier". */
+export type ToolSummary = { kind: "fold"; tools: { title: string; status?: string }[] } | { kind: "earlier"; n: number };
+
 export type ChatItem =
   | { kind: "you"; text: string }
   | { kind: "orchestrator"; text: string }
   /** turn counts the orchestrator's turns, so each one's tool calls fold on their own. */
-  | { kind: "tool"; id: string; title: string; status?: string; turn?: number }
+  | { kind: "tool"; id: string; title: string; status?: string; turn?: number; at?: number }
+
   /** A one-line record of an answer in a thread, so the chat stays the record. */
   | { kind: "record"; answer: Answer["kind"]; text: string }
   /** A shell command you ran with !, and what it printed. */
@@ -77,7 +84,7 @@ export type State = {
   /** The task selected in the rail, by ID. */
   selectedTask: string | null;
   /** What each task's current agent is doing now: its tool calls. Not saved. */
-  feeds: Record<string, FeedItem[]>;
+  feeds: Record<string, Feed[]>;
   /** Whether the chat and threads list their tool calls, or fold them into one line. Not saved. */
   showTools: boolean;
   /** Whether threads show quiet (no tool calls or progress lines) or full. One switch for every thread. Not saved. */
@@ -239,7 +246,7 @@ export function createModel(init: Partial<State> = {}) {
       set(produce((s) => {
         const t = s.items.find((x) => x.kind === "tool" && x.id === id);
         if (t && t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
-        else s.items.push({ kind: "tool", id, title, status, turn });
+        else s.items.push({ kind: "tool", id, title, status, turn, at: Date.now() });
       }));
       touched();
     },
@@ -410,7 +417,7 @@ export function createModel(init: Partial<State> = {}) {
         else if (item.kind === "tool") {
           const t = f.find((x) => x.kind === "tool" && x.id === item.id);
           if (t && t.kind === "tool") { if (item.title) t.title = item.title; if (item.status) t.status = item.status; }
-          else f.push({ ...item });
+          else f.push({ ...item, at: Date.now() });
         } else f.push({ ...item });
         if (f.length > 500) f.splice(0, f.length - 500);
       }));

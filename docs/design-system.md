@@ -180,8 +180,8 @@ One line above the input. Only the keys that work right now. Keys that answer th
 ### Input
 
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut.
-- What you type is one line now. Planned: it grows to 6 lines, then scrolls inside itself, and the rule shows the line count.
-- A pasted image is `[Image N]`. Planned: pasted text over 10 lines is `[Pasted N lines]`. The agent gets the whole text.
+- What you type grows to 6 lines, then scrolls inside itself. Once there's more than one line, the rule shows the line count first (`3 lines · 1.2M tokens`).
+- A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted N lines]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
 
 ## Overflow
 
@@ -189,11 +189,11 @@ One line above the input. Only the keys that work right now. Keys that answer th
 | --- | --- |
 | Prose | Wraps. Bullets and numbered criteria keep a hanging indent |
 | Code blocks in prose | Never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`. Dim, behind a `│` gutter |
-| A tool call | One line: time, verb, target, result. The target is cut at the end. The result is never cut |
+| A tool call | One line: time (`HH:MM`, when the TUI first saw it), verb (the title's first word), target, then the result at the right end: `✓`, `✗ failed` (red) or `· running`. The target is cut at the end, a path in the middle. The time, verb and result are never cut |
 | A shell command | Newlines and runs of spaces become one space. The `cd <worktree> &&` prefix goes. A heredoc shows its first line and `⏎ +N lines`. Cut at the end |
-| A path | Cut in the middle, keeping the first folder and the file: `src/tui/…/render.tsx` |
-| Reads in a row | One line: `read 14 files`, the names that fit, `+N` |
-| A turn's tool calls | One fold line of counts by verb, failures in red. `ctrl+t` unfolds the last 12, older ones behind `↑ N earlier` |
+| A path | Cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. Used for a tool call's target |
+| Reads in a row | Planned: one line, `read 14 files`, the names that fit, `+N`. Until then the fold line's counts cover reads |
+| A turn's tool calls | Folded: one line of counts by verb, lower-case, in the order first seen, failures in red: `read 14 · edit 3 · run 5 · 1 failed · ctrl+t`. Cut at the end, the `ctrl+t` hint stays. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
 | Numbers | `950`, `45k`, `1.2M` |
 
 Set `wrapMode="none"` on every one-line element.
@@ -202,7 +202,7 @@ Set `wrapMode="none"` on every one-line element.
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the folded-tools line and the worker's own progress lines. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

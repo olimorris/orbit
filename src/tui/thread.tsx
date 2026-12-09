@@ -1,11 +1,11 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
-import type { FeedItem } from "../tasks/engine.ts";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
+import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, stages } from "./theme.ts";
-import type { Answer, ChatItem, Message, Model, Task, ThreadEvent } from "./model.ts";
+import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
@@ -20,8 +20,7 @@ export function ago(at: number, now = Date.now()): string {
 export const answerMark: Record<Answer["kind"], string> = { yes: "✓", no: "✗", reply: "↩", handled: "·" };
 export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim);
 
-/** The time of day, 24 hours: 15:42. */
-export const clock = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+export { clock };
 
 /**
  * What a thread shows: the chat's items, plus the brief, a stage line where each stage round starts, a line for each
@@ -29,6 +28,7 @@ export const clock = (at: number) => new Date(at).toLocaleTimeString("en-GB", { 
  */
 export type ThreadItem =
   | ChatItem
+  | ToolSummary
   | { kind: "brief"; text: string }
   | { kind: "stage"; stage: Stage; at: number; parts: string[] }
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
@@ -54,16 +54,13 @@ export type SpecItem = {
   diff?: SpecDiff;
 };
 
-/** What folded tool calls say, in a thread and in the chat. */
-export const foldedTools = (n: number) => `${n} tool call${n === 1 ? "" : "s"} · ctrl+t to show`;
-
 /**
  * A thread's events as items, in time order. A stage move is a stage line, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and keeps the rest.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: FeedItem[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
   const out: ThreadItem[] = [];
   const lines = stageLines(events, tokens);
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
@@ -97,8 +94,12 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   }
   const tools = feed.filter((x) => x.kind === "tool");
   if (quiet) {}
-  else if (showTools) { for (const f of tools.slice(-8)) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status }); }
-  else if (tools.length) out.push({ kind: "notice", text: foldedTools(tools.length) });
+  else if (showTools) {
+    const shown = tools.slice(-TOOLS_SHOWN);
+    if (tools.length > shown.length) out.push({ kind: "earlier", n: tools.length - shown.length });
+    for (const f of shown) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status, at: f.at });
+  }
+  else if (tools.length) out.push({ kind: "fold", tools: tools.flatMap((f) => (f.kind === "tool" ? [{ title: f.title, status: f.status }] : [])) });
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
   return quiet ? out.filter((i) => i.kind !== "progress") : out;
 }
@@ -339,7 +340,7 @@ function MessageCard(props: { message?: Message; width: number; bare?: boolean }
               <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
             </text>
             {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
-            <Show when={!(props.bare && m().stage === "spec")}><Md text={m().summary} marginTop={1} /></Show>
+            <Show when={!(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
           </box>
         );
       }}
@@ -358,12 +359,12 @@ const marks = {
 };
 
 /** A criterion in its gutter: the mark, the number, then the text, which wraps under itself. */
-function CriterionRow(props: { item: Criterion; gutter: Gutter; labelWidth: number }) {
+function CriterionRow(props: { item: Criterion; gutter: Gutter; labelWidth: number; width: number }) {
   return (
     <box flexDirection="row">
       <text fg={props.gutter.fg} wrapMode="none" flexShrink={0}>{props.gutter.text}</text>
       <text fg={colour.dim} wrapMode="none" flexShrink={0}>{props.item.label.padEnd(props.labelWidth) + " "}</text>
-      <box flexGrow={1} flexShrink={1} minWidth={0}><Md text={props.item.text} /></box>
+      <box flexGrow={1} flexShrink={1} minWidth={0}><Md text={props.item.text} width={props.width - 2 - props.labelWidth - 1} /></box>
     </box>
   );
 }
@@ -392,7 +393,7 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
         <text fg={colour.dim} wrapMode="none">{clip(it().label, props.width)}</text>
         <For each={it().spec.blocks}>
           {(b) => (
-            <Show when={b.kind === "criteria" ? b : undefined} fallback={<Md text={(b as { text: string }).text} />}>
+            <Show when={b.kind === "criteria" ? b : undefined} fallback={<Md text={(b as { text: string }).text} width={props.width} />}>
               {(c) => {
                 const items = () => (c() as { items: Criterion[] }).items;
                 const first = () => it().spec.criteria.indexOf(items()[0]!);
@@ -400,11 +401,11 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
                 return (
                   <>
                     <For each={items()}>
-                      {(row, i) => <CriterionRow item={row} labelWidth={labelWidth()} gutter={added().has(first() + i()) ? marks.added : marks.none} />}
+                      {(row, i) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={added().has(first() + i()) ? marks.added : marks.none} />}
                     </For>
                     {/* The criteria the version before had, after the section's last item. */}
                     <Show when={last() === it().spec.criteria.length - 1}>
-                      <For each={it().diff?.removed ?? []}>{(row) => <CriterionRow item={row} labelWidth={labelWidth()} gutter={marks.removed} />}</For>
+                      <For each={it().diff?.removed ?? []}>{(row) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={marks.removed} />}</For>
                     </Show>
                   </>
                 );
@@ -413,12 +414,12 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
           )}
         </For>
         <Show when={it().spec.paths.length || it().diff?.removedPaths.length}>
-          <Md text="## Owned paths" />
+          <Md text="## Owned paths" width={props.width} />
           <For each={it().spec.paths}>{(p) => <SpecLine gutter={it().diff?.addedPaths.includes(p) ? marks.added : marks.none} text={p} fg={colour.text} width={props.width} />}</For>
           <For each={it().diff?.removedPaths ?? []}>{(p) => <SpecLine gutter={marks.removed} text={p} fg={colour.text} width={props.width} />}</For>
         </Show>
         <Show when={it().checks.length} fallback={<text fg={colour.dim} wrapMode="none" marginTop={1}>Checks: none</text>}>
-          <Md text="## Checks" />
+          <Md text="## Checks" width={props.width} />
           <For each={it().checks}>{(c) => <SpecLine gutter={marks.none} text={c} fg={colour.dim} width={props.width} />}</For>
         </Show>
       </box>
@@ -430,12 +431,12 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
   const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
   return (
-    <Switch fallback={<Item item={props.item as ChatItem} model={props.model} youBg={colour.you} last={props.last} />}>
+    <Switch fallback={<Item item={props.item as ChatItem} model={props.model} youBg={colour.you} last={props.last} width={props.width} />}>
       <Match when={props.item.kind === "brief" && props.item}>
         {(it) => (
           <box id={id()} flexDirection="column" marginTop={1}>
             <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
-            <Md text={(it() as { text: string }).text} />
+            <Md text={(it() as { text: string }).text} width={props.width} />
           </box>
         )}
       </Match>
@@ -459,7 +460,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
           return (
             <box id={id()} flexDirection="column" marginTop={1}>
               <text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text>
-              <Md text={r().text} />
+              <Md text={r().text} width={props.width} />
             </box>
           );
         }}
@@ -659,7 +660,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
 }
 
 /** The live line: where a working task is, in one line. It ticks each second. The full view adds the file being edited. */
-export function LiveLine(props: { task: Task; feed?: FeedItem[]; width: number; full?: boolean }) {
+export function LiveLine(props: { task: Task; feed?: Feed[]; width: number; full?: boolean }) {
   const [now, setNow] = createSignal(Date.now());
   const timer = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(timer));
