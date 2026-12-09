@@ -5,6 +5,7 @@ import { runningServe, serveFiles } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
+import { isQuestion } from "../tasks/thread.ts";
 
 /** A unix socket path can't be longer than this on macOS (104 with the terminator). */
 const MAX_SOCKET = 100;
@@ -45,7 +46,7 @@ export function status(rt: Runtime): Status {
   return {
     notice: rt.restartNotice,
     tasks,
-    waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
+    waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: isQuestion(m) ? [] : [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",
     halted: model.state.halted,
     needsYou: waiting.some((m) => !replied(m)),
@@ -145,6 +146,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           const id = String(body.id ?? "");
           const msg = model.state.messages.find((x) => x.id === id && !x.answer);
           if (!msg) return fail(`No message ${id} is waiting. Run ratchet status to see what is.`, 404);
+          if (isQuestion(msg)) return fail(`${id} is a question: it has no choices to decide. Answer it with ratchet reply ${msg.taskId} "<text>".`);
           const choice = pickChoice(msg, String(body.choice ?? ""));
           if (!choice) return fail(`${id} offers: ${choicesOf(msg).join(", ")}. Pick one of those.`);
           const label = choicesOf(msg)[choice === "approve" ? 0 : 1];

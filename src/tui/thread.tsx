@@ -7,7 +7,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, stages } from "./theme.ts";
 import { answerWords, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
-import { resultLabel } from "../tasks/thread.ts";
+import { resultLabel, isQuestion } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
@@ -714,7 +714,7 @@ export function AnswerKeys(props: { message?: Message; task?: Task; width?: numb
   const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
   /** The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. */
   const keys = (): [string, string][] => {
-    const full: [string, string][] = props.message
+    const full: [string, string][] = props.message && !isQuestion(props.message)
       ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
       : [["i", "reply to " + to()]];
     const room = props.width ?? Infinity;

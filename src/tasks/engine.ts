@@ -505,7 +505,7 @@ export class Engine {
     if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
       ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
       : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
-    await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
+    await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
@@ -545,7 +545,7 @@ export class Engine {
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
-    await this.update(task, { owned: [...task.owned, ...added], status: task.status });
+    await this.update(task, { owned: [...task.owned, ...added], status: task.status, question: undefined });
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
@@ -625,18 +625,61 @@ export class Engine {
     await this.choice(task, "overrule", reason, { reviewer });
     this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
     const overruled = Object.entries(overruledReviewers).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
-    await this.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you" });
+    await this.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you", question: undefined });
     if (left.length) throw new Error(`Overruled ${reviewer}, but ${left.map((x) => x.reviewer).join(", ")} still want changes. Overrule them too, send it back, ask the user or drop it.`);
     void this.merge(task, verdicts);
     return task;
   }
 
-  /** The orchestrator's move: put the reviewers' disagreement to the user, as a new message in the task's thread. */
-  async askUser(id: string, question: string): Promise<Task> {
-    const { task, verdicts } = await this.atReview(id, "ask the user about the reviewers");
+  /**
+   * The orchestrator's move: put a question about a stopped task to the user, as a waiting message in its thread. It has
+   * no a and r: the user answers with a written reply. A task holds one open question at a time, saved on the task.
+   */
+  async askUser(id: string, question: string, options: string[]): Promise<Task> {
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (task.stage === "spec" || task.status === "queued" || task.status === "working") throw new Error(`${id} is at ${task.stage}, ${task.status}. You can ask the user about a task only once it has stopped, outside spec: blocked, needs-you, done or dropped.`);
+    if (task.question) throw new Error(`${id} already has an open question for the user: "${task.question.text.split("\n")[0]}". Wait for their reply, or make another move on the task.`);
+    if (!question.trim()) throw new Error("A question needs some text.");
+    const opts = (options ?? []).map((o) => String(o).trim()).filter(Boolean);
+    if (opts.length < 2) throw new Error("options needs at least two choices.");
+    const text = `${question.trim()}\n${opts.map((o, i) => `${String.fromCharCode(97 + i)}) ${o}`).join("\n")}`;
+    const qid = `${task.id}-question-${fresh()}`;
     await this.choice(task, "ask_user", question);
-    this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: "review", from: "Orchestrator", title: `${task.id} ${task.title} - reviewers disagree`, summary: `${question}\n\n${verdictText(verdicts)}`, actions: ["open PR anyway", "stop"] });
+    await this.update(task, { question: { id: qid, text }, status: task.status });
+    this.postQuestion(task, qid, text);
     return task;
+  }
+
+  private postQuestion(task: Task, id: string, text: string) {
+    this.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text });
+  }
+
+  /** The user replied in the thread: the open question is answered, and the message it replaced shows again. */
+  async questionAnswered(taskId: string): Promise<void> {
+    const task = await this.store.load(taskId);
+    if (!task?.question) return;
+    await this.update(task, { question: undefined, status: task.status });
+    await this.postUsual(task);
+  }
+
+  /** The message a stopped task usually waits with, if it has one. */
+  private async postUsual(task: Task) {
+    if (task.status === "blocked" && !task.halted) {
+      this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
+        summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+    } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
+      this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."), await this.waiversOf(task.id));
+    } else if (task.status === "needs-you" && task.stage !== "spec") {
+      this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
+        summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
+    }
+  }
+
+  /** After a restart: the open question, else the task's usual message. */
+  private async postOpen(task: Task) {
+    if (task.question) this.postQuestion(task, `${task.id}-question-${fresh()}`, task.question.text);
+    else await this.postUsual(task);
   }
 
   /**
@@ -659,7 +702,7 @@ export class Engine {
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
     await this.choice(task, "drop", reason);
-    await this.update(task, { status: "dropped", note: "The orchestrator dropped it: " + reason });
+    await this.update(task, { status: "dropped", note: "The orchestrator dropped it: " + reason, question: undefined });
     this.on.answered?.(id, "dropped: " + reason);
     this.on.notice(`The orchestrator dropped ${id}: ${reason}`);
     // The orchestrator made this move itself, so it needs no news of it.
@@ -1231,6 +1274,8 @@ export class Engine {
         // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
         if (task.parked) await this.update(task, { parked: undefined });
         heldBehind.add(task.heldBy);
+      } else if (task.question && (task.status === "done" || task.status === "dropped")) {
+        await this.postOpen(task);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
@@ -1242,16 +1287,12 @@ export class Engine {
         if (task.parked) await this.update(task, { parked: undefined });
         // The last run already told of this block.
         if (task.note) this.announced.set(task.id, task.note);
-        this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
-          summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+        await this.postOpen(task);
       } else if (task.status === "needs-you" && task.stage === "spec") {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
-      } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-        this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."), await this.waiversOf(task.id));
       } else if (task.status === "needs-you") {
-        this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
-          summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
+        await this.postOpen(task);
       }
     }
     // A fix task that finished while Ratchet was closed never released its holds.

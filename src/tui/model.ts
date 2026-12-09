@@ -3,7 +3,7 @@ import { log } from "../log.ts";
 import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
-import { resultLabel, type Answer, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
+import { isQuestion, resultLabel, type Answer, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -499,6 +499,8 @@ export function recordDecision(m: Model, id: string, choice: "approve" | "reject
 export function recordReply(m: Model, taskId: string, text: string): Message | undefined {
   const msg = m.waiting().filter((x) => x.taskId === taskId).at(-1);
   log("tui", "reply", { message: msg?.id, text }, taskId);
+  // A reply answers an orchestrator's question, with its text.
+  if (msg && isQuestion(msg)) { m.answer("reply", text, msg.id); return msg; }
   m.threadSay(taskId, "you", text);
   if (msg) m.record("reply", `You replied about ${taskId}`);
   return msg;

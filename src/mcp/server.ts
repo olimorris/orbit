@@ -112,13 +112,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "ask_user",
-      description: "When reviewers disagree and the call is the user's, put it to them in the task's thread, with the reviewers' findings. Works on a task waiting at review because reviewers still want changes. They answer there with a or r.",
+      description: "Put a question about a task to the user, in the task's thread. Works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with lettered options, and your recommendation in the question. The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
+        options: { type: "array", description: "The choices, at least two. Ratchet letters them a), b), c)" },
       },
-      required: ["id", "question"],
-      async run(args) { const t = await engine.askUser(args.id as string, args.question as string); return `Asked the user about ${t.id}.`; },
+      required: ["id", "question", "options"],
+      async run(args) { const t = await engine.askUser(args.id as string, args.question as string, Array.isArray(args.options) ? (args.options as unknown[]).map(String) : []); return `Asked the user about ${t.id}.`; },
     },
     {
       name: "prioritise",

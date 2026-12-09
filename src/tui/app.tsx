@@ -15,6 +15,7 @@ import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } fro
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { isQuestion } from "../tasks/thread.ts";
 import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -802,7 +803,7 @@ export function App(props: AppProps) {
   const inRail = railFocused;
   const decide = (choice: "approve" | "reject") => {
     const msg = m.current();
-    if (!msg || msg.answer) return;
+    if (!msg || msg.answer || isQuestion(msg)) return;
     const before = m.waitingTasks();
     // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
     props.onDecide?.(msg.id, choice);
