@@ -7,7 +7,7 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
-import { UnknownAgentError } from "../config/workflow.ts";
+import { UnknownAgentError, tuiThreads } from "../config/workflow.ts";
 import { RELOAD_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import { haltCommand } from "../commands/halt.ts";
@@ -20,6 +20,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     process.exit(1);
   });
   const { model } = rt;
+  // The personal config says whether threads open quiet or full. A file that doesn't parse leaves them quiet.
+  if (!opts.demo) model.setQuiet(await tuiThreads().catch(() => "quiet" as const) !== "full");
 
   // Ratchet owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
   const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });

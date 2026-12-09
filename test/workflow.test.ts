@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads } from "../src/config/workflow.ts";
 import { startRuntime } from "../src/runtime.ts";
 
 setDefaultTimeout(30_000);
@@ -99,4 +99,13 @@ test("a badly shaped entry is a chat notice at launch, and Ratchet runs without 
   expect(w.hooks.postMerge).toBeUndefined();
   expect((await loadSettings(repo, home)).orchestrator.mcpServers).toBeUndefined();
   expect((await checkConfig(repo, home)).unknownAgents).toEqual([]);
+});
+
+test("tui.threads is read from the personal config only: unset or anything but full is quiet", async () => {
+  expect(await tuiThreads((await setup()).home)).toBe("quiet");
+  expect(await tuiThreads((await setup({ mine: { tui: { threads: "full" } } })).home)).toBe("full");
+  expect(await tuiThreads((await setup({ mine: { tui: { threads: "quiet" } } })).home)).toBe("quiet");
+  expect(await tuiThreads((await setup({ mine: { tui: { threads: "loud" } } })).home)).toBe("quiet");
+  // The team file is never read for it.
+  expect(await tuiThreads((await setup({ team: { tui: { threads: "full" } } })).home)).toBe("quiet");
 });

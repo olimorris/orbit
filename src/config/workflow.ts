@@ -159,6 +159,11 @@ const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
 const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, "claude");
 
+/** tui.threads from the personal config only: "full" opens threads full, anything else quiet. */
+export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
+  return mySettings(home).tui?.threads === "full" ? "full" : "quiet";
+}
+
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "ratchet" is Ratchet's own server, so no entry may take its name. */
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "ratchet" && (filled(s.url) || filled(s.command));

@@ -707,6 +707,7 @@ export function App(props: AppProps) {
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
+      { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
@@ -811,9 +812,9 @@ export function App(props: AppProps) {
                 {(t) => (
                   <Show when={!s.breakdown}>
                     <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} />
-                    {/* The thread is always full until the quiet view exists, so the file shows. */}
+                    {/* Quiet leaves out the file being edited. */}
                     <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
-                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full />
+                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
                     </Show>
                   </Show>
                 )}

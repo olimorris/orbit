@@ -80,6 +80,8 @@ export type State = {
   feeds: Record<string, FeedItem[]>;
   /** Whether the chat and threads list their tool calls, or fold them into one line. Not saved. */
   showTools: boolean;
+  /** Whether threads show quiet (no tool calls or progress lines) or full. One switch for every thread. Not saved. */
+  quiet: boolean;
   /** Whether the Tasks list shows its done and dropped tasks, or folds them into their header. Not saved. */
   showDone: boolean;
   /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
@@ -112,7 +114,7 @@ function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -262,6 +264,10 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** ctrl+t: fold or show the tool calls in the chat and every thread. */
     toggleTools() { set("showTools", !state.showTools); },
+    /** v: switch threads between quiet and full. */
+    toggleQuiet() { set("quiet", !state.quiet); },
+    /** Opens threads quiet or full, from the personal config. */
+    setQuiet(quiet: boolean) { set("quiet", quiet); },
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
