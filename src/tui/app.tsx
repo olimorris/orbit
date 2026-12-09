@@ -11,12 +11,11 @@ import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task } from "./model.ts";
-import { Dashboard, Factory, beingWorked, moveOnGrid, panelGrid } from "./panel.tsx";
-import { AnswerKeys, Breakdown, NEW_MARKER_ID, TaskList, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
+import { Rail, askOf, beingWorked, railLayout, railWidth } from "./panel.tsx";
+import { AnswerKeys, Breakdown, NEW_MARKER_ID, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
-export const PANEL_WIDTH = 40;
-/** Below this width the task panel collapses so the chat keeps its room. */
-export const PANEL_MIN_COLUMNS = 120;
+/** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
+export { RAIL_NARROW, RAIL_WIDE, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
 
 export type AppProps = {
   model: Model;
@@ -309,7 +308,7 @@ export function ActivityLine(props: { item: ChatItem; width?: number }) {
   );
 }
 
-export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Task panel";
+export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Rail";
 /** A key binding. One with a desc shows in the key list, under its group. */
 export type Bind = { key: string; cmd: () => void | false; desc?: string; group?: KeyGroupTitle };
 /** A keymap layer: its bindings work while enabled says so. */
@@ -321,7 +320,7 @@ type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
  * group and a desc share a row, like j/k.
  */
 export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}): HelpGroup[] {
-  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Task panel"];
+  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Rail"];
   return titles.map((title) => {
     const rows = new Map<string, string[]>();
     for (const [k, desc] of extra[title] ?? []) rows.set(desc, [k]);
@@ -352,7 +351,7 @@ function KeyGroup(props: { group: HelpGroup; current: boolean; first: boolean })
 
 /** The key list: two columns, centred over the screen. */
 function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; width: number }) {
-  const groups = () => props.groups.filter((g) => props.panel || g.title !== "Task panel");
+  const groups = () => props.groups.filter((g) => props.panel || g.title !== "Rail");
   const half = () => Math.ceil(groups().length / 2);
   const col = (gs: HelpGroup[]) => (
     <box flexDirection="column" width={(HELP_WIDTH - 4) / 2}>
@@ -564,8 +563,9 @@ export function App(props: AppProps) {
     const entries = chatEntries(s.items, s.showTools);
     return groupItems(entries.map((x) => x.kind)).map((g) => ({ activity: g.activity, entries: g.items.map((i) => entries[i]!) }));
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  const showPanel = () => dims().width >= PANEL_MIN_COLUMNS;
-  const chatWidth = () => dims().width - (showPanel() ? PANEL_WIDTH : 0) - 2;
+  const rail = () => railWidth(dims().width);
+  const showPanel = () => rail() > 0;
+  const chatWidth = () => dims().width - rail() - 2;
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
@@ -581,12 +581,18 @@ export function App(props: AppProps) {
     }));
     return { rows, more: all.length - shown.length };
   };
-  const panelFocused = () => s.screen === "chat" && s.focus === "panel" && showPanel();
-  const grid = () => panelGrid(s.tasks, s.view, PANEL_WIDTH - 2);
-  /** The selected task, shown only while the panel has focus. It starts on the first chip you can see. */
-  const current = () => (s.selectedTask && grid().flat().includes(s.selectedTask) ? s.selectedTask : grid().flat()[0]);
-  const selectedTask = () => (panelFocused() ? current() : undefined);
-  /** A click on a task opens it, and the panel takes focus. */
+  const railFocused = () => s.screen === "chat" && s.focus === "rail" && showPanel();
+  /** The task with the selection while the rail has focus. It starts on the first task in the list. */
+  const current = () => { const order = m.taskOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
+  /** What each task that needs you wants: its oldest open message, short. */
+  const asks = () => {
+    const out: Record<string, string> = {};
+    for (const x of m.waiting()) { const t = s.tasks.find((t) => t.id === x.taskId); if (t && !(t.id in out)) out[t.id] = askOf(t, x); }
+    return out;
+  };
+  /** The rail's selection: the open thread's task in Tasks, the one you moved to on the chat while the rail has focus. */
+  const railSelected = () => (s.screen === "tasks" ? s.thread : railFocused() ? current() : undefined);
+  /** A click on a task opens it. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
   const openedTask = () => s.tasks.find((t) => t.id === s.thread);
   // A folded task has no row in the list, so it has no position.
@@ -624,7 +630,7 @@ export function App(props: AppProps) {
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying;
-  const inPanel = panelFocused;
+  const inRail = railFocused;
   const decide = (choice: "approve" | "reject") => {
     const msg = m.current();
     if (!msg || msg.answer) return;
@@ -636,9 +642,16 @@ export function App(props: AppProps) {
   const reply = () => { if (!s.thread) return false; m.setReplying(true); };
   const openCurrent = () => { const id = current(); if (id) openTask(id); };
   const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
-  const moveTask = (dir: "left" | "right" | "up" | "down") => { const id = moveOnGrid(grid(), current(), dir); if (id) m.selectTask(id); };
-  /** A click anywhere in the panel takes you into it. Esc takes you back to typing. */
-  const enterPanel = () => { if (s.screen === "chat") m.setFocus("panel"); };
+  /** Moves the rail's selection down or up the list. */
+  const moveTask = (dir: 1 | -1) => {
+    const order = m.taskOrder();
+    if (!order.length) return;
+    const at = order.findIndex((t) => t.id === current());
+    const next = order[Math.max(0, Math.min(order.length - 1, at + dir))];
+    if (next) m.selectTask(next.id);
+  };
+  /** A click anywhere in the rail takes you into it. Esc takes you back to typing. */
+  const enterRail = () => { if (s.screen === "chat") m.setFocus("rail"); };
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
       // While / lists commands, tab completes the highlighted one instead of switching screens.
@@ -662,20 +675,16 @@ export function App(props: AppProps) {
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
     ] },
-    { enabled: inPanel, bindings: [
-      { key: "left", cmd: () => moveTask("left"), desc: "move between tasks", group: "Task panel" },
-      { key: "right", cmd: () => moveTask("right"), desc: "move between tasks", group: "Task panel" },
-      { key: "up", cmd: () => moveTask("up"), desc: "move between tasks", group: "Task panel" },
-      { key: "down", cmd: () => moveTask("down"), desc: "move between tasks", group: "Task panel" },
-      { key: "h", cmd: () => moveTask("left") },
-      { key: "l", cmd: () => moveTask("right") },
-      { key: "k", cmd: () => moveTask("up") },
-      { key: "j", cmd: () => moveTask("down") },
-      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Task panel" },
+    { enabled: inRail, bindings: [
+      { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Rail" },
+      { key: "down", cmd: () => moveTask(1), desc: "move between tasks", group: "Rail" },
+      { key: "k", cmd: () => moveTask(-1) },
+      { key: "j", cmd: () => moveTask(1) },
+      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Rail" },
       { key: "space", cmd: openCurrent },
-      { key: "v", cmd: () => m.toggleView(), desc: "factory ⇄ dashboard", group: "Task panel" },
-      { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Task panel" },
-      { key: "q", cmd: () => quit(), desc: "quit", group: "Task panel" },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Rail" },
+      { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Rail" },
+      { key: "q", cmd: () => quit(), desc: "quit", group: "Rail" },
     ] },
     { enabled: reading, bindings: [
       { key: "j", cmd: () => moveThread(1), desc: "next or previous task", group: "Tasks" },
@@ -697,7 +706,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setReplying(false) },
     ] },
   ];
-  const helpGroups = keyList(layers, { Chat: INPUT_HELP, "Task panel": [["click", "go in, or open a task"]] });
+  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Rail: [["click", "go in, or open a task"]] });
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
@@ -711,7 +720,7 @@ export function App(props: AppProps) {
   onCleanup(() => { for (const d of disposers) d(); });
 
   const mdStyle = createMarkdownStyle();
-  // Working tasks show in the header only when the Factory panel, which already shows them, is hidden.
+  // Working tasks show in the header only when the rail, which already shows them, is hidden.
   const working = () => (showPanel() ? 0 : s.tasks.filter(beingWorked).length);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
@@ -823,18 +832,8 @@ export function App(props: AppProps) {
         </box>
 
         <Show when={showPanel()}>
-          <box width={PANEL_WIDTH} flexDirection="column" onMouseDown={enterPanel} border={["left"]} borderColor={panelFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Show when={s.screen === "chat"} fallback={<TaskList groups={m.taskGroups()} selected={s.thread} showDone={s.showDone} width={PANEL_WIDTH - 3} onOpen={openTask} />}>
-              <>
-                <box flexDirection="row" height={1}>
-                  <Tab label="Factory" active={s.view === "factory"} onClick={() => { if (s.view !== "factory") m.toggleView(); }} />
-                  <Tab label="Dashboard" active={s.view === "dashboard"} onClick={() => { if (s.view !== "dashboard") m.toggleView(); }} />
-                </box>
-                <Show when={s.view === "factory"} fallback={<Dashboard tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />}>
-                  <Factory tasks={s.tasks} width={PANEL_WIDTH - 2} selected={selectedTask()} onOpen={openTask} />
-                </Show>
-              </>
-            </Show>
+          <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
+            <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} />
           </box>
         </Show>
       </box>

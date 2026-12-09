@@ -175,7 +175,7 @@ A small chat about one **Task**, and its record: the **Spec**, every **Message**
 _Avoid_: history, log, timeline
 
 **Tasks tab**:
-The screen that lists every **Task**, those that **Need you** first, beside the open task's **Thread**.
+The screen that shows the open task's **Thread** beside the **Rail**, which lists every **Task**, those that **Need you** first.
 _Avoid_: Inbox, queue, to-do list
 
 **Message**:
@@ -190,24 +190,13 @@ _Avoid_: response, decision (a decision is what the message asks for)
 The status of a **Task** with a **Message** waiting on the **User**, and the colour that marks it.
 _Avoid_: waiting on you, attention
 
-**Task panel**:
-The area beside the **Chat** that shows the **Factory** or the **Dashboard**.
-_Avoid_: side panel, tasks panel, sidebar
+**Rail**:
+The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide from 120 columns, 28 from 90, and gone below.
+_Avoid_: task panel, sidebar, side panel
 
-**Factory**:
-The **Task panel** view that draws the **Lifecycle** as a line of **Stations**, with each **Task** at its current one.
-_Avoid_: board, pipeline view
-
-**Station**:
-A **Stage** as drawn in the **Factory**.
-
-**Chip**:
-A **Task** in the **Factory**, shown as its status mark and ID.
-_Avoid_: card, badge
-
-**Dashboard**:
-The **Task panel** view that lists **Tasks** as a table.
-_Avoid_: table view, list
+**Track**:
+The five cells on a **Rail** row, one for each **Stage**. Stages passed are `━`, the task's own stage shows its mark, and later stages are `·`.
+_Avoid_: progress bar, pipeline
 
 **Rule**:
 The line above the input, tinted in the current **Stage**'s colour, that holds the working count, the **Orchestrator**'s **Adapter** and model, and tokens.

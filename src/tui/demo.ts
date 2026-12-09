@@ -7,8 +7,8 @@ export const demoTasks: Task[] = [
   { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: [],
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, implement: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], implement: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
-  { id: "T4", title: "Factory panel", stage: "build", status: "working", owned: [] },
-  { id: "T5", title: "Dashboard panel", stage: "build", status: "working", owned: [] },
+  { id: "T4", title: "Rail rows", stage: "build", status: "working", owned: [] },
+  { id: "T5", title: "Lifecycle track", stage: "build", status: "working", owned: [] },
   { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", owned: [] },
   { id: "T7", title: "Task drawer", stage: "spec", status: "working", owned: [] },
 ];
@@ -63,11 +63,11 @@ export function loadDemo(m: Model) {
   m.addThread("T2", { kind: "say", from: "orchestrator", at: at(2), text: "Both reviewers are on T2 now. I'll tell you when they've both answered." });
   m.feed("T2", { kind: "tool", id: "r1", title: "Review by claude (opus)", status: "in_progress" });
   m.feed("T2", { kind: "tool", id: "r2", title: "Review by claude (sonnet): approve, low risk", status: "completed" });
-  m.addThread("T4", { kind: "brief", at: at(30), text: "Draw the lifecycle as a line of stations, with each task at its current one." });
+  m.addThread("T4", { kind: "brief", at: at(30), text: "Draw each task as a row in one list, with a track of its stages." });
   move("T4", "build", 25);
   m.feed("T4", { kind: "tool", id: "h0", title: "Run cat <<EOF > notes.md\nsome heredoc body that goes on\n\n   and on EOF", status: "completed" });
   for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress" });
-  m.addThread("T5", { kind: "brief", at: at(30), text: "List tasks as a table, one row each, with the status you can read at a glance." });
+  m.addThread("T5", { kind: "brief", at: at(30), text: "Show where a task is in its lifecycle as five cells, with the status you can read at a glance." });
   move("T5", "build", 24);
   m.addThread("T7", { kind: "brief", at: at(1), text: "Remove the task drawer. Opening a task shows its thread in the Tasks tab." });
 
@@ -78,13 +78,17 @@ export function loadDemo(m: Model) {
   m.setTasks(demoTasks.map((t) => ({ ...t })));
 }
 
-/** The worst case, for `ratchet --demo heavy` and the layout test: 26 tasks, long titles, full threads, long tool calls and tokens in the millions. */
+/** The worst case, for `ratchet --demo heavy` and the layout test: 32 tasks, long titles, full threads, long tool calls and tokens in the millions. */
 // Plenty finished, so the done footer has more IDs than fit.
 const heavyStatuses = ["done", "done", "done", "dropped", "dropped", "working", "needs-you", "blocked", "queued"] as const;
 export const heavyTitle = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
-export const heavyTasks: Task[] = Array.from({ length: 26 }, (_, i) => ({
+// The last six push Running past its 6 rows and Queued past its 2, and two queued tasks wait on others.
+const extraStatuses = ["working", "working", "working", "queued", "queued", "queued"] as const;
+const waitsOn: Record<number, string[]> = { 17: ["T16"], 29: ["T27", "T28"], 30: ["T3"] };
+export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
-  stage: stages[i % stages.length]!, status: heavyStatuses[i % heavyStatuses.length]!,
+  stage: stages[i % stages.length]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
+  ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
   ...(i === 1 ? {
     tokens: { implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
@@ -149,5 +153,5 @@ function heavyExtras(m: Model) {
     "Read src/tui/panel.tsx",
   ];
   for (let i = 0; i < 142; i++) m.feed("T24", { kind: "tool", id: "s" + i, title: calls[i % calls.length]!, status: i % 37 === 1 ? "failed" : "completed" });
-  m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The chip width was read from the theme before the palette loaded, so every chip came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
+  m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The track width was read from the theme before the palette loaded, so every track came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
 }

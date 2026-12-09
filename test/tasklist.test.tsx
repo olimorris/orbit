@@ -2,24 +2,24 @@ import { expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { TaskList } from "../src/tui/thread.tsx";
+import { Rail, track } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tui/model.ts";
 
 type Name = "waiting" | "running" | "queued" | "finished";
 const titles: [Name, string][] = [["waiting", "◆ Needs you"], ["running", "Running"], ["queued", "Queued"], ["finished", "Done"]];
 const status = { waiting: "needs-you", running: "working", queued: "queued", finished: "done" } as const;
 
-/** A TaskList in a panel of a given height. `move` puts tasks in groups, `check` compares the frame to them. */
+/** A Rail in a panel of a given height. `move` puts tasks in groups, `check` compares the frame to them. */
 async function setup(height: number) {
   const [groups, setGroups] = createStore<Record<Name, Task[]>>({ waiting: [], running: [], queued: [], finished: [] });
   const [selected, select] = createSignal<string | null>(null);
   const [showDone, setShowDone] = createSignal(true);
   const t = await testRender(
-    () => <box height={height} flexDirection="column"><TaskList groups={groups} selected={selected()} showDone={showDone()} width={30} onOpen={() => {}} /></box>,
+    () => <box height={height} flexDirection="column"><Rail groups={groups} tasks={[]} asks={{}} selected={selected()} showDone={showDone()} width={30} wide={false} onOpen={() => {}} /></box>,
     { width: 30, height },
   );
   const move = (ids: Partial<Record<Name, string[]>>) => {
-    for (const [name] of titles) setGroups(name, (ids[name] ?? []).map((id) => ({ id, title: "title " + id, status: status[name] }) as Task));
+    for (const [name] of titles) setGroups(name, (ids[name] ?? []).map((id) => ({ id, title: "title " + id, status: status[name], stage: "build" }) as Task));
   };
   const frame = async () => {
     await t.renderOnce();
@@ -59,26 +59,39 @@ test("a list taller than the panel keeps its lines and scrolls to the selected t
   const done = Array.from({ length: 12 }, (_, i) => "T" + (i + 1));
   t.move({ waiting: ["T30"], queued: ["T31"], finished: done });
   // The top of the list shows whole: no blank header, no skipped row.
-  const top = ["◆ Needs you  1", "◆ T30  title T30", "", "Queued  1", "◌ T31  title T31", "", "Done  12 · d to hide", "✓ T1   title T1"];
+  const top = ["◆ Needs you  1", "◆ T30 title T30          ━━◆··", "", "Queued  1", "◌ T31 title T31          ━━◌··", "", "Done  12 · d to hide", "✓ T1  title T1           ━━✓··"];
   expect((await t.frame()).slice(0, 8)).toEqual(top);
 
   t.select("T12");
-  expect((await t.frame())[7]).toBe("✓ T12  title T12");
+  expect((await t.frame())[7]).toBe("✓ T12 title T12          ━━✓··");
   // Back to the first task, its header comes back with it.
   t.select("T30");
   expect((await t.frame()).slice(0, 8)).toEqual(top);
   t.renderer.destroy();
 });
 
-test("selecting a folded task leaves the list where it is", async () => {
-  const t = await setup(8);
-  t.setShowDone(false);
-  const queued = Array.from({ length: 12 }, (_, i) => "T" + (i + 20));
-  t.move({ queued, finished: ["T1"] });
-  t.select("T31");
-  const before = await t.frame();
-  expect(before).toContain("◌ T31  title T31");
-  t.select("T1");
-  expect(await t.frame()).toEqual(before);
+test("Running shows 6 and Queued 2, then +N more with the IDs that fit, and the selected task always has a row", async () => {
+  const t = await setup(30);
+  t.move({ running: Array.from({ length: 9 }, (_, i) => "T" + (i + 1)), queued: ["T20", "T21", "T22", "T23"] });
+  let f = (await t.frame()).join("\n");
+  expect(f).toContain("Running  9");
+  expect(f).toContain("T6  title T6");
+  expect(f).toContain("+ 3 more T7 T8 T9");
+  expect(f).toContain("+ 2 more T22 T23");
+  expect(f).not.toContain("T22 title");
+  // T9 is past the cap: it takes the sixth place, so its row shows.
+  t.select("T9");
+  f = (await t.frame()).join("\n");
+  expect(f).toContain("T9  title T9");
+  expect(f).not.toContain("T6  title");
+  expect(f).toContain("+ 3 more T6 T7 T8");
   t.renderer.destroy();
+});
+
+test("the track has a cell for each stage: passed, the task's mark, and to come", () => {
+  const T = (stage: Task["stage"], status: Task["status"]) => ({ id: "T1", title: "x", stage, status, owned: [] }) as Task;
+  expect(track(T("review", "needs-you"), "◆")).toBe("━━━◆·");
+  expect(track(T("merge", "done"), "✓")).toBe("━━━━✓");
+  expect(track(T("plan", "queued"), "◌")).toBe("◌····");
+  expect(track(T("spec", "dropped"), "✗")).toBe("━✗···");
 });
