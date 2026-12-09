@@ -27,7 +27,7 @@ const fresh = () => Date.now().toString(36) + (sequence++).toString(36);
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>", and kind (spec, blocked, review) says what a decision does. from says who sent it. actions names what a and r do: [approve, reject]. */
 export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: [string, string] };
-export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string };
+export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 export type Listener = {
   task(t: Task): void;
   card(c: Card): void;
@@ -736,7 +736,7 @@ export class Engine {
       // A task sent back is a fresh copy, so count on the one the worker's current turn belongs to.
       this.count(step === "implement" && w ? w.task : task, step, e);
       if (e.kind === "text") { if (w) w.text += e.text; this.on.feed(taskId, { kind: "text", text: e.text }); }
-      else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
+      else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status, toolKind: e.toolKind, locations: e.locations }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
     };
   }
 

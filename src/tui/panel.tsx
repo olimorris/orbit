@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, on } from "solid-js";
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour, stages } from "./theme.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";

@@ -80,7 +80,7 @@ export function loadDemo(m: Model) {
   m.addThread("T4", { kind: "brief", at: at(30), text: "Draw each task as a row in one list, with a track of its stages." });
   move("T4", "build", 25);
   m.feed("T4", { kind: "tool", id: "h0", title: "Run cat <<EOF > notes.md\nsome heredoc body that goes on\n\n   and on EOF", status: "completed" });
-  for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress" });
+  for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress", ...(title.startsWith("Edit ") ? { toolKind: "edit", locations: [{ path: title.slice(5) }] } : {}) });
   m.addThread("T5", { kind: "brief", at: at(30), text: "Show where a task is in its lifecycle as five cells, with the status you can read at a glance." });
   move("T5", "build", 24);
   m.addThread("T7", { kind: "brief", at: at(1), text: "Remove the task drawer. Opening a task shows its thread in the Tasks tab." });
@@ -185,7 +185,7 @@ export function loadHeavyDemo(m: Model) {
   m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
   m.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
   m.loadSeen({ T2: 1, T1: 1 });
-  for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress" });
+  for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress", toolKind: "edit", locations: [{ path: "src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts" }] });
   m.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
 
   // The rest is the worst case beyond widths: long messages, a huge spec, a long failure and a tool-call storm.
@@ -229,6 +229,10 @@ function heavyExtras(m: Model) {
     "Read src/tui/panel.tsx",
     "Run bun test " + Array.from({ length: 14 }, (_, i) => `test/queue-${i}.test.ts`).join(" ") + " --timeout 20000",
   ];
-  for (let i = 0; i < 142; i++) m.feed("T24", { kind: "tool", id: "s" + i, title: calls[i % calls.length]!, status: i % 37 === 1 ? "failed" : "completed" });
+  for (let i = 0; i < 142; i++) {
+    const title = calls[i % calls.length]!;
+    const file = /^(?:Edit|Write) (\S+)$/.exec(title)?.[1];
+    m.feed("T24", { kind: "tool", id: "s" + i, title, status: i % 37 === 1 ? "failed" : "completed", ...(file ? { toolKind: "edit", locations: [{ path: file }] } : {}) });
+  }
   m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The track width was read from the theme before the palette loaded, so every track came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
 }

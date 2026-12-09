@@ -1315,6 +1315,43 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   expect((await store.load("T1"))!.gate).toBeUndefined();
 });
 
+test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  // The PR is read once to update it, then GitHub goes offline. The gate then can't save fresh evidence, so any evidence left is stale.
+  let reads = -1;
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => { if (reads >= 0 && ++reads > 1) throw new Error("offline"); return { state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }], ...(reads === 1 ? { mergeable: "CONFLICTING" as const } : {}) }; },
+    required: async () => ["ci"],
+    merge: async () => undefined,
+    close: async () => undefined,
+  };
+  const cards: Card[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }, store, fakeAgents({ write: ["src/a.ts"] }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await until(() => cards.some((c) => c.id.includes("-merge-")));
+  expect((await store.load("T1"))!.gate?.checks).toEqual([{ name: "ci", state: "fail" }]);
+  // A send-back re-enters the merge stage. The PR reads as conflicting, so Ratchet rebases it and pushes a new head.
+  reads = 0;
+  await engine.sendBack("T1", "Once more");
+  await until(() => reads > 1 && tasks.get("T1")?.status === "blocked");
+  const after = (await store.load("T1"))!;
+  expect(after.note).toContain("offline");
+  expect(after.gate).toBeUndefined();
+});
+
 test("the dock's evidence survives a TaskStore save and load", async () => {
   const repo = await tempRepo();
   const store = new TaskStore(repo);
