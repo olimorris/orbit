@@ -120,3 +120,22 @@ test("tui.threads is read from the personal config only: unset or anything but f
   // The team file is never read for it.
   expect(await tuiThreads((await setup({ team: { tui: { threads: "full" } } })).home)).toBe("quiet");
 });
+
+test("owned.autoWiden loads as a list of strings, defaults to empty, and a bad shape is skipped with a warning", async () => {
+  expect(defaultWorkflow.owned.autoWiden).toEqual([]);
+  const good = await setup({ workflow: "owned:\n  autoWiden: [test/**, README.md]\n" });
+  expect((await loadWorkflow(good.repo, good.home)).owned.autoWiden).toEqual(["test/**", "README.md"]);
+  const none = await setup({ workflow: "done:\n  checks: []\n" });
+  expect((await loadWorkflow(none.repo, none.home)).owned.autoWiden).toEqual([]);
+  const notList = await setup({ workflow: "owned:\n  autoWiden: test\n" });
+  expect((await loadWorkflow(notList.repo, notList.home)).owned.autoWiden).toEqual([]);
+  const mixed = await setup({ workflow: "owned:\n  autoWiden: [test/**, 3]\n" });
+  expect((await loadWorkflow(mixed.repo, mixed.home)).owned.autoWiden).toEqual(["test/**"]);
+  for (const [r, text] of [[notList, "isn't a list"], [mixed, "aren't text"]] as const) {
+    const skipped = (await checkConfig(r.repo, r.home)).skipped.map((p) => p.message);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toStartWith(".ratchet/workflow.yaml: owned.autoWiden");
+    expect(skipped[0]).toContain(text);
+  }
+  expect((await checkConfig(good.repo, good.home)).skipped).toEqual([]);
+});

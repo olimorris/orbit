@@ -896,7 +896,17 @@ export class Engine {
     const allowed = [...extra, ...(await this.resolvedOutside(task))];
     const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     const now = await git.readContents(wt, paths);
-    const outside = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    const changed = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    // A change that matches owned.autoWiden stays, and the task owns that exact file from now on.
+    const wide = this.workflow.owned.autoWiden;
+    const widened = wide.length ? changed.filter((f) => isOwned(wt, f, wide)) : [];
+    const outside = changed.filter((f) => !widened.includes(f));
+    if (widened.length) {
+      await this.update(task, { owned: [...task.owned, ...widened] });
+      this.on.thread?.(task.id, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
+      await this.store.event(task.id, { type: "auto_widen", paths: widened });
+      log("engine", "auto_widen", { files: widened }, task.id);
+    }
     if (outside.length) {
       await git.revertPaths(wt, outside.filter((f) => !Object.hasOwn(held, f)));
       await git.restoreContents(wt, Object.fromEntries(outside.filter((f) => Object.hasOwn(held, f)).map((f) => [f, held[f]!])));
@@ -1033,7 +1043,7 @@ export class Engine {
       }
       await this.update(task, { step: "implement" });
       await this.startWorker(task);
-      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\nYou own: ${task.owned.join(", ")}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
@@ -1076,7 +1086,13 @@ export class Engine {
       this.on.thread?.(task.id, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
     }
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}\n\n`;
+  }
+
+  /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
+  private ownLine(task: Task): string {
+    const wide = this.workflow.owned.autoWiden;
+    return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
   }
 
   /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
@@ -1087,7 +1103,7 @@ export class Engine {
     const also = [...new Set([...extra, ...(await this.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", [...task.owned, ...also]),
+      ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
@@ -1838,7 +1854,7 @@ export class Engine {
   /** What a worker that's new to a task needs to know about it. */
   private async context(task: Task, extra: string[] = []): Promise<string> {
     const also = extra.length ? `\nFor this rebase you may also edit: ${extra.join(", ")}` : "";
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}${also}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${also}\n\n`;
   }
 
   /**
