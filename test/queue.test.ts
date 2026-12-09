@@ -38,7 +38,7 @@ async function repoWith(remote = false) {
 }
 
 /** Waits for a condition, polling, so a busy machine only makes it slower. */
-const until = async (f: () => boolean | Promise<boolean>, ms = 15_000) => {
+const until = async (f: () => boolean | Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
 };

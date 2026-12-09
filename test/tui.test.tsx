@@ -2033,7 +2033,7 @@ test("the header shows running and queued counts, the run's tokens against its b
 const stateCases: [string, (m: ReturnType<typeof createModel>) => void, RegExp][] = [
   ["halted", (m) => m.setHalted(true), /■ halted/],
   ["out of run budget", (m) => m.setRun(5_000_000, 5_000_000), /■ budget spent/],
-  ["reloading", (m) => m.setReloading(true), /⠋ reloading/],
+  ["reloading", (m) => m.setReloading(true), /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] reloading/],
   ["a supervisor out of date", (m) => m.setOutOfDate(true), /◆ supervisor out of date/],
 ];
 for (const [name, set, want] of stateCases) {

@@ -38,10 +38,11 @@ const offline: Forge = {
 };
 
 /** Wraps agents to count prompts that have ended, by returning or throwing, so a test can wait for a turn to end. */
-function counted(agents: StartAgent, ended: { n: number }): StartAgent {
+/** Counts the turns that have ended, and those that have started when given started. */
+function counted(agents: StartAgent, ended: { n: number }, started?: { n: number }): StartAgent {
   return async (o) => {
     const s = await agents(o);
-    return { ...s, prompt: (text: string) => s.prompt(text).finally(() => { ended.n++; }) };
+    return { ...s, prompt: (text: string) => { if (started) started.n++; return s.prompt(text).finally(() => { ended.n++; }); } };
   };
 }
 
@@ -595,11 +596,12 @@ test("widened owned paths reach a new worker session, the old one closes, and an
 
 test("drop_task stops a task for good, even mid-build", async () => {
   const repo = await tempRepo();
-  const ended = { n: 0 };
-  const h = harness(repo, counted(fakeAgents({ write: ownFile, slow: 200 }), ended));
+  const ended = { n: 0 }, started = { n: 0 };
+  const h = harness(repo, counted(fakeAgents({ write: ownFile, slow: 200 }), ended, started));
   await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
-  await until(() => h.tasks.get("T1")?.status === "working");
+  // The worker's turn has started: "working" alone comes before its worktree and session, which a slow runner shows.
+  await until(() => started.n >= 2);
   await h.engine.dropTask("T1", "Not needed");
   // The spec agent's turn and the worker's have ended. The grace after it is for what must not happen next.
   await until(() => ended.n >= 2);
