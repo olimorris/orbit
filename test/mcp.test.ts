@@ -48,7 +48,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "add_owned_paths", "overrule", "ask_user", "prioritise", "drop_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "add_owned_paths", "overrule", "ask_user", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -221,4 +221,16 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
     body: { jsonrpc: "2.0", id: 7, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } },
   });
   expect(await router.handle("/mcp", { method: "notifications/initialized" })).toEqual({ status: 202 });
+});
+
+test("recreate_task names the copy and the tasks now waiting on it", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked" }));
+  await store.write("T1", "brief.md", "Do it.");
+  await store.save(task("T2", { status: "queued", after: ["T1"] }));
+  const text = (await call(rpc, "recreate_task", { id: "T1", reason: "fresh start" })).result.content[0].text;
+  expect(text).toStartWith("Recreated T1 as T3. T2 now waits on T3.");
+  expect((await store.load("T1"))!.status).toBe("dropped");
+  const done = (await call(rpc, "recreate_task", { id: "T3", reason: "x" })).result;
+  expect(done.isError).toBeUndefined();
 });
