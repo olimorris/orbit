@@ -665,6 +665,8 @@ export class Engine {
       // submit_spec only takes a spec with owned paths, and they define what the worker owns.
       const owned = parseOwnedPaths(text);
       if (owned) await this.update(task, { owned });
+      // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
+      this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...this.workflow.done.checks] });
       if (spec.advance === "approve") {
         await this.update(task, { status: "needs-you" });
         this.postSpec(task, text, revised);

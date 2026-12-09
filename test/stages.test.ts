@@ -310,15 +310,17 @@ test("hand-ins and progress lines go in the thread, and come back after a restar
   again.loadThreads(await h.store.threads());
   const events = again.state.threads["T1"]!;
   const results = events.filter((e) => e.kind === "result");
-  expect(results).toHaveLength(1 + defaultWorkflow.reviewers.length);
-  expect(results[0]).toMatchObject({ stage: "build", role: "implement", text: "Built **it**." });
-  expect(results[1]).toMatchObject({ stage: "review", role: "review", verdict: "approve", risk: "medium", text: "Mostly fine.\n\n- src.txt:1 first\n- src.txt:2 second" });
+  expect(results).toHaveLength(2 + defaultWorkflow.reviewers.length);
+  expect(results[0]).toMatchObject({ stage: "spec", role: "spec" });
+  expect([...(results[0] as { owned: string[] }).owned]).toEqual(["src.txt"]);
+  expect(results[1]).toMatchObject({ stage: "build", role: "implement", text: "Built **it**." });
+  expect(results[2]).toMatchObject({ stage: "review", role: "review", verdict: "approve", risk: "medium", text: "Mostly fine.\n\n- src.txt:1 first\n- src.txt:2 second" });
   expect(events.filter((e) => e.kind === "progress").map((e) => [e.stage, e.text])).toEqual([["build", "Running the tests"]]);
   expect(replies).toEqual(["Noted. Carry on."]);
 
   const printed = formatThread("T1", events);
   expect(printed).toContain("result (build): Built **it**.");
-  expect(printed).toContain(`result (review, ${results[1]!.reviewer}): approve, medium risk\nMostly fine.`);
+  expect(printed).toContain(`result (review, ${results[2]!.reviewer}): approve, medium risk\nMostly fine.`);
   expect(printed).toContain("progress (build): Running the tests");
 
   const task = h.tasks.get("T1")!;

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type ThreadEvent } from "../src/tasks/thread.ts";
-import { fitStatus, threadItems } from "../src/tui/thread.tsx";
+import { fitStatus, threadItems, type SpecItem } from "../src/tui/thread.tsx";
+import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
 test("a thread's events are saved to thread.jsonl and read back into a new model, answers included", async () => {
@@ -160,4 +161,49 @@ test("an engine note sent as a move is its own line, and never a round or the la
   // Done keeps its note on the line, in the same round.
   expect(items[4]).toMatchObject({ text: "Dropped, but Ratchet couldn't close the PR" });
   expect(items[6]).toMatchObject({ stage: "merge", parts: ["Done: merged by hand"] });
+});
+
+const specText = (criteria: string[], paths: string[]) =>
+  `# Task\n\n## What to build\nA thing.\n\n## Acceptance criteria\n${criteria.map((c, i) => `${i + 1}. ${c}`).join("\n")}\n\n## Owned paths\n${paths.map((p) => `- \`${p}\``).join("\n")}\n\n## Out of scope\n- Nothing.\n`;
+
+test("a spec diff compares criteria by text, ignoring number and spacing, and paths exactly", () => {
+  const before = parseSpec(specText(["Keeps   going.", "Stops when asked.", "Logs it."], ["src/a.ts", "src/b.ts"]));
+  // Criterion 1 moved to 2 (renumbered), "Stops when asked." is reworded, "Logs it." is gone, one is new. b.ts out, c.ts in.
+  const now = parseSpec(specText(["Stops at once when asked.", "Keeps going.", "Counts it."], ["src/a.ts", "src/c.ts"]));
+  const d = diffSpec(before, now);
+  // Added: the reworded one and the new one. The renumbered, re-spaced one is the same criterion.
+  expect(d.added.map((i) => now.criteria[i]!.text)).toEqual(["Stops at once when asked.", "Counts it."]);
+  // Removed: the old wording of the reworded one, and the dropped one.
+  expect(d.removed.map((c) => c.text)).toEqual(["Stops when asked.", "Logs it."]);
+  expect(d.addedPaths).toEqual(["src/c.ts"]);
+  expect(d.removedPaths).toEqual(["src/b.ts"]);
+  expect(specLabel(2, d)).toBe("Spec v2 · 3 added, 3 removed");
+  expect(specLabel(1)).toBe("Spec v1");
+  expect(specLabel(3, diffSpec(now, now))).toBe("Spec v3 · no changes");
+  expect(specFolded(1, before)).toBe("Spec v1 · 3 criteria · 2 paths · replaced");
+});
+
+test("a spec's owned paths and criteria are parsed out of its prose", () => {
+  const s = parseSpec(specText(["One.", "Two."], ["src/a.ts"]));
+  expect(s.criteria.map((c) => c.label + " " + c.text)).toEqual(["1. One.", "2. Two."]);
+  expect(s.paths).toEqual(["src/a.ts"]);
+  const prose = s.blocks.filter((b) => b.kind === "prose").map((b) => (b as { text: string }).text).join("\n");
+  expect(prose).toContain("## What to build");
+  expect(prose).toContain("## Out of scope");
+  expect(prose).not.toContain("Owned paths");
+});
+
+test("each spec result is a spec item numbered by version, and only the latest is in full", () => {
+  const spec = (n: number, texts: string[], paths: string[]): ThreadEvent => ({ kind: "result", at: n, stage: "spec", role: "spec", text: specText(texts, paths), owned: paths, checks: ["bun test"] });
+  const items = threadItems([spec(1, ["A.", "B."], ["src/a.ts"]), spec(2, ["A.", "C."], ["src/a.ts", "src/b.ts"])], [], []);
+  const specs = items.filter((i) => i.kind === "spec") as SpecItem[];
+  expect(specs.map((s) => [s.version, s.latest, s.label])).toEqual([
+    [1, false, "Spec v1 · 2 criteria · 1 path · replaced"],
+    [2, true, "Spec v2 · 2 added, 1 removed"],
+  ]);
+  expect(specs[1]!.checks).toEqual(["bun test"]);
+  // A thread with no spec event has no spec item, and an old event with no owned paths or checks still loads.
+  expect(threadItems([], [], []).some((i) => i.kind === "spec")).toBe(false);
+  const old = threadItems([{ kind: "result", at: 1, stage: "spec", role: "spec", text: specText(["A."], ["src/a.ts"]) }], [], []);
+  expect(old[0]).toMatchObject({ kind: "spec", version: 1, latest: true, checks: [] });
 });

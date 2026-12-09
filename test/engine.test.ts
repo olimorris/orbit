@@ -8,6 +8,7 @@ import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, spent, type Task } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
+import type { StageEvent } from "../src/tasks/stages.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
@@ -95,10 +96,12 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   /** The news that woke the orchestrator, with the task it was about. */
   const woke: { task?: string; text: string }[] = [];
   const briefs: string[] = [];
+  /** What stage agents put in threads. */
+  const reports: { taskId: string; event: StageEvent }[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec } }, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
+    { report: (taskId, event) => reports.push({ taskId, event }), task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget }, forge);
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
   const specCard = async (taskId: string) => {
@@ -107,7 +110,7 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
     return find()!;
   };
   serve(engine, store);
-  return { engine, store, cards, notices, tasks, updates, woke, briefs, specCard };
+  return { engine, store, cards, notices, tasks, updates, woke, briefs, reports, specCard };
 }
 
 function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>(), thread: string[] = []) {
@@ -186,6 +189,28 @@ test("a new task's brief is the first thing in its thread", async () => {
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   expect(h.briefs).toEqual([t.id + ": Make a"]);
   await h.specCard(t.id);
+});
+
+for (const advance of ["approve", "auto"] as const) {
+  test(`with advance: ${advance}, a spec draft that passed its checks goes in the thread with its owned paths and checks`, async () => {
+    const repo = await tempRepo();
+    const h = harness(repo, specSays(specMarkdown(["src/a.ts", "test/"]), { write: ["src/a.ts"] }), 3, undefined, { advance });
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await until(() => h.reports.some((r) => r.event.kind === "result" && r.event.role === "spec"));
+    const specs = h.reports.filter((r) => r.event.kind === "result" && r.event.role === "spec");
+    expect(specs.length).toBe(1);
+    expect(specs[0]!.taskId).toBe("T1");
+    expect(specs[0]!.event).toMatchObject({ kind: "result", stage: "spec", role: "spec", owned: ["src/a.ts", "test"], checks: defaultWorkflow.done.checks });
+    expect((specs[0]!.event as { text: string }).text).toContain("## Owned paths");
+  });
+}
+
+test("a spec draft that fails its checks never reaches the thread", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, specSays(specMarkdown(["src/a.ts"]), { write: [] }), 3, undefined, { advance: "approve", checks: ["false"] });
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.tasks.get(t.id)?.status === "blocked");
+  expect(h.reports.filter((r) => r.event.kind === "result")).toEqual([]);
 });
 
 test("the approved spec's owned paths replace the brief's, and show in the message", async () => {
