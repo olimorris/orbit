@@ -283,9 +283,14 @@ export async function startRuntime(opts: {
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
+  model.setOutOfDate(!!restart);
+  // The header shows the run's tokens against its budget.
+  const showUsage = () => { if (!opts.demo) void engine.usage().then((u) => model.setRun(u.tokens, u.budget)).catch(() => {}); };
+  showUsage();
   // ratchet budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
   let baseline = store.baseline();
   const watcher = opts.demo ? undefined : setInterval(() => {
+    showUsage();
     const saved = store.baseline();
     if (saved !== baseline) {
       baseline = saved;
@@ -522,6 +527,7 @@ export async function startRuntime(opts: {
     async reload() {
       if (reloading) return;
       reloading = true;
+      model.setReloading(true);
       log("engine", "reload_requested");
       if (supervisor) {
         await engine.handOver();

@@ -170,6 +170,14 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 
 On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing.
 
+### Header and narrow terminals
+
+The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs, with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+
+Under 90 columns there's no rail. A one-line strip under the header lists every task as its mark and ID, grouped by `│`: Needs you, Running, Queued, Done. What doesn't fit is cut from the right and ends in `+N`. The Tasks tab opens on the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
+
+Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Ratchet keeps running, and the view comes back as it was when the terminal grows.
+
 Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
 
 ### In the chat

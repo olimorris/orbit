@@ -11,7 +11,8 @@ import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
 import type { Task } from "./model.ts";
-import { Rail, askOf, beingWorked, railLayout, railWidth } from "./panel.tsx";
+import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railLayout, railWidth } from "./panel.tsx";
+import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { AnswerKeys, Breakdown, NEW_MARKER_ID, ThreadBody, ThreadHeader, ThreadStatus, answerColour, answerMark, foldedTools } from "./thread.tsx";
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -127,6 +128,10 @@ const inputKeys: KeyBinding[] = [
 const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 8;
+
+/** Under these the screen only says to make the terminal bigger. */
+export const MIN_COLUMNS = 60;
+export const MIN_ROWS = 16;
 
 const spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -258,13 +263,13 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
 /** The last lines of a command's output, which is all the chat shows. */
 export const shellTail = (output: string, n = 20) => output.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
 
-/** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows in red. */
+/** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows after a ◆. */
 export function Tab(props: { label: string; active: boolean; count?: number; onClick: () => void }) {
   const bg = () => (props.active ? (colour.band ?? colour.faint) : undefined);
   return (
     <text fg={props.active ? colour.text : colour.dim} bg={bg()} attributes={props.active ? TextAttributes.BOLD : 0} wrapMode="none" onMouseDown={props.onClick}>
       {" " + props.label}
-      <Show when={props.count}>{(n) => <span style={{ fg: colour.blocked, bg: bg() }}>{" (" + n() + ")"}</span>}</Show>
+      <Show when={props.count}>{(n) => <span style={{ fg: colour.needsYou, bg: bg() }}>{" ◆ " + n()}</span>}</Show>
       {" "}
     </text>
   );
@@ -564,6 +569,14 @@ export function App(props: AppProps) {
     return groupItems(entries.map((x) => x.kind)).map((g) => ({ activity: g.activity, entries: g.items.map((i) => entries[i]!) }));
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const rail = () => railWidth(dims().width);
+  /** Under STRIP_COLUMNS the strip replaces the rail, and Tasks opens on a full-width list. */
+  const narrow = () => dims().width < STRIP_COLUMNS;
+  /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
+  const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
+  /** The Tasks tab shows the full-width list, not a thread. */
+  const listing = () => s.screen === "tasks" && narrow() && s.listed;
+  // Grown past narrow, the thread the list was hiding shows again.
+  createEffect(() => { if (!narrow() && s.listed) m.unlist(); });
   const showPanel = () => rail() > 0;
   const chatWidth = () => dims().width - rail() - 2;
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
@@ -594,7 +607,7 @@ export function App(props: AppProps) {
   const railSelected = () => (s.screen === "tasks" ? s.thread : railFocused() ? current() : undefined);
   /** A click on a task opens it. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
-  const openedTask = () => s.tasks.find((t) => t.id === s.thread);
+  const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
   // A folded task has no row in the list, so it has no position.
   const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
@@ -629,7 +642,7 @@ export function App(props: AppProps) {
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
-  const reading = () => s.screen === "tasks" && !s.replying;
+  const reading = () => s.screen === "tasks" && !s.replying && !listing();
   const inRail = railFocused;
   const decide = (choice: "approve" | "reject") => {
     const msg = m.current();
@@ -639,7 +652,7 @@ export function App(props: AppProps) {
     props.onDecide?.(msg.id, choice);
     m.advance(msg.taskId, before);
   };
-  const reply = () => { if (!s.thread) return false; m.setReplying(true); };
+  const reply = () => { if (!s.thread || listing()) return false; m.setReplying(true); };
   const openCurrent = () => { const id = current(); if (id) openTask(id); };
   const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
   /** Moves the rail's selection down or up the list. */
@@ -659,7 +672,7 @@ export function App(props: AppProps) {
         const top = s.screen === "chat" && m.typing() ? slash()[highlighted()] : undefined;
         // With arguments typed, the name is already complete, and completing would drop them.
         if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
-        m.toggleScreen(); log("tui", "tab", { screen: s.screen });
+        m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
@@ -700,7 +713,19 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
+    ] },
+    // The narrow Tasks tab is the list at full width: the rail's keys, with esc back to the chat.
+    { enabled: listing, bindings: [
+      { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Tasks" },
+      { key: "down", cmd: () => moveTask(1), desc: "move between tasks", group: "Tasks" },
+      { key: "k", cmd: () => moveTask(-1) },
+      { key: "j", cmd: () => moveTask(1) },
+      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Tasks" },
+      { key: "space", cmd: openCurrent },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
+      { key: "escape", cmd: () => m.toggleScreen() },
+      { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => m.setReplying(false) },
@@ -724,11 +749,17 @@ export function App(props: AppProps) {
   const working = () => (showPanel() ? 0 : s.tasks.filter(beingWorked).length);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (working()) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (working() || s.tasks.some((t) => t.status === "working") || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
+  /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
+  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (m.waitingTasks().length ? " ◆ " + m.waitingTasks().length : "") + " ");
+  const runState = () => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
+    running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length,
+    tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
+  });
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.
@@ -737,19 +768,30 @@ export function App(props: AppProps) {
   return (
     <MarkdownStyle.Provider value={mdStyle}>
     <box flexDirection="column" width="100%" height="100%">
-      <box flexDirection="row" height={1} paddingLeft={1} paddingRight={1}>
+      <Show when={tooSmall()}>
+        <box flexGrow={1} alignItems="center" justifyContent="center">
+          <text fg={colour.dim} wrapMode="none">{clip(`Make the terminal at least ${MIN_COLUMNS} × ${MIN_ROWS}`, dims().width)}</text>
+        </box>
+      </Show>
+      {/* Hidden, not unmounted, so what you typed and where you scrolled is there when the terminal grows. */}
+      <box flexDirection="column" flexGrow={1} visible={!tooSmall()}>
+      <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
         <Tab label="Chat" active={s.screen === "chat"} onClick={() => { if (s.screen !== "chat") m.toggleScreen(); }} />
         {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Tab label="Tasks" count={m.waitingTasks().length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(); }} />
-        <text fg={colour.blocked}>{s.halted ? "  halted" : ""}</text>
+        <Tab label="Tasks" count={m.waitingTasks().length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
         <box flexGrow={1} />
+        <RunState parts={runState()} />
+        <Show when={runState().length}><text>{"  "}</text></Show>
         <Keys keys={[["?", "keys"]]} />
       </box>
+      <Show when={narrow()}><Strip groups={m.taskGroups()} width={dims().width - 2} /></Show>
 
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "chat"} fallback={
-            <>
+            <Show when={!listing()} fallback={
+              <Rail groups={m.taskGroups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} />
+            }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
@@ -765,8 +807,8 @@ export function App(props: AppProps) {
                   )}
                 </Show>
               </box>
-              <AnswerKeys message={m.current()} task={openedTask()} />
-            </>
+              <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} />
+            </Show>
           }>
             <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
@@ -839,6 +881,7 @@ export function App(props: AppProps) {
       </box>
 
       <Show when={help()}><Help groups={helpGroups} screen={s.screen} panel={showPanel()} width={dims().width} /></Show>
+      </box>
     </box>
     </MarkdownStyle.Provider>
   );

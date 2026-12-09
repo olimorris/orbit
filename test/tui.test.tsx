@@ -15,7 +15,7 @@ const testRender: typeof render = async (...args) => { const t = await render(..
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
-import { loadDemo } from "../src/tui/demo.ts";
+import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
 
 async function setup(width: number, height = 30) {
@@ -32,7 +32,7 @@ async function setup(width: number, height = 30) {
   return { model, sent, decided, replies, ...t };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
-const toTasks = async (t: Setup) => { t.mockInput.pressTab(); await settle(t); };
+const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce">) => { t.mockInput.pressTab(); await settle(t); };
 /** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
 const intoRail = async (t: Setup) => {
   await t.mockMouse.click(t.renderer.width - 4, t.renderer.height - 5);
@@ -45,8 +45,8 @@ test("wide terminal shows chat, the rail and the key hint", async () => {
   const f = captureCharFrame();
   expect(f).toContain("◆ Needs you  2");
   expect(f.split("\n")[0]).toContain("? keys");
-  expect(f).toContain("Chat  Tasks (2)");
-  expect(f.split("\n")[0]).toContain("Tasks (2)");
+  expect(f).toContain("Chat  Tasks ◆ 2");
+  expect(f.split("\n")[0]).toContain("Tasks ◆ 2");
 });
 
 test("the logo shows until the conversation starts", async () => {
@@ -81,7 +81,8 @@ test("the logo is a diagonal gradient through the ANSI rainbow, with no shadow",
 test("the rail is 36 columns from 120, 28 from 90, and gone below", async () => {
   const edge = async (width: number) => {
     const t = await setup(width);
-    return t.captureCharFrame().split("\n")[1]!.indexOf("│");
+    // Under 90 columns line 1 is the strip, whose groups are split by │ too.
+    return t.captureCharFrame().split("\n")[width < 90 ? 2 : 1]!.indexOf("│");
   };
   expect(130 - await edge(130)).toBe(36);
   expect(120 - await edge(120)).toBe(36);
@@ -331,7 +332,7 @@ test("a full chat still shows the Tasks count, and your message brings you back 
   for (let i = 0; i < 30; i++) model.notice("line " + i);
   await renderOnce();
   await renderOnce();
-  expect(captureCharFrame().split("\n")[0]).toContain("Tasks (2)");
+  expect(captureCharFrame().split("\n")[0]).toContain("Tasks ◆ 2");
   for (let i = 0; i < 3; i++) { await mockMouse.scroll(20, 5, "up"); await renderOnce(); }
   model.say("my question");
   await renderOnce();
@@ -427,7 +428,8 @@ const ruleOf = (f: string) => { const rows = f.trimEnd().split("\n"); return row
 test("tokens sit on the input's rule, the keys hint in the header, and tasks working only when the rail is hidden", async () => {
   const wide = (await setup(130)).captureCharFrame();
   expect(wide.split("\n")[0]).toContain("? keys");
-  expect(wide.split("\n")[0]).not.toContain("tokens");
+  // The header carries the run's tokens, and the rule the orchestrator's.
+  expect(wide.split("\n")[0]).toContain("480k tokens");
   expect(ruleOf(wide)).toContain("0 tokens");
   expect(ruleOf(wide)).not.toContain("working");
   const narrow = (await setup(80)).captureCharFrame();
@@ -917,7 +919,7 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
 
 test("a notice takes the rule's place for a moment", async () => {
   const model = createModel();
-  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
+  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
   await t.renderOnce();
   expect(ruleOf(t.captureCharFrame())).toContain("claude (opus) · 0 tokens");
   t.mockInput.pressKey("c", { ctrl: true });
@@ -1845,7 +1847,7 @@ test("the rule's tokens are the latest context reading, not the run's total", as
   const orchestrator: StartAgent = async (o) => { emit = o.onEvent; return { async prompt() {}, async cancel() {}, close() {} }; };
   const r = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator } });
   try {
-    const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 12 });
+    const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
     const rule = async () => { await t.renderOnce(); return ruleOf(t.captureCharFrame()); };
     expect(await rule()).toContain("0 tokens");
     expect(await rule()).not.toContain("context");
@@ -1925,4 +1927,147 @@ test("a folded open task has no position, never 0", async () => {
   t.model.openThread("T2");
   await settle(t);
   expect(t.captureCharFrame()).toContain("1/2");
+});
+
+// Narrow terminals: the header's run state, the strip, the full-width list and the minimum size.
+
+const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
+const headerOf = (f: string) => f.split("\n")[0]!;
+
+async function narrowApp(width: number, height: number, prepare?: (m: ReturnType<typeof createModel>) => void) {
+  const model = createModel();
+  loadDemo(model);
+  prepare?.(model);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height });
+  await t.renderOnce();
+  return { model, ...t };
+}
+
+test("the header shows running and queued counts, the run's tokens against its budget, and ? keys on one line", async () => {
+  const t = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working"), T("T2", "working"), T("T3", "queued")]); m.setRun(1_234_567, 5_000_000); });
+  expect(headerOf(t.captureCharFrame())).toMatch(/Chat {2}Tasks.* 2 running · ◌ 1 queued · 1\.2M \/ 5M tokens {2}\? keys $/);
+  const none = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working")]); m.setRun(1_234_567); });
+  expect(headerOf(none.captureCharFrame())).toMatch(/1 running · 1\.2M tokens {2}\? keys $/);
+});
+
+const stateCases: [string, (m: ReturnType<typeof createModel>) => void, RegExp][] = [
+  ["halted", (m) => m.setHalted(true), /■ halted/],
+  ["out of run budget", (m) => m.setRun(5_000_000, 5_000_000), /■ budget spent/],
+  ["reloading", (m) => m.setReloading(true), /⠋ reloading/],
+  ["a supervisor out of date", (m) => m.setOutOfDate(true), /◆ supervisor out of date/],
+];
+for (const [name, set, want] of stateCases) {
+  test(`${name} shows in the header in place of the run state`, async () => {
+    const t = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working"), T("T3", "queued")]); set(m); });
+    const head = headerOf(t.captureCharFrame());
+    expect(head).toMatch(want);
+    expect(head).not.toContain("running");
+    expect(head).toContain("? keys");
+  });
+}
+
+test("a state that stops work keeps its glyph and colour, and goes short before it goes", async () => {
+  const { headerRun } = await import("../src/tui/header.tsx");
+  const { colour } = await import("../src/tui/theme.ts");
+  const base = { running: 1, queued: 1, tokens: 100, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
+  const full = headerRun(80, base);
+  expect(full[0]).toEqual({ text: "◆ supervisor out of date", fg: colour.needsYou });
+  expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart");
+  expect(headerRun(4, base)).toEqual([]);
+  expect(headerRun(80, { ...base, outOfDate: false, halted: true })[0]).toEqual({ text: "■ halted", fg: colour.blocked });
+});
+
+test("the header drops tokens, then queued, then the words beside the counts, and keeps the tabs and ? keys", async () => {
+  const { headerRun } = await import("../src/tui/header.tsx");
+  const s = { running: 3, queued: 2, tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
+  const text = (room: number) => headerRun(room, s).map((p) => p.text).join("");
+  expect(text(60)).toBe("⠋ 3 running · ◌ 2 queued · 1.2M / 5M tokens");
+  expect(text(30)).toBe("⠋ 3 running · ◌ 2 queued");
+  expect(text(20)).toBe("⠋ 3 running");
+  expect(text(10)).toBe("⠋ 3");
+  expect(text(2)).toBe("");
+  // And on screen: at 60 columns the heavy demo has lost its tokens and kept its tabs and ? keys on the one line.
+  const model = createModel();
+  loadHeavyDemo(model);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
+  await t.renderOnce();
+  const head = headerOf(t.captureCharFrame());
+  expect(head).toMatch(/Chat {2}Tasks ◆ 11 .*running.*\? keys $/);
+  expect(head).not.toContain("tokens");
+});
+
+test("under 90 columns a strip under the header lists every task, Needs you first, grouped by │, ending in +N", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  await t.renderOnce();
+  const strip = () => t.captureCharFrame().split("\n")[1]!;
+  expect(strip()).toMatch(/^ ✓T3 .* │ .* \+\d+ *$/);
+  expect(strip().indexOf("◆T7")).toBeLessThan(strip().indexOf("│"));
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(strip()).toMatch(/^ ✓T3 .* \+\d+ *$/);
+  // From 90 columns the rail takes over and there is no strip.
+  const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height: 30 });
+  await wide.renderOnce();
+  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/✓T3/);
+});
+
+test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes back to the list, then the chat", async () => {
+  const t = await narrowApp(80, 30);
+  await toTasks(t);
+  // The list: groups as the rail has them, no thread yet.
+  let f = t.captureCharFrame();
+  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("Running  4");
+  expect(f).not.toContain("Brief from the orchestrator");
+  expect(t.model.state.screen).toBe("tasks");
+  // j moves the selection, enter opens that task's thread full width.
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.selectedTask).toBe("T6");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.thread).toBe("T6");
+  f = t.captureCharFrame();
+  expect(f).not.toContain("◆ Needs you  2");
+  expect(f).toContain("T6 Key bar and modes");
+  // esc in the thread goes back to the list, on the same task.
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await t.renderOnce();
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.captureCharFrame()).toContain("◆ Needs you  2");
+  expect(t.model.state.selectedTask).toBe("T6");
+  // esc on the list goes back to the chat.
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await t.renderOnce();
+  expect(t.model.state.screen).toBe("chat");
+});
+
+test("under 60 columns or 16 rows the screen only asks for a bigger terminal, and the normal view comes back unchanged", async () => {
+  const t = await narrowApp(80, 24);
+  await toTasks(t);
+  t.mockInput.pressKey("j");
+  await settle(t);
+  const before = { screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length };
+  for (const [w, h] of [[59, 30], [80, 15]] as const) {
+    t.renderer.resize(w, h);
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const lines = rows.filter((l) => l.trim());
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.trim()).toBe("Make the terminal at least 60 × 16");
+    // Centred, both ways.
+    const at = lines[0]!.indexOf("Make");
+    expect(Math.abs(at - (w - 34) / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(rows.indexOf(lines[0]!) - (h - 1) / 2)).toBeLessThanOrEqual(1);
+  }
+  t.renderer.resize(80, 24);
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("◆ Needs you  2");
+  expect(f).not.toContain("Make the terminal");
+  expect({ screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length }).toEqual(before);
 });

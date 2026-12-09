@@ -396,14 +396,23 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number 
 }
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
-export function AnswerKeys(props: { message?: Message; task?: Task }) {
+export function AnswerKeys(props: { message?: Message; task?: Task; width?: number }) {
   const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
+  /** The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. */
+  const keys = (): [string, string][] => {
+    const full: [string, string][] = props.message
+      ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
+      : [["i", "reply to " + to()]];
+    const room = props.width ?? Infinity;
+    const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+    const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
+    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : [k, "reply"]));
+    return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
+  };
   return (
     <Show when={props.task}>
       <box flexShrink={0} marginTop={1}>
-        <Keys dim keys={props.message
-          ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
-          : [["i", "reply to " + to()]]} />
+        <Keys dim keys={keys()} />
       </box>
     </Show>
   );

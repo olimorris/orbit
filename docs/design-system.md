@@ -70,14 +70,18 @@ Every glyph is one cell wide. No emoji.
 | --- | --- |
 | 120 columns and up | 36 columns, two lines for each task that needs you |
 | 90 to 119 | 28 columns, one line per task |
-| Under 90 | Gone. The strip replaces it, and the Tasks tab is a full-width list. Until the strip is built: no list, `j`/`k` move between threads, and the thread header shows the position |
-| Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running |
+| Under 90 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
+| Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running, and the view comes back as it was when the terminal grows |
 
 ## Parts
 
 ### Header
 
-One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`). Right: the run state, tokens against the run budget, `? keys`. A state that stops work (halted, budget spent, reloading, supervisor out of date) replaces the run state. Shrinks by dropping tokens, then queued, then the words beside the counts.
+One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`). Right: the run state, the run's tokens against its budget, `? keys`.
+
+- Run state: `⠋ 3 running · ◌ 2 queued`, counts with their glyphs. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
+- A state that stops work replaces the run state, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
+- It never wraps. When room runs out it drops the tokens, then the queued count, then the words beside the counts (`⠋ 3`). A stopping state goes short (`■ spent`, `◆ restart`) after the tokens. The `Tasks ◆ N` tab and `? keys` always show.
 
 ### Rail
 
@@ -90,9 +94,9 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
 
-### Strip (planned)
+### Strip
 
-The rail under 90 columns: one line under the header of marks and IDs, grouped by `│`. Needs you first. Cut from the right with `+N`.
+The rail under 90 columns: one line under the header, on both tabs. Every task as its mark and ID (`◆T3 ●T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.
 
 ### Thread header
 

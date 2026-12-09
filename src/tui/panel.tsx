@@ -175,3 +175,39 @@ export function Rail(props: {
     </scrollbox>
   );
 }
+
+/** The strip is shown under this width, in place of the rail. */
+export const STRIP_COLUMNS = RAIL_MIN_COLUMNS;
+
+export type StripPart = { text: string; fg: string };
+
+/**
+ * The strip's one line: every task as its mark and ID, grouped by │ (Needs you, Running, Queued, Done). What doesn't
+ * fit is cut from the right and the line ends in "+N", all within `width` columns.
+ */
+export function stripParts(groups: Groups, width: number): StripPart[] {
+  const sep = " │ ";
+  const all = [groups.waiting, groups.running, groups.queued, groups.finished].filter((g) => g.length);
+  const items = all.flatMap((g, gi) => g.map((t, i) => ({ t, lead: i > 0 ? " " : gi > 0 ? sep : "", text: mark[t.status] + t.id })));
+  const cost = (n: number) => items.slice(0, n).reduce((w, x) => w + Bun.stringWidth(x.lead + x.text), 0);
+  const left = (n: number) => items.length - n;
+  let n = items.length;
+  // "+N" takes room too, once anything is left out.
+  while (n > 0 && cost(n) + (left(n) ? 1 + 1 + String(left(n)).length : 0) > width) n--;
+  const out: StripPart[] = [];
+  for (const x of items.slice(0, n)) {
+    if (x.lead) out.push({ text: x.lead, fg: colour.faint });
+    out.push({ text: x.text, fg: markColour(x.t) });
+  }
+  if (left(n)) out.push({ text: (n ? " " : "") + "+" + left(n), fg: colour.dim });
+  return out;
+}
+
+/** One line under the header, under STRIP_COLUMNS: every task as mark and ID. */
+export function Strip(props: { groups: Groups; width: number }) {
+  return (
+    <text wrapMode="none" paddingLeft={1} flexShrink={0}>
+      <For each={stripParts(props.groups, props.width)}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
+    </text>
+  );
+}
