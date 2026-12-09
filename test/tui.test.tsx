@@ -13,10 +13,9 @@ import { KeyCodes } from "@opentui/core/testing";
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
-import { App, PANEL_WIDTH, slashMatches } from "../src/tui/app.tsx";
+import { App, slashMatches } from "../src/tui/app.tsx";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
-import { chipRows } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tui/model.ts";
 
 async function setup(width: number, height = 30) {
@@ -34,19 +33,17 @@ async function setup(width: number, height = 30) {
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 const toTasks = async (t: Setup) => { t.mockInput.pressTab(); await settle(t); };
-/** The task panel is reached by a click. This clicks its Factory / Dashboard line. */
-const intoPanel = async (t: Setup) => {
-  const rows = t.captureCharFrame().split("\n");
-  const row = rows.findIndex((l) => l.includes("Factory  Dashboard"));
-  await t.mockMouse.click(rows[row]!.indexOf("Factory") + 2, row);
+/** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
+const intoRail = async (t: Setup) => {
+  await t.mockMouse.click(t.renderer.width - 4, t.renderer.height - 5);
   await settle(t);
 };
 const settle = async (t: { renderOnce(): Promise<void> }) => { await Bun.sleep(10); await t.renderOnce(); };
 
-test("wide terminal shows chat, factory and the key hint", async () => {
+test("wide terminal shows chat, the rail and the key hint", async () => {
   const { captureCharFrame } = await setup(130);
   const f = captureCharFrame();
-  expect(f).toContain("Factory");
+  expect(f).toContain("◆ Needs you  2");
   expect(f.split("\n")[0]).toContain("? keys");
   expect(f).toContain("Chat  Tasks (2)");
   expect(f.split("\n")[0]).toContain("Tasks (2)");
@@ -81,9 +78,17 @@ test("the logo is a diagonal gradient through the ANSI rainbow, with no shadow",
   expect(rainbow.length).toBe(6);
 });
 
-test("panel collapses below 120 columns", async () => {
-  const { captureCharFrame } = await setup(100);
-  expect(captureCharFrame()).not.toContain("Factory");
+test("the rail is 36 columns from 120, 28 from 90, and gone below", async () => {
+  const edge = async (width: number) => {
+    const t = await setup(width);
+    return t.captureCharFrame().split("\n")[1]!.indexOf("│");
+  };
+  expect(130 - await edge(130)).toBe(36);
+  expect(120 - await edge(120)).toBe(36);
+  expect(119 - await edge(119)).toBe(28);
+  expect(90 - await edge(90)).toBe(28);
+  expect(await edge(89)).toBe(-1);
+  expect((await setup(89)).captureCharFrame()).not.toContain("Needs you  ");
 });
 
 test("tab opens the Tasks tab: the thread on the left, the list on the right", async () => {
@@ -286,18 +291,18 @@ test("a newer message about a task replaces the one waiting", async () => {
   expect(model.state.items.at(-1)).toEqual({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
 });
 
-test("a click into the panel, then enter, opens the task's thread in the Tasks tab", async () => {
+test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
   const t = await setup(130);
   const { model, mockInput, renderOnce, captureCharFrame } = t;
-  await intoPanel(t);
-  expect(model.state.focus).toBe("panel");
+  await intoRail(t);
+  expect(model.state.focus).toBe("rail");
   mockInput.pressEnter();
   await settle(t);
   const f = captureCharFrame();
   expect(model.state.screen).toBe("tasks");
-  expect(model.state.thread).toBe("T7");
-  expect(f).toContain("T7 Task drawer");
-  expect(f).toContain("Remove the task drawer.");
+  expect(model.state.thread).toBe("T3");
+  expect(f).toContain("T3 ACP session wrapper");
+  expect(f).toContain("Wrap one ACP session");
   mockInput.pressEscape();
   await Bun.sleep(50);
   await renderOnce();
@@ -339,7 +344,7 @@ test("the chat stays put while you're scrolled up, and follows again at the bott
   const read = t.captureCharFrame();
   expect(read).not.toContain("line 29");
   // The panel and the input's rule carry spinners, so only the chat's scrolled rows are compared.
-  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 130 - PANEL_WIDTH)).filter((l) => /line \d+/.test(l));
+  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 130 - 36)).filter((l) => /line \d+/.test(l));
   expect(rows(read)).not.toEqual([]);
   t.model.notice("a new notice");
   t.model.stream("streamed reply");
@@ -375,7 +380,7 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
     expect(read).not.toContain("line 59");
     add("a new event");
     // The status line above the thread may change, so only the scrolled rows are compared.
-    const rows = (f: string) => f.split("\n").filter((l) => /line \d+|a new event/.test(l));
+    const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 94)).filter((l) => /line \d+|a new event/.test(l));
     expect(rows(await shown())).toEqual(rows(read));
     for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
     expect(await shown()).toContain("a new event");
@@ -415,13 +420,13 @@ test("? in an empty input lists every key, and any key closes it", async () => {
 /** The input's rule: the row just above the input. */
 const ruleOf = (f: string) => { const rows = f.trimEnd().split("\n"); return rows[rows.length - 2]!; };
 
-test("tokens sit on the input's rule, the keys hint in the header, and tasks working only when the Factory is hidden", async () => {
+test("tokens sit on the input's rule, the keys hint in the header, and tasks working only when the rail is hidden", async () => {
   const wide = (await setup(130)).captureCharFrame();
   expect(wide.split("\n")[0]).toContain("? keys");
   expect(wide.split("\n")[0]).not.toContain("tokens");
   expect(ruleOf(wide)).toContain("0 tokens");
   expect(ruleOf(wide)).not.toContain("working");
-  const narrow = (await setup(110)).captureCharFrame();
+  const narrow = (await setup(80)).captureCharFrame();
   expect(ruleOf(narrow)).toMatch(/3 working · 0 tokens/);
 });
 
@@ -795,24 +800,57 @@ test("colours follow the terminal when it switches light or dark", async () => {
   expect(colour.background).toBe("#1e1e1e");
 });
 
-test("finished and dropped tasks leave the line for the footer", async () => {
-  const { Factory } = await import("../src/tui/panel.tsx");
-  const T = (id: string, stage: any, status: any): Task => ({ id, title: id, stage, status, owned: [] });
-  const t = await testRender(() => <Factory tasks={[T("T1", "build", "working"), T("T2", "merge", "done"), T("T4", "spec", "dropped")]} width={38} />, { width: 40, height: 16 });
-  await t.renderOnce();
+test("the rail groups tasks, each with a five-cell track", async () => {
+  const t = await setup(130, 40);
   const f = t.captureCharFrame();
-  expect(f).toMatch(/● build   [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T1/);
-  expect(f).toContain("○ merge");
-  expect(f).toContain("✓ done    T2");
-  expect(f).toContain("✗ dropped T4");
+  const rail = f.split("\n").map((l) => l.slice(96)).join("\n");
+  // Groups in order: Needs you, Running, Done folded to its count.
+  expect(rail.indexOf("◆ Needs you  2")).toBeGreaterThan(-1);
+  expect(rail.indexOf("◆ Needs you")).toBeLessThan(rail.indexOf("Running  4"));
+  expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
+  expect(rail).not.toContain("Queued");
+  // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
+  expect(rail).toMatch(/◆ T3 +ACP session wrapper +━━━◆·/);
+  expect(rail).toMatch(/■ T6 +Key bar and modes +━━■··/);
+  expect(rail).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T7 +Task drawer +━[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]···/);
+  // A task that needs you says what it wants on a second dim line.
+  expect(rail).toMatch(/T3 .*\n +review ready/);
+  expect(rail).toMatch(/T6 .*\n +blocked/);
+  // Done is folded: T1 has no row until d.
+  expect(rail).not.toContain("T1 ");
 });
 
-test("chips: waiting first, two rows, then +N", () => {
-  const tasks: Task[] = Array.from({ length: 9 }, (_, i) => ({ id: "T" + i, title: "", stage: "build", status: i === 7 ? "needs-you" : "working", owned: [] }));
-  const { rows, more } = chipRows(tasks, 3);
-  expect(rows[0]![0]!.id).toBe("T7");
-  expect(rows.length).toBe(2);
-  expect(rows.flat().length + more).toBe(9);
+test("d shows the Done rows in the rail, with a track that ends in ✓", async () => {
+  const t = await setup(130, 40);
+  await intoRail(t);
+  t.mockInput.pressKey("d");
+  await settle(t);
+  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  expect(rail).toContain("Done  1 · d to hide");
+  expect(rail).toMatch(/✓ T1 +Parse workflow.yaml +━━━━✓/);
+  t.mockInput.pressKey("d");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("Parse workflow.yaml");
+});
+
+test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N more", async () => {
+  const t = await setup(130, 60);
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
+  t.model.setTasks([
+    ...[21, 22, 23, 24, 25, 26, 27, 28].map((n) => mk("T" + n, "working")),
+    mk("T31", "queued", { after: ["T21", "T20"] }), mk("T32", "queued"), mk("T33", "queued"), mk("T12", "done"),
+  ]);
+  await settle(t);
+  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  expect(rail).toContain("Running  8");
+  expect(rail).toContain("T26 Title T26");
+  expect(rail).not.toContain("T27 Title T27");
+  expect(rail).toMatch(/\+ 2 more T27 T28/);
+  expect(rail).toContain("Queued  3");
+  // T20 isn't a task here, so only T1 holds T9 back.
+  expect(rail).toMatch(/T31 +Title T31 +━━◌·· *\n +waits on T21/);
+  expect(rail).not.toContain("Title T33");
+  expect(rail).toMatch(/\+ 1 more T33/);
 });
 
 test("a notice takes the rule's place for a moment", async () => {
@@ -883,57 +921,92 @@ test("clicking Chat or Tasks in the header moves between them", async () => {
 
 test("clicking a task opens it", async () => {
   const t = await setup(130);
-  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("● build"));
-  const col = t.captureCharFrame().split("\n")[row]!.indexOf("T4");
+  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("Lifecycle track"));
+  const col = t.captureCharFrame().split("\n")[row]!.indexOf("T5");
   await t.mockMouse.click(col, row);
   await settle(t);
-  expect(t.model.state.thread).toBe("T4");
+  expect(t.model.state.thread).toBe("T5");
   expect(t.model.state.screen).toBe("tasks");
 });
 
-test("the tab you're on sits on a band, in the header and the task panel, and a click switches", async () => {
+test("the tab you're on sits on a band in the header, and a click switches", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const t = await setup(130);
   const band = RGBA.fromHex(colour.band ?? colour.faint).toInts();
   const span = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))!;
-  expect(t.captureCharFrame().split("\n")[0]).not.toContain("ratchet");
   expect(span("Chat").bg.toInts()).toEqual(band);
-  expect(span("Factory").bg.toInts()).toEqual(band);
-  expect(span("Dashboard").bg.toInts()).not.toEqual(band);
+  expect(span("Tasks").bg.toInts()).not.toEqual(band);
   const rows = t.captureCharFrame().split("\n");
-  const row = rows.findIndex((l) => l.includes("Dashboard"));
-  await t.mockMouse.click(rows[row]!.indexOf("Dashboard") + 2, row);
+  await t.mockMouse.click(rows[0]!.indexOf("Tasks") + 2, 0);
   await settle(t);
-  expect(t.model.state.view).toBe("dashboard");
-  expect(span("Dashboard").bg.toInts()).toEqual(band);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(span("Tasks").bg.toInts()).toEqual(band);
 });
 
-test("the selected chip sits on a band, and a blocked task's ID is red", async () => {
+test("the selected task sits on a band, and a blocked task's ID is red", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const t = await setup(130);
-  await intoPanel(t);
+  await intoRail(t);
   const spans = t.captureSpans();
-  const at = (id: string) => spans.lines.flatMap((l) => l.spans).find((s) => s.text.includes(" " + id));
-  // The first chip you can see is selected: T7, the only task in spec.
-  const selected = "T7";
-  expect(at(selected)!.bg.toInts()).toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
+  const at = (id: string) => spans.lines.flatMap((l) => l.spans).find((s) => s.text.includes(id));
+  // The first task in the list is selected: T3, which has waited longest.
+  expect(at("T3")!.bg.toInts()).toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
   expect(at("T6")!.fg.toInts()).toEqual(RGBA.fromHex(colour.blocked).toInts());
+  expect(at("T6")!.bg.toInts()).not.toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
 });
 
-test("arrows move through the chips as you see them: along the rows, and between stations", async () => {
+test("on the chat, j and k, and the arrows, move down the list in order; enter opens; esc goes back to typing; v does nothing", async () => {
   const t = await setup(130);
-  await intoPanel(t);
+  await intoRail(t);
+  expect(t.model.state.focus).toBe("rail");
   const walk = async (key: string, n: number) => {
     const seen: string[] = [];
     for (let i = 0; i < n; i++) { t.mockInput.pressKey(key); await settle(t); seen.push(t.model.state.selectedTask!); }
     return seen;
   };
-  expect(await walk(KeyCodes.ARROW_RIGHT, 4)).toEqual(["T6", "T4", "T5", "T3"]);
-  expect(await walk(KeyCodes.ARROW_UP, 2)).toEqual(["T6", "T7"]);
-  expect(await walk(KeyCodes.ARROW_DOWN, 3)).toEqual(["T6", "T3", "T3"]);
-  expect(await walk(KeyCodes.ARROW_LEFT, 1)).toEqual(["T5"]);
+  // Needs you (T3, T6), then Running (T2, T4, T5, T7).
+  expect(await walk("j", 3)).toEqual(["T6", "T2", "T4"]);
+  expect(await walk("k", 2)).toEqual(["T2", "T6"]);
+  expect(await walk(KeyCodes.ARROW_DOWN, 5)).toEqual(["T2", "T4", "T5", "T7", "T7"]);
+  expect(await walk(KeyCodes.ARROW_UP, 1)).toEqual(["T5"]);
+  // Left and right no longer move.
+  expect(await walk(KeyCodes.ARROW_RIGHT, 1)).toEqual(["T5"]);
+  t.mockInput.pressKey("v");
+  await settle(t);
+  expect(t.model.state.focus).toBe("rail");
+  expect(t.model.state.selectedTask).toBe("T5");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.model.state.thread).toBe("T5");
+  // Back on the chat, esc leaves the rail for the input.
+  t.mockInput.pressTab();
+  await settle(t);
+  await intoRail(t);
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  expect(t.model.state.focus).toBe("input");
+  expect(t.model.typing()).toBe(true);
+});
+
+test("on Tasks, the open thread's row sits on the band, and j moves it", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const { RGBA } = await import("@opentui/core");
+  const band = RGBA.fromHex(colour.band ?? colour.faint).toInts();
+  const t = await setup(130);
+  await toTasks(t);
+  const at = (id: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(id) && s.bg.toInts().join() === band.join());
+  expect(t.model.state.thread).toBe("T3");
+  expect(t.captureCharFrame()).toContain("◆ Needs you  2");
+  expect(at("T3")).toBeDefined();
+  t.mockInput.pressKey("j");
+  await settle(t);
+  expect(t.model.state.thread).toBe("T6");
+  expect(at("T6")).toBeDefined();
+  expect(at("T3")).toBeUndefined();
 });
 
 test("a thread is dividers by stage round, answered messages as one line, and the message waiting on you last", async () => {
@@ -1168,25 +1241,14 @@ test("a long multiline tool title in the chat is one line ending with …", asyn
   expect(t.captureCharFrame()).not.toContain("body line\n");
 });
 
-test("a done task's mark is dim in the Tasks list, and keeps its colour in the Factory and Dashboard", async () => {
-  const { colour, stageColour } = await import("../src/tui/theme.ts");
+test("a done task's mark is dim in the rail, and a blocked task's mark keeps its red", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
   const find = (t: Setup, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text));
-  // Tasks list: T1 is done, under the dim "Done" group.
-  const tasks = await setup(130);
-  await toTasks(tasks);
-  await settle(tasks);
-  expect(find(tasks, "✓ ")!.fg.toInts()).toEqual(ints(colour.dim));
-  expect(find(tasks, "Done")!.fg.toInts()).toEqual(ints(colour.dim));
-  // Factory: a blocked chip keeps its red mark.
-  const factory = await setup(130);
-  expect(find(factory, "■")!.fg.toInts()).toEqual(ints(colour.blocked));
-  // Dashboard: the done row keeps the green check.
-  const dash = await setup(130);
-  dash.model.toggleView();
-  await settle(dash);
-  expect(find(dash, "✓ done")!.fg.toInts()).toEqual(ints(stageColour.merge));
+  const t = await setup(130);
+  expect(find(t, "■")!.fg.toInts()).toEqual(ints(colour.blocked));
+  expect(find(t, "Done")!.fg.toInts()).toEqual(ints(colour.dim));
 });
 
 test("a wide-character task title in the Tasks list stays inside its row", async () => {
@@ -1194,7 +1256,7 @@ test("a wide-character task title in the Tasks list stays inside its row", async
   t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
   await toTasks(t);
   await settle(t);
-  const row = t.captureCharFrame().split("\n").find((l) => l.includes("T1"))!;
+  const row = t.captureCharFrame().split("\n").find((l) => /│ \S T1 /.test(l))!;
   const list = row.slice(row.indexOf("│") >= 0 ? row.indexOf("│") : 0);
   expect(Bun.stringWidth(row)).toBeLessThanOrEqual(100);
   expect(list).toContain("…");
@@ -1521,7 +1583,7 @@ test("ctrl+t shows and folds tool calls from the chat's input and the task panel
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent).toEqual(["hit"]);
-  await intoPanel(t);
+  await intoRail(t);
   t.mockInput.pressKey("t");
   await settle(t);
   expect(t.model.state.showTools).toBe(false);
@@ -1557,7 +1619,7 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   t.model.feed("T3", { kind: "tool", id: "f1", title: "Read thread.ts", status: "completed" });
   await settle(t);
   // Shown from the chat's panel, so threads list them too.
-  await intoPanel(t);
+  await intoRail(t);
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).toContain("Read chat.ts");
@@ -1794,7 +1856,7 @@ test("j and k skip folded tasks, and a folded open thread stays open", async () 
 test("a folded open task has no position, never 0", async () => {
   const t = await doneSetup();
   t.model.openThread("T1");
-  t.renderer.resize(100, 30);
+  t.renderer.resize(80, 30);
   await settle(t);
   expect(t.captureCharFrame()).toContain("T1 task T1");
   expect(t.captureCharFrame()).not.toMatch(/\d\/2/);

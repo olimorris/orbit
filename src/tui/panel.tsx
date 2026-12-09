@@ -1,7 +1,8 @@
-import { For, Show, createSignal, onCleanup, type Accessor } from "solid-js";
-import { TextAttributes } from "@opentui/core";
-import { colour, stageColour, stages, type Stage } from "./theme.ts";
-import type { Task, TaskStatus } from "./model.ts";
+import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
+import { colour, stageColour, stages } from "./theme.ts";
+import type { Message, Task, TaskStatus } from "./model.ts";
+import { clip } from "./app.tsx";
 
 export const mark: Record<TaskStatus, string> = { queued: "◌", working: "●", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
 export const markColour = (t: Task) =>
@@ -10,26 +11,6 @@ export const markColour = (t: Task) =>
   : t.status === "done" ? stageColour.merge
   : t.status === "queued" ? colour.dim
   : stageColour[t.stage];
-
-/** Finished and dropped tasks leave the line, so it shows only work in progress. */
-const finished = (t: Task) => t.status === "done" || t.status === "dropped";
-
-/** Lays chips out in rows: tasks waiting on you first, at most two rows, then "+N". */
-export function chipRows(tasks: Task[], perRow: number): { rows: Task[][]; more: number } {
-  const rank = (t: Task) => (t.status === "needs-you" ? 0 : t.status === "blocked" ? 1 : t.status === "queued" ? 3 : 2);
-  const sorted = [...tasks].sort((a, b) => rank(a) - rank(b));
-  const max = perRow * 2;
-  const shown = sorted.length > max ? sorted.slice(0, max - 1) : sorted;
-  const rows: Task[][] = [];
-  for (let i = 0; i < shown.length; i += perRow) rows.push(shown.slice(i, i + perRow));
-  return { rows, more: sorted.length - shown.length };
-}
-
-/** Shortens s to n columns with an ellipsis. */
-const clip = (s: string, n: number) => (n <= 0 ? "" : s.length > n ? s.slice(0, n - 1) + "…" : s);
-
-/** The panel's text width: its 40 columns less the rule and the padding. */
-const ROOM = 37;
 
 /** The IDs that fit in room columns, one space apart, and how many are left over for "+N". */
 export function fitIds(ids: string[], room: number): { shown: string[]; more: number } {
@@ -44,128 +25,153 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
 const spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const CHIP = 6;
-/** Node, space, stage name padded to the longest ("review"), two spaces. */
-const LABEL = 2 + 6 + 2;
+/** The rail's width, wide and narrow. Under RAIL_MIN_COLUMNS it's gone. */
+export const RAIL_WIDE = 36;
+export const RAIL_NARROW = 28;
+export const RAIL_WIDE_COLUMNS = 120;
+export const RAIL_MIN_COLUMNS = 90;
+/** The rail's width at a terminal width: 0 when it's hidden. */
+export const railWidth = (columns: number) => (columns >= RAIL_WIDE_COLUMNS ? RAIL_WIDE : columns >= RAIL_MIN_COLUMNS ? RAIL_NARROW : 0);
 
-/** The ID's colour: tasks waiting on you and blocked tasks stand out, queued ones recede. */
+export const RUNNING_CAP = 6;
+export const QUEUED_CAP = 2;
+
+export type Groups = { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] };
+
+/** The first n tasks, and the rest. The selected task always has a row, in the last place if it would fall past the cap. */
+function capped(tasks: Task[], n: number, selected: string | null | undefined) {
+  if (tasks.length <= n) return { shown: tasks, more: [] as Task[] };
+  const at = tasks.findIndex((t) => t.id === selected);
+  const shown = at >= n ? [...tasks.slice(0, n - 1), tasks[at]!] : tasks.slice(0, n);
+  return { shown, more: tasks.filter((t) => !shown.includes(t)) };
+}
+
+/** What the rail shows: each group's rows, and the tasks left out behind a "+ N more" line. Done has rows only when shown. */
+export function railLayout(groups: Groups, showDone: boolean, selected?: string | null) {
+  return {
+    waiting: groups.waiting,
+    running: capped(groups.running, RUNNING_CAP, selected),
+    queued: capped(groups.queued, QUEUED_CAP, selected),
+    finished: showDone ? groups.finished : [],
+  };
+}
+
+/** Five cells, one per stage: ━ for the stages passed, the task's mark at its stage, · for the stages to come. */
+export function track(t: Task, markOf: string): string {
+  const at = stages.indexOf(t.stage);
+  return stages.map((_, i) => (i < at ? "━" : i === at ? markOf : "·")).join("");
+}
+
+/** What a message wants, short: its title without the "ID title - " in front. */
+export function askOf(task: Task, message: Message): string {
+  const prefix = `${task.id} ${task.title} - `;
+  const what = message.title.startsWith(prefix) ? message.title.slice(prefix.length) : message.title.includes(" - ") ? message.title.slice(message.title.lastIndexOf(" - ") + 3) : message.title;
+  return what.replace(/\s+/g, " ").trim();
+}
+
+/** The tasks a queued task still waits on: its `after` tasks that aren't done. */
+const waitsOn = (t: Task, all: Task[]) => (t.after ?? []).filter((id) => all.some((x) => x.id === id && x.status !== "done"));
+
+/** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
+const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
+
+const rowId = (task: string) => "task-row-" + task;
 const idColour = (t: Task) =>
-  t.status === "needs-you" ? colour.needsYou : t.status === "blocked" ? colour.blocked : t.status === "queued" ? colour.dim : colour.text;
-
-function Chip(props: { task: Task; selected?: string; frame: Accessor<number>; onOpen?: (id: string) => void }) {
-  // The selected chip sits on a band, as the selected task does in the Tasks tab.
-  const bg = () => (props.selected === props.task.id ? (colour.band ?? colour.faint) : undefined);
-  return (
-    <text wrapMode="none" onMouseDown={() => props.onOpen?.(props.task.id)}>
-      {/* A task being worked spins, so you can see at a glance what's moving. */}
-      <span style={{ fg: markColour(props.task), bg: bg() }}>{beingWorked(props.task) ? spin[props.frame() % spin.length] : mark[props.task.status]}</span>
-      <span style={{ fg: bg() ? colour.text : idColour(props.task), bg: bg(), attributes: bg() ? TextAttributes.BOLD : 0 }}>{" " + props.task.id}</span>
-      <span>{"".padEnd(Math.max(1, CHIP - 2 - props.task.id.length))}</span>
-    </text>
-  );
-}
-
-/** How many chips fit on a station's row. */
-const perRow = (width: number) => Math.max(1, Math.floor((width - LABEL) / CHIP));
-
-/** The tasks you can select, row by row as the panel shows them: each station's chip rows in the Factory, one task a row in the Dashboard. */
-export function panelGrid(tasks: Task[], view: "factory" | "dashboard", width: number): string[][] {
-  if (view === "dashboard") return tasks.map((t) => [t.id]);
-  return stages.flatMap((s) => chipRows(tasks.filter((t) => t.stage === s && !finished(t)), perRow(width)).rows.map((r) => r.map((t) => t.id)));
-}
+  t.status === "needs-you" ? colour.needsYou : t.status === "blocked" ? colour.blocked : t.status === "queued" || t.status === "dropped" ? colour.dim : colour.text;
 
 /**
- * Moves the selection on the grid. Left and right go along the row and on to the next or previous row; up and down
- * go to the row above or below, keeping the column where they can.
+ * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
+ * folded to its header until shown. Each row is the mark, the ID, the title and a five-cell track. Wide rails give a
+ * task that needs you a second line saying what it wants, and a queued task one saying why it waits.
+ * `width` is the text width inside the rail.
  */
-export function moveOnGrid(grid: string[][], from: string | undefined, dir: "left" | "right" | "up" | "down"): string | undefined {
-  const flat = grid.flat();
-  if (!flat.length) return undefined;
-  const r = grid.findIndex((row) => row.includes(from ?? ""));
-  if (r === -1) return flat[0];
-  const c = grid[r]!.indexOf(from!);
-  if (dir === "left" || dir === "right") {
-    const i = flat.indexOf(from!) + (dir === "right" ? 1 : -1);
-    return flat[Math.max(0, Math.min(flat.length - 1, i))];
-  }
-  const row = grid[r + (dir === "down" ? 1 : -1)];
-  return row ? row[Math.min(c, row.length - 1)] : from;
-}
-
-function Station(props: { stage: Stage; tasks: Task[]; width: number; selected?: string; last: boolean; frame: Accessor<number>; onOpen?: (id: string) => void }) {
-  const layout = () => chipRows(props.tasks, perRow(props.width));
-  const active = () => props.tasks.length > 0;
-  const rail = () => (props.last ? " " : "│");
-  return (
-    <box flexDirection="column">
-      <box flexDirection="row">
-      <text wrapMode="none">
-        <span style={{ fg: active() ? stageColour[props.stage] : colour.faint }}>{active() ? "●" : "○"}</span>
-        <span style={{ fg: active() ? stageColour[props.stage] : colour.dim, attributes: active() ? TextAttributes.BOLD : 0 }}>{" " + props.stage.padEnd(8)}</span>
-      </text>
-        <For each={layout().rows[0] ?? []}>{(t) => <Chip task={t} selected={props.selected} frame={props.frame} onOpen={props.onOpen} />}</For>
-        <Show when={layout().rows.length === 1 && layout().more > 0}><text fg={colour.dim} wrapMode="none">{"+" + layout().more}</text></Show>
-      </box>
-      <Show when={layout().rows[1]}>
-        {(row) => (
-          <box flexDirection="row">
-            <text fg={colour.faint} wrapMode="none">{rail().padEnd(LABEL)}</text>
-            <For each={row()}>{(t) => <Chip task={t} selected={props.selected} frame={props.frame} onOpen={props.onOpen} />}</For>
-            <Show when={layout().more > 0}><text fg={colour.dim} wrapMode="none">{"+" + layout().more}</text></Show>
-          </box>
-        )}
-      </Show>
-    </box>
-  );
-}
-
-export function Factory(props: { tasks: Task[]; width: number; selected?: string; onOpen?: (id: string) => void }) {
-  // One timer for every spinning chip.
+export function Rail(props: {
+  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void;
+}) {
+  // One timer for every spinning mark.
   const [frame, setFrame] = createSignal(0);
-  const timer = setInterval(() => { if (props.tasks.some(beingWorked)) setFrame((n) => n + 1); }, 80);
+  const timer = setInterval(() => { if (props.tasks.some((t) => t.status === "working")) setFrame((n) => n + 1); }, 80);
   onCleanup(() => clearInterval(timer));
-  const done = () => props.tasks.filter((t) => t.status === "done");
-  const dropped = () => props.tasks.filter((t) => t.status === "dropped");
-  // The footer is one line: the IDs that fit, then "+N".
-  const ids = (ts: Task[]) => { const f = fitIds(ts.map((t) => t.id), ROOM - 10); return f.shown.join(" ") + (f.more ? " +" + f.more : ""); };
-  return (
-    <box flexDirection="column">
-      <For each={stages}>
-        {(s, i) => <Station stage={s} tasks={props.tasks.filter((t) => t.stage === s && !finished(t))} width={props.width} selected={props.selected} last={i() === stages.length - 1} frame={frame} onOpen={props.onOpen} />}
-      </For>
-      <Show when={done().length || dropped().length}>
-        <box flexDirection="column" marginTop={1}>
-          <Show when={done().length}>
-            <text><span style={{ fg: stageColour.merge }}>{"✓ "}</span><span style={{ fg: colour.dim }}>{"done".padEnd(8) + ids(done())}</span></text>
-          </Show>
-          <Show when={dropped().length}>
-            <text><span style={{ fg: colour.blocked }}>{"✗ "}</span><span style={{ fg: colour.dim }}>{"dropped".padEnd(8) + ids(dropped())}</span></text>
-          </Show>
-        </box>
-      </Show>
-    </box>
-  );
-}
 
-export function Dashboard(props: { tasks: Task[]; width: number; selected?: string; onOpen?: (id: string) => void }) {
-  // ID 5, stage 8, status 11 ("◆ needs-you") and a space, then the title takes what's left.
-  const titleWidth = () => Math.max(6, Math.min(props.width, ROOM) - 25);
+  const layout = () => railLayout(props.groups, props.showDone, props.selected);
+  const rows = () => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; };
+  const idWidth = () => Math.max(2, ...rows().map((t) => t.id.length));
+
+  const Row = (p: { t: Task }) => {
+    const on = () => p.t.id === props.selected;
+    const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
+    const markOf = () => (p.t.status === "working" ? spin[frame() % spin.length]! : mark[p.t.status]);
+    const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
+    const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
+    const second = () => {
+      if (!props.wide) return undefined;
+      if (p.t.status === "queued") { const ids = waitsOn(p.t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
+      return props.groups.waiting.includes(p.t) ? props.asks[p.t.id] : undefined;
+    };
+    const cells = () => [...track(p.t, markOf())];
+    const cellColour = (i: number) => {
+      const at = stages.indexOf(p.t.stage);
+      return i < at ? stageColour[stages[i]!] : i === at ? markColour(p.t) : colour.faint;
+    };
+    return (
+      <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
+        <text wrapMode="none">
+          <span style={{ fg: markColour(p.t), bg: bg() }}>{markOf() + " "}</span>
+          <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
+          <span style={{ bg: bg() }}>{" "}</span>
+          <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, titleWidth()), titleWidth())}</span>
+          <span style={{ bg: bg() }}>{" "}</span>
+          <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
+        </text>
+        <Show when={second()}>{(s) => <text fg={colour.dim} wrapMode="none">{"  " + clip(s(), props.width - 2)}</text>}</Show>
+      </box>
+    );
+  };
+
+  const Header = (p: { title: string; count: number; colour: string; hint?: string; first: boolean }) => (
+    <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}>{clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}</text>
+  );
+  /** "+ 3 more T8 T9 T10": the IDs that fit. */
+  const More = (p: { tasks: Task[] }) => {
+    const head = () => "+ " + p.tasks.length + " more";
+    const ids = () => fitIds(p.tasks.map((t) => t.id), props.width - head().length - 1).shown.join(" ");
+    return <text fg={colour.dim} wrapMode="none">{clip(head() + (ids() ? " " + ids() : ""), props.width)}</text>;
+  };
+
+  const g = () => props.groups;
+  const l = layout;
+  const none = () => g().waiting.length + g().running.length + g().queued.length + g().finished.length === 0;
+  let list: ScrollBoxRenderable | undefined;
+  // Where the selected row sits, so the list follows it when it moves, and otherwise stays where you scrolled it.
+  const place = () => rows().findIndex((t) => t.id === props.selected);
+  createEffect(on([() => props.selected, place], ([id, at]) => {
+    const box = list;
+    if (!box || !id || at < 0) return;
+    // The first row scrolls to the top, so its group's header shows too.
+    box.afterLayout(() => (at === 0 ? box.scrollTo(0) : box.scrollChildIntoView(rowId(id))));
+  }));
+  // A scrollbox, because a plain column that's too tall squeezes its one-line texts to nothing.
   return (
-    <box flexDirection="column">
-      <text fg={colour.dim} wrapMode="none">{"ID   STAGE   STATUS      TASK"}</text>
-      <For each={props.tasks}>
-        {(t) => (
-          <text fg={colour.text} wrapMode="none" onMouseDown={() => props.onOpen?.(t.id)}>
-            <span >{t.id.padEnd(5)}</span>
-            <span style={{ fg: stageColour[t.stage] }}>{t.stage.padEnd(8)}</span>
-            <span style={{ fg: markColour(t) }}>{(mark[t.status] + " " + t.status).padEnd(12)}</span>
-            <span >{clip(t.title, titleWidth())}</span>
-          </text>
-        )}
-      </For>
-      <Show when={props.tasks.length === 0}>
-        <text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text>
+    <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
+      <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
+      <Show when={g().waiting.length}>
+        <Header title="◆ Needs you" count={g().waiting.length} colour={colour.needsYou} first />
+        <For each={l().waiting}>{(t) => <Row t={t} />}</For>
       </Show>
-    </box>
+      <Show when={g().running.length}>
+        <Header title="Running" count={g().running.length} colour={colour.dim} first={g().waiting.length === 0} />
+        <For each={l().running.shown}>{(t) => <Row t={t} />}</For>
+        <Show when={l().running.more.length}><More tasks={l().running.more} /></Show>
+      </Show>
+      <Show when={g().queued.length}>
+        <Header title="Queued" count={g().queued.length} colour={colour.dim} first={g().waiting.length + g().running.length === 0} />
+        <For each={l().queued.shown}>{(t) => <Row t={t} />}</For>
+        <Show when={l().queued.more.length}><More tasks={l().queued.more} /></Show>
+      </Show>
+      <Show when={g().finished.length}>
+        <Header title="Done" count={g().finished.length} hint={props.showDone ? "d to hide" : "d to show"} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
+        <For each={l().finished}>{(t) => <Row t={t} />}</For>
+      </Show>
+    </scrollbox>
   );
 }

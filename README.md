@@ -165,11 +165,10 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `c` | Show the open task's cost by stage |
-| `v` | Switch the task panel between Factory and Dashboard |
 | `!` | Run a shell command from the chat |
 | `/` | List slash commands in the chat |
 
-On the chat, keys type into the input. Click the task panel to use keys there.
+On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing.
 
 Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
 

@@ -5,7 +5,7 @@ import { createModel } from "../src/tui/model.ts";
 import { heavyTasks, loadHeavyDemo } from "../src/tui/demo.ts";
 import { fitIds } from "../src/tui/panel.tsx";
 
-// A heavy run at every width: the heavy demo, with 26 tasks, long titles, a full Tasks tab and tokens in the millions.
+// A heavy run at every width: the heavy demo, with 32 tasks, long titles, a full Tasks tab and tokens in the millions.
 // A one-line element that wraps, or that is cut with no "…", fails the test.
 
 const open: { renderer: { destroy(): void } }[] = [];
@@ -25,15 +25,6 @@ test("the done footer shows what fits, then +N", () => {
   expect(f.shown.join(" ").length + 1 + String(f.more).length + 1).toBeLessThanOrEqual(27);
   expect(f.shown.length + f.more).toBe(12);
   expect(fitIds(["T1", "T2"], 27)).toEqual({ shown: ["T1", "T2"], more: 0 });
-});
-
-test("the dashboard keeps a space between the status and the title", async () => {
-  const model = heavy();
-  model.toggleView();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
-  open.push(t);
-  await t.renderOnce();
-  expect(t.captureCharFrame()).toMatch(/◆ needs-you Rework/);
 });
 
 type Node = { constructor: { name: string }; getChildren?: () => Node[]; plainText?: string; virtualLineCount?: number; width?: number; lineInfo?: { maxLineWidth?: number }; wrapMode?: string };
@@ -70,8 +61,6 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   expanded: { setup: (m) => { m.openThread("T2"); m.toggleTools(); } },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
   finished: { setup: (m) => m.openThread("T1") },
-  factory: {},
-  dashboard: { setup: (m) => m.toggleView() },
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
@@ -106,6 +95,24 @@ for (const width of [80, 100, 130, 170]) {
         // Where the two reviewers don't fit, the models are cut with … and nothing else is.
         if (width < 100) expect(f).toMatch(/claude\/claude-opus-5-5, codex\/\S*…/);
       }
+      // The rail at 120 columns and up is 36 wide, from 90 it is 28, and under 90 there is none. Both screens show it.
+      if (name === "chat" || name === "tasks") {
+        const f = t.captureCharFrame();
+        const lines = f.split("\n");
+        const at = lines[1]!.indexOf("│");
+        if (width < 90) expect(f).not.toMatch(/Needs you {2}\d/);
+        else {
+          expect(width - at).toBe(width >= 120 ? 36 : 28);
+          expect(f).toMatch(/◆ Needs you {2}\d+/);
+          expect(f).toMatch(/Running {2}\d+/);
+          // Running caps at 6, with a "+ N more" line.
+          expect(f).toMatch(/\+ \d+ more/);
+          // Every title is cut with … and the track keeps its five cells.
+          expect(f).toMatch(/Rework the[^│\n]*… .{5}/);
+          if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
+          else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
+        }
+      }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
       if (name === "history") expect(t.captureCharFrame().split("\n")[3]).toMatch(/^ \S+ → .*… · waiting on you/);
@@ -139,5 +146,26 @@ for (const width of [80, 100, 130, 170]) {
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( · 100% context)? ─/);
+  });
+}
+
+// A tall terminal, so the whole rail shows: every group, both caps, and the second lines.
+for (const width of [100, 130, 170]) {
+  test(`the whole rail at ${width} columns has its groups, caps and second lines`, async () => {
+    const model = heavy();
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
+    open.push(t);
+    await t.renderOnce();
+    await Bun.sleep(10);
+    await t.renderOnce();
+    expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+    const f = t.captureCharFrame();
+    const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
+    expect(rail).toMatch(/◆ Needs you {2}11/);
+    expect(rail).toMatch(/Running {2}10.*\n(.*\n){6}.*\+ 4 more T26/);
+    expect(rail).toMatch(/Queued {2}4.*\n(.*\n){2,4}.*\+ 2 more T31 T32/);
+    expect(rail).toMatch(/Done {2}7 · d to show/);
+    if (width >= 120) { expect(rail).toContain("waits on T16"); expect(rail).toContain("waits on T27, T28"); }
+    else expect(rail).not.toContain("waits on");
   });
 }

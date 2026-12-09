@@ -41,12 +41,10 @@ export type ChatItem =
 
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
 export type Screen = "chat" | "tasks";
-/** Where keys go on the chat screen: the input, or the task panel beside it. */
-export type Focus = "input" | "panel";
-export type PanelView = "factory" | "dashboard";
+/** Where keys go on the chat screen: the input, or the rail beside it. */
+export type Focus = "input" | "rail";
 
 export type State = {
-  view: PanelView;
   planning: boolean;
   busy: boolean;
   /** The tokens in the orchestrator's context window now. 0 until its agent reports them. Not saved. */
@@ -68,7 +66,7 @@ export type State = {
   focus: Focus;
   /** Writing a reply in a thread. Otherwise Tasks reads, and single keys answer. */
   replying: boolean;
-  /** The task selected in the task panel, by ID. */
+  /** The task selected in the rail, by ID. */
   selectedTask: string | null;
   /** What each task's current agent is doing now: its tool calls. Not saved. */
   feeds: Record<string, FeedItem[]>;
@@ -106,7 +104,7 @@ function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    view: "factory", planning: true, busy: false, tokens: 0, halted: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -184,7 +182,6 @@ export function createModel(init: Partial<State> = {}) {
     setReplying(b: boolean) { set("replying", b); if (b) set("breakdown", false); },
     /** c: the open thread's tokens and models by stage, and back. */
     toggleBreakdown() { set("breakdown", !state.breakdown); },
-    toggleView() { set("view", (v) => (v === "factory" ? "dashboard" : "factory")); },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
@@ -394,7 +391,7 @@ export function createModel(init: Partial<State> = {}) {
       }));
     },
     setFocus(focus: Focus) { set("focus", focus); },
-    /** Picks a task in the panel by its ID, as a click does. */
+    /** Picks a task in the rail by its ID, as a click does. */
     selectTask(id: string) { set("selectedTask", id); },
   };
 }

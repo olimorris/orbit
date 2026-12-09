@@ -69,7 +69,7 @@ Every glyph is one cell wide. No emoji.
 | --- | --- |
 | 120 columns and up | 36 columns, two lines for each task that needs you |
 | 90 to 119 | 28 columns, one line per task |
-| Under 90 | Gone. The strip replaces it, and the Tasks tab is a full-width list |
+| Under 90 | Gone. The strip replaces it, and the Tasks tab is a full-width list. Until the strip is built: no list, `j`/`k` move between threads, and the thread header shows the position |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running |
 
 ## Parts
@@ -78,14 +78,16 @@ Every glyph is one cell wide. No emoji.
 
 One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`). Right: the run state, tokens against the run budget, `? keys`. A state that stops work (halted, budget spent, reloading, supervisor out of date) replaces the run state. Shrinks by dropping tokens, then queued, then the words beside the counts.
 
-### Rail (planned)
+### Rail
 
-Every task, in one place, the same in the chat and in Tasks. It replaces the Factory and the Dashboard. Groups: Needs you, Running, Queued, Done.
+Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done.
 
 - A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
 - The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
 - At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). Queued tasks get one saying why they wait (`waits on T3`).
-- Needs you always shows in full. Running shows up to 6, then `+ N more` and their IDs. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it.
+- Needs you always shows in full. Running shows up to 6, then `+ N more` and the IDs that fit. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past a cap.
+- On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
+- The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
 
 ### Strip (planned)
 
@@ -123,11 +125,6 @@ One line above the input. Only the keys that work right now. Keys that answer th
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut.
 - What you type is one line now. Planned: it grows to 6 lines, then scrolls inside itself, and the rule shows the line count.
 - A pasted image is `[Image N]`. Planned: pasted text over 10 lines is `[Pasted N lines]`. The agent gets the whole text.
-
-### Factory and Dashboard (current, replaced by the rail)
-
-- A station's second row and the done and dropped footers end in `+N`.
-- The Dashboard's rows cut the title with `…`.
 
 ## Overflow
 
