@@ -8,7 +8,7 @@ import { colour, stageColour, stages } from "./theme.ts";
 import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
-import { diffSpec, parseSpec, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
+import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
@@ -58,7 +58,7 @@ export type SpecItem = {
  * A thread's events as items, in time order. A stage move is a stage line, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
- * tool calls, the folded-tools line and the worker's progress lines, and keeps the rest.
+ * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
  */
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
   const out: ThreadItem[] = [];
@@ -101,7 +101,10 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   }
   else if (tools.length) out.push({ kind: "fold", tools: tools.flatMap((f) => (f.kind === "tool" ? [{ title: f.title, status: f.status }] : [])) });
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
-  return quiet ? out.filter((i) => i.kind !== "progress") : out;
+  if (!quiet) return out;
+  // Quiet folds the spec to one line unless it's the thing waiting on you.
+  const specAsk = waiting?.id.split("-")[1] === "spec";
+  return out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -258,11 +261,22 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
   );
 }
 
-/** The status fitted to the width. Where the task stands stays whole, so the history is cut first. */
-export function fitStatus(task: Task, events: ThreadEvent[], width: number): string {
-  const full = taskStatus(task, events);
-  if (Bun.stringWidth(full) <= width) return full;
+/**
+ * The status line's parts, less what the header already says. Line 2 says where the task stands, and the live line
+ * says a working task's step, so only a standing with more in it stays ("blocked: …", "done PR …", "queued after T3").
+ * A history of one stage and no rounds is the ladder again, so it goes too.
+ */
+export function headerStatusParts(task: Task, events: ThreadEvent[]): { happened: string; stands: string } {
   const { happened, stands } = statusParts(task, events);
+  const bare = task.status === "working" || ["waiting on you", "queued", "blocked", "done", "dropped"].includes(stands);
+  return { happened: /→|,/.test(happened) ? happened : "", stands: bare ? "" : stands };
+}
+
+/** The status fitted to the width. Where the task stands stays whole, so the history is cut first. Empty when the header says it all. */
+export function fitStatus(task: Task, events: ThreadEvent[], width: number): string {
+  const { happened, stands } = headerStatusParts(task, events);
+  const full = [happened, stands].filter(Boolean).join(" · ");
+  if (Bun.stringWidth(full) <= width || !stands) return clip(full, width);
   const tail = " · " + stands;
   const room = width - Bun.stringWidth(tail);
   if (happened && room > 0) return clip(happened, room) + tail;
@@ -272,7 +286,8 @@ export function fitStatus(task: Task, events: ThreadEvent[], width: number): str
 
 /** The line under the header: what has happened to the task and where it stands. It never wraps. */
 export function ThreadStatus(props: { task: Task; events?: ThreadEvent[]; width: number }) {
-  return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{fitStatus(props.task, props.events ?? [], props.width)}</text>;
+  const text = () => fitStatus(props.task, props.events ?? [], props.width);
+  return <Show when={text()}><text fg={colour.dim} wrapMode="none" flexShrink={0}>{text()}</text></Show>;
 }
 
 /** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */
@@ -385,6 +400,27 @@ function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined;
  * One version of the spec. An earlier one is a dim line. The latest is its label line, its prose and criteria, its owned
  * paths one per line, then its checks one per line. What changed since the version before has a `+` or `-` gutter mark.
  */
+/**
+ * A spec's prose, a section at a time. Ratchet draws each heading itself, in the markdown heading style, so the text
+ * sits right under it as the criteria, owned paths and checks do. Markdown would put a blank line between them.
+ */
+function SpecProse(props: { text: string; width: number }) {
+  const sections = () => props.text.split(/^(?=#{1,6} )/m).map((s) => {
+    const m = /^#{1,6} (.*)\n?([\s\S]*)$/.exec(s);
+    return m ? { head: m[1]!.trim(), body: m[2]!.trim() } : { head: "", body: s.trim() };
+  });
+  return (
+    <For each={sections()}>
+      {(s) => (
+        <>
+          <Show when={s.head}><text fg={stageColour.plan} attributes={TextAttributes.BOLD} wrapMode="none">{clip(s.head, props.width)}</text></Show>
+          <Show when={s.body}><Md text={s.body} width={props.width} /></Show>
+        </>
+      )}
+    </For>
+  );
+}
+
 function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
   const it = () => props.item;
   const added = () => new Set(it().diff?.added);
@@ -395,7 +431,7 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
         <text fg={colour.dim} wrapMode="none">{clip(it().label, props.width)}</text>
         <For each={it().spec.blocks}>
           {(b) => (
-            <Show when={b.kind === "criteria" ? b : undefined} fallback={<Md text={(b as { text: string }).text} width={props.width} />}>
+            <Show when={b.kind === "criteria" ? b : undefined} fallback={<SpecProse text={(b as { text: string }).text} width={props.width} />}>
               {(c) => {
                 const items = () => (c() as { items: Criterion[] }).items;
                 const first = () => it().spec.criteria.indexOf(items()[0]!);

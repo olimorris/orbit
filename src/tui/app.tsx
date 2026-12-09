@@ -9,9 +9,9 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, type SlashCommand } from "./model.ts";
 import type { Task, ToolSummary } from "./model.ts";
-import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, railWidth } from "./panel.tsx";
+import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
@@ -99,6 +99,8 @@ function createMarkdownStyle() {
     const s = SyntaxStyle.fromStyles({
     default: { fg: colour.text },
     "markup.heading": { fg: stageColour.plan, bold: true },
+    // The markdown grammar tags a heading with its level, and the style doesn't fall back to "markup.heading".
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => ["markup.heading." + n, { fg: stageColour.plan, bold: true }])),
     "markup.strong": { fg: colour.text, bold: true },
     "markup.italic": { fg: colour.text, italic: true },
     "markup.raw": { fg: stageColour.build },
@@ -319,6 +321,16 @@ function ToolLine(props: { item: ToolRef; width: number }) {
   );
 }
 
+/** A chat item that keeps to one line: a tool call, or a run of the same notice. A lone notice wraps like prose. */
+const oneLiner = (x: ChatItem) => x.kind === "tool" || (x.kind === "notice" && (x.ids?.length ?? 0) > 1);
+
+/** A run of the same notice in one line: the tasks first, as many as fit in a third of it, then what happened to each. */
+export function mergedNotice(ids: string[], text: string, width: number): string {
+  const { shown, more } = fitIds(ids, Math.max(8, Math.floor(width / 3)));
+  const who = shown.join(" ") + (more ? ` +${more}` : "");
+  return clip(`${who} · ${noticeShape(text)}`, width);
+}
+
 /** One background step. With a width, it stays on one line and is cut with …, like a list row. */
 export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
@@ -351,7 +363,7 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
         {(it) => (
           <text fg={colour.dim} wrapMode={wrap()}>
             <span style={{ fg: it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim }}>{it().tone === "good" ? "✓ " : it().tone === "bad" ? "✗ " : "· "}</span>
-            {fit(it().text)}
+            {props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, it().text, props.width - 2) : fit(it().text)}
           </text>
         )}
       </Match>
@@ -901,7 +913,7 @@ export function App(props: AppProps) {
                     <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                       <Index each={g().entries}>
                         {(e) => (
-                          <Show when={e().folded || e().earlier} fallback={<ActivityLine item={s.items[e().at]!} width={s.items[e().at]!.kind === "tool" ? chatWidth() - 2 : undefined} />}>
+                          <Show when={e().folded || e().earlier} fallback={<ActivityLine item={s.items[e().at]!} width={oneLiner(s.items[e().at]!) ? chatWidth() - 2 : undefined} />}>
                             <ActivityLine item={e().folded ? { kind: "fold", tools: s.items.flatMap((x) => (x.kind === "tool" && x.turn === e().turn ? [{ title: x.title, status: x.status }] : [])) } : { kind: "earlier", n: e().earlier! }} width={chatWidth() - 2} />
                           </Show>
                         )}

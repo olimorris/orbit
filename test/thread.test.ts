@@ -87,12 +87,18 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
 });
 
 test("a narrow status keeps the cut marker for as long as it fits beside where the task stands", () => {
-  const fit = (width: number) => fitStatus(task("needs-you"), moves, width);
-  const stands = "waiting on you";
+  const fit = (width: number) => fitStatus(task("blocked", { note: "tests fail" }), moves, width);
+  const stands = "blocked: tests fail";
   expect(fit(stands.length + 4)).toBe("… · " + stands);
   expect(fit(stands.length + 3)).toBe("…· " + stands);
   expect(fit(stands.length + 2)).toBe(stands);
-  expect(fit(8)).toBe("waiting…");
+  expect(fit(8)).toBe("blocked…");
+});
+
+test("the header's status line leaves out what the header says: a working task's step, a bare standing, one stage", () => {
+  expect(fitStatus(task("working"), [move("build")], 80)).toBe("");
+  expect(fitStatus(task("needs-you"), moves, 80)).not.toContain("waiting on you");
+  expect(fitStatus(task("done", { pr: "https://x/pull/1" }), [move("build")], 80)).toBe("done PR https://x/pull/1");
 });
 
 const ev = (e: object, at: number) => ({ ...e, at }) as ThreadEvent;
