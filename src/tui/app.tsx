@@ -442,9 +442,6 @@ export function Item(props: { item: ChatItem; model: Model; youBg?: string; last
       <Match when={props.item.kind === "orchestrator" && props.item}>
         {(it) => <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />}
       </Match>
-      <Match when={props.item.kind === "tool" && props.item}>
-        {(it) => <text fg={colour.dim}>{"  " + (it().status === "completed" ? "✓" : it().status === "failed" ? "✗" : "·") + " " + it().title}</text>}
-      </Match>
       <Match when={props.item.kind === "warning" && props.item}>
         {(it) => <text fg={colour.needsYou} marginTop={1}>{"⚠ " + it().text}</text>}
       </Match>

@@ -75,7 +75,7 @@ export type ToolLine = { time: string; verb: string; target: string; gap: string
  */
 export function toolLine(item: ToolRef, width: number): ToolLine {
   const { verb: word, target: raw } = splitTool(item.title);
-  const verb = clip(word, 12);
+  const verb = word;
   const time = item.at === undefined ? "" : clock(item.at) + " ";
   const { text: result, failed } = toolResult(item.status);
   // A space after the verb and one before the result, at least.

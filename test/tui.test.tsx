@@ -1230,26 +1230,29 @@ test("pressing a opens the next waiting task's thread", async () => {
   expect(t.model.state.thread).toBe(others[0]!);
 });
 
+/** A frame with the spinner frozen, so a tick between two captures is no difference. */
+const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
+
 test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   const t = await setup(130);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   // Nothing new in T3, so it opens at the bottom.
   t.model.loadSeen({ T3: Date.now() + 1000 });
   await toTasks(t);
-  const bottom = t.captureCharFrame();
+  const bottom = still(t.captureCharFrame());
   expect(bottom).toContain("line 59");
   t.mockInput.pressKey("u", { ctrl: true });
   await settle(t);
-  const up = t.captureCharFrame();
+  const up = still(t.captureCharFrame());
   expect(up).not.toBe(bottom);
   expect(up).not.toContain("line 59");
   t.mockInput.pressKey("u", { ctrl: true });
   await settle(t);
-  const up2 = t.captureCharFrame();
+  const up2 = still(t.captureCharFrame());
   expect(up2).not.toBe(up);
   t.mockInput.pressKey("d", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).toBe(up);
+  expect(still(t.captureCharFrame())).toBe(up);
   expect(t.model.state.thread).toBe("T3");
 });
 
