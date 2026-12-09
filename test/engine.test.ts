@@ -1,4 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -1362,4 +1363,30 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
   };
   await store.save(task);
   expect(await store.load("T1")).toEqual(task);
+});
+
+test("a halt stops a task without a card, and lifting it carries the task on", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  halt(repo);
+  // Ratchet closed while T1 was working, under a halt: it waits, with nothing for you to answer.
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "working", owned: ["src"] });
+  await h.engine.resume();
+  expect(h.tasks.get("T1")).toMatchObject({ status: "blocked", halted: true });
+  expect(h.tasks.get("T1")?.note).toContain("carries on when the halt is lifted");
+  expect(h.cards).toEqual([]);
+  lift(repo);
+  await h.engine.lifted();
+  expect(h.tasks.get("T1")?.halted).toBeUndefined();
+  expect(h.tasks.get("T1")?.status).not.toBe("blocked");
+  expect(h.notices).toContain("Halt lifted. T1 carries on from where it was.");
+});
+
+test("a task a halt stopped carries on at start when the halt was lifted while Ratchet was closed", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by ratchet halt." });
+  await h.engine.resume();
+  expect(h.cards).toEqual([]);
+  expect(h.tasks.get("T1")?.status).not.toBe("blocked");
 });

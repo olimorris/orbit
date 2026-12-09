@@ -54,11 +54,13 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   tasks: { setup: (m) => m.toggleScreen() },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
-  thread: { setup: (m) => m.openThread("T2"), height: 54 },
+  thread: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 54 },
   // Enough rounds that the status line is wider than any thread.
   history: { setup: (m) => {
     for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
-    m.setTasks(tasks.map((t) => ({ ...t, status: t.id === "T2" ? "needs-you" : t.status })));
+    // No ask open, so the status line shows: with an ask the dock says it all.
+    m.answer("yes", "approved", "T2-review-2");
+    m.setTasks(tasks.map((t) => ({ ...t, status: t.id === "T2" ? "working" : t.status })));
     m.openThread("T2");
   } },
   // Threads open quiet. Full shows the tool calls (folded, or listed after ctrl+t) and the worker's progress lines.
@@ -74,7 +76,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
   // The dock: a held PR (T2), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
-  held: { setup: (m) => m.openThread("T2") },
+  held: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); } },
   block: { setup: (m) => m.openThread("T8") },
   "revised spec": { setup: (m) => m.openThread("T7") },
   working: { setup: (m) => { m.setQuiet(false); m.openThread("T24"); } },
@@ -140,7 +142,8 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).not.toMatch(/review · \d\d:\d\d · codex changes, claude pass.*tokens/);
       }
       // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
-      if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ◆ Needs you - /);
+      // With an ask open, the dock says it: the header doesn't.
+      if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Needs you - /);
       if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ● Planning/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
@@ -177,9 +180,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toMatch(/┃ checks {4}2 passed · 2 failed \(/);
         expect(f).toMatch(/┃ review {4}(changes|pass) · (low|medium) risk · (codex|claude)/);
         expect(f).toMatch(/┃ risk {6}medium/);
-        expect(f).toMatch(/┃ held by {3}/);
+        // Why it's held leads, as sentences that wrap. Then the evidence.
+        expect(f).toMatch(/┃ Checks test \(ubuntu-latest/);
+        expect(f).not.toMatch(/┃ held by/);
         // Lists stop at 3. Each cut ends in …, and the rest is counted.
-        expect(f.match(/┃ {11}\+ \d+ more · l for the full log/g)).toHaveLength(2);
+        expect(f.match(/┃ {11}\+ \d+ more · l for the full log/g)).toHaveLength(1);
         expect(f).toMatch(/┃ {1,}.*…/);
       }
       if (name === "block") {
@@ -255,10 +260,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toMatch(/\d\d:\d\d Run bun test test\/queue\.test\.ts .*… +✓/);
         expect(f).toMatch(/\d\d:\d\d Edit src\/engine\/queue\.ts +✗ failed/);
       }
-      // A failed check's message folds to one line in the thread: the pinned ask below shows its 47 errors as 3 and a count.
+      // Quiet shows the ask once, in the dock: its 47 errors as 3 and a count. The thread holds no card for it.
       if (name === "block") {
         const f = t.captureCharFrame();
-        expect(f).toMatch(/│ Needs you · From Ratchet · \d\d:\d\d · see below · build/);
+        expect(f).not.toContain("Needs you · From");
+        expect(f).toMatch(/┃ blocked · from Ratchet/);
         expect(f).not.toContain("more lines");
         expect(f.match(/│ src\/tui\/keys\.ts:\d+:7 - error/g)).toBeNull();
       }

@@ -307,7 +307,7 @@ export async function startRuntime(opts: {
     model.setHalted(now);
     log("tui", now ? "halted" : "halt_lifted");
     if (now) { engine.halt(); model.notice("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
-    else { model.notice("Halt lifted. Retry the tasks it stopped in their threads."); void engine.pump(); }
+    else void engine.lifted();
   }, 2000);
 
   // Whether the orchestrator's session has reported its context size, and whether the chat has said it doesn't.

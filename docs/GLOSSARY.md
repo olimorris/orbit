@@ -166,7 +166,7 @@ The rules that decide whether a **Task**'s PR merges without the **User**.
 _Avoid_: merge gate (that's the code that applies the policy)
 
 **Halt**:
-Stopping the **Run** and turning merging off until the **User** lifts it.
+Stopping the **Run** and turning merging off until the **User** lifts it. A **Task** the halt stopped waits in line, with no question for the **User**, and carries on from where it was once the halt is lifted.
 
 **Budget**:
 The most tokens a **Task** or **Run** may spend, counting input and output. A **Run**'s count starts from the last budget reset.

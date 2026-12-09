@@ -19,7 +19,8 @@ import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
 
 async function setup(width: number, height = 30) {
-  const model = createModel();
+  // These tests read a thread's whole history, which is the full view. Quiet has tests of its own.
+  const model = createModel({ quiet: false });
   loadDemo(model);
   const sent: string[] = [];
   const decided: string[] = [];
@@ -1119,11 +1120,14 @@ test("a thread is stage lines by round, answered messages as one line, and the m
   expect(listed.findIndex((i) => i.kind === "earlier")).toBe(listed.findIndex((i) => i.kind === "tool") - 1);
   expect(threadItems([...events], messages, many.slice(0, 12), undefined, true).some((i) => i.kind === "earlier")).toBe(false);
 
-  // Quiet drops tool calls, the folded-tools line and progress lines, and keeps the rest.
+  // Quiet with an ask open is the last round's work and what was said since: the ask is in the dock.
   const withProgress = [...events, { kind: "progress", at: 8, stage: "build", role: "implement", text: "working" }, { kind: "result", at: 9, stage: "build", role: "implement", text: "Done." }] as const;
   for (const showTools of [true, false]) {
     const kinds = threadItems([...withProgress], messages, feed, undefined, showTools, undefined, true).map((i) => i.kind);
-    expect(kinds).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "result", "message"]);
+    expect(kinds).toEqual(["orchestrator", "result"]);
+    // With nothing open, quiet drops tool calls, the folded-tools line and progress lines, and keeps the rest.
+    const answered = messages.map((m) => ({ ...m, answer: { kind: "yes" as const, text: "approved" } }));
+    expect(threadItems([...withProgress], answered, feed, undefined, showTools, undefined, true).map((i) => i.kind)).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "result"]);
   }
   expect(threadItems([...withProgress], messages, feed).map((i) => i.kind)).toContain("progress");
 });
@@ -1261,8 +1265,8 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   expect(t.model.state.thread).toBe("T3");
 });
 
-/** The thread's first row: the one under its header (two lines), needed line, status line and the sticky row. */
-const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 5]!; };
+/** The thread's first row: the one under its header (two lines) and the sticky row. T3 has an ask open, so the dock says it, not the header. */
+const threadTop = (frame: string) => { const rows = frame.split("\n"); return rows[rows.findIndex((l) => /^ T\d+ /.test(l)) + 3]!; };
 /** T3 with 40 events you've seen and 40 you haven't. */
 const unread = async () => {
   const t = await setup(130);
@@ -1756,7 +1760,10 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
 
 test("the status line stays under the header in the cost view", async () => {
   const t = await setup(130, 24);
+  // With an ask open the dock says where the task stands, so answer it to see the status line.
+  t.model.answer("yes", "approved", t.model.waiting().find((x) => x.taskId === "T3")!.id);
   await toTasks(t);
+  t.model.openThread("T3");
   t.mockInput.pressKey("c");
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
@@ -1767,8 +1774,12 @@ test("the status line stays under the header in the cost view", async () => {
 
 test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
   const t = await setup(130, 24);
+  // With an ask open the dock says where the task stands, so answer it to see the status line.
+  t.model.answer("yes", "approved", t.model.waiting().find((x) => x.taskId === "T3")!.id);
   for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
   await toTasks(t);
+  t.model.openThread("T3");
+  await settle(t);
   const top = () => t.captureCharFrame().split("\n").slice(1, 5);
   const before = top();
   expect(before[0]).toContain("T3 ACP session wrapper");
@@ -2151,8 +2162,9 @@ test("a held PR shows its size, checks, reviewers, risk and the gate's reasons",
   const d = dockOf(task, msg("T1-merge-a", "merge", "T1 Add a - PR held for you"))!;
   expect(d.rows.map((r) => [r.label, r.text])).toEqual([
     ["size", "2 files · 950 lines"], ["checks", "1 passed · 1 failed (ci)"], ["risk", "low"],
-    ["held by", 'its risk is low (merge.maxRisk is "low")'], ["", 'merge.maxRisk is "none", so you merge every PR'],
   ]);
+  // Why it's held leads, as sentences.
+  expect(d.lead).toBe('Its risk is low (merge.maxRisk is "low"). merge.maxRisk is "none", so you merge every PR.');
 });
 
 test("a block shows the command, 3 errors, rounds and owned paths, and counts the rest", () => {

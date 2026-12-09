@@ -148,12 +148,14 @@ export function createModel(init: Partial<State> = {}) {
   const taskGroups = () => {
     // Tasks with an open message, then tasks whose status says they need you, so a blocked task never sits under Running.
     const asks = waitingTasks();
-    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !asks.includes(t.id)).map((t) => t.id)];
+    const paused = (t: Task) => t.status === "blocked" && !!t.halted;
+    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !paused(t) && !asks.includes(t.id)).map((t) => t.id)];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
     return {
       waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
-      running: state.tasks.filter((t) => !ids.includes(t.id) && !finished(t) && t.status !== "queued"),
-      queued: state.tasks.filter((t) => !ids.includes(t.id) && t.status === "queued"),
+      running: state.tasks.filter((t) => !ids.includes(t.id) && !finished(t) && t.status !== "queued" && !paused(t)),
+      // A task the halt stopped waits in line with the rest: it carries on when the halt is lifted.
+      queued: state.tasks.filter((t) => !ids.includes(t.id) && (t.status === "queued" || paused(t))),
       finished: state.tasks.filter((t) => !ids.includes(t.id) && finished(t)),
     };
   };

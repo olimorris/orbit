@@ -100,7 +100,7 @@ The rail under 90 columns: one line under the header, on both tabs. Every task a
 
 ### Thread header
 
-Up to four lines, each the main pane's width. The needed line and the status line stay under the ladder until the dock replaces them.
+Up to four lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line and the status line go.
 
 - Line 1: ID, title, then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
@@ -150,17 +150,21 @@ Spec v2 · 2 added, 1 removed
 
 ### Dock
 
-The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. A failed check's message folds to one line in the history (`Needs you · From Ratchet · 12:02 · see below · build`), since the dock shows its command, errors and cause.
+The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. In quiet it's the only place the ask shows. In full, a failed check's message folds to one line in the history (`Needs you · From Ratchet · 12:02 · see below · build`).
+
+Under the ask line comes the **lead**: why it waits on you, in sentences that wrap. A held PR's lead is the gate's reasons. A block with no failed check is its note. An ask with no evidence of its own, like a question, is its message, to six lines. Then only the evidence that helps decide: a failed check's command, errors, rounds and owned paths, a PR's size, checks, reviews, risk and link.
+
+A halt is your own call, so it never asks you anything: a task it stops waits under Queued (`◌`, dim, "stopped by the halt") and carries on when the halt is lifted.
 
 ```
 ┃ review ready · from Reviewers and the orchestrator
+┃ It changes 12340 lines (merge.maxLines is 800). Its risk is medium (merge.maxRisk is "low").
 ┃ size      148 files · 12k lines
 ┃ checks    2 passed · 2 failed (ci, e2e) · 1 pending
 ┃ review    changes · medium risk · codex
 ┃           pass · low risk · claude
 ┃ risk      medium
-┃ held by   it changes 12340 lines (merge.maxLines is 800)
-┃           + 2 more · l for the full log
+┃ PR        https://github.com/you/repo/pull/12
 ```
 
 - Line 1 is the ask, without the `ID title -` the header shows, and who sent it. It is never cut.
@@ -204,7 +208,7 @@ Set `wrapMode="none"` on every one-line element.
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

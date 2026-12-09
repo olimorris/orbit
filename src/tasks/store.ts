@@ -59,6 +59,8 @@ export type Task = {
   reviews?: number;
   /** You approved the held PR and it isn't merged yet, so a reload still merges it as yours. */
   approved?: boolean;
+  /** ratchet halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
+  halted?: boolean;
   /** Ratchet reloaded while the task was working. The new Ratchet picks it up where it was, with no retry from you. */
   parked?: boolean;
   /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */

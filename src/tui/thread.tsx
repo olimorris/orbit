@@ -59,6 +59,7 @@ export type SpecItem = {
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
+ * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
  */
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
   const out: ThreadItem[] = [];
@@ -104,7 +105,14 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   if (!quiet) return out;
   // Quiet folds the spec to one line unless it's the thing waiting on you.
   const specAsk = waiting?.id.split("-")[1] === "spec";
-  return out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
+  const shown = out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
+  if (!waiting) return shown;
+  // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
+  // brief, the earlier rounds and the stage lines are history.
+  const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
+  if (work < 0) return shown.filter((i) => i.kind === "you" || i.kind === "orchestrator");
+  const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
+  return shown.slice(round + 1).filter((i) => i.kind === "result" || i.kind === "spec" || i.kind === "you" || i.kind === "orchestrator");
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -235,6 +243,7 @@ export function neededLine(task: Task, message: Message | undefined, width: numb
   if (message && !message.answer) {
     return { text: clip(`${mark["needs-you"]} Needs you - ${askText(task, message)}`, width), colour: colour.needsYou };
   }
+  if (task.halted && task.status === "blocked") return { text: clip(`${mark.queued} Stopped by the halt. It carries on when the halt is lifted.`, width), colour: colour.dim };
   const state = task.status === "working" ? doing[task.stage] : standing[task.status];
   return { text: clip(`${mark[task.status]} ${state}`, width), colour: markColour(task) };
 }
@@ -256,7 +265,8 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
       <text fg={colour.dim} wrapMode="none" flexShrink={0}>
         <For each={runs()}>{(r) => <span style={{ fg: r.fg }}>{r.text}</span>}</For>
       </text>
-      <text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text>
+      {/* An open ask is in the dock, so the header doesn't say it again. */}
+      <Show when={!(props.message && !props.message.answer)}><text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text></Show>
     </>
   );
 }
@@ -268,7 +278,7 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
  */
 export function headerStatusParts(task: Task, events: ThreadEvent[]): { happened: string; stands: string } {
   const { happened, stands } = statusParts(task, events);
-  const bare = task.status === "working" || ["waiting on you", "queued", "blocked", "done", "dropped"].includes(stands);
+  const bare = task.status === "working" || !!task.halted || ["waiting on you", "queued", "blocked", "done", "dropped"].includes(stands);
   return { happened: /→|,/.test(happened) ? happened : "", stands: bare ? "" : stands };
 }
 
@@ -553,7 +563,8 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
   const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
-      <Show when={items().length === 0}><text fg={colour.dim} marginTop={1}>Nothing in this thread yet.</text></Show>
+      {/* Quiet can show nothing above an open ask. That isn't an empty thread. */}
+      <Show when={items().length === 0 && !(props.model.state.threads[props.taskId]?.length)}><text fg={colour.dim} marginTop={1}>Nothing in this thread yet.</text></Show>
       <Index each={groups()}>
         {(g) => (
           <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={props.width} index={g().items[0]!} spec={hasSpec()} />}>
@@ -682,6 +693,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
               <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
             </text>
+            <Show when={d().lead}>{(l) => <Md text={l()} width={props.width - 2} />}</Show>
             <Index each={d().rows}>
               {(r) => (
                 <text fg={colour.dim} wrapMode="none">

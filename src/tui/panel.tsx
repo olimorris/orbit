@@ -6,11 +6,15 @@ import { clip } from "./app.tsx";
 
 export const mark: Record<TaskStatus, string> = { queued: "◌", working: "●", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
 export const markColour = (t: Task) =>
-  t.status === "needs-you" ? colour.needsYou
+  t.halted && t.status === "blocked" ? colour.dim
+  : t.status === "needs-you" ? colour.needsYou
   : t.status === "blocked" || t.status === "dropped" ? colour.blocked
   : t.status === "done" ? stageColour.merge
   : t.status === "queued" ? colour.dim
   : stageColour[t.stage];
+
+/** A task's mark: its status, except a task the halt stopped, which waits like a queued one. */
+export const statusMark = (t: Task) => (t.halted && t.status === "blocked" ? mark.queued : mark[t.status]);
 
 /** A task waiting on you shows ◆, or ■ when blocked, whatever it's doing: the ask is what you need to see. */
 export const askMark = (t: Task) => (t.status === "blocked" ? mark.blocked : mark["needs-you"]);
@@ -80,7 +84,8 @@ const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.st
 
 const rowId = (task: string) => "task-row-" + task;
 const idColour = (t: Task) =>
-  t.status === "needs-you" ? colour.needsYou : t.status === "blocked" ? colour.blocked : t.status === "queued" || t.status === "dropped" ? colour.dim : colour.text;
+  t.halted && t.status === "blocked" ? colour.dim
+  : t.status === "needs-you" ? colour.needsYou : t.status === "blocked" ? colour.blocked : t.status === "queued" || t.status === "dropped" ? colour.dim : colour.text;
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
@@ -101,12 +106,13 @@ export function Rail(props: {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
     const asked = () => props.groups.waiting.includes(p.t);
-    const markOf = () => (asked() ? askMark(p.t) : beingWorked(p.t) ? (props.spinner ?? mark.working) : mark[p.t.status]);
+    const markOf = () => (asked() ? askMark(p.t) : beingWorked(p.t) ? (props.spinner ?? mark.working) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
       if (!props.wide) return undefined;
+      if (p.t.halted && p.t.status === "blocked") return "stopped by the halt";
       if (p.t.status === "queued") { const ids = waitsOn(p.t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
       return asked() ? props.asks[p.t.id] : undefined;
     };
@@ -191,7 +197,7 @@ export function stripParts(groups: Groups, width: number): StripPart[] {
   const sep = " │ ";
   const all = [groups.waiting, groups.running, groups.queued, groups.finished].filter((g) => g.length);
   const asked = (t: Task) => groups.waiting.includes(t);
-  const items = all.flatMap((g, gi) => g.map((t, i) => ({ t, lead: i > 0 ? " " : gi > 0 ? sep : "", text: (asked(t) ? askMark(t) : mark[t.status]) + t.id })));
+  const items = all.flatMap((g, gi) => g.map((t, i) => ({ t, lead: i > 0 ? " " : gi > 0 ? sep : "", text: (asked(t) ? askMark(t) : statusMark(t)) + t.id })));
   const cost = (n: number) => items.slice(0, n).reduce((w, x) => w + Bun.stringWidth(x.lead + x.text), 0);
   const left = (n: number) => items.length - n;
   let n = items.length;
