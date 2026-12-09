@@ -53,6 +53,14 @@ export type State = {
   context?: number;
   /** ratchet halt is on: nothing starts or merges. */
   halted: boolean;
+  /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
+  run: { tokens: number; budget?: number };
+  /** Ratchet is handing over to a new one. Not saved. */
+  reloading: boolean;
+  /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
+  outOfDate: boolean;
+  /** In a narrow terminal, the Tasks tab shows the list, not a thread. Not saved. */
+  listed: boolean;
   /** The orchestrator agent's slash commands, less any named like one of Ratchet's. Not saved. */
   commands: SlashCommand[];
   items: ChatItem[];
@@ -104,7 +112,7 @@ function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, showDone: false, breakdown: false, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -133,7 +141,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); const id = opened(); if (id) markSeen(id); };
+  const leave = () => { set("breakdown", false); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -187,6 +195,14 @@ export function createModel(init: Partial<State> = {}) {
     setTokens(n: number) { set("tokens", n); },
     setContext(percent: number) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
+    /** The run's tokens and budget, for the header. */
+    setRun(tokens: number, budget?: number) { set("run", { tokens, ...(budget ? { budget } : {}) }); },
+    setReloading(b: boolean) { set("reloading", b); },
+    setOutOfDate(b: boolean) { set("outOfDate", b); },
+    /** From a narrow thread back to the list. The task stays selected. */
+    list() { if (state.screen !== "tasks" || state.listed) return; leave(); if (state.thread) set("selectedTask", state.thread); set("replying", false); set("listed", true); },
+    /** The terminal grew past narrow: what the list hid is on screen again. */
+    unlist() { if (!state.listed) return; set("listed", false); if (state.screen === "tasks") enter(); },
     /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
@@ -235,8 +251,9 @@ export function createModel(init: Partial<State> = {}) {
     current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
     /** Opens a task's thread in the Tasks tab, reading. */
     openThread(id: string) {
-      const same = state.screen === "tasks" && state.thread === id;
+      const same = state.screen === "tasks" && state.thread === id && !state.listed;
       if (!same) leave();
+      set("listed", false);
       set("thread", id);
       set("screen", "tasks");
       set("replying", false);
@@ -248,14 +265,16 @@ export function createModel(init: Partial<State> = {}) {
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
-    toggleScreen() {
+    toggleScreen(list = false) {
       if (state.screen === "chat") {
         // The thread you had open stays, even if its task is folded away.
         const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
         set("thread", first ?? null);
         set("screen", "tasks");
         set("replying", false);
-        enter();
+        // In a narrow terminal Tasks opens on the list, so no thread is being read yet.
+        set("listed", list);
+        if (list) { if (first) set("selectedTask", first); } else enter();
       } else { leave(); set("screen", "chat"); set("focus", "input"); }
     },
     /** j and k: to the next or previous task in the list. From a folded task, k goes to the last in view and j to the first. */
