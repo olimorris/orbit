@@ -4,7 +4,7 @@ import { halt, lift, loadHalt } from "../halt/state.ts";
 export function haltCommand(repo: string, args: string[]): string[] {
   if (args.includes("--lift") || args.includes("--off")) {
     return [lift(repo)
-      ? "Lifted the halt. Ratchet merges by merge.maxRisk in .ratchet/workflow.yaml again. Tasks it stopped are blocked: retry them in their threads."
+      ? "Lifted the halt. Ratchet merges by merge.maxRisk in .ratchet/workflow.yaml again. Tasks it stopped carry on from where they were."
       : "Ratchet isn't halted, so there was nothing to lift."];
   }
   const already = loadHalt(repo);

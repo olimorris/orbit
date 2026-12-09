@@ -1,4 +1,4 @@
-import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock } from "./tools.ts";
@@ -7,7 +7,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, stages } from "./theme.ts";
 import type { Answer, ChatItem, Feed, ToolSummary, Message, Model, Task, ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
-import { statusParts, taskStatus, resultLabel } from "../tasks/thread.ts";
+import { resultLabel } from "../tasks/thread.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
@@ -33,7 +33,10 @@ export type ThreadItem =
   | { kind: "stage"; stage: Stage; at: number; parts: string[] }
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
   | { kind: "new" }
-  | { kind: "result"; label: string; text: string }
+  /** How a stage ended without moving on: "Merged by Ratchet, as you approved." or a drop. */
+  | { kind: "outcome"; text: string; at: number; dropped: boolean }
+  /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
+  | { kind: "result"; label: string; text: string; review?: { who: string; verdict: string; risk: string } }
   | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string };
@@ -68,6 +71,11 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
   let marked = since === undefined;
+  // A message answered more than once (a press while halted, say) shows only its last answer.
+  const lastAnswer = new Map<string, ThreadEvent>();
+  for (const e of events) if (e.kind === "answer" && e.answer.kind !== "reply") lastAnswer.set(e.id, e);
+  // A move that stays in its stage is no new section: Done or Dropped is the section's last line, anything else nothing.
+  let section: Stage | undefined;
   const add = (at: number, ...items: ThreadItem[]) => {
     if (!marked && at > since!) { marked = true; out.push({ kind: "new" }); }
     out.push(...items);
@@ -78,7 +86,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
     else if (e.kind === "answer") {
       const a = e.answer;
       if (a.kind === "reply") add(e.at, { kind: "you", text: a.text });
-      else add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + a.text + (/^(approved|rejected)$/.test(a.text) ? " the " + (messageNoun(e.id) ?? "message") : "") });
+      else if (lastAnswer.get(e.id) === e) add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + answerWords(a.text, e.id) });
     }
     else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
     else if (e.kind === "result" && e.role === "spec") {
@@ -88,10 +96,14 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text });
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "" } } : {}) });
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
-    else add(e.at, { kind: "stage", stage: e.stage, at: e.at, parts: lines.get(e) ?? [] });
+    else if (e.kind === "move" && e.stage === section) {
+      const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
+      if (end) add(e.at, { kind: "outcome", at: e.at, dropped: end[1] === "Dropped", text: (end[3] ?? end[1]!).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase()) });
+    }
+    else if (e.kind === "move") { section = e.stage; add(e.at, { kind: "stage", stage: e.stage, at: e.at, parts: lines.get(e) ?? [] }); }
   }
   const tools = feed.filter((x) => x.kind === "tool");
   if (quiet) {}
@@ -111,12 +123,24 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   // brief, the earlier rounds and the stage lines are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
   if (work < 0) return shown.filter((i) => i.kind === "you" || i.kind === "orchestrator");
+  // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
-  return shown.slice(round + 1).filter((i) => i.kind === "result" || i.kind === "spec" || i.kind === "you" || i.kind === "orchestrator");
+  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "spec" || i.kind === "you" || i.kind === "orchestrator");
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
-const messageNoun = (id: string) => ({ spec: "spec", review: "review" } as Record<string, string>)[id.split("-")[1] ?? ""];
+const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[id.split("-")[1] ?? ""];
+
+/** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
+export function answerWords(text: string, id: string): string {
+  const noun = messageNoun(id) ?? "message";
+  const words: Record<string, string> = {
+    approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
+    merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
+    "open PR anyway": "opened the PR anyway", stop: "stopped it",
+  };
+  return words[text] ?? text;
+}
 
 /**
  * A `move` event that isn't a stage change: the engine's notes (a push warning, say) come in as moves tagged "build". Only
@@ -143,17 +167,17 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
     const round = entered[e.stage]!;
     const stretch = events.slice(i + 1, moves[n + 1]?.[1] ?? events.length).filter((x): x is Extract<ThreadEvent, { kind: "result" }> => x.kind === "result" && x.stage === e.stage);
     const parts: string[] = [];
-    // Done and Dropped stay in their stage and may carry a note: "Done: merged by hand".
-    if (!/^Moved to /.test(e.text)) parts.push(e.text.replace(/\s+/g, " "));
     if (e.stage === "build") {
       const steps = BUILD_STEPS.filter((s) => stretch.some((r) => r.role === s));
       if (steps.length) parts.push(steps.join(", "));
     } else if (e.stage === "review") {
-      const verdicts = stretch.filter((r) => r.role === "review" && r.verdict).map((r) => `${(r.reviewer ?? "reviewer").split(/[/ (]/)[0]} ${r.verdict}`);
-      if (verdicts.length) parts.push(verdicts.join(", "));
+      // Each review leads with its own verdict, so the heading only counts them.
+      const n = stretch.filter((r) => r.role === "review").length;
+      if (n) parts.push(n + (n === 1 ? " reviewer" : " reviewers"));
     }
     if (round > 1) parts.push("round " + round);
-    const latest = !moves.slice(n + 1).some(([x]) => x.stage === e.stage);
+    // The stage's last round. A Done or Dropped move stays in the round, so it doesn't count as a later one.
+    const latest = !moves.slice(n + 1).some(([x], k) => x.stage === e.stage && moves[n + k]![0].stage !== e.stage);
     const used = latest ? (STAGE_TOKENS[e.stage] ?? []).reduce((sum, k) => sum + (tokens?.[k] ? counted(tokens[k]!) : 0), 0) : 0;
     if (used) parts.push(shortTokens(used) + " tokens");
     out.set(e, parts);
@@ -161,14 +185,21 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
   return out;
 }
 
-/** A stage line, dim, with the stage in its colour: "build · 15:42 · research, design · round 2 · 45k tokens". It never wraps. */
-export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string }) {
-  const name = () => clip(props.stage, props.width);
-  const rest = () => clip([" · " + clock(props.at), ...props.parts].join(" · "), props.width - name().length);
+/** A stage section's heading: "BUILD  15:42 · research, design · round 2 · 45k tokens ───", ruled to the edge. */
+export function stageHeading(stage: Stage, at: number, parts: string[], width: number): { name: string; rest: string; rule: string } {
+  const name = clip(stage.toUpperCase(), width);
+  const rest = clip("  " + [clock(at), ...parts].join(" · ") + " ", width - name.length);
+  return { name, rest, rule: "─".repeat(Math.max(0, width - Bun.stringWidth(name + rest))) };
+}
+
+/** A stage section's heading line. It never wraps. */
+export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string; first?: boolean }) {
+  const h = () => stageHeading(props.stage, props.at, props.parts, props.width);
   return (
-    <text id={props.id} fg={colour.dim} wrapMode="none">
-      <span style={{ fg: stageColour[props.stage] }}>{name()}</span>
-      {rest()}
+    <text id={props.id} fg={colour.dim} wrapMode="none" marginTop={props.first ? 0 : 1}>
+      <span style={{ fg: stageColour[props.stage], bold: true }}>{h().name}</span>
+      {h().rest}
+      <span style={{ fg: colour.faint }}>{h().rule}</span>
     </text>
   );
 }
@@ -245,7 +276,22 @@ export function neededLine(task: Task, message: Message | undefined, width: numb
   }
   if (task.halted && task.status === "blocked") return { text: clip(`${mark.queued} Stopped by the halt. It carries on when the halt is lifted.`, width), colour: colour.dim };
   const state = task.status === "working" ? doing[task.stage] : standing[task.status];
-  return { text: clip(`${mark[task.status]} ${state}`, width), colour: markColour(task) };
+  return { text: clip(`${mark[task.status]} ${state}${outcomeOf(task)}`, width), colour: markColour(task) };
+}
+
+/**
+ * What follows the standing on the header's third line: the PR a done task merged as, what a queued one waits on, why
+ * a blocked or dropped one stopped. The sections below say how it got there.
+ */
+function outcomeOf(task: Task): string {
+  const note = task.note?.trim().replace(/\s+/g, " ");
+  const pr = task.pr?.match(/\/pull\/(\d+)/)?.[1];
+  switch (task.status) {
+    case "done": return pr ? ` · merged as PR #${pr}` : "";
+    case "queued": return task.after?.length ? " after " + task.after.join(", ") : "";
+    case "blocked": case "dropped": return note ? ": " + note : "";
+    default: return "";
+  }
 }
 
 /** The open thread's header: which task it is, on a band, then the ladder, then what it needs from you. */
@@ -269,35 +315,6 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
       <Show when={!(props.message && !props.message.answer)}><text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text></Show>
     </>
   );
-}
-
-/**
- * The status line's parts, less what the header already says. Line 2 says where the task stands, and the live line
- * says a working task's step, so only a standing with more in it stays ("blocked: …", "done PR …", "queued after T3").
- * A history of one stage and no rounds is the ladder again, so it goes too.
- */
-export function headerStatusParts(task: Task, events: ThreadEvent[]): { happened: string; stands: string } {
-  const { happened, stands } = statusParts(task, events);
-  const bare = task.status === "working" || !!task.halted || ["waiting on you", "queued", "blocked", "done", "dropped"].includes(stands);
-  return { happened: /→|,/.test(happened) ? happened : "", stands: bare ? "" : stands };
-}
-
-/** The status fitted to the width. Where the task stands stays whole, so the history is cut first. Empty when the header says it all. */
-export function fitStatus(task: Task, events: ThreadEvent[], width: number): string {
-  const { happened, stands } = headerStatusParts(task, events);
-  const full = [happened, stands].filter(Boolean).join(" · ");
-  if (Bun.stringWidth(full) <= width || !stands) return clip(full, width);
-  const tail = " · " + stands;
-  const room = width - Bun.stringWidth(tail);
-  if (happened && room > 0) return clip(happened, room) + tail;
-  // With no room left for the space after "…", the cut marker still fits against the "·".
-  return happened && room === 0 ? "…· " + stands : clip(stands, width);
-}
-
-/** The line under the header: what has happened to the task and where it stands. It never wraps. */
-export function ThreadStatus(props: { task: Task; events?: ThreadEvent[]; width: number }) {
-  const text = () => fitStatus(props.task, props.events ?? [], props.width);
-  return <Show when={text()}><text fg={colour.dim} wrapMode="none" flexShrink={0}>{text()}</text></Show>;
 }
 
 /** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */
@@ -489,26 +506,49 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         )}
       </Match>
       <Match when={props.item.kind === "stage" && props.item}>
-        {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} width={props.width} />}
+        {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} width={props.width} first={props.index === 0} />}
+      </Match>
+      <Match when={props.item.kind === "outcome" && props.item}>
+        {(it) => {
+          const o = () => it() as { text: string; at: number; dropped: boolean };
+          return (
+            <text fg={colour.text} wrapMode="none">
+              <span style={{ fg: o().dropped ? colour.blocked : stageColour.merge }}>{(o().dropped ? "✗" : "✓") + " "}</span>
+              {clip(o().text, props.width - 2 - 7)}
+              <span style={{ fg: colour.dim }}>{"  " + clock(o().at)}</span>
+            </text>
+          );
+        }}
       </Match>
       <Match when={props.item.kind === "answered" && props.item}>
         {(it) => {
           const a = () => it() as { answer: Answer["kind"]; text: string; at: number };
           return (
-            <text fg={colour.dim} wrapMode="none">
+            <text fg={colour.text} wrapMode="none">
               <span style={{ fg: answerColour(a().answer) }}>{answerMark[a().answer] + " "}</span>
-              {clip(a().text, props.width - 2 - 8) + " · " + clock(a().at)}
+              {clip(a().text, props.width - 2 - 7)}
+              <span style={{ fg: colour.dim }}>{"  " + clock(a().at)}</span>
             </text>
           );
         }}
       </Match>
       <Match when={props.item.kind === "result" && props.item}>
         {(it) => {
-          const r = () => it() as { label: string; text: string };
+          const r = () => it() as Extract<ThreadItem, { kind: "result" }>;
+          // A review leads with its verdict: ✓ approve or pass, ✗ anything else. Its words sit under it.
+          const pass = () => /^(approve|pass)/i.test(r().review?.verdict ?? "");
           return (
-            <box id={id()} flexDirection="column" marginTop={1}>
-              <text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text>
-              <Md text={r().text} width={props.width} />
+            <box id={id()} flexDirection="column">
+              <Show when={r().review} fallback={<Show when={r().label !== "Build summary"}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
+                {(v) => (
+                  <text fg={colour.dim} wrapMode="none">
+                    <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{(pass() ? "✓" : "✗") + " "}</span>
+                    <span style={{ fg: colour.text, bold: true }}>{clip(v().who, props.width - 2)}</span>
+                    {clip([v().verdict, v().risk && v().risk + " risk"].filter(Boolean).map((x) => " · " + x).join(""), Math.max(0, props.width - 2 - Bun.stringWidth(v().who)))}
+                  </text>
+                )}
+              </Show>
+              <box paddingLeft={r().review ? 2 : 0}><Md text={r().text} width={props.width - (r().review ? 2 : 0)} /></box>
             </box>
           );
         }}
@@ -523,9 +563,8 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
           return <text fg={colour.dim} wrapMode="none">{"› " + clip(p().text, props.width - 2 - rest().length) + rest()}</text>;
         }}
       </Match>
-      <Match when={props.item.kind === "new" && props.item}>
-        <text id={NEW_MARKER_ID} fg={colour.needsYou} wrapMode="none" marginTop={1}>── new ──</text>
-      </Match>
+      {/* No line of its own: the lines after it carry a bar in the margin, and the first of them is what a thread scrolls to. */}
+      <Match when={props.item.kind === "new" && props.item}>{null}</Match>
       <Match when={props.item.kind === "message" && props.item}>
         {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} bare={props.spec} />}
       </Match>
@@ -544,7 +583,6 @@ export function sectionLabel(item: ThreadItem): string | undefined {
   switch (item.kind) {
     case "brief": return "Brief";
     case "stage": return item.stage;
-    case "result": return item.label;
     case "spec": return `Spec v${item.version}`;
     default: return undefined;
   }
@@ -567,14 +605,36 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
       <Show when={items().length === 0 && !(props.model.state.threads[props.taskId]?.length)}><text fg={colour.dim} marginTop={1}>Nothing in this thread yet.</text></Show>
       <Index each={groups()}>
         {(g) => (
-          <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={props.width} index={g().items[0]!} spec={hasSpec()} />}>
-            <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
-              <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={props.width - 2} />}</Index>
-            </box>
-          </Show>
+          <Gutter at={g().items[0]!} items={items()} width={props.width}>
+            {(width) => (
+              <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
+                <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
+                  <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
+                </box>
+              </Show>
+            )}
+          </Gutter>
         )}
       </Index>
     </>
+  );
+}
+
+/**
+ * The margin an item sits in. Inside a stage section it's two columns, so the section's lines sit under its heading.
+ * A line you haven't seen has a bar in the needs-you colour there. Headings stay at the edge.
+ */
+function Gutter(props: { at: number; items: ThreadItem[]; width: number; children: (width: number) => JSX.Element }) {
+  const item = () => props.items[props.at]!;
+  const inSection = () => item().kind !== "stage" && props.items.slice(0, props.at).some((x) => x.kind === "stage");
+  const fresh = () => item().kind !== "stage" && item().kind !== "new" && props.items.slice(0, props.at).some((x) => x.kind === "new");
+  const pad = () => (inSection() || fresh() ? 2 : 0);
+  // The first line after "new" is where an unread thread opens.
+  const id = () => (props.items[props.at - 1]?.kind === "new" ? NEW_MARKER_ID : undefined);
+  return (
+    <Show when={fresh()} fallback={<box id={id()} paddingLeft={pad()} flexDirection="column">{props.children(props.width - pad())}</box>}>
+      <box id={id()} border={["left"]} borderColor={colour.needsYou} paddingLeft={1} flexDirection="column">{props.children(props.width - 2)}</box>
+    </Show>
   );
 }
 

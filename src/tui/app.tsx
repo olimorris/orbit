@@ -15,7 +15,7 @@ import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } fro
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, ThreadStatus, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -883,7 +883,6 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
-                      <Show when={!(m.current() && !m.current()!.answer)}><ThreadStatus task={t()} events={s.threads[t().id]} width={chatWidth()} /></Show>
                       <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>

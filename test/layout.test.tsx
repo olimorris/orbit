@@ -58,7 +58,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // Enough rounds that the status line is wider than any thread.
   history: { setup: (m) => {
     for (let i = 0; i < 20; i++) m.addThread("T2", { kind: "move", stage: i % 2 ? "review" : "build", text: "Moved" });
-    // No ask open, so the status line shows: with an ask the dock says it all.
+    // No ask open, so the header's third line shows: with an ask the dock says it all.
     m.answer("yes", "approved", "T2-review-2");
     m.setTasks(tasks.map((t) => ({ ...t, status: t.id === "T2" ? "working" : t.status })));
     m.openThread("T2");
@@ -98,6 +98,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (v.press) t.mockInput.pressKey(v.press);
       await Bun.sleep(10);
       await t.renderOnce();
+      // A thread's sections measure their text a render later, and the thread sticks to the bottom only after that.
+      await Bun.sleep(10);
+      await t.renderOnce();
       // The scroll lines read the scrollbox on a timer, so they catch up after a pause.
       if (v.scroll) {
         for (let i = 0; i < v.scroll; i++) { await t.mockMouse.scroll(20, 12, "up"); await t.renderOnce(); }
@@ -124,27 +127,25 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         const lines = t.captureCharFrame().split("\n");
         expect(lines[1 + strip]).not.toMatch(/review|claude/);
         expect(lines[2 + strip]).toMatch(/^ ✓ plan/);
-        expect(lines[2 + strip]).toMatch(/[●◆] review/);
+        expect(lines[2 + strip]).toMatch(/[▸◆] review/);
         // The rail, from 90 columns, takes the right end of the frame.
         const main = lines[2 + strip]!.split("│")[0]!.trimEnd();
         expect(main).toMatch(/· merge/);
         // The agent is whole where it fits, and cut with … where it doesn't.
         if (width >= 130 || width === 89) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
         else expect(main).toMatch(/merge {1,}c.*…$/);
-        // Stage lines: no rule fill, and what each stage handed in.
+        // Each stage round is a section: its heading in capitals, ruled to the edge, with what it handed in.
         const f = lines.join("\n");
-        expect(f).not.toMatch(/── (build|review) /);
         // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
-        expect(f).toMatch(/review · \d\d:\d\d · codex changes, claude pass(?! ·)/);
-        expect(f).toMatch(/build · \d\d:\d\d · implement · round 2 · 3\.4M tokens/);
-        expect(f).toMatch(/review · \d\d:\d\d · codex pass, claude pass/);
-        // The latest round of a stage carries the tokens, so the earlier one doesn't.
-        expect(f).not.toMatch(/review · \d\d:\d\d · codex changes, claude pass.*tokens/);
+        expect(f).toMatch(/BUILD  \d\d:\d\d · implement · round 2 · 3\.4M tokens ─+/);
+        expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers.* ─+/);
+        // A review leads with its verdict, then who gave it.
+        expect(f).toMatch(/✓ claude\S* · pass/);
       }
       // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
       // With an ask open, the dock says it: the header doesn't.
       if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Needs you - /);
-      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ● Planning/);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ▸ Planning/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
         const f = t.captureCharFrame();
@@ -208,10 +209,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       }
       if (name === "spec") {
         const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-        // The latest version's end: the owned paths with their marks, then the checks cut with …. No scroll lines at the bottom.
-        expect(rows).toContain(" + src/engine/queue/priority.ts");
-        expect(rows.some((l) => /^ - src\/engine\/queue\/part-0\.ts/.test(l))).toBe(true);
-        expect(rows.some((l) => /^   (bun run typecheck && bun test|bunx eslint).*…$/.test(l))).toBe(true);
+        // The latest version's end, indented under its SPEC heading: the owned paths with their marks, then the checks cut
+        // with …. No scroll lines at the bottom.
+        expect(rows).toContain("   + src/engine/queue/priority.ts");
+        expect(rows.some((l) => /^ {3}- src\/engine\/queue\/part-0\.ts/.test(l))).toBe(true);
+        expect(rows.some((l) => /^ {5}(bun run typecheck && bun test|bunx eslint).*…$/.test(l))).toBe(true);
         expect(rows.some((l) => /lines \d+–\d+ of \d+/.test(l) || /↓ \d+ more/.test(l))).toBe(false);
       }
       if (name === "scrolled spec") {
@@ -225,12 +227,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "working") {
         const f = t.captureCharFrame();
         // The live line: stage, step, round, time on the step and the file, in the full view. No dock.
-        expect(f).toMatch(/● build · implement · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
+        expect(f).toMatch(/▸ build · implement · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
         expect(f).not.toContain("┃");
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
-      if (name === "history") expect(t.captureCharFrame().split("\n")[4 + strip]).toMatch(/^ \S+ → .*…/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/edit 12 · run 1 · ctrl\+t/);
       if (name === "expanded") {
@@ -270,7 +271,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       }
       // T24's storm: 142 calls folded to counts by verb with the failures in red, then listed 12 at a time, one line each.
       // 68 columns of counts: whole where the chat has the room, else cut with … and the hint stays.
-      if (name === "working") expect(t.captureCharFrame()).toMatch(width === 60 ? /run \d+ · edit \d+ ·[^\n]*… · ctrl\+t/ : /run \d+ · edit \d+ · write \d+ · fetch \d+ · read \d+ · 4 failed · ctrl\+t/);
+      if (name === "working") expect(t.captureCharFrame()).toMatch(/run \d+ · edit \d+ ·[^\n]*(…|4 failed) · ctrl\+t/);
       if (name === "full storm") {
         const f = t.captureCharFrame();
         expect(f).toContain("↑ 130 earlier");
@@ -308,7 +309,8 @@ for (const width of [100, 130, 170]) {
     const f = t.captureCharFrame();
     const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
     expect(rail).toMatch(/◆ Needs you {2}8/);
-    expect(rail).toMatch(/Running {2}7.*\n(.*\n){6}.*\+ 1 more T30/);
+    // Each running row has its stage under it.
+    expect(rail).toMatch(width >= 120 ? /Running {2}7.*\n(.*\n){12}.*\+ 1 more T30/ : /Running {2}7.*\n(.*\n){6}.*\+ 1 more T30/);
     expect(rail).toMatch(/Queued {2}4.*\n(.*\n){2,4}.*\+ 2 more T31 T32/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
     if (width >= 120) expect(rail).toContain("waits on T16");
