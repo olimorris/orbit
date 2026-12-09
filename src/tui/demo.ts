@@ -97,8 +97,8 @@ export function loadDemo(m: Model) {
 const heavyStatuses = ["done", "done", "done", "dropped", "dropped", "working", "needs-you", "blocked", "queued"] as const;
 export const heavyTitle = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
 // The last six push Running past its 6 rows and Queued past its 2, and two queued tasks wait on others.
-const extraStatuses = ["working", "working", "working", "queued", "queued", "queued"] as const;
-const waitsOn: Record<number, string[]> = { 17: ["T16"], 29: ["T27", "T28"], 30: ["T3"] };
+const extraStatuses = ["working", "working", "working", "working", "queued", "queued"] as const;
+const waitsOn: Record<number, string[]> = { 17: ["T16"], 30: ["T27", "T28"], 31: ["T3"] };
 /**
  * The dock's worst cases, by task number: T2's PR held by the gate with crowded checks and reasons, T8 blocked on a long
  * command with 47 errors and 21 owned paths, and T24 working, for the live line, with a deep path being edited.
@@ -150,6 +150,7 @@ export function loadHeavyDemo(m: Model) {
   const log = Array.from({ length: 12 }, (_, i) => `14:0${i % 10}:${10 + i} queue: T13 held by T12, both own src/engine/queue.ts, so ${"T13 stays queued, ".repeat(6)}step ${i}`).join("\n");
   m.stream("Working on it. The first check is the queue's own test:\n\n```sh\nbun test test/queue.test.ts\n```\n\nAnd this is the log from the fight, which shows why T13 waited:\n\n```\n" + log + "\n```\n\nI'll start with T12.");
   for (const t of heavyTasks.slice(0, 12)) {
+    if (!["T1", "T2"].includes(t.id) && t.status !== "working" && t.status !== "needs-you") continue;
     m.message({ id: t.id + "-m", taskId: t.id, stage: t.stage, from: "Reviewers and the orchestrator", title: t.id + " " + long + " - review ready",
       actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
   }

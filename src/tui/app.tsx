@@ -829,7 +829,7 @@ export function App(props: AppProps) {
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
-  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (m.waitingTasks().length ? " ◆ " + m.waitingTasks().length : "") + " ");
+  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (m.taskGroups().waiting.length ? " ◆ " + m.taskGroups().waiting.length : "") + " ");
   const runState = () => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
     running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length,
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
@@ -852,7 +852,7 @@ export function App(props: AppProps) {
       <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
         <Tab label="Chat" active={s.screen === "chat"} onClick={() => { if (s.screen !== "chat") m.toggleScreen(); }} />
         {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Tab label="Tasks" count={m.waitingTasks().length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
+        <Tab label="Tasks" count={m.taskGroups().waiting.length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
         <box flexGrow={1} />
         <RunState parts={runState()} />
         <Show when={runState().length}><text>{"  "}</text></Show>

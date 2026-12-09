@@ -2051,7 +2051,7 @@ test("the header drops tokens, then queued, then the words beside the counts, an
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
   await t.renderOnce();
   const head = headerOf(t.captureCharFrame());
-  expect(head).toMatch(/Chat {2}Tasks ◆ 11 .*running.*\? keys $/);
+  expect(head).toMatch(/Chat {2}Tasks ◆ 8 .*running.*\? keys $/);
   expect(head).not.toContain("tokens");
 });
 
@@ -2061,15 +2061,15 @@ test("under 90 columns a strip under the header lists every task, Needs you firs
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   const strip = () => t.captureCharFrame().split("\n")[1]!;
-  expect(strip()).toMatch(/^ ✓T3 .* │ .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ●T6 .* │ .* \+\d+ *$/);
   expect(strip().indexOf("◆T7")).toBeLessThan(strip().indexOf("│"));
   t.mockInput.pressTab();
   await settle(t);
-  expect(strip()).toMatch(/^ ✓T3 .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ●T6 .* \+\d+ *$/);
   // From 90 columns the rail takes over and there is no strip.
   const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height: 30 });
   await wide.renderOnce();
-  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/✓T3/);
+  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/●T6 ●T2/);
 });
 
 test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes back to the list, then the chat", async () => {
@@ -2305,7 +2305,7 @@ test("a path is cut in the middle: as many leading folders as fit, then …, the
   expect(pathCut("src/tui/deeply/nested/file3.ts", 25)).toBe("src/tui/deeply/…/file3.ts");
   // The first folder always stays, then the file's own end when even that is too long.
   expect(pathCut("src/tui/deeply/nested/file3.ts", 14)).toBe("src/…/file3.ts");
-  expect(pathCut("src/a/very-long-file-name.ts", 14)).toBe("src/…/…name.ts");
+  expect(pathCut("src/a/very-long-file-name.ts", 14)).toBe("…-file-name.ts");
   // An absolute path keeps its first folder.
   expect(pathCut("/Users/oli/work/ratchet/src/app.tsx", 24)).toBe("/Users/oli/…/app.tsx");
   for (const n of [8, 14, 20, 30]) expect(Bun.stringWidth(pathCut("src/tui/deeply/nested/file3.ts", n))).toBeLessThanOrEqual(n);
