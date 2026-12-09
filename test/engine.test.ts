@@ -1621,3 +1621,41 @@ test("after a restart a hold on a fix task that finished meanwhile is released",
   await until(() => !h.tasks.get("T1")?.heldBy && h.tasks.get("T1")?.heldBy !== "T2");
   expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
 });
+
+test("every session of a task gets TMPDIR at its folder, and the folder is gone once the task is done", async () => {
+  const repo = await tempRepo();
+  const seen: { role?: string; tmp?: string; existed: boolean }[] = [];
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const h = harness(repo, async (o) => {
+    seen.push({ role: o.role, tmp: o.env?.TMPDIR, existed: !!o.env?.TMPDIR && existsSync(o.env.TMPDIR) });
+    return inner(o);
+  });
+  await h.engine.createTask({ title: "Add a", brief: "Make src/a.ts", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  const dir = join(repo, ".ratchet/state/tmp/T1");
+  expect(seen.length).toBeGreaterThan(2);
+  for (const s of seen) expect(s).toMatchObject({ tmp: dir, existed: true });
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("a dropped task's temp folder is deleted, even with no worktree", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.specCard("T1");
+  const dir = join(repo, ".ratchet/state/tmp/T1");
+  expect(existsSync(dir)).toBe(true);
+  await h.engine.dropTask("T1", "Not needed");
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("sweep deletes temp folders left by finished tasks", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const dir = join(repo, ".ratchet/state/tmp/T9");
+  await Bun.write(join(dir, "scratch.txt"), "x");
+  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [] });
+  await h.engine.sweep();
+  expect(existsSync(dir)).toBe(false);
+});
