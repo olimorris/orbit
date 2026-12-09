@@ -80,7 +80,7 @@ const messageNoun = (id: string) => ({ spec: "spec", review: "review" } as Recor
  * A `move` event that isn't a stage change: the engine's notes (a push warning, say) come in as moves tagged "build". Only
  * "Moved to <stage>", "Done" and "Dropped" are stage lines. A note is a line of its own, and never starts a round.
  */
-export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |Done\b|Dropped\b)/.test(e.text);
+export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |(Done|Dropped)(: |$))/.test(e.text);
 
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];

@@ -147,15 +147,17 @@ test("an engine note sent as a move is its own line, and never a round or the la
     ev({ kind: "move", stage: "review", text: "Moved to review" }, 3),
     // The engine tags its notes "build", even mid-review.
     ev({ kind: "move", stage: "build", text: "Push failed, retrying" }, 4),
+    ev({ kind: "move", stage: "build", text: "Dropped, but Ratchet couldn't close the PR" }, 4.5),
     ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 5),
     ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
   ];
   const items = threadItems(events, [], [], undefined, true, { implement: tok(4000) });
-  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "stage", "stage"]);
+  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "stage"]);
   expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
   // The build line keeps its tokens and has no round, and the note doesn't take the review's results.
   expect(items[0]).toMatchObject({ stage: "build", parts: ["implement", "4k tokens"] });
   expect(items[2]).toMatchObject({ stage: "review", parts: [] });
   // Done keeps its note on the line, in the same round.
-  expect(items[5]).toMatchObject({ stage: "merge", parts: ["Done: merged by hand"] });
+  expect(items[4]).toMatchObject({ text: "Dropped, but Ratchet couldn't close the PR" });
+  expect(items[6]).toMatchObject({ stage: "merge", parts: ["Done: merged by hand"] });
 });
