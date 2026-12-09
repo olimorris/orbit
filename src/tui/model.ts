@@ -43,7 +43,8 @@ export type ChatItem =
   /** A shell command you ran with !, and what it printed. */
   | { kind: "shell"; command: string; output: string; code: number }
   /** Ratchet's own line in the chat. tone marks an outcome: good (passed review, merged) or bad (blocked, failed). */
-  | { kind: "notice"; text: string; tone?: Tone }
+  /** ids: the tasks of a run of the same notice, merged into one line (see noticeShape). */
+  | { kind: "notice"; text: string; tone?: Tone; ids?: string[] }
   | { kind: "warning"; text: string };
 
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
@@ -117,6 +118,18 @@ function inOrder(saved: ThreadEvent[]): ThreadEvent[] {
     events.splice(i, 0, e);
   }
   return events;
+}
+
+/** The task IDs a line names, in order. */
+const taskIds = (text: string) => [...new Set(text.match(/\bT\d+\b/g) ?? [])];
+
+/**
+ * A notice with its task left out, so two notices about different tasks can be told apart from two different notices:
+ * "The spec agent drafted T98's spec." is "The spec agent drafted its spec.". A merged notice keeps its shape after "T1, T2: ".
+ */
+export function noticeShape(text: string): string {
+  const own = text.replace(/^(T\d+, )*T\d+: /, "");
+  return own.replace(/\bT\d+'s\b/g, "its").replace(/\bT\d+\b/g, "it").replace(/^./, (c) => c.toUpperCase());
 }
 
 export function createModel(init: Partial<State> = {}) {
@@ -217,7 +230,16 @@ export function createModel(init: Partial<State> = {}) {
     /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text }]); touched(); },
-    notice(text: string, tone?: Tone) { set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched(); },
+    notice(text: string, tone?: Tone) {
+      // The same notice for another task, right after the last one, joins it.
+      const last = state.items[state.items.length - 1];
+      const ids = taskIds(text);
+      if (last?.kind === "notice" && last.tone === tone && ids.length === 1 && noticeShape(last.text) === noticeShape(text)) {
+        const all = [...new Set([...(last.ids ?? taskIds(last.text)), ...ids])];
+        if (all.length > 1) { set("items", state.items.length - 1, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}) }); touched(); return; }
+      }
+      set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}) }]); touched();
+    },
     warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text }]); touched(); },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
     chatSince(since?: number): ChatItem[] { return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since); },

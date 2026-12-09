@@ -100,10 +100,11 @@ The rail under 90 columns: one line under the header, on both tabs. Every task a
 
 ### Thread header
 
-Three lines, each the main pane's width. The needed line and the status line stay under the ladder until the dock replaces them.
+Up to four lines, each the main pane's width. The needed line and the status line stay under the ladder until the dock replaces them.
 
 - Line 1: ID, title, then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
+- Line 3 says where the task stands. Line 4, the **status line**, holds only what the lines above don't: a history of more than one stage or any rounds (`build → review, 1 review`), and a standing with more in it (`blocked: …`, `done PR …`, `queued after T3`). A working task's step is the live line's. With nothing left, there's no status line.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
 - Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─✓─● review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
 
@@ -112,6 +113,7 @@ Three lines, each the main pane's width. The needed line and the status line sta
 - Each stage move is one dim **stage line**, with no `──` rule and no blank line: the stage name in its colour, the time, then what is worth saying, left out when empty: build steps that handed in (`research, design, implement`), each reviewer's verdict (`codex changes, claude pass`), `round N` once the stage has been entered before, and on the stage's latest line its tokens (`33k tokens`). It never wraps and is cut with `…`.
 - A `Done` or `Dropped` note stays on its stage's line. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your messages wrap inside the band.
+- A notice from Ratchet is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
 - **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage line, a result label, `Spec vN` or `Brief`. The section is cut with `…` first.
 - `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
@@ -119,7 +121,7 @@ Three lines, each the main pane's width. The needed line and the status line sta
 
 ### Spec
 
-Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Only the latest is in full. Earlier versions fold to one dim line: `Spec v1 · 12 criteria · 4 paths · replaced`.
+Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Only the latest is in full. Earlier versions fold to one dim line: `Spec v1 · 12 criteria · 4 paths · replaced`. In the quiet view the latest folds too, unless it's waiting on you (see Quiet view). Section headings are bold in the plan colour, with their text right under them.
 
 ```
 Spec v2 · 2 added, 1 removed
@@ -202,7 +204,7 @@ Set `wrapMode="none"` on every one-line element.
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

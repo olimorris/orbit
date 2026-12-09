@@ -247,5 +247,10 @@ function heavyExtras(m: Model) {
     const file = /^(?:Edit|Write) (\S+)$/.exec(title)?.[1];
     m.feed("T24", { kind: "tool", id: "s" + i, title, status: i % 37 === 1 ? "failed" : "completed", ...(file ? { toolKind: "edit", locations: [{ path: file }] } : {}) });
   }
+  // T24 is building on its approved spec: quiet folds it to one line, the full view shows it, headings and all.
+  m.addThread("T24", { kind: "result", stage: "spec", role: "spec", at: Date.now() - 900_000, text: specText(v1.slice(0, 6), ["src/tui/panel.tsx"]), owned: ["src/tui/panel.tsx"], checks: longChecks });
+  // A burst of the same notice for eleven tasks, as when the spec agent drafts a batch and the workers are busy. It's one line.
+  m.notice("The spec agent drafted T27's spec. A worker is starting.");
+  for (const id of ["T29", "T30", "T31", "T32", "T18", "T9", "T26", "T25", "T17", "T16", "T15"]) m.notice(`The spec agent drafted ${id}'s spec. It's queued: waiting for a free worker. 2 are busy.`);
   m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The track width was read from the theme before the palette loaded, so every track came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
 }

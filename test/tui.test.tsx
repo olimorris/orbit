@@ -1761,7 +1761,8 @@ test("the status line stays under the header in the cost view", async () => {
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
   expect(t.captureCharFrame()).toContain("cache reads");
-  expect(lines[4]).toContain("build → review · waiting on you");
+  expect(lines[4]).toContain("build → review");
+  expect(lines[4]).not.toContain("waiting on you");
 });
 
 test("the status line sits dim under the thread's header, and stays there as the thread scrolls", async () => {
@@ -1771,8 +1772,8 @@ test("the status line sits dim under the thread's header, and stays there as the
   const top = () => t.captureCharFrame().split("\n").slice(1, 5);
   const before = top();
   expect(before[0]).toContain("T3 ACP session wrapper");
-  expect(before[3]).toContain("build → review · waiting on you");
-  const span = t.captureSpans().lines[4]!.spans.find((x) => x.text.includes("waiting on you"))!;
+  expect(before[3]).toContain("build → review");
+  const span = t.captureSpans().lines[4]!.spans.find((x) => x.text.includes("build → review"))!;
   const { colour } = await import("../src/tui/theme.ts");
   const { parseColor } = await import("@opentui/core");
   expect(span.fg.toInts()).toEqual(parseColor(colour.dim).toInts());
@@ -2226,6 +2227,8 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
 
 test("a thread with two spec versions shows the latest in full, with what changed, and the earlier one as a line", async () => {
   const t = await setup(130, 70);
+  // The full view: quiet folds a spec that isn't waiting on you.
+  t.model.setQuiet(false);
   t.model.openThread("T3");
   await settle(t);
   const f = t.captureCharFrame();
@@ -2452,4 +2455,35 @@ test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing
   const { neededLine } = await import("../src/tui/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
   expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80).text).toBe("◆ Needs you - approve the spec");
+});
+
+test("a run of the same notice for different tasks is one line, and a different one starts a new line", async () => {
+  const m = createModel({ planning: false });
+  m.notice("The spec agent drafted T1's spec. A worker is starting.");
+  for (const id of ["T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"]) m.notice(`The spec agent drafted ${id}'s spec. It's queued: waiting for a free worker. 2 are busy.`);
+  m.notice("T5 merged: https://x/pull/5", "good");
+  expect(m.state.items.map((x) => x.kind === "notice" ? x.ids?.length ?? 1 : 0)).toEqual([1, 11, 1]);
+  const t = await testRender(() => <App model={m} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 20 });
+  await t.renderOnce();
+  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("spec agent drafted"));
+  expect(rows).toHaveLength(2);
+  expect(rows[1]).toMatch(/· T2 T3 .* \+\d+ · The spec agent drafted its spec\. It's queued/);
+});
+
+test("quiet folds an approved spec to one line, the full view shows it, and its headings are bold in the plan colour", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  model.openThread("T24");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  await t.renderOnce();
+  expect(t.captureCharFrame()).toContain("Spec v1 · 6 criteria · 1 path · 2 checks · v to read");
+  expect(t.captureCharFrame()).not.toContain("Acceptance criteria");
+  model.setQuiet(false);
+  await settle(t);
+  const line = t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("Out of scope")))!;
+  const span = line.spans.find((s) => s.text.includes("Out of scope"))!;
+  const { parseColor } = await import("@opentui/core");
+  const { stageColour } = await import("../src/tui/theme.ts");
+  expect(span.fg.toInts()).toEqual(parseColor(stageColour.plan).toInts());
+  expect(span.attributes & 1).toBe(1);
 });

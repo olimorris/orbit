@@ -38,7 +38,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
-    if (!node.plainText.startsWith("› ") && ((node.virtualLineCount ?? lines) > lines || need > (node.width ?? Infinity)))
+    // A lone notice from Ratchet is a sentence, so it wraps like prose. A run of them is one line.
+    if (!/^(› |[·✓✗] )/.test(node.plainText) && ((node.virtualLineCount ?? lines) > lines || need > (node.width ?? Infinity)))
       out.push(node.plainText);
   }
   // Your chat message is prose too: its "› " is a text of its own, and the message is the one after it.
@@ -224,7 +225,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
-      if (name === "history") expect(t.captureCharFrame().split("\n")[4 + strip]).toMatch(/^ \S+ → .*… · waiting on you/);
+      if (name === "history") expect(t.captureCharFrame().split("\n")[4 + strip]).toMatch(/^ \S+ → .*…/);
       // The rule shows tokens past a million as 1.2M, never 1235k.
       if (name === "folded") expect(t.captureCharFrame()).toMatch(/edit 12 · run 1 · ctrl\+t/);
       if (name === "expanded") {
