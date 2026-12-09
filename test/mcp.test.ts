@@ -234,3 +234,15 @@ test("recreate_task names the copy and the tasks now waiting on it", async () =>
   const done = (await call(rpc, "recreate_task", { id: "T3", reason: "x" })).result;
   expect(done.isError).toBeUndefined();
 });
+
+test("update_roadmap keeps Ratchet's status lines for done and dropped tasks", async () => {
+  const { rpc, store } = await setup();
+  const base = { stage: "merge" as const, owned: [] };
+  await store.save({ ...base, id: "T1", title: "One", status: "done", pr: "https://github.com/o/r/pull/7" });
+  await store.save({ ...base, id: "T2", title: "Two", status: "dropped", note: "Not needed" });
+  const md = "# Roadmap\n\n## Plan\n\n- **T1 - One.** Do it.\n- **T2 - Two.** Do it.\n- **T3 - Three.** Later.";
+  const r = await rpc("tools/call", { name: "update_roadmap", arguments: { markdown: md } });
+  expect(r.result.isError).toBeFalsy();
+  const text = await Bun.file(join(store.repo, "docs/ROADMAP.md")).text();
+  expect(text).toBe("# Roadmap\n\n## Plan\n\n- **T3 - Three.** Later.\n\n## Done\n\n- **T1 - One.** PR #7.\n- **T2 - Two.** Dropped: Not needed.\n");
+});

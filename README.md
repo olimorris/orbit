@@ -67,7 +67,7 @@ ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json
 ratchet           # open the TUI
 ```
 
-1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks.
+1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks. Ratchet marks each task done or dropped there, with its PR.
 2. Press `tab` to open the Tasks tab.
 3. Review each task's spec in its thread. Reply to change it. Press `a` to approve it.
 4. Walk away. Ratchet builds and reviews each approved task, then opens a PR.
@@ -339,4 +339,4 @@ And a `config.json`:
 }
 ```
 
-`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Your personal file wins.
+`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
