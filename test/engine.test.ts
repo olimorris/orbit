@@ -1617,10 +1617,12 @@ async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   const notices: string[] = [];
   const prompts: string[] = [];
   const tasks = new Map<string, Task>();
+  /** Each task's owned paths as it was created, before its spec agent could fill them in. */
+  const createdOwned = new Map<string, string[]>();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }, store,
     fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (t) => notices.push(t), thread: (id, t) => thread.push([id, t]) },
+    { task: (t) => { if (!createdOwned.has(t.id)) createdOwned.set(t.id, [...t.owned]); tasks.set(t.id, t); }, card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (t) => notices.push(t), thread: (id, t) => thread.push([id, t]) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
   serve(engine, store);
   const approve = async (id: string) => {
@@ -1629,7 +1631,7 @@ async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   };
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await approve("T1");
-  return { s, cards, thread, notices, prompts, tasks, store, engine, approve };
+  return { s, cards, thread, notices, prompts, tasks, createdOwned, store, engine, approve };
 }
 
 test("a check that fails on the PR and on main creates one fix task, first in line, and holds the PR", async () => {
@@ -1639,7 +1641,7 @@ test("a check that fails on the PR and on main creates one fix task, first in li
   const t2 = (await r.store.load("T2"))!;
   expect(t2.mainFix).toBe(true);
   expect(t2.priority).toBeGreaterThan(0);
-  expect(t2.owned).toEqual([]);
+  expect(r.createdOwned.get("T2")).toEqual([]);
   expect(await Bun.file(join(r.store.dir("T2"), "brief.md")).text()).toMatch(/ci[^]*main[^]*mainsha[^]*T1/);
   expect(t1.status).toBe("working");
   expect(t1.note).toBe("Waiting for T2, which fixes the broken main");
@@ -1694,7 +1696,8 @@ test("after a restart a hold on a fix task that finished meanwhile is released",
   await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2" });
   await h.store.save({ id: "T2", title: "fix", stage: "merge", status: "done", owned: [], mainFix: true });
   await h.engine.resume();
-  await until(() => !h.tasks.get("T1")?.heldBy && h.tasks.get("T1")?.heldBy !== "T2");
+  // T1 is only in the map once the release has saved it.
+  await until(() => h.tasks.has("T1") && !h.tasks.get("T1")!.heldBy);
   expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
 });
 

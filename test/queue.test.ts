@@ -201,8 +201,9 @@ test("a prioritised task starts before other ready tasks, and keeps its place af
   const t1 = gate();
   const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
   // T1 takes the one worker first. Its spec could otherwise finish after T2's, and T2 would run and finish unqueued.
+  // "working" alone isn't enough: a task is also "working" while its spec is drafted.
   await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
-  await until(() => h.status("T1") === "working");
+  await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
   for (const n of [2, 3]) await h.engine.createTask({ title: "t" + n, brief: "b", owned: [`T${n}.txt`] });
   await until(() => h.status("T2") === "queued" && h.status("T3") === "queued");
   await h.engine.prioritise("T3");
@@ -221,7 +222,7 @@ test("a task behind a prioritised one doesn't take the paths it's waiting for", 
   const t1 = gate();
   const h = harness(repo, { hold: { T1: t1.p } }, { workers: 3 });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "a"] });
-  await until(() => h.status("T1") === "working");
+  await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
   // T2 needs a (held by T1) and b. T3 needs only b.
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "a", "b"] });
   await until(() => h.status("T2") === "queued");

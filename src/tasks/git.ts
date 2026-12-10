@@ -266,7 +266,7 @@ export const CHECK_MINUTES = 15;
  * terminal, and its process group can be stopped whole. Past `minutes` it's stopped and fails.
  */
 export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
-  const p = Bun.spawn(["sh", "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  const p = Bun.spawn(["sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   runningChecks.add(p.pid);
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stopGroup(p.pid); }, minutes * 60_000);
