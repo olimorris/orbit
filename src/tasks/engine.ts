@@ -184,7 +184,7 @@ export class Engine {
     private startAgent: StartAgent,
     private on: Listener,
     private prompts: { worker: string; reviewer: string; spec?: string },
-    private limits: { workers: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -707,7 +707,7 @@ export class Engine {
         const problems: string[] = [];
         const ran: { cmd: string; ok: boolean; output: string }[] = [];
         for (const c of spec.checks) {
-          const r = await git.runCheck(this.repo, c, task.id);
+          const r = await git.runCheck(this.repo, c, task.id, this.limits.checkMinutes);
           ran.push({ cmd: c, ...r });
           if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
         }
@@ -1092,7 +1092,7 @@ export class Engine {
         const problems: string[] = [];
         const ran: { cmd: string; ok: boolean; output: string }[] = [];
         for (const c of step.checks) {
-          const r = await git.runCheck(task.worktree!, c, task.id);
+          const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
           ran.push({ cmd: c, ...r });
           if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
         }
@@ -1398,7 +1398,7 @@ export class Engine {
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
     const ran: { cmd: string; ok: boolean; output: string }[] = [];
     for (const c of this.workflow.done.checks) {
-      const r = await git.runCheck(task.worktree!, c, task.id);
+      const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
       ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
     }

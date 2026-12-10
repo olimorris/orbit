@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug } from "../src/tasks/git.ts";
+import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug, stopChecks } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
@@ -151,6 +151,37 @@ test("runCheck reports success and failure with the output's tail", async () => 
   expect(bad.ok).toBe(false);
   expect(bad.output).toContain("nope");
   expect((await runCheck(dir, "yes x | head -c 9000")).output).toHaveLength(4000);
+});
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("a check that runs past its time is stopped with all it started, and fails saying so", async () => {
+  const dir = await repo();
+  const r = await runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.01);
+  expect(r.ok).toBe(false);
+  expect(r.output).toContain("started");
+  expect(r.output).toContain("Timed out after 0.01 minutes, so Ratchet stopped it.");
+  const child = Number(await Bun.file(join(dir, "child")).text());
+  await Bun.sleep(50);
+  expect(alive(child)).toBe(false);
+});
+
+test("a check runs in a session of its own, and a passing one leaves nothing running", async () => {
+  const dir = await repo();
+  const r = await runCheck(dir, "sleep 30 & echo $! > child; ps -o pgid= -p $$; echo $$");
+  expect(r.ok).toBe(true);
+  const [pgid, pid] = r.output.trim().split(/\s+/);
+  expect(pgid).toBe(pid);
+  await Bun.sleep(50);
+  expect(alive(Number(await Bun.file(join(dir, "child")).text()))).toBe(false);
+});
+
+test("stopChecks stops a running check, and it fails", async () => {
+  const dir = await repo();
+  const running = runCheck(dir, "sleep 30");
+  await Bun.sleep(100);
+  stopChecks();
+  expect((await running).ok).toBe(false);
 });
 
 test("removeWorktree leaves one with uncommitted changes, and removes a clean one", async () => {

@@ -295,3 +295,8 @@ No turn was lost or run twice, and no step was prompted again.
 - **The orchestrator gets a news line per reload.** "Picked up from the last run: ..." piled up and arrived as a long list of repeats in its next turn. Same cause.
 - **The chat starts empty after a reload**, apart from a turn that's running.
 - **While the code on disk doesn't parse, `ratchet status` and `ratchet reload` fail too.** The client commands load the same files (`src/commands/remote.ts` imports `serve.ts`).
+
+## Checks
+
+- A `bun run test` check in T108 hung for 16 hours (9 Dec 2026). One bun test worker sat stopped (macOS state `T`) in its own process group on Ratchet's terminal, and the check had no time limit, so the task stayed at build with no card. Quitting Ratchet left it running. What stopped it isn't known: it didn't happen again under a pseudo-terminal. A check now runs in a session of its own with no terminal, gets `checks.minutes`, and is stopped with its process group on timeout, on quit and on reload.
+- A check that leaves a background process running keeps its output pipe open, so reading the output waits for that process. Ratchet stops the check's process group as soon as the check exits, then reads the output.

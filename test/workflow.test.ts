@@ -27,6 +27,17 @@ test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the tea
   expect((await loadSettings(repo, home)).roadmap).toBe("mine.md");
 });
 
+test("checks get 15 minutes by default, your own config overrides the team's, and a bad value is ignored", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  expect((await loadSettings(repo, home)).checks.minutes).toBe(15);
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ checks: { minutes: 30 } }));
+  expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { minutes: 5 } }));
+  expect((await loadSettings(repo, home)).checks.minutes).toBe(5);
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { minutes: "soon" } }));
+  expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
+});
+
 const refs = async (repo: string, home: string) => {
   const w = await loadWorkflow(repo, home);
   const all = [(await loadSettings(repo, home)).orchestrator, w.spec, w.research, w.design, w.implement, w.implement.escalate, ...w.reviewers];

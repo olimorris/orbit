@@ -42,6 +42,8 @@ export type Settings = {
   budget: { task?: number; run?: number };
   /** Where update_roadmap writes the roadmap, relative to the repo root. */
   roadmap: string;
+  /** The minutes a check gets before Ratchet stops it and it fails. */
+  checks: { minutes: number };
 };
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
@@ -56,7 +58,7 @@ export const defaultWorkflow: Workflow = {
   hooks: {},
   commits: "conventional",
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md" };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 } };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -208,6 +210,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
+    checks: { minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes },
   };
 }
 

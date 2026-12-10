@@ -283,7 +283,7 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
-| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers and the roadmap's path |
+| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path and how long a check gets |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
@@ -337,8 +337,11 @@ And a `config.json`:
   "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium" },
   "budget": { "task": 2000000, "run": 20000000 },
   "workers": { "max": 3 },
-  "roadmap": "docs/ROADMAP.md"
+  "roadmap": "docs/ROADMAP.md",
+  "checks": { "minutes": 15 }
 }
 ```
+
+`checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.

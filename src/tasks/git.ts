@@ -246,11 +246,45 @@ export async function diff(worktree: string, base: string): Promise<string> {
   return $`git diff ${base}...HEAD`.cwd(worktree).quiet().text();
 }
 
-export async function runCheck(cwd: string, command: string, task?: string): Promise<{ ok: boolean; output: string }> {
-  const r = await $`sh -c ${command}`.cwd(cwd).quiet().nothrow();
-  const output = (r.stdout.toString() + r.stderr.toString()).slice(-4000);
-  log("check", "run", { command, cwd, exit: r.exitCode, tail: output.trim().split("\n").slice(-10).join("\n") }, task);
-  return { ok: r.exitCode === 0, output };
+/** The process groups of the checks running now, so a quit or a reload can stop them. */
+const runningChecks = new Set<number>();
+
+/** Stops every running check and all it started. Ratchet calls it when it quits or reloads. */
+export function stopChecks() {
+  for (const pid of runningChecks) stopGroup(pid);
+}
+
+function stopGroup(pid: number) {
+  try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ }
+}
+
+/** The default time a check gets before Ratchet stops it. `checks.minutes` in config.json changes it. */
+export const CHECK_MINUTES = 15;
+
+/**
+ * Runs a check. It runs in a session of its own, with no terminal, so nothing it starts can be paused by Ratchet's
+ * terminal, and its process group can be stopped whole. Past `minutes` it's stopped and fails.
+ */
+export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
+  const p = Bun.spawn(["sh", "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  runningChecks.add(p.pid);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; stopGroup(p.pid); }, minutes * 60_000);
+  try {
+    const reads = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    const code = await p.exited;
+    // Anything the check left running goes too. It could hold the output open, and a check has no business outliving itself.
+    stopGroup(p.pid);
+    const [out, err] = await reads;
+    const note = timedOut ? `\nTimed out after ${minutes} minute${minutes === 1 ? "" : "s"}, so Ratchet stopped it.\n` : "";
+    const output = (out + err + note).slice(-4000);
+    const exit = timedOut ? "timeout" : code;
+    log("check", "run", { command, cwd, exit, tail: output.trim().split("\n").slice(-10).join("\n") }, task);
+    return { ok: !timedOut && code === 0, output };
+  } finally {
+    clearTimeout(timer);
+    runningChecks.delete(p.pid);
+  }
 }
 
 /**

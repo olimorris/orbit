@@ -15,6 +15,7 @@ import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
+import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, serveMcp } from "./mcp/server.ts";
@@ -259,7 +260,7 @@ export async function startRuntime(opts: {
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec }, { workers: settings.workers.max });
+  }, { worker, reviewer, spec }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
   let answering = 0;
@@ -568,7 +569,7 @@ export async function startRuntime(opts: {
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); orchestrator?.close(); }
       if (supervisor && !reloading) rmSync(queueFile(opts.cwd), { force: true });
-      killAgents(); mcp?.stop();
+      killAgents(); stopChecks(); mcp?.stop();
       log("engine", "exit");
       flushLog();
     },
