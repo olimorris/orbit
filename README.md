@@ -91,6 +91,8 @@ A task starts from the default branch on `origin`, so you don't need to pull. A 
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back.
 
+The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it.
+
 ### Merging
 
 Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `merge:` policy in `workflow.yaml` decides which ones Ratchet merges by itself. A PR waits for you when it breaks a rule, such as:

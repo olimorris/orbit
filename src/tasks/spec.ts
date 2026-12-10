@@ -37,3 +37,44 @@ export function parseOwnedPaths(spec: string): string[] | undefined {
   }
   return paths.length ? paths : undefined;
 }
+
+/** A criterion the orchestrator let a task skip, and why. */
+export type Waiver = { criterion: string; reason: string };
+
+const waivedAt = (lines: string[]) => lines.findIndex((l) => /^#{1,6}\s*waived criteria\s*$/i.test(l.trim()));
+/** Where the section that starts at `start` ends: the next heading, or the end. */
+const sectionEnd = (lines: string[], start: number) => {
+  const next = lines.findIndex((l, i) => i > start && /^#{1,6}\s/.test(l));
+  return next < 0 ? lines.length : next;
+};
+
+/** The spec with one more bullet under "Waived criteria", adding the section when it's missing. */
+export function addWaiver(spec: string, { criterion, reason }: Waiver): string {
+  const line = (s: string) => s.replace(/\s+/g, " ").trim();
+  const bullet = [`- ${line(criterion)}`, `  Reason: ${line(reason)}`];
+  const lines = spec.trimEnd().split("\n");
+  const start = waivedAt(lines);
+  if (start < 0) return [spec.trimEnd(), "", "## Waived criteria", "The orchestrator waived these. Don't do this work or ask for it.", "", ...bullet, ""].join("\n").trimStart();
+  let end = sectionEnd(lines, start);
+  while (!lines[end - 1]!.trim()) end--;
+  lines.splice(end, 0, ...bullet);
+  return lines.join("\n") + "\n";
+}
+
+/** The waivers a spec records under "Waived criteria". */
+export function parseWaivers(spec: string): Waiver[] {
+  const lines = spec.split("\n");
+  const start = waivedAt(lines);
+  if (start < 0) return [];
+  const waivers: Waiver[] = [];
+  for (const line of lines.slice(start + 1, sectionEnd(lines, start))) {
+    const criterion = /^- (.+)$/.exec(line)?.[1];
+    const reason = /^  Reason: (.+)$/.exec(line)?.[1];
+    if (criterion) waivers.push({ criterion, reason: "" });
+    else if (reason && waivers.length) waivers[waivers.length - 1]!.reason = reason;
+  }
+  return waivers;
+}
+
+/** Waivers as a markdown list, each with its reason. */
+export const waiverList = (waivers: Waiver[]) => waivers.map((w) => `- ${w.criterion}\n  Reason: ${w.reason}`).join("\n");
