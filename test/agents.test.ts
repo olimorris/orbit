@@ -210,29 +210,32 @@ test("a spec agent that writes in your checkout fails the step, naming the file,
 
 test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {
   const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
   await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));
-  const w = await loadWorkflow(repo);
+  const w = await loadWorkflow(repo, home);
   expect(w.spec).toMatchObject({ agent: "codex", effort: "high" });
   expect(w.research).toMatchObject({ agent: "codex" });
   expect(w.design).toMatchObject({ agent: "codex", effort: "low" });
   expect(w.implement).toMatchObject({ agent: "codex", model: "gpt-x", effort: "medium" });
   expect(w.reviewers).toEqual([{ agent: "codex", model: undefined, effort: "max" }]);
-  expect((await loadSettings(repo)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", foundIssues: "roadmap" });
+  expect((await loadSettings(repo, home)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", foundIssues: "roadmap" });
 });
 
 test("config.json's orchestrator instructions read like a stage's", async () => {
   const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { instructions: { rules: { always: ["Keep briefs to three lines"] }, prompt: "Plan in small tasks." } } }));
-  expect((await loadSettings(repo)).orchestrator.instructions).toBe("Always: Keep briefs to three lines\nPlan in small tasks.");
+  expect((await loadSettings(repo, home)).orchestrator.instructions).toBe("Always: Keep briefs to three lines\nPlan in small tasks.");
 });
 
 test("an orchestrator switched to another agent with no model drops Claude's default model", async () => {
   const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));
-  expect((await loadSettings(repo)).orchestrator).toMatchObject({ agent: "codex", model: undefined });
+  expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ agent: "codex", model: undefined });
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { model: "sonnet" } }));
-  expect((await loadSettings(repo)).orchestrator).toMatchObject({ agent: "claude", model: "sonnet" });
+  expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ agent: "claude", model: "sonnet" });
 });
 
 const running: { stop(): Promise<void> }[] = [];
