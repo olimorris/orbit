@@ -330,12 +330,16 @@ stages:
       - agent: claude
         model: opus
       - agent: codex
+    fallback:          # takes over from a reviewer that hits its usage limit. Unset by default
+      agent: codex
   merge:
     maxRisk: low       # the default, none, means you merge every PR
     protect: [".github/workflows/**"]
     maxLines: 400
     checkRetries: 1    # reruns of a failed check before it goes back to the worker. The default is 1
 ```
+
+`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Ratchet opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Ratchet restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
 
 `commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. `plain` uses the title as written. Any other value counts as `conventional`.
 
