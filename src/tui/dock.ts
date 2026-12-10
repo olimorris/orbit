@@ -3,6 +3,7 @@ import { MAX_ROUNDS } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { reasonText } from "../merge/gate.ts";
 import { isQuestion } from "../tasks/thread.ts";
+import { clip } from "./tools.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
 
 /** How many items a list shows in the dock before it says how many more there are. */
@@ -11,8 +12,8 @@ export const LIST_MAX = 3;
 export const LABEL_WIDTH = 10;
 
 export type Tone = "text" | "dim" | "pass" | "fail";
-/** One evidence row: a label (blank on a list's later rows), then one line of text. */
-export type DockRow = { label: string; text: string; tone: Tone };
+/** One evidence row: a label (blank on a list's later rows), then one line of text. mark: a glyph before the text, in its own tone. */
+export type DockRow = { label: string; text: string; tone: Tone; mark?: { text: string; tone: Tone } };
 /** The pinned open ask: what it is, who sent it, and the evidence under it. */
 /** lead: why it's waiting on you, in a sentence or two. It wraps, and comes before the evidence. */
 export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; lead?: string; rows: DockRow[] };
@@ -49,6 +50,11 @@ export const shortTokens = (n: number) =>
   n < 1000 ? String(n) : n < 1_000_000 ? Math.round(n / 1000) + "k" : n < 1e9 ? (n / 1e6).toFixed(1) + "M" : n < 1e12 ? (n / 1e9).toFixed(1) + "B" : (n / 1e12).toFixed(1) + "T";
 const short = shortTokens;
 const RISKS = ["low", "medium", "high"];
+/** The widest a reviewer's name gets in the dock's review column before it's cut. */
+const REVIEWER_WIDTH = 24;
+
+/** Whether a reviewer's verdict lets the work through: approve or pass. */
+export const passes = (verdict: string) => /^(approve|pass)/i.test(verdict);
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** Each reviewer's latest verdict and risk, from the thread. */
@@ -69,9 +75,14 @@ function reviewRows(task: Task, events: ThreadEvent[]): DockRow[] {
     rows.push({ label: "checks", text: parts.length ? parts.join(" · ") : "none ran", tone: n("fail") ? "fail" : n("pending") || !g.checks.length ? "dim" : "pass" });
   }
   const verdicts = reviewVerdicts(events);
-  rows.push(...list("review", verdicts.map((v) => `${v.verdict} · ${v.risk} risk · ${v.reviewer}`), "text"));
-  const risk = task.risk ?? verdicts.map((v) => v.risk).filter((r) => RISKS.includes(r)).sort((a, b) => RISKS.indexOf(b) - RISKS.indexOf(a))[0];
-  if (risk) rows.push({ label: "risk", text: risk, tone: risk === "high" ? "fail" : "text" });
+  // One row a reviewer: the model first, in a column, then what it said. Each reviewer's risk is its own rating.
+  const col = Math.min(REVIEWER_WIDTH, Math.max(0, ...verdicts.map((v) => Bun.stringWidth(v.reviewer))));
+  const said = (v: (typeof verdicts)[number]) => [v.verdict, RISKS.includes(v.risk) && v.risk + " risk"].filter(Boolean).join(" · ");
+  const reviews = list("reviews", verdicts.map((v) => { const who = clip(v.reviewer, col); return who + " ".repeat(col - Bun.stringWidth(who)) + "  " + said(v); }), "text");
+  verdicts.slice(0, LIST_MAX).forEach((v, i) => (reviews[i]!.mark = passes(v.verdict) ? { text: "✓", tone: "pass" } : { text: "✗", tone: "fail" }));
+  rows.push(...reviews);
+  // The reviewers' rows carry the risk, and the lead says when it holds the PR. With no reviews, the task's own risk is the row.
+  if (!verdicts.length && task.risk) rows.push({ label: "risk", text: task.risk, tone: task.risk === "high" ? "fail" : "text" });
   if (task.pr) rows.push({ label: "PR", text: task.pr, tone: "dim" });
   return rows;
 }
