@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { Engine, type Card, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, spent, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
@@ -27,7 +27,8 @@ setDefaultTimeout(30_000);
 const originCheck = skipOriginCheck();
 
 /** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
-const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+// Generous: a whole build and review can pass 10 seconds on a busy machine.
+const until = async (f: () => boolean, ms = 25_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 /** A forge that refuses every call, so no test here pushes, calls gh or reaches GitHub. */
 const offline: Forge = {
@@ -922,6 +923,54 @@ test("HEAD moving in your checkout during a spec turn fails the step without bla
   expect(note).not.toContain("moved the branch");
 });
 
+test("Ratchet's own update of your base branch doesn't fail a spec turn that a reload carries over", async () => {
+  const repo = await tempRepo();
+  const turn = Promise.withResolvers<void>();
+  let o: StageSessionOptions | undefined;
+  const session = { prompt: () => turn.promise, async cancel() {}, close() {}, setMeta(meta: LiveSession["meta"]) { o!.meta = meta; } };
+  const old = harness(repo, async (options: StageSessionOptions) => { o = options; return session; });
+  await old.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => !!old.store.state("T1").seats?.["spec agent"]?.turn);
+
+  // Stands in for the fast-forward: HEAD moves in your checkout.
+  const spy = spyOn(sync, "syncBase").mockImplementation(async () => {
+    await $`git commit -q --allow-empty -m merged`.cwd(repo).quiet();
+    return { moved: true, files: [], renames: [] };
+  });
+  try {
+    await (old.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ id: "T9", title: "b", stage: "merge", status: "done", owned: [] }, "main", "abc");
+  } finally { spy.mockRestore(); }
+  const head = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
+  expect(await Bun.file(join(repo, ".ratchet/state/synced.json")).json()).toEqual([head]);
+
+  await old.engine.handOver();
+  await old.engine.park();
+  const next = harness(repo, fakeAgents({ write: [] }));
+  const url = next.engine.stages.urlFor(o!.meta!.grant!.token);
+  await next.engine.resume([{ meta: o!.meta!, attach: () => ({ session, turn: turn.promise }) }]);
+  await callTool({ mcp: [{ name: "ratchet", url }] }, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
+  turn.resolve();
+  await next.specCard("T1");
+  expect((await next.store.load("T1"))!.status).toBe("needs-you");
+});
+
+test("an unreadable record of Ratchet's own moves still fails a spec turn whose HEAD moved", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, ".ratchet/state/synced.json"), "{not json");
+  const agents: StartAgent = async (o) => ({
+    async prompt() {
+      await $`git commit -q --allow-empty -m mine`.cwd(repo).quiet();
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const h = harness(repo, agents);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.reach(t.id, "blocked");
+  expect(h.tasks.get(t.id)!.note).toContain("HEAD in your checkout moved from");
+});
+
 test("tokens are recorded per step: input, cache writes and output count, cache reads are kept apart", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 100 }), 3, {});
@@ -1382,7 +1431,8 @@ test("dropping a task whose PR is merged or closed leaves it alone", async () =>
     await h.engine.dropTask("T1", "Not needed");
     expect(h.calls).toEqual(["view"]);
   }
-});
+  // Two builds and reviews.
+}, 60_000);
 
 test("a failed close still drops the task, and says so in its thread", async () => {
   const h = await taskWithPr("OPEN", "couldn't close the PR: no network");

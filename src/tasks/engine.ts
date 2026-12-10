@@ -1,4 +1,5 @@
 import { $ } from "bun";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow, neverClash } from "../config/workflow.ts";
@@ -129,8 +130,6 @@ export class Engine {
   private agents = new WeakMap<Grant, AgentKind>();
   private metered = new WeakSet<Grant>();
   private warnedUnmetered = new Set<AgentKind>();
-  /** Where Ratchet's own updates of your base branch left HEAD. */
-  private synced = new Set<string>();
   private configError?: string;
   private pumping: Promise<void> = Promise.resolve();
   /** What the orchestrator said when it sent a task back, for the worker's next turn. */
@@ -896,7 +895,7 @@ export class Engine {
     if (watch.checkout) {
       // Ratchet's own update of your base branch, after a merge, moves HEAD too.
       await this.hooksIdle();
-      if (this.synced.has(head)) return;
+      if (syncedHeads(this.repo).includes(head)) return;
     }
     log("engine", "head_moved", { who, from: before.head, to: head }, task.id);
     if (watch.checkout) {
@@ -1681,7 +1680,7 @@ export class Engine {
     }
     return this.serial(task, async () => {
       const r = await syncBase(this.repo, base, task.id);
-      if (r.moved) this.synced.add((await git.headSha(this.repo))!);
+      if (r.moved) recordSynced(this.repo, (await git.headSha(this.repo))!, task.id);
       if (r.kept) {
         const { ref, message } = r.kept;
         this.on.notice(`${r.moved ? `Updated local ${base} to origin, but your` : "Your"} uncommitted changes conflicted when put back. `
@@ -1890,6 +1889,28 @@ export class Engine {
   }
 
   closeAll() { this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+}
+
+/** Where Ratchet's own updates of your base branch left HEAD. In a file, so a reload keeps it. */
+const syncedFile = (repo: string) => join(repo, ".ratchet/state/synced.json");
+
+/** A missing or unreadable file means Ratchet recorded no moves. */
+function syncedHeads(repo: string): string[] {
+  try {
+    const heads = JSON.parse(readFileSync(syncedFile(repo), "utf8"));
+    return Array.isArray(heads) ? heads : [];
+  } catch { return []; }
+}
+
+/** Keeps the last 50. A failed write is logged, so the update's notices and reload still happen. */
+function recordSynced(repo: string, head: string, task: string) {
+  try {
+    mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+    const file = syncedFile(repo);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify([...syncedHeads(repo), head].slice(-50)) + "\n");
+    renameSync(tmp, file);
+  } catch (e) { logError("engine", "synced_record_failed", e, task); }
 }
 
 const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
