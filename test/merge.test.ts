@@ -449,7 +449,7 @@ test("a merge whose first save fails doesn't keep a reload waiting", async () =>
   const task: Task = { id: "T1", title: "Add a", stage: "review", status: "working", owned: ["src.txt"] };
   await h.store.save(task);
   const save = spyOn(h.store, "save").mockImplementationOnce(async () => { throw new Error("disk full"); });
-  try { await h.engine.merge(task); } finally { save.mockRestore(); }
+  try { await h.engine["mergeStage"].run(task); } finally { save.mockRestore(); }
   await h.engine.drain();
   expect(await h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
 });

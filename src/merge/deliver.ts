@@ -6,8 +6,8 @@ import { mergeGate, reasonText, type Change, type Check, type MergeConfig, type 
 import { recordMerge, runMerges } from "./record.ts";
 
 export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
-  /** conflict is there when the PR conflicts with its base, naming that branch. */
-  | { error: string; conflict?: { base?: string } };
+  /** conflict is there when the PR conflicts with its base, naming that branch. waitsFor names the task the PR waits for. */
+  | { error: string; conflict?: { base?: string }; waitsFor?: string };
 
 export type AttemptInput = {
   repo: string;
@@ -34,6 +34,8 @@ export type AttemptInput = {
   sleep?: (ms: number) => Promise<void>;
   /** Runs the gate's decision and the merge one PR at a time. The wait for checks stays outside it. */
   serial?: <T>(f: () => Promise<T>) => Promise<T>;
+  /** A task this PR must wait for, and why. Asked in the merge's turn, just before it merges. */
+  waitFor?: () => Promise<{ task: string; why: string } | undefined>;
 };
 
 /**
@@ -130,6 +132,8 @@ async function finish(o: AttemptInput, view: PrView, by: "gate" | "user"): Promi
   if (!sha) return { error: "Couldn't read the PR's head commit from GitHub, so Ratchet didn't merge it." };
   // Found before merging, so a failure here can't lose track of a merge that happened.
   const base = await baseOf(o, view);
+  const waits = await o.waitFor?.();
+  if (waits) { log("engine", "merge_failed", { pr: o.pr, by, error: waits.why }, o.task); return { error: waits.why, waitsFor: waits.task }; }
   const err = await o.forge.merge(o.repo, o.pr, sha);
   if (err) { log("engine", "merge_failed", { pr: o.pr, by, error: err }, o.task); return { error: err, ...(isConflict(err) ? { conflict: { base: view.base ?? o.base } } : {}) }; }
   recordMerge(o.repo, { task: o.task, pr: o.pr, sha, by }, (o.now ?? Date.now)());
