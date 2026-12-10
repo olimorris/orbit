@@ -2552,3 +2552,19 @@ test("the chat records your answers in plain words, naming the task", async () =
   expect(answerWordsFor("leave it", "T3-merge-1", "T3")).toBe("left T3's PR for you to merge");
   expect(answerWordsFor("ship", "T3-x-1", "T3")).toBe("ship T3");
 });
+
+test("moving through a long task list works out the task groups once per move, not once per row", async () => {
+  const m = createModel({ planning: false });
+  m.setTasks(Array.from({ length: 120 }, (_, i) => ({ id: "T" + (i + 1), title: "Task " + i, stage: "build" as const, status: (i % 3 ? "done" : "working") as "done" | "working", owned: [] })));
+  let reads = 0;
+  const real = m.taskGroups;
+  m.taskGroups = () => { reads++; return real(); };
+  const t = await testRender(() => <App model={m} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  m.toggleDone();
+  m.openThread("T1");
+  await t.renderOnce();
+  reads = 0;
+  for (const id of ["T2", "T3", "T4", "T5"]) { m.openThread(id); await t.renderOnce(); }
+  expect(reads).toBeLessThan(20);
+  t.renderer.destroy();
+});
