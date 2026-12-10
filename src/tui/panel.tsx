@@ -95,8 +95,6 @@ const idColour = (t: Task) =>
  */
 export function Rail(props: {
   groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void;
-  /** The app's current spinner glyph. */
-  spinner?: string;
 }) {
   // Memos, worked out once per change: every row reads them.
   const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected));

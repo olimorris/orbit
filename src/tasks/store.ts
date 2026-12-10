@@ -1,4 +1,4 @@
-import { mkdir, readdir, appendFile, readFile, rename } from "node:fs/promises";
+import { mkdir, readdir, appendFile, readFile, rename, stat } from "node:fs/promises";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
@@ -155,7 +155,26 @@ export class TaskStore {
   }
   /** Every counted token on record: all tasks' plus the orchestrator's saved total. A budget reset doesn't change it. */
   async lifetimeTokens(all?: Task[]): Promise<number> {
-    return (all ?? await this.list()).reduce((n, t) => n + spent(t), 0) + counted(await this.orchestratorTokens());
+    return (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) + counted(await this.orchestratorTokens());
+  }
+  /** Each task's spent tokens, by the task.json it was read from. A save renames a new file over it, so a file that's the same is the same task. */
+  private spentCache = new Map<string, { key: string; spent: number }>();
+  /** Every saved task's spent tokens. The TUI asks every 2 seconds, so only a task.json that changed is read again. */
+  private async savedTokens(): Promise<number> {
+    const ids = await readdir(join(this.repo, ".ratchet/state/tasks")).catch(() => [] as string[]);
+    const each = await Promise.all(ids.map(async (id) => {
+      const s = await stat(join(this.dir(id), "task.json")).catch(() => undefined);
+      if (!s) { this.spentCache.delete(id); return 0; }
+      const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
+      const hit = this.spentCache.get(id);
+      if (hit?.key === key) return hit.spent;
+      const t = await this.load(id).catch(() => undefined);
+      const n = t ? spent(t) : 0;
+      if (t) this.spentCache.set(id, { key, spent: n });
+      return n;
+    }));
+    for (const id of this.spentCache.keys()) if (!ids.includes(id)) this.spentCache.delete(id);
+    return each.reduce((a, b) => a + b, 0);
   }
   /**
    * The run budget's baseline, in .ratchet/state/budget.json: the lifetime total at the last budget reset.

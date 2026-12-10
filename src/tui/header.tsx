@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { Index } from "solid-js";
 import { colour, stageColour } from "./theme.ts";
 import { shortTokens } from "./app.tsx";
 
@@ -64,7 +64,8 @@ export function headerRun(room: number, s: HeaderState): HeaderPart[] {
 export function RunState(props: { parts: HeaderPart[] }) {
   return (
     <text wrapMode="none">
-      <For each={props.parts}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
+      {/* Index, not For: each tick makes new parts, and For would rebuild every span. Index updates them in place. */}
+      <Index each={props.parts}>{(p) => <span style={{ fg: p().fg }}>{p().text}</span>}</Index>
     </text>
   );
 }
