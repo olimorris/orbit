@@ -210,6 +210,7 @@ test("a spec agent that writes in your checkout fails the step, naming the file,
 
 test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {
   const repo = await tempRepo();
+  // An empty home, so your own ~/.config/ratchet stays out of it.
   const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
   await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
   await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));

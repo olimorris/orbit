@@ -1896,6 +1896,56 @@ test("/ lists Ratchet's commands then the agent's, and a later list replaces it"
   expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit", "compact"]);
 });
 
+test("up and down move through the / list, which scrolls to the highlight", async () => {
+  const model = createModel({ planning: false });
+  model.setCommands(Array.from({ length: 10 }, (_, i) => ({ name: `extra${i}`, desc: "more" })));
+  const commands: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 20 });
+  await t.renderOnce();
+  const rows = () => t.captureCharFrame().split("\n").flatMap((l) => { const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l); return x ? [(x[1] === "›" ? "›" : "") + x[2]] : []; });
+  const on = () => rows().filter((r) => r.startsWith("›"));
+  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  const press = async (...keys: ("up" | "down")[]) => { for (const k of keys) t.mockInput.pressArrow(k); await settle(t); };
+  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+
+  // 16 commands, 6 rows.
+  await type("/");
+  expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit"]);
+  await press("down");
+  expect(on()).toEqual(["›halt"]);
+  await press("up");
+  expect(on()).toEqual(["›reload"]);
+  // Before the first wraps to the last, and past the last to the first.
+  await press("up");
+  expect(rows()).toEqual(["extra4", "extra5", "extra6", "extra7", "extra8", "›extra9"]);
+  expect(t.captureCharFrame()).toContain("… 10 more");
+  await press("down");
+  expect(rows()).toEqual(["›reload", "halt", "summary", "mcp", "keys", "quit"]);
+  await press("down", "down", "down", "down", "down", "down");
+  expect(rows()).toEqual(["halt", "summary", "mcp", "keys", "quit", "›extra0"]);
+  expect(t.captureCharFrame()).toContain("… 10 more");
+
+  // Typing puts the highlight back on the first row.
+  await type("h");
+  expect(rows()).toEqual(["›halt"]);
+  t.mockInput.pressBackspace();
+  await settle(t);
+  expect(on()).toEqual(["›reload"]);
+  await press("down");
+  await enter();
+  expect(commands).toEqual(["halt"]);
+
+  // Tab completes the moved highlight.
+  await type("/");
+  await press("down", "down");
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(model.state.screen).toBe("chat");
+  expect(rows()).toEqual(["›summary"]);
+  await enter();
+  expect(commands).toEqual(["halt", "summary"]);
+});
+
 test("a long / list is capped and cut to fit", async () => {
   const model = createModel();
   model.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `plugin-name:a-very-long-command-name-${i}`, desc: "long ".repeat(60) })));

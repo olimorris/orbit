@@ -63,7 +63,7 @@ export function slashMatches(text: string, commands: SlashCommand[] = []): Slash
   return [...SLASH_COMMANDS, ...agent].filter((c) => c.name.startsWith(word));
 }
 
-/** The match that's highlighted, which tab completes and Enter runs: the one typed in full, or the first. */
+/** The match highlighted until you move: the one typed in full, or the first. */
 const picked = (text: string, matches: SlashMatch[]) => Math.max(0, matches.findIndex((c) => "/" + c.name === text.trim()));
 
 /** Key hints: the key in the terminal's text colour, its label dimmed. With `dim`, both are dim, so they never read as text above them. */
@@ -546,7 +546,13 @@ export function App(props: AppProps) {
   const [line, setLine] = createSignal("");
   // A memo, so a new list from the agent shows while you're typing.
   const slash = createMemo(() => slashMatches(line(), s.commands));
-  const highlighted = () => picked(line(), slash());
+  /** How far up / down have moved the highlight. Any edit puts it back. */
+  const [moved, setMoved] = createSignal(0);
+  /** The highlighted row of the / list, which tab completes and Enter runs. It wraps at both ends. */
+  const highlighted = () => {
+    const n = slash().length;
+    return n ? (((picked(line(), slash()) + moved()) % n) + n) % n : 0;
+  };
   // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
   let pasted: Image[] = [];
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
@@ -616,7 +622,7 @@ export function App(props: AppProps) {
     // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
     const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     const matches = s.screen === "chat" && mcpArgs === undefined ? slashMatches(text, s.commands) : [];
-    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : matches[picked(text, matches)];
+    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
       const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
@@ -666,6 +672,7 @@ export function App(props: AppProps) {
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = []; longPastes = []; draft++; }
+    setMoved(0);
     measureInput();
   };
   const measureInput = () => {
@@ -833,6 +840,11 @@ export function App(props: AppProps) {
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
+    ] },
+    // While / lists commands, up and down move its highlight, not the input's cursor.
+    { enabled: () => s.screen === "chat" && m.typing() && slash().length > 0, bindings: [
+      { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "move through the / list", group: "Chat" },
+      { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "move through the / list", group: "Chat" },
     ] },
     // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
     { enabled: () => m.typing(), bindings: [

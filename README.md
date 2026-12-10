@@ -200,6 +200,8 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `c` | Show the open task's cost by stage |
 | `!` | Run a shell command from the chat |
 | `/` | List slash commands in the chat |
+| `up` / `down` | Move through the `/` list |
+| `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
 
 On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing.
 
