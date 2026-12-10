@@ -180,8 +180,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toMatch(/┃ review ready · from Reviewers and the orchestrator/);
         expect(f).toMatch(/┃ size {6}148 files · 12k lines/);
         expect(f).toMatch(/┃ checks {4}2 passed · 2 failed \(/);
-        expect(f).toMatch(/┃ review {4}(changes|pass) · (low|medium) risk · (codex|claude)/);
-        expect(f).toMatch(/┃ risk {6}medium/);
+        expect(f).toMatch(/┃ reviews {3}[✓✗] (codex|claude)\S* +(changes|pass) · (low|medium) risk/);
+        // The reviewers carry the risk, so there is no risk row of its own.
+        expect(f).not.toMatch(/┃ risk {6}/);
         // Why it's held leads, as sentences that wrap. Then the evidence.
         expect(f).toMatch(/┃ Checks test \(ubuntu-latest/);
         expect(f).not.toMatch(/┃ held by/);

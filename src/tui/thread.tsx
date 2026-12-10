@@ -10,7 +10,7 @@ import type { Stage } from "./theme.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
+import { LABEL_WIDTH, askKind, passes, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -293,16 +293,16 @@ function outcomeOf(task: Task): string {
   }
 }
 
-/** The open thread's header: which task it is, on a band, then the ladder, then what it needs from you. */
+/** The open thread's header: which task it is, then the ladder, then what it needs from you. No band: the active tab above it has one. */
 export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string }) {
   const h = () => threadHeader(props.task, props.width, props.position);
   const runs = () => ladder(props.task, props.agent, props.width);
   const needed = () => neededLine(props.task, props.message, props.width);
   return (
     <>
-      <box height={1} flexShrink={0} backgroundColor={colour.band ?? colour.faint}>
+      <box height={1} flexShrink={0}>
         <text fg={colour.dim} wrapMode="none" flexShrink={0}>
-          <span style={{ fg: markColour(props.task) }}>{props.task.id}</span>
+          <span style={{ fg: colour.text, bold: true }}>{props.task.id}</span>
           <span style={{ fg: colour.text, bold: true }}>{" " + h().title}</span>
           {h().gap + h().right}
         </text>
@@ -535,7 +535,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         {(it) => {
           const r = () => it() as Extract<ThreadItem, { kind: "result" }>;
           // A review leads with its verdict: ✓ approve or pass, ✗ anything else. Its words sit under it.
-          const pass = () => /^(approve|pass)/i.test(r().review?.verdict ?? "");
+          const pass = () => passes(r().review?.verdict ?? "");
           return (
             <box id={id()} flexDirection="column">
               <Show when={r().review} fallback={<Show when={r().label !== "Build summary"}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
@@ -757,7 +757,8 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               {(r) => (
                 <text fg={colour.dim} wrapMode="none">
                   {r().label.padEnd(LABEL_WIDTH)}
-                  <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room())}</span>
+                  <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>
+                  <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room() - (r().mark ? Bun.stringWidth(r().mark!.text) + 1 : 0))}</span>
                 </text>
               )}
             </Index>

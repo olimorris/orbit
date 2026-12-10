@@ -800,7 +800,7 @@ test("the header's second line names the waiting message, or else the task's sta
   expect(others.map((x) => x.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
 });
 
-test("the header's first line is a band with the ID and bold title in their colours, and the tokens dim", async () => {
+test("the header's first line has no band, the ID and title bold in the foreground, and the tokens dim", async () => {
   const { colour, stageColour, useMode } = await import("../src/tui/theme.ts");
   useMode("dark");
   const model = createModel();
@@ -811,10 +811,11 @@ test("the header's first line is a band with the ID and bold title in their colo
   const spans = t.captureSpans().lines[1]!.spans;
   const find = (text: string) => spans.find((x) => x.text.includes(text))!;
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
-  expect(find("T1").fg.toInts()).toEqual(ints(colour.blocked));
-  expect(find("Add login").attributes & TextAttributes.BOLD).toBeTruthy();
+  expect(find("T1").fg.toInts()).toEqual(ints(colour.text));
+  for (const text of ["T1", "Add login"]) expect(find(text).attributes & TextAttributes.BOLD).toBeTruthy();
   expect(find("1k tokens").fg.toInts()).toEqual(ints(colour.dim));
-  for (const text of ["T1", "Add login", "1k tokens"]) expect(find(text).bg.toInts()).toEqual(ints(colour.band!));
+  // The active tab on the row above has the band. The header doesn't, so the two don't run together.
+  for (const text of ["T1", "Add login", "1k tokens"]) expect(find(text).bg.toInts()).not.toEqual(ints(colour.band!));
   t.renderer.destroy();
 });
 
@@ -2157,8 +2158,10 @@ test("a review ask with no PR shows only the rows it has data for", () => {
   const events = [{ kind: "result" as const, at: 1, stage: "review" as const, role: "review" as const, reviewer: "codex/gpt-6", verdict: "changes", risk: "medium", text: "" }];
   const d = dockOf({ ...base }, msg("T1-review-a", "review", "T1 Add a - reviewers still want changes"), events)!;
   expect(d.ask).toBe("reviewers still want changes");
-  expect(d.rows.map((r) => r.label)).toEqual(["review", "risk"]);
-  expect(d.rows[0]!.text).toBe("changes · medium risk · codex/gpt-6");
+  expect(d.rows.map((r) => r.label)).toEqual(["reviews"]);
+  // The model leads, then its verdict and its own risk rating, behind a ✗ for changes.
+  expect(d.rows[0]!.text).toBe("codex/gpt-6  changes · medium risk");
+  expect(d.rows[0]!.mark).toEqual({ text: "✗", tone: "fail" });
 });
 
 test("a held PR shows its size, checks, reviewers, risk and the gate's reasons", () => {

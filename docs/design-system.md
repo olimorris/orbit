@@ -104,7 +104,7 @@ The rail under 90 columns: one line under the header, on both tabs. Every task a
 
 Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes.
 
-- Line 1: ID, title, then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
+- Line 1: ID and title, both bold in the foreground, with no band: the active tab sits on the band right above it. Then then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
 - Line 3 says where the task stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`. A working task's step is the live line's. The history is the thread's sections, so there's no status line.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
@@ -175,15 +175,14 @@ A halt is your own call, so it never asks you anything: a task it stops waits un
 ┃ It changes 12340 lines (merge.maxLines is 800). Its risk is medium (merge.maxRisk is "low").
 ┃ size      148 files · 12k lines
 ┃ checks    2 passed · 2 failed (ci, e2e) · 1 pending
-┃ review    changes · medium risk · codex
-┃           pass · low risk · claude
-┃ risk      medium
+┃ reviews   ✗ codex    changes · medium risk
+┃           ✓ claude   pass · low risk
 ┃ PR        https://github.com/you/repo/pull/12
 ```
 
 - Line 1 is the ask, without the `ID title -` the header shows, and who sent it. It is never cut.
 - Then the evidence, one row per line, label column first (10 columns). Each row is a one-line element cut with `…`. A label shows on a list's first row only. A row with no data is left out, so a review ask before any PR exists shows only the reviewers and risk.
-- Review (reviewers want changes, or the merge gate held the PR): PR size, checks, each reviewer's verdict and risk, the overall risk, the policy's reasons.
+- Review (reviewers want changes, or the merge gate held the PR): PR size, checks, then one row per reviewer: `✓` or `✗`, the model in a column, its verdict and its own risk rating. The policy's reasons lead. There's no overall risk row: the reviewers' rows and the lead say it. A task with a risk and no reviews yet shows it as a `risk` row.
 - Block (blocked, or checks still fail after N rounds): the failing command, its first 3 errors, rounds used as `N/MAX`, owned paths, a cause when code can tell (files outside the owned paths). "Checks still fail" is a needs-you, so it keeps the yellow bar.
 - Spec: its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
 - Lists stop at 3, then `+ N more · l for the full log`. The `l` key isn't built yet, so the hint stands for a log viewer to come.
