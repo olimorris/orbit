@@ -10,6 +10,7 @@ import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/
 import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine } from "./tasks/engine.ts";
+import { Reload } from "./tasks/reload.ts";
 import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef } from "./config/workflow.ts";
@@ -134,6 +135,14 @@ export async function startRuntime(opts: {
   let queue: Promise<string> = Promise.resolve("");
   // Set by reload(): no new orchestrator turn starts, so the new Ratchet's orchestrator hears the news instead.
   let reloading = false;
+  // Every unit of work in flight, the orchestrator's turns included, so a reload without a supervisor waits for them.
+  const inFlight = new Reload();
+  /** True when the orchestrator has nothing running, queued or streaming. */
+  const isIdle = () => pending === 0 && !inTurn && !model.state.busy;
+  // Callers of idle(), resolved when it goes idle. Every change it depends on calls checkIdle.
+  const idlers: (() => void)[] = [];
+  const checkIdle = () => { if (isIdle()) for (const r of idlers.splice(0)) r(); };
+  const setBusy = (b: boolean) => { model.setBusy(b); checkIdle(); };
   let stopped = false;
   // The turns that haven't started, the news the starting one has taken, and the thread of the one running. Saved for the next runtime.
   const waiting: Queued[] = [];
@@ -163,7 +172,7 @@ export async function startRuntime(opts: {
     const said = orchestratorTurn;
     if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
     routed = undefined;
-    model.setBusy(false);
+    setBusy(false);
     save();
     return said;
   };
@@ -178,6 +187,8 @@ export async function startRuntime(opts: {
     // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
     const failed = userText ? startError : undefined;
     return (queue = queue.then(async () => {
+      // Counted as a turn while it may run, so a drain waits for it.
+      const end = inFlight.begin("turn");
       try {
         if (reloading) return "";
         const news = command ? [] : updates.splice(0);
@@ -190,12 +201,12 @@ export async function startRuntime(opts: {
           leave();
           save();
           if (failed) model.notice(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
-          model.setBusy(false);
+          setBusy(false);
           return "";
         }
         // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
-        if (images?.length && !orchestrator.images) { leave(); save(); noImages(); model.setBusy(false); return ""; }
-        model.setBusy(true);
+        if (images?.length && !orchestrator.images) { leave(); save(); noImages(); setBusy(false); return ""; }
+        setBusy(true);
         inTurn = true;
         // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
         routed = thread;
@@ -213,7 +224,7 @@ export async function startRuntime(opts: {
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
         return endTurn();
-      } finally { pending--; }
+      } finally { pending--; end(); checkIdle(); }
     }));
   };
 
@@ -228,12 +239,12 @@ export async function startRuntime(opts: {
     running = saved.running ?? {};
     routed = running.thread;
     inTurn = true;
-    model.setBusy(true);
+    setBusy(true);
     pending++;
-    queue = rejoined.promise.then(() => { try { return endTurn(); } finally { pending--; } });
+    queue = rejoined.promise.then(() => { try { return endTurn(); } finally { pending--; checkIdle(); } });
   }
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
-  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) model.setBusy(true);
+  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
   for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
   const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
@@ -261,10 +272,11 @@ export async function startRuntime(opts: {
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes });
+  }, { worker, reviewer, spec }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes }, undefined, undefined, inFlight);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
-  let answering = 0;
+  // MCP calls the supervisor delivered and Ratchet hasn't answered yet.
+  const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
   const hosted = () => {
     const router = createRouter(engine, store, settings.roadmap);
@@ -273,9 +285,10 @@ export async function startRuntime(opts: {
     engine.stages.onOpen = (path) => void openPath(path);
     engine.stages.onRevoke = (path) => void host!.closePath(path).catch((e) => logError("mcp", "close_path", e));
     host!.onMcpCall(async (path, message) => {
-      answering++;
-      try { return (await router.handle(path, message)).body; }
-      finally { answering--; }
+      const call = router.handle(path, message);
+      calls.add(call);
+      try { return (await call).body; }
+      finally { calls.delete(call); }
     });
     return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
   };
@@ -338,12 +351,12 @@ export async function startRuntime(opts: {
       model.setContext(Math.round((e.used / e.size) * 100));
     }
     else if (e.kind === "done") {
-      model.setBusy(false);
+      setBusy(false);
       // Fails closed: no size, no context part on the rule, and the chat says why.
       if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
     }
     else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
-    else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); model.setBusy(false); }
+    else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); setBusy(false); }
   };
   const startOrchestrator = () => (startError = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
     cwd: opts.cwd,
@@ -418,9 +431,6 @@ export async function startRuntime(opts: {
       : undefined;
   };
 
-  /** True when the orchestrator has nothing running, queued or streaming. */
-  const isIdle = () => pending === 0 && !inTurn && !model.state.busy;
-
   /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
   const say = (text: string, images?: Image[]) => {
     // With a supervisor the message is saved, and the next runtime sends it.
@@ -428,7 +438,7 @@ export async function startRuntime(opts: {
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
     model.say(text);
-    model.setBusy(true);
+    setBusy(true);
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
     if (agentCommand(text, model.state.commands)) return turn(text, undefined, images, true);
     return turn(model.withShell(text), undefined, images);
@@ -452,7 +462,7 @@ export async function startRuntime(opts: {
     // Checked before the reply is recorded, so a refused one leaves the thread as it was.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return { to: "orchestrator", sent: false, text: "" }; }
     log("tui", "thread_route", { to: "orchestrator", message: record()?.id }, taskId);
-    model.setBusy(true);
+    setBusy(true);
     const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId, images);
     return { to: "orchestrator", sent: true, text: said };
   };
@@ -508,7 +518,10 @@ export async function startRuntime(opts: {
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
     /** Resolves once the orchestrator has no turn running or queued, and isn't busy. */
-    async idle() { while (!isIdle()) await Bun.sleep(50); },
+    idle(): Promise<void> {
+      if (isIdle()) return Promise.resolve();
+      return new Promise((r) => idlers.push(r));
+    },
     isIdle,
     /** Resolves when the orchestrator session has started, or failed to. */
     get ready() { return ready; },
@@ -546,10 +559,10 @@ export async function startRuntime(opts: {
         await ready;
       } else {
         const drained = engine.drain();
-        const what = [...engine.waitingFor, ...(inTurn ? ["the orchestrator"] : [])];
+        const what = [...inFlight.waitingFor, ...(inTurn ? ["the orchestrator"] : [])];
         if (what.length) model.notice(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
+        // The orchestrator's turn is counted too.
         await drained;
-        while (inTurn) await Bun.sleep(100);
         // A merge that reloads has just queued taskDone, so give hooks a moment to finish.
         await Promise.race([engine.hooksIdle(), Bun.sleep(10_000)]);
       }
@@ -557,7 +570,7 @@ export async function startRuntime(opts: {
       const answered = async () => {
         if (!host) return;
         await openPath("/mcp");
-        while (answering) await Bun.sleep(10);
+        while (calls.size) await Promise.allSettled([...calls]);
         await openPath("/mcp");
       };
       host?.reloading();

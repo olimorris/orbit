@@ -9,6 +9,7 @@ import type { Listener } from "../tasks/engine.ts";
 import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
 import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
+import type { Reload } from "../tasks/reload.ts";
 import type { GateEvidence, Task, TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import type { Forge } from "./forge.ts";
@@ -39,22 +40,11 @@ export type MergeWork = {
   merged(task: Task, base: string, sha: string): Promise<void>;
 };
 
-/** What a reload needs to know of the merge stage. The engine keeps the counts. */
-export type MergeReload = {
-  /** The task's flow reached merge. Waiting on CI picks up safely after a reload, so a reload doesn't wait for it. */
-  atMerge(taskId: string): void;
-  /** A reload waits while the task's PR opens or is rebased, until opened. */
-  opening(taskId: string): void;
-  opened(taskId: string): void;
-  /** A reload waits for the update and cleanup after a merge, until the returned function runs. */
-  tidying(): () => void;
-  /** Ratchet is draining for a reload. */
-  draining(): boolean;
-  /** The error that leaves the work for the next Ratchet. */
-  pause(): Error;
-  /** The error is a reload pausing the work, not a failure. */
-  paused(e: unknown): boolean;
-};
+/**
+ * What the merge stage registers with the reload: the task's flow reaching merge, a PR opening or rebasing, and the
+ * tidy after a merge. A reload waits for the last two, not for CI.
+ */
+export type MergeReload = Pick<Reload, "begin" | "around" | "atMerge" | "draining" | "stopIfDraining" | "paused">;
 
 export type MergeDeps = {
   repo: string;
@@ -145,7 +135,7 @@ export class MergeStage {
 
   private async deliver(task: Task, verdicts: Verdict[], joined?: Joined) {
     const { reload, work, moves, rebase } = this.d;
-    reload.opening(task.id);
+    const opened = reload.begin("opening", task.id);
     reload.atMerge(task.id);
     try {
       await this.guard(task, "open_pr", (m) => `Couldn't ${task.pr ? "update the" : "open a"} PR. ` + m, async () => {
@@ -187,10 +177,10 @@ export class MergeStage {
           // The held PR changed, so what the gate saw about it is stale.
           if (head && task.gate) await moves.update(task, { gate: undefined });
         }
-        reload.opened(task.id);
+        opened();
         await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
       });
-    } finally { reload.opened(task.id); }
+    } finally { opened(); }
   }
 
   private approved(task: Task) {
@@ -237,9 +227,9 @@ export class MergeStage {
     // Without a worktree git would run in whatever folder Ratchet is in.
     if (!task.worktree || !task.base || !task.branch) return undefined;
     // Left for the next Ratchet, which tries the merge again.
-    if (reload.draining() && !joined) throw reload.pause();
+    if (!joined) reload.stopIfDraining();
     // A reload waits for this, as it does for a PR opening.
-    reload.opening(task.id);
+    const opened = reload.begin("opening", task.id);
     try {
       const branch = base ?? (await git.defaultBranch(task.worktree));
       // With one of several parents unmerged, its commits are only on this branch, and a rebase would drop them.
@@ -249,7 +239,7 @@ export class MergeStage {
         this.d.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
       }
       return await this.d.rebase.update(task, joined?.then === "rebaseCheck" ? branch : this.onto(task.id, branch), joined);
-    } finally { reload.opened(task.id); }
+    } finally { opened(); }
   }
 
   /** The branch a rebase goes onto, recorded on the merge's flow so a worker's turn in it is saved with it. */
@@ -383,11 +373,10 @@ export class MergeStage {
     const news = `${await this.outcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`;
     await this.d.moves.done(task, byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
     // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
-    const tidied = this.d.reload.tidying();
-    try {
+    await this.d.reload.around("tidy", task.id, async () => {
       await this.d.work.merged(task, result.base, result.sha);
       await this.rebaseHeld(task);
-    } finally { tidied(); }
+    });
   }
 
   private async held(task: Task, result: Extract<Attempt, { merged: false }>, changed: Change[] | undefined, reviewed: string) {
@@ -478,7 +467,7 @@ export class MergeStage {
     for (const held of tasks) {
       if (held.id === merged.id || held.stage !== "merge" || held.status !== "needs-you" || !held.pr || !held.worktree || !held.branch || !held.base) continue;
       try {
-        if (this.d.reload.draining()) return;
+        if (this.d.reload.draining) return;
         const view = await this.mergeableView(held.pr);
         if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING") continue;
         const task = (await store.load(held.id)) ?? held;
