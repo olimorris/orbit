@@ -196,6 +196,7 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+| `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
 | `!` | Run a shell command from the chat |

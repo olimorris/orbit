@@ -529,6 +529,43 @@ test("ctrl+c twice quits", async () => {
   expect(quit).toBe(true);
 });
 
+test("ctrl+c clears an input with text and disarms quitting, then twice on the empty input quits", async () => {
+  const model = createModel();
+  let quit = false;
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => (quit = true)} />, { width: 100, height: 20, exitOnCtrlC: false });
+  const ctrlC = async () => { t.mockInput.pressKey("c", { ctrl: true }); await settle(t); };
+  // Armed first, so the press that clears has something to disarm.
+  await ctrlC();
+  await t.mockInput.typeText("half a thought");
+  await ctrlC();
+  expect(quit).toBe(false);
+  expect(t.captureCharFrame()).not.toContain("half a thought");
+  expect(t.captureCharFrame()).not.toContain("ctrl+c again to quit");
+  await ctrlC();
+  expect(quit).toBe(false);
+  expect(t.captureCharFrame()).toContain("ctrl+c again to quit");
+  await ctrlC();
+  expect(quit).toBe(true);
+});
+
+test("ctrl+c drops the input's pasted images and long pastes", async () => {
+  const t = await pasting([img(1), img(2)]);
+  const long = Array.from({ length: 12 }, (_, i) => "pasted line " + i).join("\n");
+  await t.mockInput.pasteBracketedText("");
+  await settle(t);
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Image 1][Pasted 12 lines]");
+  t.mockInput.pressKey("c", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("[Image 1]");
+  // Typed by hand, the placeholders are only text.
+  await t.mockInput.typeText("[Image 1] [Pasted 12 lines]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "[Image 1] [Pasted 12 lines]", images: undefined }]);
+});
+
 test("ctrl+j adds a line and enter sends both", async () => {
   const { sent, mockInput, renderOnce } = await setup(130);
   await mockInput.typeText("one");
