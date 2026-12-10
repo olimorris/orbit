@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads, neverClash } from "../src/config/workflow.ts";
 import { startRuntime } from "../src/runtime.ts";
 
 setDefaultTimeout(30_000);
@@ -101,7 +101,7 @@ test("ratchet and ratchet serve exit 1 with one plain line for an unknown agent"
 
 test("a badly shaped entry is a chat notice at launch, and Ratchet runs without it", async () => {
   const { repo, home } = await setup({
-    workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nshared: docs\n",
+    workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nshared: docs\ndone:\n  docs: README.md\n",
     team: { orchestrator: { mcpServers: [{ url: "http://nameless" }, { name: "empty" }] } },
     mine: { orchestrator: { mcpServers: [{ name: "ratchet", url: "http://x" }] } },
   });
@@ -110,7 +110,7 @@ test("a badly shaped entry is a chat notice at launch, and Ratchet runs without 
     await rt.ready;
     const bad = rt.model.state.items.flatMap((i) => (i.kind === "notice" && i.tone === "bad" ? [i.text] : []));
     const wanted = [
-      ".ratchet/workflow.yaml: hooks.postMerge", ".ratchet/workflow.yaml: hooks.taskDone", ".ratchet/workflow.yaml: stages.review.maxReviews", ".ratchet/workflow.yaml: shared",
+      ".ratchet/workflow.yaml: hooks.postMerge", ".ratchet/workflow.yaml: hooks.taskDone", ".ratchet/workflow.yaml: stages.review.maxReviews", ".ratchet/workflow.yaml: shared", ".ratchet/workflow.yaml: done.docs",
       ".ratchet/config.json: orchestrator.mcpServers[0]", ".ratchet/config.json: orchestrator.mcpServers[1]", "~/.config/ratchet/config.json: orchestrator.mcpServers[0]",
     ];
     expect(bad).toHaveLength(wanted.length);
@@ -118,7 +118,7 @@ test("a badly shaped entry is a chat notice at launch, and Ratchet runs without 
     expect(bad[0]).toContain("falls back to its default");
   } finally { rt.stop(); }
   const w = await loadWorkflow(repo, home);
-  expect(w).toMatchObject({ maxReviews: 3, shared: defaultWorkflow.shared });
+  expect(w).toMatchObject({ maxReviews: 3, shared: defaultWorkflow.shared, done: { docs: [] } });
   expect(w.hooks.postMerge).toBeUndefined();
   expect((await loadSettings(repo, home)).orchestrator.mcpServers).toBeUndefined();
   expect((await checkConfig(repo, home)).unknownAgents).toEqual([]);
@@ -158,4 +158,14 @@ test("stages.review.fallback is one agent ref, and unset when the key is absent"
   expect((await loadWorkflow(none.repo, none.home)).reviewFallback).toBeUndefined();
   const set = await setup({ workflow: "stages:\n  review:\n    fallback:\n      agent: codex\n      model: gpt\n      effort: high\n" });
   expect((await loadWorkflow(set.repo, set.home)).reviewFallback).toEqual({ agent: "codex", model: "gpt", effort: "high" });
+});
+
+test("done.docs is empty by default, keeps only text entries and adds to the paths that never clash", async () => {
+  const unset = await setup();
+  expect((await loadWorkflow(unset.repo, unset.home)).done.docs).toEqual([]);
+  const { repo, home } = await setup({ workflow: "done:\n  docs: [README.md, 1]\n" });
+  const w = await loadWorkflow(repo, home);
+  expect(w.done.docs).toEqual(["README.md"]);
+  expect(neverClash(w)).toEqual([...defaultWorkflow.shared, "README.md"]);
+  expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: done.docs holds entries that aren't text, so they're skipped."]);
 });

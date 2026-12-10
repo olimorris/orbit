@@ -65,7 +65,7 @@ The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them
 _Avoid_: scope, allowed files
 
 **Shared docs**:
-Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `shared:` in `workflow.yaml`. A rebase conflict in one goes to the **Worker** to resolve.
+Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `shared:` in `workflow.yaml`. The docs in `done.docs` are shared too: every **Task** owns them. A rebase conflict in one goes to the **Worker** to resolve.
 _Avoid_: common files
 
 **Auto-widen**:

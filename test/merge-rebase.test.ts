@@ -80,7 +80,7 @@ async function two(mergeable: string[]) {
     async cancel() {},
     close() {},
   });
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [] } };
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
   const engine = new Engine(repo, workflow, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
