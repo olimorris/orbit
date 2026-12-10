@@ -1,4 +1,5 @@
 import { $ } from "bun";
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { log } from "../log.ts";
@@ -549,9 +550,13 @@ export async function withMarkers(cwd: string, files: string[]): Promise<string[
   return out;
 }
 
-/** A task's scratch folder, outside its worktree. Agents get it as TMPDIR. */
+/**
+ * A task's scratch folder, outside its worktree. Agents get it as TMPDIR.
+ * It's directly under /tmp because a unix socket path under it has little room.
+ * The hash keeps two repos' tasks apart.
+ */
 export function taskTmp(repo: string, id: string): string {
-  return join(repo, ".ratchet/state/tmp", id);
+  return `/tmp/ratchet-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 8)}-${id}`;
 }
 
 /** Creates the task's scratch folder and returns its path. */
