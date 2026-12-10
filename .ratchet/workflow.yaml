@@ -34,12 +34,11 @@ stages:
           always: [Follow AGENTS.md]
           never: [Weaken or delete a test to make it pass]
   review:
-    # One review. If it wants changes, the worker fixes them once and the PR waits for you.
-    maxReviews: 2
-    # Two different agents, for a real second opinion.
+    # Up to three reviews. The worker fixes what Opus asks for and Opus reviews again.
+    # If the third review wants changes, the worker fixes them and the PR waits for you.
+    maxReviews: 3
+    # One reviewer, on Opus.
     reviewers:
-      - agent: claude
-        model: sonnet
       - agent: claude
         model: opus
 
