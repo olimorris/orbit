@@ -289,7 +289,7 @@ export class MergeStage {
   }
 
   /** Whether a task's work is on the base branch: its PR merged, or its branch is gone from origin. */
-  private async landed(dep: Task): Promise<boolean> {
+  async landed(dep: Task): Promise<boolean> {
     if (dep.pr) {
       const view = await this.d.forge.view(this.d.repo, dep.pr).catch(() => undefined);
       if (view) return view.state === "MERGED";

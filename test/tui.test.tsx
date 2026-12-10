@@ -811,7 +811,7 @@ test("the header's first line has no band, the ID and title bold in the foregrou
   const spans = t.captureSpans().lines[1]!.spans;
   const find = (text: string) => spans.find((x) => x.text.includes(text))!;
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
-  expect(find("T1").fg.toInts()).toEqual(ints(colour.text));
+  expect(find("T1").fg.toInts()).toEqual(ints(colour.text!));
   for (const text of ["T1", "Add login"]) expect(find(text).attributes & TextAttributes.BOLD).toBeTruthy();
   expect(find("1k tokens").fg.toInts()).toEqual(ints(colour.dim));
   // The active tab on the row above has the band. The header doesn't, so the two don't run together.

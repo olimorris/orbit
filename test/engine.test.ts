@@ -626,6 +626,32 @@ test("a task that builds on another waits for it, then starts from its branch", 
   expect(await $`git show ${t2.branch}:src/T1.ts`.cwd(repo).nothrow().text()).toContain("x");
 });
 
+test("a task starts from main, not the branch of an after task whose PR merged", async () => {
+  const repo = await tempRepo();
+  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }) };
+  const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, {}, forge);
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["src/T2.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.engine.decide(await h.specCard("T2"), "approve");
+  // Cleanup saves the task again after it's done, so the PR is set once the worktree is gone.
+  await until(() => ["T1", "T2"].every((id) => done(h, id) && !h.tasks.get(id)!.worktree));
+  // T1's PR merged. T2's work is only on its branch. Neither is on this repo's main, so each shows where T3 started.
+  await h.engine.moves.update((await h.store.load("T1"))!, { pr: "https://example.test/pr/1" });
+  await h.engine.createTask({ title: "c", brief: "c", owned: ["src/T3.ts"], after: ["T1"] });
+  await h.engine.decide(await h.specCard("T3"), "approve");
+  await until(() => done(h, "T3"));
+  const has = async (id: string, file: string) => (await $`git cat-file -e ${h.tasks.get(id)!.branch}:${file}`.cwd(repo).quiet().nothrow()).exitCode === 0;
+  expect(await has("T3", "src/T1.ts")).toBe(false);
+
+  // With a mix, only the unmerged after task's branch is used.
+  await h.engine.createTask({ title: "d", brief: "d", owned: ["src/T4.ts"], after: ["T1", "T2"] });
+  await h.engine.decide(await h.specCard("T4"), "approve");
+  await until(() => done(h, "T4"));
+  expect(await has("T4", "src/T1.ts")).toBe(false);
+  expect(await has("T4", "src/T2.ts")).toBe(true);
+});
+
 test("a task whose dependency is dropped comes to you", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ownFile }));
