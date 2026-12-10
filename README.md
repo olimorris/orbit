@@ -223,6 +223,10 @@ If the new code fails to start, say on a syntax error, your agents stay alive an
 
 A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
+### Behind origin
+
+Old running code can look like a new bug, so Ratchet checks at start and every 5 minutes, in the background, against origin's default branch. When the running Ratchet is behind, it says so with the commit count: `Running Ratchet is 3 commits behind origin/main. /reload to run the new code.` When your local default branch is behind `origin/<default>`, it says `Local main is 2 commits behind origin/main. Pull it.` The chat gets a notice when a check first finds it behind, not on every check. `ratchet status` always shows the latest result, and `ratchet status --json` has `ratchetBehind` and `mainBehind` with `count` and `branch`. When both are up to date, or a check can't run (no origin, can't be reached, Ratchet not a git checkout), nothing is shown. Ratchet only reports: it never pulls or reloads for you.
+
 ### Tokens
 
 The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.

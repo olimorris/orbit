@@ -25,6 +25,10 @@ export type Status = {
   settled: boolean;
   /** Set while the supervisor's own files have changed: quit and start Ratchet again. */
   notice?: string;
+  /** Commits the running Ratchet is behind origin's default branch. Missing when up to date or unknown. */
+  ratchetBehind?: { count: number; branch: string };
+  /** Commits the local default branch is behind origin/<default>. Missing when up to date or unknown. */
+  mainBehind?: { count: number; branch: string };
 };
 
 /** What a waiting message offers: the labels the a and r keys show in the TUI. */
@@ -44,6 +48,8 @@ export function status(rt: Runtime): Status {
   };
   return {
     notice: rt.restartNotice,
+    ratchetBehind: rt.behind().ratchet,
+    mainBehind: rt.behind().main,
     tasks,
     waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",
