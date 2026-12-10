@@ -102,6 +102,7 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 - it's too big
 - a required check doesn't pass
 - a reviewer was overruled
+- no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.

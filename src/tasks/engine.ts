@@ -1920,8 +1920,9 @@ export class Engine {
       waitsFor = await others();
       return waitsFor ? `Waiting for ${waitsFor}, which fixes the broken main` : this.forge.merge(cwd, pr, sha);
     } };
-    const attempt = (head?: string) => attemptMerge({
+    const attempt = async (head?: string) => attemptMerge({
       repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge, risk: task.risk, overruled: task.overruled,
+      reviewed: (await this.verdictsOf(task.id)).length > 0,
       changes: async () => (changed = await git.prChanges(this.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
       serial: <T>(f: () => Promise<T>) => {
         const next = this.merging.then(f, f);
