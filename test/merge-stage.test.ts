@@ -137,6 +137,15 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   expect(t.status).toBe("needs-you");
   expect(t.gate?.reasons).toEqual([{ why: "user-merges" }]);
   expect(mergeCards(h.cards)).toHaveLength(1);
+  const message = [
+    "### Held because", '- merge.maxRisk is "none", so you merge every PR', "",
+    "### Not re-reviewed", "None.", "",
+    "### Checks", "None read by the gate.", "",
+    "### Waivers", "None.", "",
+    "### What to try", "- Read the PR, then merge it.",
+  ].join("\n");
+  expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
+  expect(h.news.join("\n")).toContain(message);
   expect(h.calls.merged).toEqual([]);
   expect(h.asked).toContain("release T1");
 });

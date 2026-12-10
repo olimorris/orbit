@@ -1613,7 +1613,12 @@ test("a waiver added after the first review reaches the re-review, and the held 
   expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
   expect(prompts[1]).toContain("## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them");
   const card = h.cards.find((c) => c.id.includes("-merge-"))!;
-  expect(card.summary).toContain("Waived criteria:\n\n- 2. Handle emoji\n  Reason: Nobody types them\n\nApprove to merge it now");
+  expect(card.summary).toContain("### Waivers\n- 2. Handle emoji\n  Reason: Nobody types them\n\n### What to try\n");
+  expect(card.summary).not.toContain("Waived criteria");
+  // A restart rebuilds the same message from the task's files.
+  const again = harness(repo, agents, 3, undefined, {}, forge, [], { reviewers: [{ agent: "claude" }] });
+  await again.engine.resume();
+  expect(again.cards.find((c) => c.id.includes("-merge-"))!.summary).toBe(card.summary);
 });
 
 test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {

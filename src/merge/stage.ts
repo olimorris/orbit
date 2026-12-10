@@ -2,7 +2,6 @@
 import { $ } from "bun";
 import * as git from "../tasks/git.ts";
 import { log, logError } from "../log.ts";
-import { parseWaivers } from "../tasks/spec.ts";
 import { combine, trim, verdictText, type Verdict } from "../tasks/review.ts";
 import type { Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
@@ -13,7 +12,7 @@ import type { Reload } from "../tasks/reload.ts";
 import type { GateEvidence, Task, TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import type { Forge } from "./forge.ts";
-import { holdText, reasonText, type Change } from "./gate.ts";
+import { reasonText, type Change } from "./gate.ts";
 
 /** Why a task comes to the merge stage. */
 export type MergeWhy =
@@ -386,9 +385,9 @@ export class MergeStage {
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
     // Read first, so nothing waits between the task showing as held and its message.
-    const waivers = parseWaivers((await this.d.store.read(task.id, "spec.md")) ?? "");
-    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`;
-    await this.d.moves.hold(task, { note: trim(why, 200), gate, text: holdText(result.reasons), waivers, news });
+    const text = await this.d.moves.heldMessage(task, gate);
+    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. The task's thread shows them this:\n\n${text}${reviewed}`;
+    await this.d.moves.hold(task, { note: trim(why, 200), gate, text, news });
   }
 
   /** How a note about a finished build opens: the review the task actually got. Read from review.json, as callers may hold none. */
