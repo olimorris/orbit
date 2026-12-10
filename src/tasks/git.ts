@@ -559,10 +559,10 @@ export function taskTmp(repo: string, id: string): string {
   return `/tmp/ratchet-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 8)}-${id}`;
 }
 
-/** Creates the task's scratch folder and returns its path. */
+/** Creates the task's scratch folder, for this user only since /tmp is shared, and returns its path. */
 export function makeTaskTmp(repo: string, id: string): string {
   const dir = taskTmp(repo, id);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 

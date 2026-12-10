@@ -1,7 +1,7 @@
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2036,6 +2036,12 @@ test("every session of a task gets TMPDIR at its folder, and the folder is gone 
   expect(seen.length).toBeGreaterThan(2);
   for (const s of seen) expect(s).toMatchObject({ tmp: dir, existed: true });
   expect(existsSync(dir)).toBe(false);
+});
+
+test("a task's temp folder is for this user only", async () => {
+  const repo = await tempRepo();
+  onTestFinished(() => git.removeTaskTmp(repo, "T1"));
+  expect(statSync(git.makeTaskTmp(repo, "T1")).mode & 0o777).toBe(0o700);
 });
 
 test("a dropped task's temp folder is deleted, even with no worktree", async () => {

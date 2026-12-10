@@ -1,7 +1,7 @@
 // The supervisor running the real `ratchet serve` as its child, with fake agents (ADR 0019).
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { appendFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { halt } from "../src/halt/state.ts";
 import { runningServe } from "../src/reload.ts";
 import { supervise } from "../src/supervisor/main.ts";
 import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
+import { removeTaskTmp } from "../src/tasks/git.ts";
 import { rpc, specMarkdown } from "./fixtures/stage.ts";
 
 setDefaultTimeout(60_000);
@@ -57,6 +58,8 @@ afterEach(async () => {
     let over = false;
     void done.then(() => { over = true; });
     while (!over) { await remote(dir, "stop", []); await Bun.sleep(100); }
+    // The child made this in its own process, out of reach of the preload's cleanup.
+    removeTaskTmp(realpathSync(dir), "T1");
   }
 });
 
