@@ -120,6 +120,13 @@ export function Rail(props: {
       if (!asked() && p.t.status === "working") return p.t.step && p.t.step !== p.t.stage ? p.t.stage + " · " + p.t.step : p.t.stage;
       return asked() ? props.asks[p.t.id] : undefined;
     };
+    // A stage line or an ask line ends in the PR's number. The text before it is cut first.
+    const secondLine = (s: string) => {
+      const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
+      const suffix = n ? " · #" + n : "";
+      const room = props.width - 2;
+      return clip(clip(s, room - Bun.stringWidth(suffix)) + suffix, room);
+    };
     const cells = () => [...track(p.t, markOf())];
     const cellColour = (i: number) => {
       const at = stages.indexOf(p.t.stage);
@@ -135,7 +142,7 @@ export function Rail(props: {
           <span style={{ bg: bg() }}>{" "}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none">{"  " + clip(s(), props.width - 2)}</text>}</Show>
+        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none">{"  " + secondLine(s())}</text>}</Show>
       </box>
     );
   };
