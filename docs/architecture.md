@@ -1,0 +1,101 @@
+# Architecture
+
+How Ratchet's parts talk to each other: who starts each **Agent**, how work reaches it, how its result comes back and how Ratchet waits. The terms are in [GLOSSARY.md](GLOSSARY.md). The reasons are in [adr/](adr/).
+
+## The short version
+
+Ratchet's code starts every agent and gives it work as prompt text. An agent answers only by calling Ratchet's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Ratchet to create a **Task**, and Ratchet runs the task. Nothing runs as a background job or an agent's own subagent.
+
+```text
+ User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Ratchet (engine)
+                    ▲          create_task, send_back,         │
+                    │          ask_user, drop_task…            │ starts each stage agent as its own
+                    │                                          │ session and sends it a prompt
+                    └──Wake-up: "[Ratchet updates]" turn───────┤
+                                                               ▼
+                               Spec agent, Worker, Reviewers, research and design agents
+                                                               │
+                    MCP /stage/<token> ◀────────────────────────┘
+                    submit_spec, submit_build, submit_verdict…, report_blocked
+```
+
+## Two processes
+
+`ratchet` and `ratchet serve` run as the **Supervisor** with the **Reloadable part** as its child (ADR 0019).
+
+- The supervisor holds every agent session and the MCP listener. It decides nothing about tasks.
+- The reloadable part holds the engine, the TUI or `ratchet serve`, and the MCP tools themselves.
+- The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
+- A **Reload** replaces only the child. Agents keep running, and their turns carry on.
+
+## How work reaches an agent
+
+Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one per stage role: the spec agent, the worker, each reviewer, and the research and design agents. It sends them prompts through the supervisor.
+
+A prompt is plain text that the engine writes. It carries all the agent needs:
+
+- the task's **Brief** and **Spec**, and its **Owned paths**
+- the orchestrator's note on a **Send back**
+- the failing output of a **Check**
+- the reviewers' findings, or the diff since a reviewer's last verdict
+- the files with conflict markers during a rebase
+
+An agent also reads the task's worktree. The task's own files, such as `brief.md` and `spec.md`, sit under `.ratchet/state/` (ADR 0002).
+
+The orchestrator's prompts are your messages, your replies in a **Thread**, and **Wake-ups**.
+
+## How an agent answers
+
+Ratchet serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
+
+| Path | Who gets it | Tools |
+|---|---|---|
+| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks` and the knowledge tools |
+| `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools |
+| `/knowledge` | An agent session started without a stage link | The knowledge tools |
+
+Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
+
+### The hand-in
+
+A stage agent finishes with a **Hand-in** (ADR 0013):
+
+1. The engine sends the prompt and marks the grant as waiting.
+2. The agent works. When it calls its submit tool, Ratchet checks the arguments against a schema. A bad one is refused, with the reason, so the agent can fix it and call again.
+3. A good one is stored on the grant. The agent is told to end its turn.
+4. When the turn ends, the engine takes what the grant holds.
+5. A turn that ends with nothing handed in gets one reminder in the same session. After that, the task stops with an error.
+
+What the agent says in its reply is never read as a result.
+
+### News for the orchestrator
+
+The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
+
+Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Ratchet couldn't see begin or end.
+
+## How Ratchet waits
+
+| What | How it waits | Limit |
+|---|---|---|
+| An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
+| A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
+| A check | It waits for the command to exit. The check runs in its own session, with no terminal. | `checks.minutes`, 15 by default |
+| A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
+| The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
+| You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
+| A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
+
+An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
+
+## Where to look
+
+| To change | Start in |
+|---|---|
+| A stage's prompt or what happens after it | `src/tasks/engine.ts` |
+| A stage tool or its schema | `src/tasks/stages.ts` |
+| An orchestrator tool | `src/mcp/server.ts` |
+| How a session talks ACP | `src/acp/session.ts` |
+| The orchestrator's turns and Wake-ups | `src/runtime.ts` |
+| What survives a reload | `src/supervisor/`, `src/tasks/live.ts` |
+| Merging a PR | `src/merge/` |

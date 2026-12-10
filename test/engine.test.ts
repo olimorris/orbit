@@ -294,6 +294,63 @@ test("an edit outside owned paths goes back to the worker, then to you", async (
   expect(h.cards[1]!.summary).toContain("docs/b.md");
 });
 
+for (const agent of ["claude", "codex"] as const) {
+  test(`owned.autoWiden keeps a ${agent} worker's edit to a matching file, owns that exact file and says so`, async () => {
+    const repo = await tempRepo();
+    const thread: string[] = [];
+    const workflow = { owned: { autoWiden: ["test/**"] }, implement: { agent } };
+    const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, thread, workflow);
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await h.engine.decide(await h.specCard("T1"), "approve");
+    await until(() => h.tasks.get("T1")?.status === "done");
+    // Not put back, and no second turn or block.
+    expect(h.tasks.get("T1")?.status).not.toBe("blocked");
+    expect(h.tasks.get("T1")?.owned).toEqual(["src", "test/b.test.ts"]);
+    expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+    const lines = thread.filter((l) => l.includes("owned.autoWiden"));
+    expect(lines).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
+    expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+  });
+}
+
+test("owned.autoWiden keeps a matching file the worker changes while resolving a rebase conflict", async () => {
+  const repo = await tempRepo();
+  // A clone stands in for GitHub, so main can move there during the build.
+  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  await $`git clone -q ${repo} ${origin}`.quiet();
+  await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
+  await githubOrigin(repo, origin);
+  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Ratchet is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
+  const conflicting: StartAgent = async (o) => {
+    const s = await agents(o);
+    return { ...s, prompt: async (text: string) => {
+      if (text.includes("Ratchet is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
+      else if (o.instructions?.includes("You are a worker")) await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
+      return s.prompt(text);
+    } };
+  };
+  const thread: string[] = [];
+  const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
+  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { autoWiden: ["test/**"] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
+  await until(() => h.notices.some((n) => n.includes("draft PR opened")));
+  expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
+  expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+  expect((await $`git ls-tree -r --name-only ratchet/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
+  expect(thread.filter((l) => l.includes("owned.autoWiden"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
+  expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+});
+
+test("owned.autoWiden leaves a file that matches nothing to be put back", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { autoWiden: ["test/**"] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.status).toBe("blocked");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src"]);
+});
+
 test("reviewers that want changes send the task back, then it comes to you", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
@@ -421,6 +478,57 @@ test("a quota stop blocks the task as a usage limit, naming the agent, with no r
   await h.reach("T1", "blocked");
   expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded. Check your plan and billing details.");
   expect(turns).toBe(1);
+});
+
+/** Reviewers on claude are out of usage. The fallback, codex, hands in a verdict unless it's out too. */
+function limitedReviewers(spareLimited = false) {
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  const opened: { agent?: string; model?: string; access?: string; prompt: string }[] = [];
+  const agents: StartAgent = async (o) => {
+    const real = await base(o);
+    if (o.role !== "review") return real;
+    return { ...real, async prompt(text: string) {
+      opened.push({ agent: o.agent, model: o.model, access: o.access, prompt: text });
+      if (o.agent === "claude") throw new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm");
+      if (spareLimited) throw new UsageLimitError("codex", "Quota exceeded.");
+      return real.prompt(text);
+    } };
+  };
+  return { agents, opened };
+}
+const withFallback = { reviewers: [{ agent: "claude" as const, model: "opus" }], reviewFallback: { agent: "codex" as const } };
+
+test("a reviewer on its usage limit is handed to the fallback, whose verdict counts as its own", async () => {
+  const { agents, opened } = limitedReviewers();
+  const thread: string[] = [];
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, thread, withFallback);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(opened.map((o) => o.agent)).toEqual(["claude", "codex"]);
+  expect(opened[1]).toMatchObject({ access: "read-only", prompt: opened[0]!.prompt });
+  expect(thread).toContain("T1: Review by claude/opus: usage limit, handed to codex");
+  expect(JSON.parse((await h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "claude/opus", verdict: "approve" }]);
+});
+
+test("a fallback that hits its usage limit too blocks the task with that limit", async () => {
+  const { agents, opened } = limitedReviewers(true);
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], withFallback);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded.");
+  expect(opened.map((o) => o.agent)).toEqual(["claude", "codex"]);
+});
+
+test("with no fallback, a reviewer on its usage limit blocks the task", async () => {
+  const { agents, opened } = limitedReviewers();
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], { reviewers: withFallback.reviewers });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  expect(opened).toHaveLength(1);
 });
 
 test("a handed-in step goes through when the reply mentions a limit", async () => {

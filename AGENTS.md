@@ -32,6 +32,7 @@ The core model:
 ## Before you change anything
 
 - **README.md** says what the user does and sees. Change it in the same piece of work as that behaviour.
+- **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Ratchet waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
 - **docs/adr/** records why the big decisions went the way they did. Read the ADRs before reversing one of those decisions. To change one, write a new ADR and mark the old one superseded.
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.

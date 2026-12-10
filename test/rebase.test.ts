@@ -46,6 +46,7 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
     moves: { update: async (t, patch) => { Object.assign(t, patch); return true; } },
     on: { notice: (n) => notices.push(n), thread: (_id, text) => thread.push(text) },
     worker: { turn: async (_t, turn) => { turns.push(turn); await o.worker?.(wt, turn); return "Done."; } },
+    widen: async (_t, files) => files,
     checks: {
       run: async () => { const n = runs++; return (await o.checks?.(n, wt)) ?? []; },
       // As the engine commits: owned files, the extra ones, and what a rebase resolved outside the owned paths.

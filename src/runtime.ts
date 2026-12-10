@@ -21,6 +21,7 @@ import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
+import { watchBehind } from "./behind.ts";
 import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
@@ -307,6 +308,8 @@ export async function startRuntime(opts: {
   showUsage();
   // ratchet budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
   let baseline = store.baseline();
+  // Says when the running code or local main is behind origin. Runs in the background, so start-up isn't held up.
+  const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => model.notice(text) });
   const watcher = opts.demo ? undefined : setInterval(() => {
     showUsage();
     const saved = store.baseline();
@@ -509,6 +512,8 @@ export async function startRuntime(opts: {
     agentFor,
     /** The notice to restart in full, while the supervisor runs files that have since changed. */
     restartNotice: restart,
+    /** What the latest check found: the running Ratchet or local main behind origin. */
+    behind: () => behind?.latest() ?? {},
     /** Sets what runs when a merge changes Ratchet's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
@@ -578,6 +583,7 @@ export async function startRuntime(opts: {
     stop() {
       stopped = true;
       clearInterval(watcher);
+      behind?.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); orchestrator?.close(); }

@@ -19,6 +19,8 @@ export type AttemptInput = {
   forge: Forge;
   risk?: Risk;
   overruled?: string;
+  /** Whether any reviewer gave a verdict on the task. */
+  reviewed: boolean;
   changes: () => Promise<Change[] | undefined>;
   /** When this run began, in ms. perRun counts the gate's merges since then. */
   runStart: number;
@@ -79,7 +81,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   }
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
   if (o.merge.maxRisk === "none" || o.merge.problem) {
-    const g = mergeGate({ merge: o.merge, risk: o.risk, overruled: o.overruled, checks: [], now: now() });
+    const g = mergeGate({ merge: o.merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, checks: [], now: now() });
     return hold(o, g.verdict === "hold" ? g.reasons : []);
   }
   const base = await baseOf(o, view);
@@ -100,7 +102,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const settled = view;
   return inTurn(async () => {
     const gate = mergeGate({
-      merge: o.merge, risk: o.risk, overruled: o.overruled, required, checks: settled.checks, changes: await o.changes(),
+      merge: o.merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
     if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);

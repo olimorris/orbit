@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { holdText, mergeGate, parseMerge, parseNumstat, reasonText, defaultMerge, type GateInput, type Reason } from "../src/merge/gate.ts";
 
 const ok = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}): GateInput => ({
-  merge: { ...defaultMerge, maxRisk: "medium", ...merge }, risk: "low", required: ["ci"], checks: [{ name: "ci", state: "pass" }],
+  merge: { ...defaultMerge, maxRisk: "medium", ...merge }, risk: "low", reviewed: true, required: ["ci"], checks: [{ name: "ci", state: "pass" }],
   changes: [{ file: "src/a.ts", lines: 10 }], merges: [], now: 1_000_000, ...over,
 });
 const why = (i: GateInput): Reason["why"][] => { const g = mergeGate(i); return g.verdict === "hold" ? g.reasons.map((r) => r.why) : []; };
@@ -25,6 +25,13 @@ test("a risk above maxRisk holds it, and a missing risk counts as medium", () =>
 
 test("an overruled reviewer holds the PR for you whatever the risk", () => {
   expect(why(ok({ overruled: "the finding was wrong" }, { maxRisk: "high" }))).toEqual(["overruled"]);
+});
+
+test("a PR no reviewer gave a verdict on is held, even when every other rule passes", () => {
+  expect(mergeGate(ok({ reviewed: false }, { maxRisk: "high" }))).toEqual({ verdict: "hold", reasons: [{ why: "no-review" }] });
+  expect(why(ok({ reviewed: false }, { maxRisk: "none" }))).toEqual(["user-merges", "no-review"]);
+  expect(why(ok({ reviewed: false }, { problem: "merge: is wrong" }))).toEqual(["bad-config", "no-review"]);
+  expect(holdText([{ why: "no-review" }])).toBe("Held for you: no reviewer gave a verdict on it.");
 });
 
 test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {
@@ -145,6 +152,6 @@ test("a held PR comes back with the checks the gate saw, for the dock", async ()
     async required() { return ["ci"]; }, async merge() { return undefined; }, async close() { return undefined; },
   };
   const repo = await mkdtemp(join(tmpdir(), "ratchet-gate-"));
-  const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
+  const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
 });
