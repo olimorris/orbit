@@ -942,6 +942,25 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
   expect(rail).toMatch(/\+ 1 more T33/);
 });
 
+test("a task's second line in the rail ends in its PR number, which is the last thing cut", async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  const pr = (n: number) => "https://github.com/o/r/pull/" + n;
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "review", status, owned: [], ...extra });
+  const rail = () => t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
+  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
+  await settle(t);
+  expect(rail()).toMatch(/T2 .*\n  review · #147 *\n/);
+  expect(rail()).toMatch(/T3 .*\n  review ready · #148 *\n/);
+  // No trailing number, no suffix.
+  expect(rail()).toMatch(/T4 .*\n  review *\n/);
+
+  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Ratchet", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
+  await settle(t);
+  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · #148 *\n/);
+});
+
 test("a notice takes the rule's place for a moment", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });

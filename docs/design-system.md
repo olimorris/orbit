@@ -91,7 +91,7 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 
 - A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
 - The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
-- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`).
+- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · #147`). A long line is cut before the number, which is the last thing to go.
 - Needs you always shows in full. Running shows up to 6, then `+ N more` and the IDs that fit. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past a cap.
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
