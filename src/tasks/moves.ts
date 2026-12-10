@@ -4,7 +4,8 @@ import { loadSettings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { Forge } from "../merge/forge.ts";
-import { waiverList, type Waiver } from "./spec.ts";
+import { heldText } from "../merge/gate.ts";
+import { parseWaivers } from "./spec.ts";
 import type { Card, Listener } from "./engine.ts";
 import type { GateEvidence, Task, TaskStore } from "./store.ts";
 
@@ -134,10 +135,19 @@ export class Moves {
     this.d.on.update?.(news, true, task.id);
   }
 
-  /** Held: the merge gate held the PR for you. note is why in short, text in full. gate is what it saw. */
-  async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; waivers: Waiver[]; news: string }) {
+  /** The message for a held PR, from what the gate saw and the task's saved files, so a restart rebuilds the same one. */
+  async heldMessage(task: Task, gate: GateEvidence | undefined = task.gate): Promise<string> {
+    return heldText({
+      reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], overruled: task.overruled,
+      verdicts: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]"),
+      waivers: parseWaivers((await this.d.store.read(task.id, "spec.md")) ?? ""),
+    });
+  }
+
+  /** Held: the merge gate held the PR for you. note is why in short, text is heldMessage's. gate is what it saw. */
+  async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; news: string }) {
     await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate });
-    this.heldCard(task, h.text, h.waivers);
+    this.heldCard(task, h.text);
     this.d.on.update?.(h.news, true, task.id);
   }
 
@@ -153,14 +163,14 @@ export class Moves {
    * was blocked or waiting on you. A spec card is the caller's. A halted task has no card of its own. A restored block
    * counts as told.
    */
-  restore(task: Task, waivers: Waiver[]) {
+  async restore(task: Task) {
     if (task.status === "blocked" && !task.halted && task.note) this.announced.set(task.id, task.note);
     // A new ID, as every card gets its own.
     if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text);
     else if (task.status === "blocked") {
       if (!task.halted) this.blockedCard(task, false);
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-      this.heldCard(task, "Held: " + (task.note ?? "the merge gate held it."), waivers);
+      this.heldCard(task, await this.heldMessage(task));
     } else if (task.status === "needs-you") {
       this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "");
     }
@@ -234,10 +244,9 @@ export class Moves {
     this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary, actions: ["open PR anyway", "stop"] });
   }
 
-  private heldCard(task: Task, text: string, waivers: Waiver[]) {
-    const waived = waivers.length ? `\n\nWaived criteria:\n\n${waiverList(waivers)}` : "";
+  private heldCard(task: Task, text: string) {
     this.card("merge", task, { stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}${waived}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
+      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
   }
 
   /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */

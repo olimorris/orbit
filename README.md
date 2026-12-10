@@ -92,7 +92,7 @@ A task starts from the default branch on `origin`, so you don't need to pull. A 
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
 
-The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it.
+The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 
 ### Merging
 
@@ -106,7 +106,30 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 - no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
 
-The task's thread says why. Press `a` to merge it, or `r` to leave it open.
+The message in the task's thread always has the same five sections. Ratchet's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
+
+```
+Held because
+- claude overruled: tabs are not in the spec
+- check ci failed
+
+Not re-reviewed
+- claude: Tabs break the layout
+
+Checks
+- ci: fail
+- lint: pass
+
+Waivers
+- 2. Handle emoji
+  Reason: Nobody types them
+
+What to try
+- Read the PR and anything under Not re-reviewed before you merge it.
+- Rerun ci on GitHub, or reply to have the task sent back.
+```
+
+**Not re-reviewed** lists the findings of reviewers who wanted changes, when the PR got past them: an overrule, the review cap or you opening it. The orchestrator gets the same message, and adds only whether it would merge.
 
 When a required check fails, Ratchet reruns it on GitHub, up to `merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
 

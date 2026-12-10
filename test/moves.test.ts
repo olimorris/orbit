@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Card, Listener } from "../src/tasks/engine.ts";
 import { Moves, cardId, cardKind, parseCardId } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
 
 /** A Moves on a fresh repo, with everything it reports kept. */
@@ -183,12 +184,31 @@ test("a card ID names its task and kind, and every card gets its own", () => {
 test("restore posts again the card of a task that was waiting, and a restored block counts as told", async () => {
   const h = await setup();
   const blocked = task({ status: "blocked", note: "No disk" });
-  h.moves.restore(blocked, []);
-  h.moves.restore(task({ id: "T2", stage: "merge", status: "needs-you", pr: "http://pr/2", note: "risk is high" }), [{ criterion: "1. a", reason: "later" }]);
-  h.moves.restore(task({ id: "T3", stage: "review", status: "needs-you", note: "Review failed" }), []);
+  await h.moves.restore(blocked);
+  await h.moves.restore(task({ id: "T2", stage: "merge", status: "needs-you", pr: "http://pr/2", note: "risk is high" }));
+  await h.moves.restore(task({ id: "T3", stage: "review", status: "needs-you", note: "Review failed" }));
   expect(h.cards.map((c) => [cardKind(c.id), c.title])).toEqual([["blocked", "T1 Add a - blocked"], ["merge", "T2 Add a - PR held for you"], ["review", "T3 Add a - review failed"]]);
-  expect(h.cards[1]!.summary).toContain("Held: risk is high\n\nWaived criteria:");
+  // With nothing saved about the hold, every section is still there.
+  expect(h.cards[1]!.summary).toStartWith("http://pr/2\n\n### Held because\nNone on record.\n\n### Not re-reviewed\nNone.");
   expect(await h.moves.block(blocked, "No disk")).toBe(false);
+});
+
+test("a held PR's card is rebuilt after a restart from the task's saved files", async () => {
+  const h = await setup();
+  const t = task({ stage: "merge", status: "working", pr: "http://pr/1", overruled: "claude overruled: wrong" });
+  await h.moves.update(t);
+  await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: ["No test"] }]));
+  await h.store.write("T1", "spec.md", addWaiver("# Spec", { criterion: "1. a", reason: "later" }));
+  const gate = { checks: [{ name: "ci", state: "fail" as const }], reasons: [{ why: "failed-checks" as const, checks: ["ci"] }] };
+  await h.moves.hold(t, { note: "check ci failed", gate, text: await h.moves.heldMessage(t, gate), news: "held" });
+  // A new Moves has only what's on disk.
+  const cards: Card[] = [];
+  const store = new TaskStore(h.repo);
+  const restarted = new Moves({ repo: h.repo, store, on: { task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: () => {} }, forge: {} as Forge, cleanUp: async () => {} });
+  await restarted.restore((await store.load("T1"))!);
+  expect(cards[0]!.summary).toBe(h.cards[0]!.summary);
+  expect(cards[0]!.actions).toEqual(["merge", "leave it"]);
+  expect(cards[0]!.summary).toContain("### Not re-reviewed\n- claude: No test\n\n### Checks\n- ci: fail\n\n### Waivers\n- 1. a\n  Reason: later\n\n### What to try\n- Rerun ci");
 });
 
 test("next resolves on the task's first saved state that matches, the current one included", async () => {

@@ -500,10 +500,6 @@ export class Engine {
     return next;
   }
 
-  private async waiversOf(id: string) {
-    return parseWaivers((await this.store.read(id, "spec.md")) ?? "");
-  }
-
   /** A line in the task's thread, under the stage it's at. */
   private threadLine(task: Task, text: string) {
     this.on.thread?.(task.id, text, task.stage);
@@ -580,12 +576,7 @@ export class Engine {
     const task = await this.store.load(id);
     if (!task?.question) return;
     await this.moves.update(task, { question: undefined });
-    await this.restore(task);
-  }
-
-  /** Posts again what a stopped task waits with. A held PR's card lists its waivers. */
-  private async restore(task: Task) {
-    this.moves.restore(task, task.stage === "merge" && task.pr ? await this.waiversOf(task.id) : []);
+    await this.moves.restore(task);
   }
 
   /**
@@ -1180,23 +1171,23 @@ export class Engine {
         if (task.parked) await this.moves.update(task, { parked: undefined });
         heldBehind.add(task.heldBy);
       } else if (task.status === "done" || task.status === "dropped") {
-        if (task.question) await this.restore(task);
+        if (task.question) await this.moves.restore(task);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
       } else if (task.status === "blocked" && task.halted) {
         // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
-        if (task.question) await this.restore(task);
+        if (task.question) await this.moves.restore(task);
       } else if (task.status === "blocked") {
         if (task.parked) await this.moves.update(task, { parked: undefined });
         // The last run already told of this block.
-        await this.restore(task);
+        await this.moves.restore(task);
       } else if (task.status === "needs-you" && task.stage === "spec") {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
       } else if (task.status === "needs-you") {
-        await this.restore(task);
+        await this.moves.restore(task);
       }
     }
     // A fix task that finished while Ratchet was closed never released its holds.
