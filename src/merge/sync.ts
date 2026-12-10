@@ -7,7 +7,7 @@ import * as git from "../tasks/git.ts";
 export type SkipReason = "no remote" | "other branch" | "diverged" | "fetch failed" | "merge failed";
 /** A stash left behind because your changes conflicted when Ratchet put them back. */
 export type Kept = { ref: string; message: string };
-export type Synced = ({ moved: true; files: string[] } | { moved: false; skipped?: SkipReason }) & { kept?: Kept };
+export type Synced = ({ moved: true; files: string[]; renames: git.Rename[] } | { moved: false; skipped?: SkipReason }) & { kept?: Kept };
 
 /** The src/ folder of the Ratchet that's running. */
 export const SOURCE = join(import.meta.dir, "..");
@@ -33,7 +33,7 @@ export async function syncBase(repo: string, base: string, task?: string): Promi
     // Already there, such as when you updated it yourself.
     if (r.from === r.to) return { moved: false };
     log("engine", "base_synced", { base, from: r.from, to: r.to }, task);
-    return { moved: true, files: r.files };
+    return { moved: true, files: r.files, renames: r.renames };
   };
   if (!(await git.trackedChanges(repo))) return forward();
   // Nothing to update, so your files aren't touched.

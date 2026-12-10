@@ -1224,6 +1224,38 @@ test("each reason local main wasn't updated after a merge is said once, and up t
   } finally { spy.mockRestore(); }
 });
 
+test("owned paths follow a file renamed on main, for open tasks only", async () => {
+  const thread: string[] = [];
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
+  const mk = (id: string, status: Task["status"], owned: string[]): Task => ({ id, title: id, stage: "build", status, owned });
+  for (const t of [mk("T1", "blocked", ["SPEC.md", "src", "gone.md"]), mk("T2", "done", ["SPEC.md"]), mk("T3", "blocked", ["SPEC.md", "docs/SPEC.md"]), mk("T4", "dropped", ["SPEC.md"])]) await h.store.save(t);
+  const spy = spyOn(sync, "syncBase").mockResolvedValue({ moved: true, files: [], renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }] });
+  try {
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(mk("T9", "done", []), "main", "abc");
+  } finally { spy.mockRestore(); }
+  expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md", "src", "gone.md"]);
+  expect((await h.store.load("T2"))!.owned).toEqual(["SPEC.md"]);
+  expect((await h.store.load("T3"))!.owned).toEqual(["docs/SPEC.md"]);
+  expect((await h.store.load("T4"))!.owned).toEqual(["SPEC.md"]);
+  expect(thread.filter((l) => l.includes("renamed on main"))).toEqual([
+    "T1: Owned path SPEC.md is now docs/SPEC.md: it was renamed on main.",
+    "T3: Owned path SPEC.md is now docs/SPEC.md: it was renamed on main.",
+  ]);
+});
+
+test("a running task's own copy keeps the renamed owned path when it saves", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const running: Task = { id: "T1", title: "T1", stage: "build", status: "working", owned: ["SPEC.md"] };
+  await h.store.save({ ...running });
+  const spy = spyOn(sync, "syncBase").mockResolvedValue({ moved: true, files: [], renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }] });
+  try {
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ ...running, id: "T9", owned: [] }, "main", "abc");
+  } finally { spy.mockRestore(); }
+  await (h.engine as unknown as { update(t: Task, p: Partial<Task>): Promise<void> }).update(running, { note: "going" });
+  expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md"]);
+  expect(running.owned).toEqual(["docs/SPEC.md"]);
+});
+
 test("a dropped task whose worktree is kept says where it is, once", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));

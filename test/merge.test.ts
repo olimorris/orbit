@@ -458,7 +458,7 @@ const stateOf = async (dir: string) => ({
 test("syncBase fast-forwards a clean base branch and leaves untracked files", async () => {
   const { dir, tip } = await behind();
   await Bun.write(join(dir, "notes.txt"), "mine\n");
-  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"] });
+  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"], renames: [] });
   expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
   expect(await Bun.file(join(dir, "notes.txt")).text()).toBe("mine\n");
   expect(await syncBase(dir, "main")).toEqual({ moved: false });
@@ -500,7 +500,7 @@ test.each([
   const { dir, tip } = await behind();
   await $`sh -c ${setup}`.cwd(dir).quiet();
   await Bun.write(join(dir, "notes.txt"), "untracked\n");
-  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"] });
+  expect(await syncBase(dir, "main")).toEqual({ moved: true, files: ["README.md", "src/a.ts"], renames: [] });
   expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
   expect((await $`git status --porcelain`.cwd(dir).text()).split("\n").filter(Boolean)).toEqual([status, "?? notes.txt"]);
   expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\nedit\n");
@@ -532,6 +532,17 @@ test.each([
   await h.engine["postMerge"]({ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] }, "main", "abc");
   expect(h.notices).toHaveLength(1);
   for (const part of parts) expect(h.notices[0]).toContain(part);
+});
+
+test("syncBase lists renames, and a deleted file isn't one", async () => {
+  const dir = await remoteRepo();
+  const url = (await $`git remote get-url origin`.cwd(dir).text()).trim();
+  const other = await tmp();
+  await $`git clone -q ${url} ${other}`.quiet();
+  await $`git config user.email t@t && git config user.name t && echo gone > old.txt && git add . && git commit -qm add && git push -q origin main`.cwd(other).quiet();
+  await syncBase(dir, "main");
+  await $`mkdir docs && git mv README.md docs/README.md && git rm -q old.txt && git commit -qm move && git push -q origin main`.cwd(other).quiet();
+  expect(await syncBase(dir, "main")).toMatchObject({ moved: true, renames: [{ from: "README.md", to: "docs/README.md" }] });
 });
 
 test("only a change under the running Ratchet's src/ counts as its own source", async () => {
