@@ -135,11 +135,13 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         // The agent is whole where it fits, and cut with … where it doesn't.
         if (width >= 130 || width === 89) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
         else expect(main).toMatch(/merge {1,}c.*…$/);
-        // Each stage round is a section: its heading in capitals, ruled to the edge, with what it handed in.
+        // Each stage round is a section: its heading in capitals, with what it handed in.
         const f = lines.join("\n");
         // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
-        expect(f).toMatch(/BUILD  \d\d:\d\d · implement · round 2 · 3\.4M tokens ─+/);
-        expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers.* ─+/);
+        expect(f).toMatch(/BUILD  \d\d:\d\d · implement · round 2 · 3\.4M tokens/);
+        expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers/);
+        // Nothing follows a heading: no rule to the edge.
+        for (const l of lines.filter((l) => /(BUILD|REVIEW)  \d\d:\d\d/.test(l))) expect(l.split("│")[0]).not.toContain("─");
         // A review leads with its verdict, then who gave it.
         expect(f).toMatch(/✓ claude\S* · pass/);
       }

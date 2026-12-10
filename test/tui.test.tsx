@@ -124,7 +124,7 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   // Answered messages are one line with the answer and time. A stage move starts a section: its heading in capitals.
   expect(f).toMatch(/✓ You approved the spec  \d\d:\d\d/);
   expect(f).not.toContain("approve the revised spec");
-  expect(f).toMatch(/BUILD  \d\d:\d\d.* ─+/);
+  expect(f.split("\n").find((l) => /BUILD  \d\d:\d\d/.test(l))!.split("│")[0]).not.toContain("─");
   expect(f).not.toContain("Moved to");
   // The message waiting on you is last, set apart as "Needs you", with the time.
   expect(f).toMatch(/Needs you · From Reviewers · \d\d:\d\d · review/);
@@ -2520,17 +2520,17 @@ test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens
   await settle(t);
   const main = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()).join("\n");
   const f = main();
-  expect(f).toMatch(/^ YOU {2}\d\d:\d\d ─+/m);
+  expect(f).toMatch(/^ YOU {2}\d\d:\d\d$/m);
   // Your ! command sits under YOU, its output under it.
   expect(f).toMatch(/^ {3}go\n\n {3}! ls\n {5}a\.ts/m);
-  expect(f).toMatch(/^ ORCHESTRATOR {2}\d\d:\d\d · 2k tokens ─+/m);
+  expect(f).toMatch(/^ ORCHESTRATOR {2}\d\d:\d\d · 2k tokens$/m);
   // A loose list reads tight.
   expect(f).toMatch(/^ {3}- one\n {3}- two/m);
-  expect(f).toMatch(/^ RATCHET {2}\d\d:\d\d ─+\n {3}✓ T1 merged/m);
+  expect(f).toMatch(/^ RATCHET {2}\d\d:\d\d\n {3}✓ T1 merged/m);
   // The orchestrator thinking: its own section, with the spinner under it.
   t.model.setBusy(true);
   await settle(t);
-  expect(still(main())).toMatch(/^ ORCHESTRATOR +─+\n {3}⠋ thinking/m);
+  expect(still(main())).toMatch(/^ ORCHESTRATOR\n {3}⠋ thinking/m);
 });
 
 test("a reply's tokens show once, on the last section of its turn", async () => {
