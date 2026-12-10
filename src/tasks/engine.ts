@@ -112,6 +112,8 @@ const RESOLVED = "resolved.json";
 const REBASING = "rebasing.json";
 /** The task file there until a worker's turn is checked: what was uncommitted outside its owned paths before it. */
 const TURN = "turn.json";
+/** The task file naming the reviewers that are on the fallback agent, so a session that outlives a reload is still known as one. */
+const FALLBACKS = "fallback.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
@@ -174,6 +176,8 @@ export class Engine {
   private drafts = new Map<string, string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
+  /** Reviewers that hit a usage limit and were handed to the fallback agent, as "<task> <reviewer>". */
+  private fallen = new Set<string>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
 
@@ -1357,6 +1361,8 @@ export class Engine {
         const holder: Reviewer = { seat, head: seatOf.head!, task };
         const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
         this.reviewers.set(task.id, open.set(label, holder));
+        const fallen: string[] = JSON.parse((await this.store.read(task.id, FALLBACKS)) ?? "[]");
+        if (fallen.includes(label)) this.fallen.add(`${task.id} ${label}`);
         onEvent = this.reviewEvents(holder);
       } else {
         seat.watch = { cwd: task.worktree! };
@@ -1570,7 +1576,13 @@ export class Engine {
       const judged = saved?.done[name];
       if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checksText(this.workflow.done.checks)}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name, status: "in_progress" });
+      const slot = `${task.id} ${name}`;
+      const spare = this.workflow.reviewFallback;
+      const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
+      const handed = `usage limit, handed to ${spareName}`;
+      /** What the feed line adds once the fallback has the review. */
+      const by = () => (spare && this.fallen.has(slot) ? ` (${handed})` : "");
+      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name + by(), status: "in_progress" });
       // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the task blocks.
       let failure = "";
       const first = open.get(name)?.seat;
@@ -1588,8 +1600,9 @@ export class Engine {
         } else {
           const holder = { task } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
+          if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
           const opened = await this.openSession(task, "review", name, {
-            cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: this.prompts.reviewer, headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
@@ -1602,8 +1615,19 @@ export class Engine {
         catch (e) {
           if (this.handingOver && e instanceof Paused) throw e;
           open.delete(name); seat.seat.session.close();
+          const limit = limitOf(e);
+          // The first limit hands the review to the fallback, without using up a try. The fallback's own limit blocks the
+          // task, and a retry starts with the reviewer again.
+          if (!this.closing && limit !== undefined && spare && !this.fallen.delete(slot)) {
+            this.fallen.add(slot);
+            log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
+            this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
+            this.on.thread?.(task.id, `Review by ${name}: ${handed}`);
+            attempt--;
+            continue;
+          }
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.closing || limitOf(e) !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
+          if (this.closing || limit !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
@@ -1616,15 +1640,15 @@ export class Engine {
             const at = s.seats?.[name];
             if (at) at.head = head;
           });
-          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk`, status: "completed" });
+          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk${by()}`, status: "completed" });
           return v;
         }
         open.delete(name); seat.seat.session.close();
         failure = `It reported it can't review: "${trim(got.reason, 500)}"`;
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed`, status: "failed" });
-      throw new Error(`Reviewer ${name} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
+      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
+      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -1633,6 +1657,10 @@ export class Engine {
       if (!this.closing) await Promise.allSettled(runs);
       throw e;
     }
+  }
+
+  private fallenOf(taskId: string): string[] {
+    return [...this.fallen].filter((s) => s.startsWith(taskId + " ")).map((s) => s.slice(taskId.length + 1));
   }
 
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {

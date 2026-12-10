@@ -66,6 +66,7 @@ const unknown: [string, { workflow?: string; team?: object; mine?: object }, str
   ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "implement"],
   ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: gemini\n" }, ".ratchet/workflow.yaml", "implement.escalate"],
   ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: gemini\n" }, ".ratchet/workflow.yaml", "reviewer 2"],
+  ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "review.fallback"],
   ["team orchestrator", { team: { orchestrator: { agent: "gemini" } }, mine: { orchestrator: { agent: "claude" } } }, ".ratchet/config.json", "orchestrator"],
   ["personal orchestrator", { mine: { orchestrator: { agent: "gemini" } } }, "~/.config/ratchet/config.json", "orchestrator"],
   ["defaultAgent", { team: { defaultAgent: "gemini" } }, ".ratchet/config.json", "defaultAgent"],
@@ -138,4 +139,12 @@ test("owned.autoWiden loads as a list of strings, defaults to empty, and a bad s
     expect(skipped[0]).toContain(text);
   }
   expect((await checkConfig(good.repo, good.home)).skipped).toEqual([]);
+});
+
+test("stages.review.fallback is one agent ref, and unset when the key is absent", async () => {
+  expect(defaultWorkflow.reviewFallback).toBeUndefined();
+  const none = await setup({ workflow: "stages:\n  review:\n    maxReviews: 2\n" });
+  expect((await loadWorkflow(none.repo, none.home)).reviewFallback).toBeUndefined();
+  const set = await setup({ workflow: "stages:\n  review:\n    fallback:\n      agent: codex\n      model: gpt\n      effort: high\n" });
+  expect((await loadWorkflow(set.repo, set.home)).reviewFallback).toEqual({ agent: "codex", model: "gpt", effort: "high" });
 });
