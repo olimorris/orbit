@@ -1,0 +1,41 @@
+import { expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { doctor } from "../src/commands/doctor.ts";
+
+async function tempRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-doctor-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  return dir;
+}
+
+const probe = async (agent: string) => agent === "codex"
+  ? [{ id: "mode", values: ["read-only", "workspace-write"] }, { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
+  : [{ id: "effort", values: ["low", "high"] }];
+
+test("doctor checks the review fallback like any reviewer", async () => {
+  const dir = await tempRepo();
+  const check = async (fallback = "") => {
+    await Bun.write(join(dir, ".ratchet/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`);
+    // An empty home, so the user's own config can't add a fallback.
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    return checks.find((c) => c.label === "Review fallback");
+  };
+  try {
+    const good = await check("    fallback:\n      agent: codex\n      model: gpt-x\n      effort: high\n");
+    expect(good).toMatchObject({ ok: true, group: "Agents" });
+    expect(good!.detail).toContain("codex gpt-x, effort high");
+    expect(good!.detail).toContain("read-only, kept by sandbox mode read-only");
+
+    const bad = await check("    fallback:\n      agent: codex\n      model: gpt-y\n      effort: ultra\n");
+    expect(bad!.ok).toBe(false);
+    expect(bad!.fix).toContain("It doesn't offer the model gpt-y. Its models: gpt-x.");
+    expect(bad!.fix).toContain("It doesn't offer the effort ultra. Its efforts: low, high.");
+
+    expect(await check()).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
