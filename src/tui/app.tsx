@@ -826,6 +826,16 @@ export function App(props: AppProps) {
   const [armed, setArmed] = createSignal(false);
   let disarm: ReturnType<typeof setTimeout> | undefined;
   const ctrlC = () => {
+    // Text in the input is cleared first, and that press doesn't count toward quitting. Not while the key list or the
+    // too-small screen hides the input.
+    if (input?.plainText && !help() && !tooSmall()) {
+      clearTimeout(disarm);
+      setArmed(false);
+      clearInput();
+      setMoved(0);
+      measureInput();
+      return;
+    }
     if (armed()) return quit();
     setArmed(true);
     clearTimeout(disarm);
@@ -883,7 +893,7 @@ export function App(props: AppProps) {
         m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
       }, desc: "chat ⇄ tasks", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
-      { key: "ctrl+c", cmd: () => ctrlC(), desc: "quit: press twice", group: "Anywhere" },
+      { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear input, or quit (x2)", group: "Anywhere" },
     ] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     { enabled: () => s.screen === "chat" && m.typing() && slash().length > 0, bindings: [
