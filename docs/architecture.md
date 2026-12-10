@@ -72,6 +72,8 @@ What the agent says in its reply is never read as a result.
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
 
+Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Ratchet couldn't see begin or end.
+
 ## How Ratchet waits
 
 | What | How it waits | Limit |
