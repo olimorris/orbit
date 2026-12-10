@@ -3,6 +3,7 @@ import { render } from "@opentui/solid";
 import { createEffect, createRoot } from "solid-js";
 import { runShell } from "./shell.ts";
 import { App } from "./app.tsx";
+import { filePrompts } from "./prompts.ts";
 import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
@@ -74,6 +75,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
+      // The demo writes nothing, so its prompts last only while it runs.
+      prompts={opts.demo ? undefined : filePrompts(opts.cwd)}
       // The host clipboard when Ratchet runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}
       onShell={(command) => runShell(command, opts.cwd)}

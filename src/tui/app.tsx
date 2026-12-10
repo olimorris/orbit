@@ -10,6 +10,7 @@ import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, type SlashCommand } from "./model.ts";
+import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
 import { shortTokens } from "./dock.ts";
@@ -43,6 +44,8 @@ export type AppProps = {
   onCopy?: (text: string) => void;
   /** A slash command typed in the chat, by name: reload, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
   onCommand?: (name: string, args?: string) => void;
+  /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
+  prompts?: Prompts;
 };
 
 /** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
@@ -544,8 +547,12 @@ export function App(props: AppProps) {
   const [bang, setBang] = createSignal(false);
   /** The input's text while on the chat, for the slash commands it could mean, shown above it. */
   const [line, setLine] = createSignal("");
-  // A memo, so a new list from the agent shows while you're typing.
-  const slash = createMemo(() => slashMatches(line(), s.commands));
+  const prompts = props.prompts ?? memoryPrompts();
+  /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
+  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Image[]; longPastes: { lines: number; text: string }[] } }>();
+  // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
+  // up and down carry on through past prompts.
+  const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands)));
   /** How far up / down have moved the highlight. Any edit puts it back. */
   const [moved, setMoved] = createSignal(0);
   /** The highlighted row of the / list, which tab completes and Enter runs. It wraps at both ends. */
@@ -559,7 +566,7 @@ export function App(props: AppProps) {
   let draft = 0;
   // Text pastes over PASTE_LINES lines, which stand in the input as [Pasted N lines]. Cleared like the images.
   let longPastes: { lines: number; text: string }[] = [];
-  const clearInput = () => { draft++; input?.setText(""); pasted = []; longPastes = []; };
+  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = []; longPastes = []; };
   /** The text pastes whose placeholders are still in the text, put back. A placeholder takes the oldest unused paste of its length. */
   const pastesIn = (text: string) => {
     const left = [...longPastes];
@@ -617,6 +624,8 @@ export function App(props: AppProps) {
   const send = () => {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
+    // As typed, placeholders and all. A ! on its own sends nothing.
+    if (s.screen === "chat" && typed !== "!") prompts.add(typed);
     const { text: shown, images } = imagesIn(typed);
     const text = pastesIn(shown);
     // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
@@ -672,6 +681,7 @@ export function App(props: AppProps) {
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = []; longPastes = []; draft++; }
+    if (input?.plainText !== recalled()?.text) setRecalled(undefined);
     setMoved(0);
     measureInput();
   };
@@ -680,6 +690,33 @@ export function App(props: AppProps) {
     setLine(s.screen === "chat" ? (input?.plainText ?? "") : "");
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
+  };
+  /**
+   * Up (-1) or down (1) through past prompts, from the input's first or last line. False leaves the key to the input,
+   * to move its cursor.
+   */
+  const recall = (dir: 1 | -1) => {
+    if (!input) return false;
+    // The row on screen, so a wrapped line counts as several.
+    const row = input.scrollY + input.visualCursor.visualRow;
+    if (row !== (dir === -1 ? 0 : lines() - 1)) return false;
+    const was = recalled()?.text === input.plainText ? recalled() : undefined;
+    const all = prompts.all();
+    if (!was && (dir === 1 || !all.length)) return false;
+    const at = (was?.at ?? all.length) + dir;
+    if (at < 0) return;
+    const kept = was?.draft ?? { text: input.plainText, pasted, longPastes };
+    const text = all[at];
+    // A clipboard read still on its way belongs to what was there before.
+    draft++;
+    setRecalled(text === undefined ? undefined : { at, text, draft: kept });
+    input.setText(text ?? kept.text);
+    // A past prompt's placeholders are only text, so the draft's pastes wait with the draft.
+    pasted = text === undefined ? kept.pasted : [];
+    longPastes = text === undefined ? kept.longPastes : [];
+    input.gotoBufferEnd();
+    setMoved(0);
+    measureInput();
   };
   const [copied, setCopied] = createSignal(false);
   const [help, setHelp] = createSignal(false);
@@ -845,6 +882,11 @@ export function App(props: AppProps) {
     { enabled: () => s.screen === "chat" && m.typing() && slash().length > 0, bindings: [
       { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "move through the / list", group: "Chat" },
       { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "move through the / list", group: "Chat" },
+    ] },
+    // Otherwise, from the input's first or last line, they go through past prompts.
+    { enabled: () => s.screen === "chat" && m.typing() && !slash().length, bindings: [
+      { key: "up", cmd: () => recall(-1), desc: "past prompts", group: "Chat" },
+      { key: "down", cmd: () => recall(1), desc: "past prompts", group: "Chat" },
     ] },
     // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
     { enabled: () => m.typing(), bindings: [
