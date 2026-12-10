@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type Accessor } from "solid-js";
-import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type KeyBinding } from "@opentui/core";
+import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
@@ -119,12 +119,19 @@ function createMarkdownStyle() {
 
 /** A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6 and counts the rest. */
 function CodeBlock(props: { lines: string[]; width: number; marginTop?: number }) {
-  const shown = () => codeRows(props.lines, props.width - 2);
+  const rows = createMemo(() => {
+    const { rows, more } = codeRows(props.lines, props.width - 2);
+    return more ? [...rows, "… " + more + " more lines"] : rows;
+  });
+  // The gutter is a column of its own that copies as nothing. It stays selectable, so a drag can start on it. The code is
+  // one text, since a copy skips an empty one, which would lose the blank lines.
   return (
-    <box flexDirection="column" marginTop={props.marginTop}>
-      <Index each={shown().rows}>{(r) => <text fg={colour.dim} wrapMode="none">{"│ " + r()}</text>}</Index>
-      <Show when={shown().more}><text fg={colour.dim} wrapMode="none">{"│ … " + shown().more + " more lines"}</text></Show>
-    </box>
+    <Show when={rows().length}>
+      <box flexDirection="row" marginTop={props.marginTop}>
+        <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={colour.dim} wrapMode="none" flexShrink={0}>{rows().map(() => "│ ").join("\n")}</text>
+        <text fg={colour.dim} wrapMode="none" flexGrow={1}>{rows().join("\n")}</text>
+      </box>
+    </Show>
   );
 }
 
