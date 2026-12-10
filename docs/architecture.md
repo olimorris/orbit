@@ -28,6 +28,17 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
 - A **Reload** replaces only the child. Agents keep running, and their turns carry on.
 
+## What survives a reload
+
+| What | Where it's kept |
+|---|---|
+| Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
+| The orchestrator's queued turns and news | `.ratchet/state/orchestrator-queue.json` |
+| The Chat | `.ratchet/state/chat.json`, with the ID of the orchestrator session it belongs to |
+| Tasks and Threads | `.ratchet/state/tasks/` |
+
+The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
+
 ## How work reaches an agent
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one per stage role: the spec agent, the worker, each reviewer, and the research and design agents. It sends them prompts through the supervisor.
@@ -97,5 +108,5 @@ An agent's turn has no time limit. A turn that never ends keeps its task working
 | An orchestrator tool | `src/mcp/server.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The orchestrator's turns and Wake-ups | `src/runtime.ts` |
-| What survives a reload | `src/supervisor/`, `src/tasks/live.ts` |
+| What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |
 | Merging a PR | `src/merge/` |

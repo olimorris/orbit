@@ -49,6 +49,8 @@ export type ChatItem =
   | { kind: "notice"; text: string; tone?: Tone; ids?: string[]; at?: number }
   | { kind: "warning"; text: string; at?: number };
 
+export type SavedChat = { items: ChatItem[]; turn: number };
+
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
 export type Screen = "chat" | "tasks";
 /** Where keys go on the chat screen: the input, or the rail beside it. */
@@ -217,7 +219,9 @@ export function createModel(init: Partial<State> = {}) {
   const ran: { command: string; output: string }[] = [];
   /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
   const itemAt: number[] = [];
-  const touched = () => { const last = state.items.length - 1; while (itemAt.length < last) itemAt.push(Date.now()); if (last >= 0) itemAt[last] = Date.now(); };
+  /** Told after the chat's items change. Set by the app that owns the files. */
+  let changed: (() => void) | undefined;
+  const touched = () => { const last = state.items.length - 1; while (itemAt.length < last) itemAt.push(Date.now()); if (last >= 0) itemAt[last] = Date.now(); changed?.(); };
   const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text, at: Date.now() }]); touched(); };
 
   return {
@@ -229,6 +233,17 @@ export function createModel(init: Partial<State> = {}) {
     addThread,
     /** A one-line record in the chat of something you did in a thread. */
     record,
+    onChat(fn: () => void) { changed = fn; },
+    /** The chat to save across a reload: its items, and the turn counter they were numbered by. */
+    chat(): SavedChat { return { items: state.items, turn }; },
+    /** Puts a saved chat in front. rejoining: its last turn is still in hand, so the next setBusy(true) carries it on. */
+    loadChat(chat: SavedChat, rejoining = false) {
+      turn = rejoining ? chat.turn - 1 : chat.turn;
+      itemAt.unshift(...chat.items.map((i) => i.at ?? 0));
+      set("items", (xs) => [...chat.items, ...xs]);
+    },
+    /** Takes the first n items out again: a loaded chat that turned out to belong to another session. */
+    unloadChat(n: number) { itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); },
     onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
     /** Puts back when each thread was last open, as saved. */
     loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
