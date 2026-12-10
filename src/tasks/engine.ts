@@ -928,9 +928,13 @@ export class Engine {
       await this.moves.update(task, { stage: "build", status: "working", note: undefined });
       // A retry reuses the task's worktree and branch.
       if (!task.worktree || !(await Bun.file(task.worktree + "/.git").exists())) {
-        // A task that builds on others starts from their branches, so its worker sees their work.
-        const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
-        const from = deps.map((d) => d?.branch).filter((b): b is string => !!b);
+        // A task that builds on others starts from their branches, so its worker sees their work. A merged one's work is
+        // on the base branch already, and its own branch is stale.
+        const from: string[] = [];
+        for (const id of task.after ?? []) {
+          const dep = await this.store.load(id);
+          if (dep?.branch && !(await this.mergeStage.landed(dep))) from.push(dep.branch);
+        }
         const wt = await git.addWorktree(this.repo, task.id, task.title, from);
         await this.store.write(task.id, SETUP, "1");
         // A new worktree has no earlier turn to judge.
