@@ -3,6 +3,7 @@ import { log } from "../log.ts";
 import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
+import { cardKind } from "../tasks/moves.ts";
 import { resultLabel, type Answer, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
@@ -108,7 +109,7 @@ export const past: Record<string, string> = { approve: "approved", reject: "reje
 
 /** What the chat's one-line record says about an answer. */
 /** What a message asks you to approve, from its ID: T3-spec-1 is a spec. */
-const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[id.split("-")[1] ?? ""];
+const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[cardKind(id) ?? ""];
 
 /** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
 export function answerWords(text: string, id: string): string {

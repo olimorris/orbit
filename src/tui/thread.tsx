@@ -8,6 +8,7 @@ import { colour, stageColour, stages } from "./theme.ts";
 import { answerWords, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { resultLabel } from "../tasks/thread.ts";
+import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, askKind, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
@@ -116,7 +117,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
   if (!quiet) return out;
   // Quiet folds the spec to one line unless it's the thing waiting on you.
-  const specAsk = waiting?.id.split("-")[1] === "spec";
+  const specAsk = !!waiting && cardKind(waiting.id) === "spec";
   const shown = out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
   if (!waiting) return shown;
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the

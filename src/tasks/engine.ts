@@ -1,6 +1,5 @@
 import { $ } from "bun";
 import { join } from "node:path";
-import { syncRoadmap } from "../roadmap.ts";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
@@ -9,7 +8,8 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
-import { addWaiver, parseOwnedPaths, parseWaivers, waiverList, type Waiver } from "./spec.ts";
+import { addWaiver, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
+import { Moves, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
@@ -23,11 +23,7 @@ import { holdText, reasonText, type Change } from "../merge/gate.ts";
 import type { LiveEvent, LiveSession, MergeFlow, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
-let sequence = 0;
-/** A fresh suffix, so every card has its own ID. A revised spec reusing the first card's ID once broke approval. */
-const fresh = () => Date.now().toString(36) + (sequence++).toString(36);
-
-/** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>", and kind (spec, blocked, review) says what a decision does. from says who sent it. actions names what a and r do: [approve, reject]. */
+/** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a and r do: [approve, reject]. */
 export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: [string, string] };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 export type Listener = {
@@ -35,8 +31,8 @@ export type Listener = {
   card(c: Card): void;
   /** The brief the orchestrator gave a new task, the first thing in its thread. */
   brief?(taskId: string, text: string): void;
-  /** A line in a task's thread, such as a round that escalated to a stronger agent. */
-  thread?(taskId: string, text: string): void;
+  /** A line in a task's thread, such as a round that escalated to a stronger agent. stage is the task's stage now. */
+  thread?(taskId: string, text: string, stage: Stage): void;
   /** A stage agent's hand-in or progress line, for its task's thread. */
   report?(taskId: string, event: StageEvent): void;
   feed(taskId: string, item: FeedItem): void;
@@ -138,8 +134,6 @@ export class Engine {
   /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
   private active = new Set<string>();
   private runStopped = false;
-  /** The note of the last block each task told you and the orchestrator about. Cleared when the task does real work again, so an unchanged block is never announced twice. */
-  private announced = new Map<string, string>();
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: { task?: number; run?: number } = {};
   private agents = new WeakMap<Grant, AgentKind>();
@@ -163,7 +157,6 @@ export class Engine {
   private hold(id: string) { this.busy.set(id, (this.busy.get(id) ?? 0) + 1); }
   private unhold(id: string) { const n = (this.busy.get(id) ?? 1) - 1; if (n > 0) this.busy.set(id, n); else this.busy.delete(id); this.checkDrained(); }
   private settled: (() => void)[] = [];
-  private parkedAll = false;
   /** Tasks at merge opening their PR. drain() waits for them, so a rebase that fails is saved as blocked before a reload. */
   private opening = new Set<string>();
   private checkDrained() {
@@ -180,6 +173,8 @@ export class Engine {
   private fallen = new Set<string>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
+  /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
+  readonly moves: Moves;
 
   constructor(
     private repo: string,
@@ -194,6 +189,7 @@ export class Engine {
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
     private source: string = SOURCE,
   ) {
+    this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t) });
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
     this.handedOver.promise.catch(() => {});
@@ -270,56 +266,14 @@ export class Engine {
     const labels = ((task.models ??= {})[step] ??= []);
     if (labels.includes(label)) return;
     labels.push(label);
-    await this.update(task, {});
+    await this.moves.update(task);
   }
 
   /** After a turn: saves the task's tokens, and stops the task if it's over budget. */
   private async settle(task: Task) {
-    await this.update(task, {});
+    await this.moves.update(task);
     const over = this.overTask(task, (await this.budget()).task);
     if (over) throw new BudgetError(over);
-  }
-
-  private async update(task: Task, patch: Partial<Task>) {
-    // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
-    const saved = await this.store.load(task.id);
-    if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return;
-    // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
-    if (task.stage === "spec" && saved && saved.stage !== "spec") return;
-    // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
-    if (patch.status === "working") this.announced.delete(task.id);
-    const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
-    // The dock's live line counts the time on the step from here.
-    const stepMoved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.step !== undefined && patch.step !== task.step);
-    if (stepMoved) patch = { ...patch, stepAt: Date.now() };
-    // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
-    if (saved && !("owned" in patch)) task.owned = saved.owned;
-    Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
-    // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
-    if (this.parkedAll && task.status === "working") task.parked = true;
-    // A blocked task waits for a retry or a send-back, so no restart carries it on.
-    if (task.status === "blocked") task.parked = undefined;
-    // An approval covers one merge. Once the task stops for you again, it's spent.
-    if (task.status === "blocked" || task.status === "needs-you") task.approved = undefined;
-    await this.store.save(task);
-    await this.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
-    log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
-    if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
-    this.on.task({ ...task });
-  }
-
-  /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
-  private async syncRoadmap(task: Task) {
-    try {
-      const path = join(this.repo, (await loadSettings(this.repo)).roadmap);
-      const file = Bun.file(path);
-      if (!(await file.exists())) return;
-      const before = await file.text();
-      const after = syncRoadmap(before, [task]);
-      if (after !== before) await Bun.write(path, after);
-    } catch (e) {
-      logError("engine", "roadmap_sync_failed", e, task.id);
-    }
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
@@ -339,7 +293,7 @@ export class Engine {
     }
     const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: input.owned, ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
-    await this.update(task, {});
+    await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
     this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
     void this.draftSpec(task);
@@ -348,7 +302,9 @@ export class Engine {
 
   /** A decision you made on a card. */
   async decide(cardId: string, choice: "approve" | "reject") {
-    const [taskId, kind] = cardId.split("-") as [string, string];
+    const card = parseCardId(cardId);
+    if (!card) return;
+    const { taskId, kind } = card;
     const task = await this.store.load(taskId);
     if (!task) return;
     // Every decision says at once what happens next.
@@ -356,23 +312,12 @@ export class Engine {
       const shown = this.drafts.get(taskId);
       if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
-      else {
-        await this.update(task, { status: "dropped", note: "You rejected the spec." });
-        await this.cleanUp(task);
-        this.on.notice(`Rejected ${task.id}'s spec.`);
-        this.stopped(task, `The user rejected ${task.id}'s spec. Ask what they want changed, then create a new task.`);
-        await this.closePr(task);
-      }
+      else await this.moves.drop(task, "You rejected the spec.", { notice: `Rejected ${task.id}'s spec.`, news: `The user rejected ${task.id}'s spec. Ask what they want changed, then create a new task.` });
     } else if (kind === "blocked") {
-      if (choice === "reject") {
-        await this.update(task, { status: "dropped", note: "You dropped it." });
-        await this.cleanUp(task);
-        this.on.notice(`Dropped ${task.id}.`);
-        this.stopped(task, `The user dropped ${task.id} (${task.title}).`);
-        await this.closePr(task);
-      } else {
+      if (choice === "reject") await this.moves.drop(task, "You dropped it.", { notice: `Dropped ${task.id}.`, news: `The user dropped ${task.id} (${task.title}).` });
+      else {
         // Your retry is your call to spend more, so the task's rounds start again.
-        if (task.rounds || task.sentBack || task.reviews) await this.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
+        if (task.rounds || task.sentBack || task.reviews) await this.moves.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         if (task.stage === "spec") void this.draftSpec(task, undefined);
         else if (task.stage === "merge") void this.merge(task); else await this.queue(task);
@@ -382,42 +327,26 @@ export class Engine {
         this.on.notice(`Opening ${task.id}'s PR as you asked. It waits for you to merge it.`);
         // The reviewers didn't pass it, so the gate holds the PR for you, whatever merge.maxRisk says.
         const verdicts: Verdict[] = JSON.parse((await this.store.read(task.id, "review.json")) ?? "[]");
-        await this.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: "you opened the PR though the reviewers wanted changes or checks failed" });
+        await this.moves.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: "you opened the PR though the reviewers wanted changes or checks failed" });
         void this.merge(task);
-      } else {
-        await this.update(task, { status: "dropped", note: "You stopped it at review." });
-        await this.cleanUp(task);
-        this.on.notice(`Stopped ${task.id}.`);
-        this.stopped(task, `The user stopped ${task.id} at review.`);
-        await this.closePr(task);
-      }
+      } else await this.moves.drop(task, "You stopped it at review.", { notice: `Stopped ${task.id}.`, news: `The user stopped ${task.id} at review.` });
     } else if (kind === "merge") {
       // A stale card, say from a PR Ratchet is rebasing now, must not act on a task that isn't held.
       if (task.stage !== "merge" || task.status !== "needs-you") return;
       if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeHeld(task); }
       else {
-        await this.update(task, { status: "done", note: `PR left open for you to merge: ${task.pr}` });
-        this.on.notice(`Left ${task.id}'s PR open for you.`);
-        this.stopped(task, `The user left ${task.id}'s PR open to merge by hand: ${task.pr}`);
+        await this.moves.done(task, `PR left open for you to merge: ${task.pr}`, { notice: `Left ${task.id}'s PR open for you.`, news: `The user left ${task.id}'s PR open to merge by hand: ${task.pr}` });
         this.taskDone(task);
         await this.cleanUp(task);
       }
     }
   }
 
-  /**
-   * A task stopped somewhere the orchestrator should hear about: done, dropped, blocked or waiting on the user. Ratchet
-   * wakes the orchestrator with the news, whichever agent it is. Every stop comes through here, once.
-   */
-  private stopped(task: Task, text: string, wake = true) {
-    this.on.update?.(text, wake, task.id);
-  }
-
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. */
   private async queue(task: Task, said?: string | false) {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
     const stage = task.step === "review" && !this.feedback.has(task.id) ? "review" : "build";
-    await this.update(task, { stage, status: "queued", note: undefined });
+    await this.moves.update(task, { stage, status: "queued", note: undefined });
     const started = await this.pump(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
@@ -457,7 +386,7 @@ export class Engine {
       for (const task of queued) {
         if (halted) {
           const note = "Waiting: ratchet halt is on. Run ratchet halt --lift to carry on.";
-          if (task.note !== note) await this.update(task, { note });
+          if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
         const deps = (task.after ?? []).map((d) => byId.get(d));
@@ -478,7 +407,7 @@ export class Engine {
           : undefined;
         if (note) {
           if (task.priority && !runOver && !waiting.length) first.push(task);
-          if (task.note !== note) await this.update(task, { note });
+          if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
         this.active.add(task.id);
@@ -509,7 +438,7 @@ export class Engine {
     if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
       ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
       : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
-    await this.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
+    await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
@@ -525,9 +454,9 @@ export class Engine {
   private async sendBackForChecks(task: Task, checks: string[], output: string) {
     const names = checks.join(", ");
     const note = `The PR's required ${checks.length > 1 ? "checks" : "check"} ${names} failed, and failed again after a rerun. Fix what they report, then finish with submit_build.\n\n${output}`;
-    await this.update(task, { checkSentBack: true, gate: undefined });
+    await this.moves.update(task, { checkSentBack: true, gate: undefined });
     log("engine", "check_send_back", { pr: task.pr, checks }, task.id);
-    this.on.thread?.(task.id, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
+    this.threadLine(task, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
     await this.choice(task, "send_back", note, { by: "ratchet", checks });
     this.feedback.set(task.id, note);
     this.store.patchState(task.id, (s) => { s.note = note; });
@@ -549,7 +478,7 @@ export class Engine {
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
-    await this.update(task, { owned: [...task.owned, ...added], status: task.status });
+    await this.moves.update(task, { owned: [...task.owned, ...added], status: task.status });
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
@@ -575,7 +504,7 @@ export class Engine {
       await this.store.write(id, "spec.md", addWaiver((await this.store.read(id, "spec.md")) ?? "", { criterion, reason }));
       await this.choice(task, "waive", reason, { criterion });
       // A plain line, not `answered`: a waiting message, such as a held PR, still needs its answer.
-      this.on.thread?.(id, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
+      this.threadLine(task, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
       return task;
     };
     const next = this.waiving.then(run, run);
@@ -585,6 +514,11 @@ export class Engine {
 
   private async waiversOf(id: string) {
     return parseWaivers((await this.store.read(id, "spec.md")) ?? "");
+  }
+
+  /** A line in the task's thread, under the stage it's at. */
+  private threadLine(task: Task, text: string) {
+    this.on.thread?.(task.id, text, task.stage);
   }
 
   /** Records one of the orchestrator's choices on a task, in its events. */
@@ -629,7 +563,7 @@ export class Engine {
     await this.choice(task, "overrule", reason, { reviewer });
     this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
     const overruled = Object.entries(overruledReviewers).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
-    await this.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you" });
+    await this.moves.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you" });
     if (left.length) throw new Error(`Overruled ${reviewer}, but ${left.map((x) => x.reviewer).join(", ")} still want changes. Overrule them too, send it back, ask the user or drop it.`);
     void this.merge(task, verdicts);
     return task;
@@ -639,7 +573,7 @@ export class Engine {
   async askUser(id: string, question: string): Promise<Task> {
     const { task, verdicts } = await this.atReview(id, "ask the user about the reviewers");
     await this.choice(task, "ask_user", question);
-    this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: "review", from: "Orchestrator", title: `${task.id} ${task.title} - reviewers disagree`, summary: `${question}\n\n${verdictText(verdicts)}`, actions: ["open PR anyway", "stop"] });
+    this.on.card({ id: cardId(task.id, "review"), taskId: task.id, stage: "review", from: "Orchestrator", title: `${task.id} ${task.title} - reviewers disagree`, summary: `${question}\n\n${verdictText(verdicts)}`, actions: ["open PR anyway", "stop"] });
     return task;
   }
 
@@ -652,7 +586,7 @@ export class Engine {
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
     await this.choice(task, "prioritise", "first in line");
-    await this.update(task, { priority: Date.now(), status: task.status });
+    await this.moves.update(task, { priority: Date.now(), status: task.status });
     await this.pump(id);
     return (await this.store.load(id)) ?? task;
   }
@@ -663,12 +597,8 @@ export class Engine {
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
     await this.choice(task, "drop", reason);
-    await this.update(task, { status: "dropped", note: "The orchestrator dropped it: " + reason });
-    this.on.answered?.(id, "dropped: " + reason);
-    this.on.notice(`The orchestrator dropped ${id}: ${reason}`);
     // The orchestrator made this move itself, so it needs no news of it.
-    await this.cleanUp(task);
-    await this.closePr(task);
+    await this.moves.drop(task, "The orchestrator dropped it: " + reason, { answered: "dropped: " + reason, notice: `The orchestrator dropped ${id}: ${reason}` });
     return task;
   }
 
@@ -687,7 +617,7 @@ export class Engine {
     const waiting: string[] = [];
     for (const t of await this.store.list()) {
       if (t.id === id || t.id === copy.id || t.status === "done" || t.status === "dropped" || !t.after?.includes(id)) continue;
-      await this.update(t, { after: [...new Set(t.after.map((a) => (a === id ? copy.id : a)))], status: t.status });
+      await this.moves.update(t, { after: [...new Set(t.after.map((a) => (a === id ? copy.id : a)))], status: t.status });
       waiting.push(t.id);
     }
     if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`);
@@ -703,7 +633,7 @@ export class Engine {
     this.hold(task.id);
     try {
       const spec = this.workflow.spec;
-      await this.update(task, { status: "working", note: undefined });
+      await this.moves.update(task, { status: "working", note: undefined });
       let w = this.specs.get(task.id);
       let prompt: string;
       if (joined) {
@@ -757,11 +687,11 @@ export class Engine {
       const text = (await this.store.read(task.id, "spec.md")) ?? "";
       // submit_spec only takes a spec with owned paths, and they define what the worker owns.
       const owned = parseOwnedPaths(text);
-      if (owned) await this.update(task, { owned });
+      if (owned) await this.moves.update(task, { owned });
       // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
       this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...this.workflow.done.checks] });
       if (spec.advance === "approve") {
-        await this.update(task, { status: "needs-you" });
+        await this.moves.update(task, { status: "needs-you" });
         this.postSpec(task, text, revised);
       } else {
         await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
@@ -783,7 +713,7 @@ export class Engine {
   private postSpec(task: Task, spec: string, revised: boolean) {
     this.drafts.set(task.id, spec);
     this.store.patchState(task.id, (s) => { s.draft = spec; });
-    this.on.card({ id: `${task.id}-spec-${fresh()}`, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
+    this.on.card({ id: cardId(task.id, "spec"), taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }
 
@@ -806,7 +736,7 @@ export class Engine {
   /** The spec agent can't take images: say so, and leave the spec waiting for a reply. */
   private async noImages(task: Task, who: string) {
     this.noImagesNotice(task, who);
-    await this.update(task, { status: "needs-you" });
+    await this.moves.update(task, { status: "needs-you" });
   }
 
   private specEvents(holder: Seat & { task: Task }): (e: AgentEvent) => void {
@@ -873,7 +803,7 @@ export class Engine {
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
     const again = await this.revertOutside(task, extra, held);
-    if (again.length) await this.update(task, { failure: { lines: [], cause: `the worker changed files outside the owned paths, even after it was told: ${again.join(", ")}` } });
+    if (again.length) await this.moves.update(task, { failure: { lines: [], cause: `the worker changed files outside the owned paths, even after it was told: ${again.join(", ")}` } });
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
   }
@@ -919,8 +849,8 @@ export class Engine {
     const wide = this.workflow.owned.autoWiden;
     const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
     if (!widened.length) return outside;
-    await this.update(task, { owned: [...task.owned, ...widened] });
-    this.on.thread?.(task.id, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
+    await this.moves.update(task, { owned: [...task.owned, ...widened] });
+    this.threadLine(task, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
     await this.store.event(task.id, { type: "auto_widen", paths: widened });
     log("engine", "auto_widen", { files: widened }, task.id);
     return outside.filter((f) => !widened.includes(f));
@@ -1001,7 +931,7 @@ export class Engine {
   async build(task: Task, rejoined = false) {
     this.hold(task.id);
     try {
-      await this.update(task, { stage: "build", status: "working", note: undefined });
+      await this.moves.update(task, { stage: "build", status: "working", note: undefined });
       // A retry reuses the task's worktree and branch.
       if (!task.worktree || !(await Bun.file(task.worktree + "/.git").exists())) {
         // A task that builds on others starts from their branches, so its worker sees their work.
@@ -1011,7 +941,7 @@ export class Engine {
         await this.store.write(task.id, SETUP, "1");
         // A new worktree has no earlier turn to judge.
         await this.store.write(task.id, TURN, "");
-        await this.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
+        await this.moves.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
         if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Ratchet rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
       }
       await this.setUp(task);
@@ -1040,18 +970,18 @@ export class Engine {
         const file = name + ".md";
         let result = await this.store.read(task.id, file);
         if (result === undefined) {
-          await this.update(task, { step: name });
+          await this.moves.update(task, { step: name });
           result = await this.runStep(task, name, step, `# Task ${task.id}: ${task.title}\n\n${spec}` + handed);
           await this.store.write(task.id, file, result);
           // Later tasks, and every agent, can search these notes.
           if (name === "research") await new Knowledge(this.repo).add({ kind: "research", title: `${task.id}: ${task.title}`, body: result, by: task.id }).catch((e) => {
             logError("engine", "knowledge_save", e, task.id);
-            this.on.thread?.(task.id, `Couldn't save the research notes to the repo's knowledge, so later tasks can't search them. The build carries on. ${e instanceof Error ? e.message : e}`);
+            this.threadLine(task, `Couldn't save the research notes to the repo's knowledge, so later tasks can't search them. The build carries on. ${e instanceof Error ? e.message : e}`);
           });
         }
         handed += `\n\n## ${name === "research" ? "Research" : "Design"}\n${result}`;
       }
-      await this.update(task, { step: "implement" });
+      await this.moves.update(task, { step: "implement" });
       await this.startWorker(task);
       const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
@@ -1093,7 +1023,7 @@ export class Engine {
       this.escalated.add(task.id);
       this.store.patchState(task.id, (s) => { s.escalated = true; });
       const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
-      this.on.thread?.(task.id, text);
+      this.threadLine(task, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
     }
     return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}\n\n`;
@@ -1174,7 +1104,7 @@ export class Engine {
         if (problems.length === 0) { await this.commitRound(task); break; }
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
-        await this.update(task, { rounds: (task.rounds ?? 0) + 1 });
+        await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1 });
         const intro = await this.escalate(task);
         reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), { then: "build" });
       }
@@ -1204,31 +1134,20 @@ export class Engine {
       log("engine", "halted_task", { stage: task.stage }, task.id);
       this.release(task.id);
       this.forgetStep(task.id);
-      await this.update(task, { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` });
+      await this.moves.update(task, { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` });
       return;
     }
-    const again = task.note === note && task.status === "blocked";
-    // A block that hasn't changed since the last one told you is only restored in the state, not announced again.
-    const unchanged = this.announced.get(task.id) === note;
-    this.announced.set(task.id, note);
-    log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     this.release(task.id);
     this.forgetStep(task.id);
-    await this.update(task, { status: "blocked", note });
     // While closing there's nobody to tell. The next Ratchet puts the card back.
-    if (unchanged || this.closing) return;
-    this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
-      summary: note + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
-    this.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
-    this.stopped(task, `${task.id} is blocked at ${task.stage}: ${note}`, wake);
-    void this.hook("taskBlocked", task);
+    if (await this.moves.block(task, note, { wake, quiet: this.closing })) void this.hook("taskBlocked", task);
   }
 
   /** The halt is lifted: every task it stopped carries on from where it was, and the queue starts again. */
   async lifted() {
     const stopped = (await this.store.list()).filter((t) => t.status === "blocked" && t.halted);
     for (const task of stopped) {
-      await this.update(task, { halted: undefined, note: undefined });
+      await this.moves.update(task, { halted: undefined, note: undefined });
       log("engine", "halt_carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
       else if (task.stage === "merge") void this.merge(task);
@@ -1255,7 +1174,7 @@ export class Engine {
         continue;
       } else if (task.status === "working" && task.heldBy) {
         // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
-        if (task.parked) await this.update(task, { parked: undefined });
+        if (task.parked) await this.moves.update(task, { parked: undefined });
         heldBehind.add(task.heldBy);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
@@ -1265,19 +1184,14 @@ export class Engine {
         // No card: it carries on when the halt is lifted, below if it already has been.
         continue;
       } else if (task.status === "blocked") {
-        if (task.parked) await this.update(task, { parked: undefined });
+        if (task.parked) await this.moves.update(task, { parked: undefined });
         // The last run already told of this block.
-        if (task.note) this.announced.set(task.id, task.note);
-        this.on.card({ id: `${task.id}-blocked-${fresh()}`, taskId: task.id, stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - blocked`,
-          summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+        this.moves.restore(task, []);
       } else if (task.status === "needs-you" && task.stage === "spec") {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
-      } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-        this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."), await this.waiversOf(task.id));
       } else if (task.status === "needs-you") {
-        this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
-          summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
+        this.moves.restore(task, task.stage === "merge" && task.pr ? await this.waiversOf(task.id) : []);
       }
     }
     // A fix task that finished while Ratchet was closed never released its holds.
@@ -1294,13 +1208,13 @@ export class Engine {
     // Their slots are taken before anything queued can start.
     for (const task of joined) {
       if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
-      await this.update(task, { parked: undefined });
+      await this.moves.update(task, { parked: undefined });
       log("engine", "rejoined", { stage: task.stage, step: task.step }, task.id);
     }
     for (const r of rejoining.values()) r.start();
     // Tasks a reload stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
     for (const task of carried) {
-      await this.update(task, { parked: undefined });
+      await this.moves.update(task, { parked: undefined });
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
       else if (task.stage === "merge") void this.merge(task);
@@ -1445,7 +1359,7 @@ export class Engine {
   private async saveFailure(task: Task, ran: { cmd: string; ok: boolean; output: string }[], cause?: string) {
     const failure = failureOf(ran, cause);
     if (!failure && !task.failure) return;
-    await this.update(task, { failure });
+    await this.moves.update(task, { failure });
   }
 
   /** The diff check backstop and the done checks. Returns what failed. */
@@ -1487,7 +1401,7 @@ export class Engine {
         // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
         if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
         this.store.patchState(task.id, (s) => { delete s.review; });
-        await this.update(task, { stage: "review", status: "working", step: "review" });
+        await this.moves.update(task, { stage: "review", status: "working", step: "review" });
         // An earlier round's record says nothing about the fix for this review.
         await this.forgetRound(task);
       }
@@ -1497,10 +1411,10 @@ export class Engine {
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
       this.store.patchState(task.id, (s) => { delete s.review; });
       // Counted after the round is forgotten, so a restart in between can't count it twice.
-      await this.update(task, { reviews: (task.reviews ?? 0) + 1 });
+      await this.moves.update(task, { reviews: (task.reviews ?? 0) + 1 });
       if (pass) {
         this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
-        await this.update(task, { risk, overruled: undefined });
+        await this.moves.update(task, { risk, overruled: undefined });
         // The build is done, so the slot and paths go to the next task while the PR waits on CI.
         this.release(task.id);
         return this.merge(task, verdicts);
@@ -1508,7 +1422,7 @@ export class Engine {
       const findings = verdicts.filter((v) => v.verdict === "changes").map((v) => `${v.reviewer}: ${v.summary}\n${v.findings.map((f) => "- " + f).join("\n")}`).join("\n\n");
       // The cap holds for the task's life: a send-back or a failed check doesn't start it again.
       if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
-      await this.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
+      await this.moves.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
       const intro = await this.escalate(task, true);
       const prompt = intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
@@ -1550,7 +1464,7 @@ export class Engine {
       did = `${changed ? "the worker made changes without another review" : "the worker kept the code, with no further review"}. It said: "${said}"`;
     }
     const last = verdicts.length && combine(verdicts).pass ? "the last review passed before a send-back" : "the reviewers wanted changes on their last review";
-    await this.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `${last} (review.maxReviews is ${n}), and ${did}` });
+    await this.moves.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `${last} (review.maxReviews is ${n}), and ${did}` });
     this.release(task.id);
     return this.merge(task, verdicts);
   }
@@ -1622,7 +1536,7 @@ export class Engine {
             this.fallen.add(slot);
             log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
             this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
-            this.on.thread?.(task.id, `Review by ${name}: ${handed}`);
+            this.threadLine(task, `Review by ${name}: ${handed}`);
             attempt--;
             continue;
           }
@@ -1666,9 +1580,7 @@ export class Engine {
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
     this.release(task.id);
     this.forgetStep(task.id);
-    await this.update(task, { stage, status: "needs-you", note: title });
-    this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary, actions: ["open PR anyway", "stop"] });
-    this.stopped(task, `${task.id} needs the user: ${title}.\n\n${trim(forOrchestrator, 3000)}`);
+    await this.moves.needsYou(task, stage, title, summary, `${task.id} needs the user: ${title}.\n\n${trim(forOrchestrator, 3000)}`);
   }
 
   /** joined: a worker's turn in this merge's rebase outlived a reload, so the merge picks up there. */
@@ -1678,7 +1590,7 @@ export class Engine {
     this.opening.add(task.id);
     this.busy.delete(task.id); this.checkDrained();
     try {
-      await this.update(task, { stage: "merge", status: "working" });
+      await this.moves.update(task, { stage: "merge", status: "working" });
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
       const deps = await Promise.all((task.after ?? []).map((d) => this.store.load(d)));
       const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
@@ -1692,9 +1604,8 @@ export class Engine {
       }
       // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
       if (!(await git.hasRemote(task.worktree!))) {
-        await this.update(task, { status: "done", note: `No remote, so no PR. The work is on ${task.branch}.` });
-        this.on.notice(`${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`, "good");
-        this.stopped(task, `${await this.reviewOutcome(task)}. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`);
+        const news = `${await this.reviewOutcome(task)}. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`;
+        await this.moves.done(task, `No remote, so no PR. The work is on ${task.branch}.`, { notice: `${task.id} is done. There's no remote to open a PR on, so the work is on branch ${task.branch}.`, tone: "good", news });
         this.taskDone(task);
         return this.cleanUp(task);
       }
@@ -1713,13 +1624,13 @@ export class Engine {
         await this.checkRebased(task, joined);
         const pr = await this.forge.open(task.worktree ?? this.repo, task.branch!, task.title, body, base, this.workflow.commits);
         // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
-        if ((await this.store.load(task.id))?.status === "dropped") return this.closePr({ ...task, pr });
-        await this.update(task, { pr, prBase: base });
+        if ((await this.store.load(task.id))?.status === "dropped") return this.moves.closePr({ ...task, pr });
+        await this.moves.update(task, { pr, prBase: base });
         this.on.notice(`${task.id} draft PR opened: ${pr}`);
       } else {
         head = await this.updatePr(task);
         // The held PR changed, so what the gate saw about it is stale.
-        if (head && task.gate) await this.update(task, { gate: undefined });
+        if (head && task.gate) await this.moves.update(task, { gate: undefined });
       }
       this.opened(task.id);
       await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
@@ -1764,7 +1675,7 @@ export class Engine {
     const fetched = await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     log("git", "cmd", { cmd: `git fetch --refmap= origin ${branch}`, cwd: wt, exit: fetched.exitCode }, task.id);
     if (await contains(head, pushed)) {
-      this.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Ratchet pushed nothing. The PR is used as it is on origin.`);
+      this.threadLine(task, `${branch} on origin has commits the task's branch lacks, so Ratchet pushed nothing. The PR is used as it is on origin.`);
       return undefined;
     }
     throw new Error(`${branch} on origin has commits the task's branch lacks, and the task has commits origin lacks. Ratchet pushed nothing. Bring the two together by hand, then retry.`);
@@ -1844,7 +1755,7 @@ export class Engine {
     if (outside.length) await this.store.write(task.id, RESOLVED, JSON.stringify([...new Set([...(await this.resolvedOutside(task)), ...outside])]));
     const base = await git.revParse(wt, onto);
     this.base.set(task.id, base);
-    await this.update(task, { base });
+    await this.moves.update(task, { base });
     log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
     return true;
   }
@@ -1946,7 +1857,7 @@ export class Engine {
   /** You approved a held PR. */
   private async mergeHeld(task: Task) {
     try {
-      await this.update(task, { stage: "merge", status: "working", approved: true });
+      await this.moves.update(task, { stage: "merge", status: "working", approved: true });
       this.merges.set(task.id, { path: "gate", verdicts: [] });
       await this.gate(task, "", true);
     } catch (e) {
@@ -2001,9 +1912,9 @@ export class Engine {
         if (!this.forge.rerun) break;
         const err = await this.forge.rerun(this.repo, task.pr!, failed.checks);
         if (err) { log("engine", "check_rerun_failed", { pr: task.pr, checks: failed.checks, error: err }, task.id); break; }
-        await this.update(task, { checkReruns: { head, count: used + 1 } });
+        await this.moves.update(task, { checkReruns: { head, count: used + 1 } });
         log("engine", "check_rerun", { pr: task.pr, checks: failed.checks, head, count: used + 1 }, task.id);
-        this.on.thread?.(task.id, `Reran failed ${failed.checks.length > 1 ? "checks" : "check"} ${failed.checks.join(", ")} (rerun ${used + 1} of ${this.workflow.merge.checkRetries}).`);
+        this.threadLine(task, `Reran failed ${failed.checks.length > 1 ? "checks" : "check"} ${failed.checks.join(", ")} (rerun ${used + 1} of ${this.workflow.merge.checkRetries}).`);
         result = await attempt(head);
         continue;
       }
@@ -2016,9 +1927,8 @@ export class Engine {
     if (waitsFor && "error" in result) return this.holdForFix(task, waitsFor);
     if ("error" in result) return this.blocked(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) {
-      await this.update(task, { status: "done", gate: undefined, note: byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed." });
-      this.on.notice(`${task.id} merged: ${task.pr}`, "good");
-      this.stopped(task, `${await this.reviewOutcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`);
+      const news = `${await this.reviewOutcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`;
+      await this.moves.done(task, byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
       // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
       this.inflight++;
       this.tidying++;
@@ -2040,9 +1950,8 @@ export class Engine {
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
     // Read first, so nothing waits between the task showing as held and its message.
     const waivers = await this.waiversOf(task.id);
-    await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
-    this.postHeld(task, holdText(result.reasons), waivers);
-    this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+    const news = `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`;
+    await this.moves.hold(task, { note: trim(why, 200), gate, text: holdText(result.reasons), waivers, news });
   }
 
   /** The open main-fix task: one that's not done or dropped. */
@@ -2086,7 +1995,7 @@ export class Engine {
       const fix = await this.createTask({ title: `Fix the broken ${base}: ${names}`, brief, owned: [] }, { mainFix: true, priority: Date.now() });
       log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, found.id);
       this.on.notice(`${found.id}'s required ${checks.length > 1 ? "checks" : "check"} ${names} fail on ${base} too. Ratchet created ${fix.id} to fix it, first in line.`, "bad");
-      this.on.thread?.(found.id, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
+      this.threadLine(found, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
       return fix;
     }).catch((e) => { logError("engine", "fix_main", e, found.id); return undefined; });
     this.fixing = next;
@@ -2098,8 +2007,8 @@ export class Engine {
     this.release(task.id);
     const note = `Waiting for ${fixId}, which fixes the broken main`;
     log("engine", "main_hold", { fix: fixId, pr: task.pr }, task.id);
-    if (task.heldBy !== fixId) this.on.thread?.(task.id, note + ".");
-    await this.update(task, { stage: "merge", status: "working", note, heldBy: fixId });
+    if (task.heldBy !== fixId) this.threadLine(task, note + ".");
+    await this.moves.update(task, { stage: "merge", status: "working", note, heldBy: fixId });
   }
 
   /** The fix task is done or dropped: each held task is rebased onto the new main, and goes through the gate again. */
@@ -2109,8 +2018,8 @@ export class Engine {
     log("engine", "holds_released", { fix: fix.id, tasks: held.map((t) => t.id), fixStatus: fix.status });
     for (const t of held) {
       try {
-        this.on.thread?.(t.id, `${fix.id} ${fix.status === "done" ? "merged" : "was dropped"}. Bringing this PR up to ${t.prBase ?? "the base"} and running the merge gate again.`);
-        await this.update(t, { heldBy: undefined, status: "working", note: undefined });
+        this.threadLine(t, `${fix.id} ${fix.status === "done" ? "merged" : "was dropped"}. Bringing this PR up to ${t.prBase ?? "the base"} and running the merge gate again.`);
+        await this.moves.update(t, { heldBy: undefined, status: "working", note: undefined });
         this.merges.set(t.id, { path: "gate", verdicts: [] });
         const head = fix.status === "done" ? await this.unconflict(t, t.prBase) : undefined;
         await this.gate(t, "", false, head);
@@ -2141,7 +2050,7 @@ export class Engine {
         if (task.stage !== "merge" || task.status !== "needs-you") continue;
         if (!(await this.originKept(task))) continue;
         this.merges.set(task.id, { path: "gate", verdicts: this.merges.get(task.id)?.verdicts ?? [] });
-        await this.update(task, { status: "working" });
+        await this.moves.update(task, { status: "working" });
         this.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
         let head: string | undefined;
         try { head = await this.unconflict(task, view.base ?? task.prBase); } catch (e) {
@@ -2150,9 +2059,9 @@ export class Engine {
           await this.blocked(task, "Couldn't rebase the PR after another merge. " + String(e instanceof Error ? e.message : e));
           continue;
         }
-        if (!head) { await this.update(task, { status: "needs-you" }); continue; }
-        this.on.thread?.(task.id, `${merged.id}'s merge made this PR conflict with its base. Ratchet rebased it and pushed it.`);
-        await this.update(task, { gate: undefined });
+        if (!head) { await this.moves.update(task, { status: "needs-you" }); continue; }
+        this.threadLine(task, `${merged.id}'s merge made this PR conflict with its base. Ratchet rebased it and pushed it.`);
+        await this.moves.update(task, { gate: undefined });
         await this.gate(task, "", task.approved, head, true);
       } catch (e) {
         if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, held.id); continue; }
@@ -2181,7 +2090,7 @@ export class Engine {
     const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
     await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     if (await contains(pushed, head)) return true;
-    this.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was.`);
+    this.threadLine(task, `${branch} on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was.`);
     return false;
   }
 
@@ -2269,10 +2178,10 @@ export class Engine {
         if (!owned.includes(from)) continue;
         owned = [...new Set(owned.flatMap((p) => (p === from ? [to] : [p])))];
         log("engine", "owned_path_renamed", { from, to }, task.id);
-        this.on.thread?.(task.id, `Owned path ${from} is now ${to}: it was renamed on main.`);
+        this.threadLine(task, `Owned path ${from} is now ${to}: it was renamed on main.`);
       }
       if (owned === task.owned) continue;
-      await this.update(task, { owned });
+      await this.moves.update(task, { owned });
       // Running copies are other objects: the edit guard and the next save read these.
       for (const live of [this.workers.get(task.id)?.task, this.specs.get(task.id)?.task]) if (live) live.owned = owned;
     }
@@ -2280,12 +2189,6 @@ export class Engine {
 
   /** Resolves once every hook queued so far has run. */
   async hooksIdle(): Promise<void> { await this.hooking; }
-
-  private postHeld(task: Task, text: string, waivers: Waiver[]) {
-    const waived = waivers.length ? `\n\nWaived criteria:\n\n${waiverList(waivers)}` : "";
-    this.on.card({ id: `${task.id}-merge-${fresh()}`, taskId: task.id, stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}${waived}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
-  }
 
   private finish(taskId: string) {
     this.steps.get(taskId)?.session.close();
@@ -2307,22 +2210,6 @@ export class Engine {
     }
   }
 
-  /** Closes a dropped task's open PR and deletes its remote branch. A failure is noted in its thread, never thrown. */
-  private async closePr(task: Task) {
-    if (!task.pr) return;
-    let why: string | undefined;
-    try {
-      const view = await this.forge.view(this.repo, task.pr);
-      if (!view) why = "couldn't read the PR's state, so it left the PR and its remote branch";
-      else if (view.state === "OPEN") why = await this.forge.close(this.repo, task.pr, task.branch!);
-    } catch (e) {
-      why = "couldn't close the PR: " + String(e instanceof Error ? e.message : e);
-    }
-    if (!why) return;
-    log("engine", "close_pr_failed", { pr: task.pr, branch: task.branch, why }, task.id);
-    this.on.thread?.(task.id, `Dropped, but Ratchet ${why}`);
-  }
-
   /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
   private async cleanUp(task: Task, quiet = false) {
     this.finish(task.id);
@@ -2332,7 +2219,7 @@ export class Engine {
     if (task.mainFix) void this.releaseHeld(task);
     try { git.removeTaskTmp(this.repo, task.id); } catch (e) { log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, task.id); }
     if (!task.worktree) return;
-    if (await git.removeWorktree(this.repo, task.worktree)) return this.update(task, { worktree: undefined });
+    if (await git.removeWorktree(this.repo, task.worktree)) return this.moves.update(task, { worktree: undefined });
     log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
     if (!quiet) this.on.notice(`Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`);
   }
@@ -2388,10 +2275,7 @@ export class Engine {
   get waitingFor() { return [...new Set([...this.busy.keys(), ...this.opening])]; }
 
   /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
-  async park() {
-    this.parkedAll = true;
-    for (const t of await this.store.list()) if (t.status === "working") { t.parked = true; await this.store.save(t); log("engine", "parked", { stage: t.stage, step: t.step }, t.id); }
-  }
+  park() { return this.moves.park(); }
 
   /**
    * Starts a stage agent's session with its own MCP link, so its submissions are tied to this task and role. Closing the

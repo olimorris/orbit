@@ -1,0 +1,235 @@
+import { join } from "node:path";
+import { syncRoadmap } from "../roadmap.ts";
+import { loadSettings } from "../config/workflow.ts";
+import { log, logError } from "../log.ts";
+import type { Stage } from "../tui/theme.ts";
+import type { Forge } from "../merge/forge.ts";
+import { waiverList, type Waiver } from "./spec.ts";
+import type { Card, Listener } from "./engine.ts";
+import type { GateEvidence, Task, TaskStore } from "./store.ts";
+
+/** What a decision on a card does: approve or drop a spec, retry or drop a block, open or stop a PR, merge or leave a held PR. */
+export type CardKind = "spec" | "blocked" | "review" | "merge";
+const KINDS: readonly string[] = ["spec", "blocked", "review", "merge"] satisfies CardKind[];
+
+let sequence = 0;
+/** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
+export function cardId(taskId: string, kind: CardKind): string {
+  return `${taskId}-${kind}-${Date.now().toString(36)}${(sequence++).toString(36)}`;
+}
+
+/** The task and kind a card's ID names, or undefined for an ID Ratchet didn't make. */
+export function parseCardId(id: string): { taskId: string; kind: CardKind } | undefined {
+  const [taskId, kind] = id.split("-");
+  return taskId && kind && KINDS.includes(kind) ? { taskId, kind: kind as CardKind } : undefined;
+}
+
+/** The kind a card's ID names. */
+export const cardKind = (id: string): CardKind | undefined => parseCardId(id)?.kind;
+
+/** What a move tells you and the orchestrator. news wakes the orchestrator. answered marks what waited on you as dealt with. */
+export type Said = { notice: string; tone?: "good" | "bad"; news?: string; answered?: string };
+
+type Deps = {
+  repo: string;
+  store: TaskStore;
+  on: Listener;
+  forge: Forge;
+  /** Frees what a finished task holds: its sessions, worker slot and worktree. */
+  cleanUp: (task: Task) => Promise<unknown>;
+};
+
+type Waiter = { id: string; test: (t: Task) => boolean; resolve: (t: Task) => void };
+
+/**
+ * Every change to a task goes through here, so the rules for a move hold everywhere. A save is refused or adjusted by
+ * them, then written to the store and its events, logged, synced to the roadmap and shown through the Listener.
+ */
+export class Moves {
+  /** The note of the last block each task told you and the orchestrator about. Cleared when the task works again, so an unchanged block is never announced twice. */
+  private announced = new Map<string, string>();
+  /** Set by park(): a task saved as working from then on is marked parked too. */
+  private parkedAll = false;
+  private waiters = new Set<Waiter>();
+
+  constructor(private d: Deps) {}
+
+  /**
+   * Saves the task with the patch. It's refused for a dropped task and for a stale copy of a task that has left spec.
+   * Returns whether it was saved. A plain field update, such as tokens or rounds, goes through here too.
+   */
+  async update(task: Task, patch: Partial<Task> = {}): Promise<boolean> {
+    // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
+    const saved = await this.d.store.load(task.id);
+    if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return false;
+    // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
+    if (task.stage === "spec" && saved && saved.stage !== "spec") return false;
+    // A task that works again has nothing announced.
+    if (patch.status === "working") this.announced.delete(task.id);
+    const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
+    // The dock's live line counts the time on the step from here.
+    const stepMoved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.step !== undefined && patch.step !== task.step);
+    if (stepMoved) patch = { ...patch, stepAt: Date.now() };
+    // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
+    if (saved && !("owned" in patch)) task.owned = saved.owned;
+    // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
+    Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
+    // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
+    if (this.parkedAll && task.status === "working") task.parked = true;
+    // A blocked task waits for a retry or a send-back, so no restart carries it on.
+    if (task.status === "blocked") task.parked = undefined;
+    // An approval covers one merge. Once the task stops for you again, it's spent.
+    if (task.status === "blocked" || task.status === "needs-you") task.approved = undefined;
+    await this.d.store.save(task);
+    await this.d.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
+    log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
+    if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
+    this.d.on.task({ ...task });
+    this.saved({ ...task });
+    return true;
+  }
+
+  /** Drop: the task ends without merging. Ratchet frees what it holds, closes its open PR and deletes its remote branch. */
+  async drop(task: Task, note: string, said: Said) {
+    await this.update(task, { status: "dropped", note });
+    this.tell(task, said);
+    await this.d.cleanUp(task);
+    await this.closePr(task);
+  }
+
+  /** Done: the task ends with its work merged or left for you. extra is saved with it. */
+  async done(task: Task, note: string, said: Said, extra: Partial<Task> = {}) {
+    await this.update(task, { ...extra, status: "done", note });
+    this.tell(task, said);
+  }
+
+  /**
+   * Blocked: the task can't go on without you. It comes to you as a card, and the orchestrator hears of it. A block
+   * whose note was already told is only saved. quiet saves it and tells nobody, as while Ratchet closes.
+   * Returns whether it was told.
+   */
+  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean } = {}): Promise<boolean> {
+    const again = task.note === note && task.status === "blocked";
+    const unchanged = this.announced.get(task.id) === note;
+    this.announced.set(task.id, note);
+    log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
+    await this.update(task, { status: "blocked", note });
+    if (unchanged || o.quiet) return false;
+    this.blockedCard(task, again);
+    this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
+    this.d.on.update?.(`${task.id} is blocked at ${task.stage}: ${note}`, o.wake ?? true, task.id);
+    return true;
+  }
+
+  /** Needs you: the task waits at stage for you to open its PR anyway or stop it. news is what the orchestrator hears. */
+  async needsYou(task: Task, stage: Stage, title: string, summary: string, news: string) {
+    await this.update(task, { stage, status: "needs-you", note: title });
+    this.reviewCard(task, stage, title, summary);
+    this.d.on.update?.(news, true, task.id);
+  }
+
+  /** Held: the merge gate held the PR for you. note is why in short, text in full. gate is what it saw. */
+  async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; waivers: Waiver[]; news: string }) {
+    await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate });
+    this.heldCard(task, h.text, h.waivers);
+    this.d.on.update?.(h.news, true, task.id);
+  }
+
+  /**
+   * After a restart, posts again the card of a task that was blocked or waiting on you, as cards aren't saved. A spec
+   * card is the caller's. A restored block counts as told.
+   */
+  restore(task: Task, waivers: Waiver[]) {
+    if (task.status === "blocked") {
+      if (task.note) this.announced.set(task.id, task.note);
+      this.blockedCard(task, false);
+    } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
+      this.heldCard(task, "Held: " + (task.note ?? "the merge gate held it."), waivers);
+    } else if (task.status === "needs-you") {
+      this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "");
+    }
+  }
+
+  /** Marks every task that's working, and every one saved as working from now on, so the new Ratchet carries it on. */
+  async park() {
+    this.parkedAll = true;
+    for (const t of await this.d.store.list()) if (t.status === "working") { t.parked = true; await this.d.store.save(t); log("engine", "parked", { stage: t.stage, step: t.step }, t.id); }
+  }
+
+  /**
+   * The task's first saved state that matches, starting with the one saved now. It resolves a tick after the save, so
+   * what the move does at once after it, such as posting its card, has happened.
+   */
+  next(taskId: string, test: (t: Task) => boolean): Promise<Task> {
+    return new Promise((resolve) => {
+      const w: Waiter = { id: taskId, test, resolve };
+      this.waiters.add(w);
+      void this.d.store.load(taskId).then((t) => {
+        if (t && this.waiters.has(w) && test(t)) { this.waiters.delete(w); resolve(t); }
+      }, () => {});
+    });
+  }
+
+  /** Closes a dropped task's open PR and deletes its remote branch. A failure is noted in its thread, never thrown. */
+  async closePr(task: Task) {
+    if (!task.pr) return;
+    let why: string | undefined;
+    try {
+      const view = await this.d.forge.view(this.d.repo, task.pr);
+      if (!view) why = "couldn't read the PR's state, so it left the PR and its remote branch";
+      else if (view.state === "OPEN") why = await this.d.forge.close(this.d.repo, task.pr, task.branch!);
+    } catch (e) {
+      why = "couldn't close the PR: " + String(e instanceof Error ? e.message : e);
+    }
+    if (!why) return;
+    log("engine", "close_pr_failed", { pr: task.pr, branch: task.branch, why }, task.id);
+    this.d.on.thread?.(task.id, `Dropped, but Ratchet ${why}`, task.stage);
+  }
+
+  private saved(task: Task) {
+    for (const w of this.waiters) {
+      if (w.id !== task.id || !w.test(task)) continue;
+      this.waiters.delete(w);
+      setTimeout(() => w.resolve(task), 0);
+    }
+  }
+
+  private tell(task: Task, said: Said) {
+    if (said.answered) this.d.on.answered?.(task.id, said.answered);
+    this.d.on.notice(said.notice, said.tone);
+    if (said.news) this.d.on.update?.(said.news, true, task.id);
+  }
+
+  private card(kind: CardKind, task: Task, c: Omit<Card, "id" | "taskId">) {
+    this.d.on.card({ id: cardId(task.id, kind), taskId: task.id, ...c });
+  }
+
+  private blockedCard(task: Task, again: boolean) {
+    this.card("blocked", task, { stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
+      summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+  }
+
+  private reviewCard(task: Task, stage: Stage, title: string, summary: string) {
+    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary, actions: ["open PR anyway", "stop"] });
+  }
+
+  private heldCard(task: Task, text: string, waivers: Waiver[]) {
+    const waived = waivers.length ? `\n\nWaived criteria:\n\n${waiverList(waivers)}` : "";
+    this.card("merge", task, { stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
+      summary: `${task.pr}\n\n${text}${waived}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
+  }
+
+  /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
+  private async syncRoadmap(task: Task) {
+    try {
+      const path = join(this.d.repo, (await loadSettings(this.d.repo)).roadmap);
+      const file = Bun.file(path);
+      if (!(await file.exists())) return;
+      const before = await file.text();
+      const after = syncRoadmap(before, [task]);
+      if (after !== before) await Bun.write(path, after);
+    } catch (e) {
+      logError("engine", "roadmap_sync_failed", e, task.id);
+    }
+  }
+}

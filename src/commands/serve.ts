@@ -4,6 +4,7 @@ import { startRuntime, type Runtime } from "../runtime.ts";
 import { runningServe, serveFiles } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { StartAgent } from "../tasks/engine.ts";
+import { cardKind } from "../tasks/moves.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 
 /** A unix socket path can't be longer than this on macOS (104 with the terminator). */
@@ -51,7 +52,7 @@ export function status(rt: Runtime): Status {
     ratchetBehind: rt.behind().ratchet,
     mainBehind: rt.behind().main,
     tasks,
-    waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: m.id.split("-")[1] ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
+    waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: cardKind(m.id) ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",
     halted: model.state.halted,
     needsYou: waiting.some((m) => !replied(m)),

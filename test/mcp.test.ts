@@ -22,16 +22,21 @@ async function setup() {
   const store = new TaskStore(repo);
   const updates: string[] = [];
   const cards: string[] = [];
+  /** What the orchestrator dealt with, as "<task> <text>". */
+  const answered: string[] = [];
+  /** Lines in task threads, as "<task> <stage>: <text>". */
+  const lines: string[] = [];
   const specCard = async (id: string) => { for (let i = 0; i < 200 && !cards.some((c) => c.startsWith(id + "-spec-")); i++) await Bun.sleep(25); return cards.findLast((c) => c.startsWith(id + "-spec-"))!; };
   const noAgents: StartAgent = async (o) => ({ async prompt(_t: string) { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
   const engine = new Engine(repo, defaultWorkflow, store, noAgents,
-    { task: () => {}, card: (c) => cards.push(c.id), feed: () => {}, notice: () => {}, update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`) },
+    { task: () => {}, card: (c) => cards.push(c.id), feed: () => {}, notice: () => {}, update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`),
+      answered: (id, t) => answered.push(id + " " + t), thread: (id, t, stage) => lines.push(`${id} ${stage}: ${t}`) },
     { worker: "", reviewer: "" });
   const server = createServer(engine, store);
   servers.push(serveMcp(engine, store));
   let id = 0;
   const rpc = async (method: string, params: object = {}) => (await server.respond({ id: ++id, method, params })) as any;
-  return { engine, server, rpc, updates, specCard, store };
+  return { engine, server, rpc, updates, answered, lines, specCard, store };
 }
 const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"] };
 
@@ -88,7 +93,7 @@ test("drop_task drops a task, and says why it can't when it is gone or already o
 });
 
 test("send_back refuses a task that can't go back, and sends a stopped one back with its note", async () => {
-  const { rpc, store, engine } = await setup();
+  const { rpc, store } = await setup();
   await store.save(task("T1", { stage: "spec", status: "needs-you" }));
   await store.save(task("T2", { status: "working" }));
   await store.save(task("T3", { status: "blocked" }));
@@ -99,7 +104,7 @@ test("send_back refuses a task that can't go back, and sends a stopped one back 
   expect(await err("T2")).toContain("is working, so there's nothing to send back");
   const ok = await call(rpc, "send_back", { id: "T3", note: "Fix the tests" });
   expect(ok.result.content[0].text).toBe("Sent T3 back. Ratchet tells you when it stops.");
-  expect((engine as any).feedback.get("T3")).toBe("Fix the tests");
+  expect(store.state("T3").note).toBe("Fix the tests");
   expect((await store.load("T3"))!.status).not.toBe("blocked");
   // Once it has gone back it is moving, so a second send_back is refused.
   const followed = await call(rpc, "send_back", { id: "T3", note: "again" });
@@ -107,9 +112,7 @@ test("send_back refuses a task that can't go back, and sends a stopped one back 
 });
 
 test("add_owned_paths widens a blocked task's paths, and refuses anything else without changing it", async () => {
-  const { rpc, store, engine } = await setup();
-  const answered: string[] = [];
-  (engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  const { rpc, store, answered } = await setup();
   await store.save(task("T1", { status: "blocked", note: "Needs b" }));
   await store.save(task("T2", { status: "working" }));
   await store.save(task("T3", { status: "needs-you", stage: "review" }));
@@ -143,11 +146,7 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
 });
 
 test("waive records the criterion on the spec, and refuses what it can't waive", async () => {
-  const { rpc, store, engine } = await setup();
-  const lines: string[] = [];
-  const answered: string[] = [];
-  (engine as any).on.thread = (id: string, t: string) => lines.push(id + " " + t);
-  (engine as any).on.answered = (id: string) => answered.push(id);
+  const { rpc, store, lines, answered } = await setup();
   await store.save(task("T1", { stage: "merge", status: "needs-you" }));
   await store.write("T1", "spec.md", "# T\n\n## Acceptance criteria\n1. a");
   await store.save(task("T2", { stage: "spec", status: "needs-you" }));
@@ -173,7 +172,8 @@ test("waive records the criterion on the spec, and refuses what it can't waive",
   expect(spec.match(/## Waived criteria/g)).toHaveLength(1);
   expect(parseWaivers(spec)).toEqual([{ criterion: "1. a", reason: "Not worth it" }, { criterion: "2. b", reason: "Done elsewhere" }]);
   expect(await store.load("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
-  expect(lines).toEqual(['T1 The orchestrator waived "1. a": Not worth it', 'T1 The orchestrator waived "2. b": Done\nelsewhere']);
+  // The lines go under the task's own stage, merge, not build.
+  expect(lines).toEqual(['T1 merge: The orchestrator waived "1. a": Not worth it', 'T1 merge: The orchestrator waived "2. b": Done\nelsewhere']);
   // A waiting message keeps its choices.
   expect(answered).toEqual([]);
   const events = (await store.read("T1", "events.jsonl"))!.trim().split("\n").map((l) => JSON.parse(l));
