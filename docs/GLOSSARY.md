@@ -56,6 +56,10 @@ _Avoid_: brief, requirements
 **Spec template**:
 The shape every **Spec** follows. A project's template wins over the **User**'s personal one.
 
+**Waiver**:
+An acceptance criterion the **Orchestrator** lets a **Task** skip, with a reason, recorded in its **Spec**.
+_Avoid_: skip, exemption
+
 **Owned paths**:
 The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them before it happens.
 _Avoid_: scope, allowed files

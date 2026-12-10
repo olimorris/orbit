@@ -97,6 +97,20 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       },
     },
     {
+      name: "waive",
+      description: "When you decide a task can skip one of its spec's acceptance criteria, record it with your reason. It goes in the task's spec and thread, reviewers don't ask for that work, and a held PR lists it. Works on any task past its spec that isn't done or dropped. It doesn't change the task's status, so follow it with send_back, overrule or nothing.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        criterion: { type: "string", description: "The acceptance criterion being skipped, with its number and enough of its words to know it" },
+        reason: { type: "string", description: "Why the task can skip it, in a short sentence the user will see" },
+      },
+      required: ["id", "criterion", "reason"],
+      async run(args) {
+        const t = await engine.waive(args.id as string, args.criterion as string, args.reason as string);
+        return `Recorded the waiver on ${t.id}. It's still at ${t.stage}, ${t.status}.`;
+      },
+    },
+    {
       name: "ask_user",
       description: "When reviewers disagree and the call is the user's, put it to them in the task's thread, with the reviewers' findings. Works on a task waiting at review because reviewers still want changes. They answer there with a or r.",
       properties: {

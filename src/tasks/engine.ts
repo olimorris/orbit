@@ -9,7 +9,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
-import { parseOwnedPaths } from "./spec.ts";
+import { addWaiver, parseOwnedPaths, parseWaivers, waiverList, type Waiver } from "./spec.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
@@ -553,8 +553,38 @@ export class Engine {
     return task;
   }
 
+  /** Waivers are written one at a time, so two calls at once can't lose one. */
+  private waiving: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The orchestrator's move: let a task skip one of its spec's acceptance criteria, with a reason. It's recorded in
+   * spec.md and nowhere else. The task's stage and status stay as they are.
+   */
+  waive(id: string, criterion: string, reason: string): Promise<Task> {
+    const run = async () => {
+      const task = await this.store.load(id);
+      if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+      if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
+      if (task.stage === "spec") throw new Error(`${id} is still at spec. A criterion can be waived once its spec is approved.`);
+      if (!criterion.trim()) throw new Error("A waiver needs the criterion it waives.");
+      if (!reason.trim()) throw new Error("A waiver needs a written reason.");
+      await this.store.write(id, "spec.md", addWaiver((await this.store.read(id, "spec.md")) ?? "", { criterion, reason }));
+      await this.choice(task, "waive", reason, { criterion });
+      // A plain line, not `answered`: a waiting message, such as a held PR, still needs its answer.
+      this.on.thread?.(id, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
+      return task;
+    };
+    const next = this.waiving.then(run, run);
+    this.waiving = next.catch(() => {});
+    return next;
+  }
+
+  private async waiversOf(id: string) {
+    return parseWaivers((await this.store.read(id, "spec.md")) ?? "");
+  }
+
   /** Records one of the orchestrator's choices on a task, in its events. */
-  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise" | "add_owned_paths", text: string, extra: Record<string, unknown> = {}) {
+  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise" | "add_owned_paths" | "waive", text: string, extra: Record<string, unknown> = {}) {
     log("engine", "choice", { move, text, ...extra }, task.id);
     return this.store.event(task.id, { type: "choice", move, text, ...extra });
   }
@@ -1218,7 +1248,7 @@ export class Engine {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
       } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-        this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."));
+        this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."), await this.waiversOf(task.id));
       } else if (task.status === "needs-you") {
         this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
           summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
@@ -1505,6 +1535,8 @@ export class Engine {
     const head = saved?.head ?? (await git.headSha(task.worktree!))!;
     this.store.patchState(task.id, (s) => { s.review = { head, done: saved?.done ?? {} }; });
     const summary = (await this.store.read(task.id, "build.md")) ?? "";
+    const waivers = parseWaivers(spec);
+    const waived = waivers.length ? `\n\n## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n${waiverList(waivers)}` : "";
     const done = this.workflow.done.criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria";
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
@@ -1529,7 +1561,7 @@ export class Engine {
           seat.task = task;
           const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
           prompt = since === undefined ? full
-            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
           const holder = { task } as Reviewer;
@@ -1955,8 +1987,10 @@ export class Engine {
     // What the gate saw, kept for the dock. The size is from this attempt, so a gate that held before it listed the changes has none.
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
+    // Read first, so nothing waits between the task showing as held and its message.
+    const waivers = await this.waiversOf(task.id);
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
-    this.postHeld(task, holdText(result.reasons));
+    this.postHeld(task, holdText(result.reasons), waivers);
     this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
   }
 
@@ -2196,9 +2230,10 @@ export class Engine {
   /** Resolves once every hook queued so far has run. */
   async hooksIdle(): Promise<void> { await this.hooking; }
 
-  private postHeld(task: Task, text: string) {
+  private postHeld(task: Task, text: string, waivers: Waiver[]) {
+    const waived = waivers.length ? `\n\nWaived criteria:\n\n${waiverList(waivers)}` : "";
     this.on.card({ id: `${task.id}-merge-${fresh()}`, taskId: task.id, stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
+      summary: `${task.pr}\n\n${text}${waived}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
   }
 
   private finish(taskId: string) {

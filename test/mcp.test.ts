@@ -8,6 +8,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { createRouter, createServer, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
+import { parseWaivers } from "../src/tasks/spec.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
 skipOriginCheck();
@@ -48,7 +49,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "add_owned_paths", "overrule", "ask_user", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "add_owned_paths", "overrule", "waive", "ask_user", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -139,6 +140,44 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   const events = await Bun.file(join(store.repo, ".ratchet/state/tasks/T1/events.jsonl")).text();
   const choice = events.trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "choice");
   expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
+});
+
+test("waive records the criterion on the spec, and refuses what it can't waive", async () => {
+  const { rpc, store, engine } = await setup();
+  const lines: string[] = [];
+  const answered: string[] = [];
+  (engine as any).on.thread = (id: string, t: string) => lines.push(id + " " + t);
+  (engine as any).on.answered = (id: string) => answered.push(id);
+  await store.save(task("T1", { stage: "merge", status: "needs-you" }));
+  await store.write("T1", "spec.md", "# T\n\n## Acceptance criteria\n1. a");
+  await store.save(task("T2", { stage: "spec", status: "needs-you" }));
+  await store.save(task("T3", { status: "done" }));
+  await store.save(task("T4", { status: "dropped" }));
+  const waive = async (a: object) => (await call(rpc, "waive", { id: "T1", criterion: "1. a", reason: "Not worth it", ...a })).result;
+  for (const [a, why] of [
+    [{ id: "T9" }, "There's no task T9"], [{ id: "T2" }, "still at spec"], [{ id: "T3" }, "already done"], [{ id: "T4" }, "already dropped"],
+    [{ criterion: " " }, "needs the criterion"], [{ reason: "" }, "needs a written reason"],
+  ] as const) {
+    const r = await waive(a);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(why);
+  }
+  expect((await call(rpc, "waive", { id: "T1", criterion: "x" })).error.message).toBe("missing argument: reason");
+  expect(await store.read("T1", "spec.md")).not.toContain("Waived");
+  expect(lines).toEqual([]);
+
+  // Two at once keep both.
+  const [ok] = await Promise.all([waive({}), waive({ criterion: "2. b", reason: "Done\nelsewhere" })]);
+  expect(ok.content[0].text).toBe("Recorded the waiver on T1. It's still at merge, needs-you.");
+  const spec = (await store.read("T1", "spec.md"))!;
+  expect(spec.match(/## Waived criteria/g)).toHaveLength(1);
+  expect(parseWaivers(spec)).toEqual([{ criterion: "1. a", reason: "Not worth it" }, { criterion: "2. b", reason: "Done elsewhere" }]);
+  expect(await store.load("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect(lines).toEqual(['T1 The orchestrator waived "1. a": Not worth it', 'T1 The orchestrator waived "2. b": Done\nelsewhere']);
+  // A waiting message keeps its choices.
+  expect(answered).toEqual([]);
+  const events = (await store.read("T1", "events.jsonl"))!.trim().split("\n").map((l) => JSON.parse(l));
+  expect(events.filter((e) => e.type === "choice")).toMatchObject([{ move: "waive", text: "Not worth it", criterion: "1. a" }, { move: "waive", criterion: "2. b" }]);
 });
 
 test("overrule records a reviewer's overrule, and refuses a task that isn't waiting at review", async () => {

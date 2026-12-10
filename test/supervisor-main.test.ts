@@ -163,7 +163,8 @@ test("a supervisor with another protocol makes the reloadable part say why and e
   const receive = receiver<ClientMessage>(() => out.send({ kind: "refused", reason: "The supervisor speaks protocol 99, not 1." }));
   const server = Bun.listen<undefined>({ unix: path, socket: { open: (s) => { out = sender<SupervisorMessage>(s); }, data: (_, c) => receive(c) } });
   try {
-    const child = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, RATCHET_SUPERVISOR: path }, stderr: "pipe" });
+    // Ratchet's own checks inherit its supervisor's PID, which would make this child ignore the socket.
+    const child = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, RATCHET_SUPERVISOR: path, RATCHET_SUPERVISOR_PID: undefined }, stderr: "pipe" });
     expect(await child.exited).toBe(76);
     expect(await new Response(child.stderr).text()).toContain("protocol 99, not 1. Ratchet has to start again in full.");
   } finally {

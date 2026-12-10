@@ -1365,6 +1365,50 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   expect((await store.load("T1"))!.gate).toBeUndefined();
 });
 
+test("a waiver added after the first review reaches the re-review, and the held PR lists it", async () => {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }] }),
+    required: async () => ["ci"],
+    merge: async () => undefined,
+    close: async () => undefined,
+  };
+  const prompts: string[] = [];
+  let h: ReturnType<typeof harness>;
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => {
+    if (!o.instructions?.includes("You are a reviewer")) return inner(o);
+    return {
+      async prompt(text: string) {
+        prompts.push(text);
+        const first = prompts.length === 1;
+        if (first) await h.engine.waive("T1", "2. Handle emoji", "Nobody types them");
+        await callTool(o, "submit_verdict", verdictArgs(first ? "changes" : "approve"));
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+  h = harness(repo, agents, 3, undefined, {}, forge);
+  // One reviewer, so the second prompt is its re-review.
+  (h.engine as any).workflow = { ...defaultWorkflow, reviewers: [{ agent: "claude" }] };
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  expect(prompts[0]).not.toContain("Waived");
+  expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+  expect(prompts[1]).toContain("## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them");
+  const card = h.cards.find((c) => c.id.includes("-merge-"))!;
+  expect(card.summary).toContain("Waived criteria:\n\n- 2. Handle emoji\n  Reason: Nobody types them\n\nApprove to merge it now");
+});
+
 test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {
   const repo = await tempRepo();
   const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
