@@ -8,9 +8,9 @@ import { waiverList, type Waiver } from "./spec.ts";
 import type { Card, Listener } from "./engine.ts";
 import type { GateEvidence, Task, TaskStore } from "./store.ts";
 
-/** What a decision on a card does: approve or drop a spec, retry or drop a block, open or stop a PR, merge or leave a held PR. */
-export type CardKind = "spec" | "blocked" | "review" | "merge";
-const KINDS: readonly string[] = ["spec", "blocked", "review", "merge"] satisfies CardKind[];
+/** What a decision on a card does: approve or drop a spec, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. */
+export type CardKind = "spec" | "blocked" | "review" | "merge" | "question";
+const KINDS: readonly string[] = ["spec", "blocked", "review", "merge", "question"] satisfies CardKind[];
 
 let sequence = 0;
 /** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
@@ -64,6 +64,11 @@ export class Moves {
     if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return false;
     // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
     if (task.stage === "spec" && saved && saved.stage !== "spec") return false;
+    // The saved question wins over the caller's copy, which may be older than the question.
+    if (saved && !("question" in patch)) task.question = saved.question;
+    // A question is about a stopped task. Once Ratchet moves the task on, it's closed.
+    const closed = !("question" in patch) && !!task.question && (patch.status === "working" || patch.status === "queued");
+    if (closed) patch = { ...patch, question: undefined };
     // A task that works again has nothing announced.
     if (patch.status === "working") this.announced.delete(task.id);
     const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
@@ -85,13 +90,14 @@ export class Moves {
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
     if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.d.on.task({ ...task });
+    if (closed) this.d.on.answered?.(task.id, "Ratchet moved the task on, so the question is closed.", "ratchet");
     this.saved({ ...task });
     return true;
   }
 
   /** Drop: the task ends without merging. Ratchet frees what it holds, closes its open PR and deletes its remote branch. */
   async drop(task: Task, note: string, said: Said) {
-    await this.update(task, { status: "dropped", note });
+    await this.update(task, { status: "dropped", note, question: undefined });
     this.tell(task, said);
     await this.d.cleanUp(task);
     await this.closePr(task);
@@ -135,14 +141,24 @@ export class Moves {
     this.d.on.update?.(h.news, true, task.id);
   }
 
+  /** The orchestrator's question about a stopped task: saved on it, and posted in place of what it was waiting with. */
+  async ask(task: Task, text: string) {
+    const question = { id: cardId(task.id, "question"), text };
+    await this.update(task, { question });
+    this.questionCard(task, question.id, text);
+  }
+
   /**
-   * After a restart, posts again the card of a task that was blocked or waiting on you, as cards aren't saved. A spec
-   * card is the caller's. A restored block counts as told.
+   * Posts again what a stopped task waits with, as cards aren't saved: its open question, else the card of a task that
+   * was blocked or waiting on you. A spec card is the caller's. A halted task has no card of its own. A restored block
+   * counts as told.
    */
   restore(task: Task, waivers: Waiver[]) {
-    if (task.status === "blocked") {
-      if (task.note) this.announced.set(task.id, task.note);
-      this.blockedCard(task, false);
+    if (task.status === "blocked" && !task.halted && task.note) this.announced.set(task.id, task.note);
+    // A new ID, as every card gets its own.
+    if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text);
+    else if (task.status === "blocked") {
+      if (!task.halted) this.blockedCard(task, false);
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
       this.heldCard(task, "Held: " + (task.note ?? "the merge gate held it."), waivers);
     } else if (task.status === "needs-you") {
@@ -202,6 +218,11 @@ export class Moves {
 
   private card(kind: CardKind, task: Task, c: Omit<Card, "id" | "taskId">) {
     this.d.on.card({ id: cardId(task.id, kind), taskId: task.id, ...c });
+  }
+
+  /** It has no actions: you answer it with a written reply. */
+  private questionCard(task: Task, id: string, text: string) {
+    this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text });
   }
 
   private blockedCard(task: Task, again: boolean) {

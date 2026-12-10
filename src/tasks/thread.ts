@@ -21,6 +21,9 @@ export type Message = {
   answer?: Answer;
 };
 
+/** A question from the orchestrator: no a and r, answered by a written reply. */
+export const isQuestion = (m: Pick<Message, "id">): boolean => m.id.split("-")[1] === "question";
+
 /**
  * One line of a task's record, saved to .ratchet/state/tasks/<id>/thread.jsonl. A message is saved when it arrives
  * and its answer when you give it, so the file reads in order and replays into the same thread.

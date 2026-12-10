@@ -283,3 +283,22 @@ test("after the orchestrator fails to start, every message gets the reason again
   expect(await repeats()).toBe(2);
   expect((await remote(dir, "chat", [])).out).toContain("/reload or restart Ratchet");
 });
+
+test("a question has no choices over the socket, decide refuses it, and a reply answers it", async () => {
+  const { dir, s } = await start();
+  await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: ["src/a.ts"], note: "No tests." });
+  await s.runtime.engine.askUser("T1", "Which?", ["keep", "remove"]);
+  const status = (await remote(dir, "status", [])).out;
+  expect(status).toContain('answer with: ratchet reply T1 "<text>", a letter or words');
+  expect(status).not.toContain("choices:");
+  const id = status.match(/T1-question-\w+/)![0];
+  const decided = await remote(dir, "decide", [id, "approve"]);
+  expect(decided.code).toBe(1);
+  expect(decided.out).toContain("ratchet reply T1");
+
+  const replied = await remote(dir, "reply", ["T1", "b, but keep the old flag"]);
+  expect(replied.out).toContain("[The user replied in T1's thread]\nb, but keep the old flag");
+  expect((await new TaskStore(dir).load("T1"))!.question).toBeUndefined();
+  expect(s.runtime.model.state.messages.find((m) => m.id === id)!.answer).toEqual({ kind: "reply", text: "b, but keep the old flag" });
+  expect(s.runtime.model.waiting().map((m) => m.id.split("-")[1])).toEqual(["blocked"]);
+});

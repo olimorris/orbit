@@ -2568,3 +2568,25 @@ test("moving through a long task list works out the task groups once per move, n
   expect(reads).toBeLessThan(20);
   t.renderer.destroy();
 });
+
+test("a question has no a and r keys, they do nothing, and the dock shows it in full", async () => {
+  const summary = "The old flag is still read.\nTwo scripts pass it.\nWhat should happen?\na) keep it\nb) warn\nc) remove it\nd) rename it";
+  const model = createModel();
+  model.upsertTask({ ...base });
+  model.message({ id: "T1-question-a", taskId: "T1", stage: "review", from: "Orchestrator", title: "T1 Add a - question", summary });
+  model.openThread("T1");
+  const decided: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => decided.push(id + " " + choice)} />, { width: 130, height: 40 });
+  await settle(t);
+  const frame = t.captureCharFrame();
+  for (const line of summary.split("\n")) expect(frame).toContain(line);
+  expect(frame).toContain("i reply to the orchestrator");
+  expect(frame).not.toContain("a approve");
+  expect(frame).not.toContain("r reject");
+  t.mockInput.pressKey("a");
+  t.mockInput.pressKey("r");
+  await settle(t);
+  expect(decided).toEqual([]);
+  expect(model.waiting().length).toBe(1);
+  t.renderer.destroy();
+});

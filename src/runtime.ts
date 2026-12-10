@@ -16,6 +16,7 @@ import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
+import { isQuestion } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
@@ -273,7 +274,7 @@ export async function startRuntime(opts: {
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
     report: (id, event) => model.addThread(id, event),
-    answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
+    answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
     feed: (id, item) => model.feed(id, item),
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
@@ -467,7 +468,9 @@ export async function startRuntime(opts: {
     // You never talk to a worker. Any other reply goes to the orchestrator with the thread's recent history, and its answer lands in the thread.
     // Checked before the reply is recorded, so a refused one leaves the thread as it was.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return { to: "orchestrator", sent: false, text: "" }; }
-    log("tui", "thread_route", { to: "orchestrator", message: record()?.id }, taskId);
+    const about = record();
+    log("tui", "thread_route", { to: "orchestrator", message: about?.id }, taskId);
+    if (about && isQuestion(about) && !opts.demo) await engine.questionAnswered(taskId);
     setBusy(true);
     const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId, images);
     return { to: "orchestrator", sent: true, text: said };

@@ -75,6 +75,8 @@ export type Task = {
   mainFix?: boolean;
   /** The main-fix task this one's PR waits for. Cleared when that task is done or dropped. */
   heldBy?: string;
+  /** The orchestrator's open question to the user, until they reply or the orchestrator moves on. Saved so a restart shows it again. */
+  question?: { id: string; text: string };
   /** What the merge gate saw when it held the PR. */
   gate?: GateEvidence;
   /** The check that failed last. */

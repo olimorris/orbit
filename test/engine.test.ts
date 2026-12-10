@@ -10,6 +10,7 @@ import { TaskStore, spent, type Task, type TaskStatus } from "../src/tasks/store
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
 import type { StageEvent } from "../src/tasks/stages.ts";
+import { createModel, recordReply } from "../src/tui/model.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
@@ -1201,15 +1202,115 @@ test("the round limit stops the orchestrator sending a task back from review aga
   await expect(h.engine.sendBack("T1", "again")).rejects.toThrow("Overrule a reviewer with a reason, ask the user, or drop it");
 });
 
-test("ask_user posts the question to the task's thread, and every choice is recorded", async () => {
+test("ask_user posts one lettered question in the thread, and every choice is recorded", async () => {
   const h = await atReview(await tempRepo());
-  await h.engine.askUser("T1", "Tabs or spaces?");
-  expect(h.cards.at(-1)!.summary).toContain("Tabs or spaces?");
-  expect(h.cards.at(-1)!.actions).toEqual(["open PR anyway", "stop"]);
+  await h.engine.askUser("T1", "Tabs or spaces?", ["tabs", "spaces"]);
+  const card = h.cards.at(-1)!;
+  expect(card.id).toMatch(/^T1-question-/);
+  expect(card.from).toBe("Orchestrator");
+  expect(card.summary).toBe("Tabs or spaces?\na) tabs\nb) spaces");
+  expect(card.actions).toBeUndefined();
+  expect((await h.store.load("T1"))!.question?.id).toBe(card.id);
   await h.engine.dropTask("T1", "not worth it");
   const events = (await h.store.read("T1", "events.jsonl"))!;
   expect(events).toContain('"move":"ask_user"');
   expect(events).toContain('"move":"drop"');
+});
+
+test("ask_user works on blocked, needs-you, done and dropped tasks, and refuses queued, working and spec", async () => {
+  const h = await atReview(await tempRepo());
+  for (const [stage, status, ok] of [["build", "blocked", true], ["review", "needs-you", true], ["merge", "done", true], ["build", "dropped", true], ["build", "queued", false], ["build", "working", false], ["spec", "needs-you", false]] as const) {
+    await h.store.save({ id: "T9", title: "x", stage, status, owned: ["src"] });
+    if (ok) { await h.engine.askUser("T9", "q?", ["a", "b"]); expect((await h.store.load("T9"))!.question).toBeDefined(); }
+    else await expect(h.engine.askUser("T9", "q?", ["a", "b"])).rejects.toThrow(`T9 is at ${stage}, ${status}`);
+  }
+  await h.store.save({ id: "T8", title: "x", stage: "build", status: "blocked", owned: ["src"] });
+  await expect(h.engine.askUser("T8", "q?", ["only"])).rejects.toThrow("at least two");
+});
+
+test("a second ask_user is refused while a question is open, and works once it's answered or the orchestrator moves", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Tabs or spaces?", ["tabs", "spaces"]);
+  await expect(h.engine.askUser("T1", "Again?", ["x", "y"])).rejects.toThrow("Tabs or spaces?");
+  await h.engine.questionAnswered("T1");
+  expect((await h.store.load("T1"))!.question).toBeUndefined();
+  await h.engine.askUser("T1", "Again?", ["x", "y"]);
+  await h.engine.dropTask("T1", "no");
+  expect((await h.store.load("T1"))!.question).toBeUndefined();
+  await h.engine.askUser("T1", "Third?", ["x", "y"]);
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
+  await h.engine.askUser("T2", "Q?", ["x", "y"]);
+  await h.engine.addOwnedPaths("T2", ["docs"], "needs docs");
+  expect((await h.store.load("T2"))!.question).toBeUndefined();
+  await h.engine.askUser("T2", "Q2?", ["x", "y"]);
+});
+
+test("answering a question shows the message it replaced again, with its a and r", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  const n = h.cards.length;
+  await h.engine.questionAnswered("T1");
+  expect(h.cards.length).toBe(n + 1);
+  expect(h.cards.at(-1)!.id).toMatch(/^T1-review-/);
+  expect(h.cards.at(-1)!.actions).toEqual(["open PR anyway", "stop"]);
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
+  await h.engine.askUser("T2", "Q?", ["x", "y"]);
+  await h.engine.questionAnswered("T2");
+  expect(h.cards.at(-1)!.id).toMatch(/^T2-blocked-/);
+  expect(h.cards.at(-1)!.actions).toEqual(["retry", "drop"]);
+});
+
+test("resume shows an open question in place of the task's usual message", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  h.cards.length = 0;
+  await h.engine.resume();
+  expect(h.cards.filter((c) => c.taskId === "T1").map((c) => c.id.split("-")[1])).toEqual(["question"]);
+});
+
+test("a reply in the thread answers the question with its text", async () => {
+  const m = createModel();
+  m.message({ id: "T1-question-1", taskId: "T1", stage: "review", from: "Orchestrator", title: "q", summary: "Q?\na) x\nb) y" });
+  recordReply(m, "T1", "b, but keep the old flag");
+  expect(m.state.messages[0]!.answer).toEqual({ kind: "reply", text: "b, but keep the old flag" });
+  expect(m.waiting()).toEqual([]);
+});
+
+test("ask_user refuses an unknown task and an empty question, and two calls at once post one question", async () => {
+  const h = await atReview(await tempRepo());
+  await expect(h.engine.askUser("T9", "q?", ["x", "y"])).rejects.toThrow("Call list_tasks");
+  await expect(h.engine.askUser("T1", "  ", ["x", "y"])).rejects.toThrow("needs some text");
+  const n = h.cards.length;
+  const both = await Promise.allSettled([h.engine.askUser("T1", "One?", ["x", "y"]), h.engine.askUser("T1", "Two?", ["x", "y"])]);
+  expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(h.cards.length).toBe(n + 1);
+});
+
+test("send_back and overrule close an open question as the orchestrator's move", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  await h.engine.overrule("T1", "claude/opus", "not in the spec");
+  expect((await h.store.load("T1"))!.question).toBeUndefined();
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
+  await h.engine.askUser("T2", "Q?", ["x", "y"]);
+  await h.engine.sendBack("T2", "carry on");
+  expect((await h.store.load("T2"))!.question).toBeUndefined();
+  expect(h.answered).toContain("T2 sent back: carry on");
+  expect(h.answered.some((a) => a.includes("Ratchet moved the task on"))).toBe(false);
+});
+
+test("a done or dropped task's open question shows after a restart, and a stale copy keeps it", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  for (const [id, status] of [["T1", "done"], ["T2", "dropped"]] as const) {
+    await h.store.save({ id, title: "a", stage: "build", status, owned: ["src"] });
+    const stale = (await h.store.load(id))!;
+    await h.engine.askUser(id, "Q?", ["x", "y"]);
+    await h.engine.moves.update(stale, { rounds: 1 });
+    expect((await h.store.load(id))!.question?.text).toBe("Q?\na) x\nb) y");
+  }
+  h.cards.length = 0;
+  await h.engine.resume();
+  expect(h.cards.map((c) => `${c.taskId} ${c.id.split("-")[1]}`).sort()).toEqual(["T1 question", "T2 question"]);
 });
 
 /** A task with a real worktree and branch, blocked, then given a PR in the given state. */
@@ -1590,6 +1691,21 @@ test("a task a halt stopped carries on at start when the halt was lifted while R
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
 });
 
+test("a halted task's open question shows after a restart, and closes when the halt is lifted", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  halt(repo);
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by ratchet halt." });
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  h.cards.length = 0;
+  await h.engine.resume();
+  expect(h.cards.map((c) => c.id.split("-")[1])).toEqual(["question"]);
+  lift(repo);
+  await h.engine.lifted();
+  expect(h.tasks.get("T1")?.question).toBeUndefined();
+  expect(h.answered).toEqual(["T1 Ratchet moved the task on, so the question is closed."]);
+});
+
 /** A task whose PR the gate holds on a failed check `ci`. `fails` says whether ci still fails, given the reruns so far. */
 async function failedCheckRun(o: { retries: number; fails: (reruns: number) => boolean; rerun?: boolean; failures?: boolean }) {
   const repo = await tempRepo();
@@ -1685,6 +1801,15 @@ test("recreate_task drops the task, copies it, and moves a queued dependent to t
   expect(dep.after).toEqual(["T3"]);
   expect(dep.status).toBe("queued");
   expect(dep.note ?? "").not.toContain("dropped");
+});
+
+test("recreate_task closes the open question on a task that was already dropped", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "dropped", owned: ["src/a.ts"] });
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  const r = await h.engine.recreateTask("T1", "back");
+  expect((await h.store.load("T1"))?.question).toBeUndefined();
+  expect(h.answered).toEqual([`T1 recreated as ${r.copy.id}: back`]);
 });
 
 test("recreate_task refuses a done or missing task, and copies an already dropped one", async () => {

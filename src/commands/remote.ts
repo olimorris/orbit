@@ -65,7 +65,8 @@ export function formatStatus(s: Status): string {
   lines.push("", s.waiting.length ? `Waiting on you (${s.waiting.length}):` : "Nothing is waiting on you.");
   for (const m of s.waiting) {
     lines.push(`${m.id}  task ${m.task}, ${m.kind}, from ${m.from}, ${when(m.at)}`, "  " + m.title, ...m.body.split("\n").map((l) => "  | " + l));
-    lines.push(`  choices: ${m.choices.join(" | ")}`, `  answer with: ratchet decide ${m.id} <choice>, or ratchet reply ${m.task} "<text>"`, "");
+    if (!m.choices.length) lines.push(`  answer with: ratchet reply ${m.task} "<text>", a letter or words`, "");
+    else lines.push(`  choices: ${m.choices.join(" | ")}`, `  answer with: ratchet decide ${m.id} <choice>, or ratchet reply ${m.task} "<text>"`, "");
   }
   return lines.join("\n").trimEnd();
 }
