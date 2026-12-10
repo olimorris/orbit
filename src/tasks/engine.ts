@@ -864,7 +864,7 @@ export class Engine {
       held = await this.beforeTurn(task, extra);
       this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
       w.flow = { ...w.flow as WorkerFlow, putBack: true };
-      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`;
+      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
@@ -897,16 +897,7 @@ export class Engine {
     const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     const now = await git.readContents(wt, paths);
     const changed = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
-    // A change that matches owned.autoWiden stays, and the task owns that exact file from now on.
-    const wide = this.workflow.owned.autoWiden;
-    const widened = wide.length ? changed.filter((f) => isOwned(wt, f, wide)) : [];
-    const outside = changed.filter((f) => !widened.includes(f));
-    if (widened.length) {
-      await this.update(task, { owned: [...task.owned, ...widened] });
-      this.on.thread?.(task.id, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
-      await this.store.event(task.id, { type: "auto_widen", paths: widened });
-      log("engine", "auto_widen", { files: widened }, task.id);
-    }
+    const outside = await this.widen(task, changed);
     if (outside.length) {
       await git.revertPaths(wt, outside.filter((f) => !Object.hasOwn(held, f)));
       await git.restoreContents(wt, Object.fromEntries(outside.filter((f) => Object.hasOwn(held, f)).map((f) => [f, held[f]!])));
@@ -914,6 +905,21 @@ export class Engine {
     }
     await this.store.write(task.id, TURN, "");
     return outside;
+  }
+
+  /**
+   * Keeps the files outside the owned paths that match owned.autoWiden: the task owns those exact files from now on.
+   * Returns the rest.
+   */
+  private async widen(task: Task, outside: string[]): Promise<string[]> {
+    const wide = this.workflow.owned.autoWiden;
+    const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
+    if (!widened.length) return outside;
+    await this.update(task, { owned: [...task.owned, ...widened] });
+    this.on.thread?.(task.id, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
+    await this.store.event(task.id, { type: "auto_widen", paths: widened });
+    log("engine", "auto_widen", { files: widened }, task.id);
+    return outside.filter((f) => !widened.includes(f));
   }
 
   /** Throws when a turn moved the branch or pushed it. Ratchet makes every commit and push, so a session that did is out of bounds, and the task blocks. */
@@ -1875,7 +1881,7 @@ export class Engine {
     if (before) await this.unmoved(task, ended ? { pushed: before.pushed } : before);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed =(f: string) => isOwned(wt, f, task.owned) || files.includes(f);
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
+    const outside = await this.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);

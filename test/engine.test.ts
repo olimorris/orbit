@@ -309,6 +309,34 @@ for (const agent of ["claude", "codex"] as const) {
   });
 }
 
+test("owned.autoWiden keeps a matching file the worker changes while resolving a rebase conflict", async () => {
+  const repo = await tempRepo();
+  // A clone stands in for GitHub, so main can move there during the build.
+  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  await $`git clone -q ${repo} ${origin}`.quiet();
+  await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
+  await githubOrigin(repo, origin);
+  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Ratchet is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
+  const conflicting: StartAgent = async (o) => {
+    const s = await agents(o);
+    return { ...s, prompt: async (text: string) => {
+      if (text.includes("Ratchet is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
+      else if (o.instructions?.includes("You are a worker")) await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
+      return s.prompt(text);
+    } };
+  };
+  const thread: string[] = [];
+  const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
+  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { autoWiden: ["test/**"] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
+  await until(() => h.notices.some((n) => n.includes("draft PR opened")));
+  expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
+  expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+  expect((await $`git ls-tree -r --name-only ratchet/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
+  expect(thread.filter((l) => l.includes("owned.autoWiden"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
+  expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+});
+
 test("owned.autoWiden leaves a file that matches nothing to be put back", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { autoWiden: ["test/**"] } });
