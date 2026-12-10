@@ -41,7 +41,7 @@ function fakeForge(view: Partial<PrView> = {}, o: { mergeError?: string; views?:
 }
 
 const input = (repo: string, forge: Forge, over: Partial<AttemptInput> = {}): AttemptInput => ({
-  repo, task: "T1", pr: "https://example.test/pr/1", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low",
+  repo, task: "T1", pr: "https://example.test/pr/1", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true,
   changes: async () => [{ file: "a.ts", lines: 5 }], runStart: 0, wait: { total: 0, every: 1 }, ...over,
 });
 
@@ -217,6 +217,25 @@ test("a task PR opens as a draft and Ratchet's code merges it when the gate pass
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   expect(h.cards.some((c) => c.id.includes("-merge-"))).toBe(false);
   await until(() => h.updates.some((u) => u.includes("T1 passed review and Ratchet merged its PR")));
+});
+
+test("a PR whose task has no reviewer verdict is held whatever the policy, and a still merges it", async () => {
+  const repo = await remoteRepo();
+  const f = fakeForge();
+  let store: TaskStore | undefined;
+  // The verdicts are gone by the time the gate runs, with no overrule note to hold the PR in their place.
+  const forge: Forge = { ...f.forge, open: async (...args) => { await store!.write("T1", "review.json", "[]"); return f.forge.open(...args); } };
+  const h = engineWith(repo, { maxRisk: "high" }, forge);
+  store = h.store;
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  const card = h.cards.find((c) => c.id.includes("-merge-"))!;
+  expect(card.summary).toContain("no reviewer gave a verdict on it");
+  expect(h.tasks.get("T1")?.overruled).toBeUndefined();
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  await h.engine.decide(card.id, "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
 });
 
 test("with maxRisk none the PR waits on you with the rule in its thread, and a merges it", async () => {

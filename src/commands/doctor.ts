@@ -33,6 +33,7 @@ function rolesOf(w: Workflow, s: Settings): Role[] {
     { label: "Implement", ref: w.implement, access: "workspace-write" },
     ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const }] : []),
     ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const })),
+    ...(w.reviewFallback ? [{ label: "Review fallback", ref: w.reviewFallback, access: "read-only" as const }] : []),
   ];
 }
 

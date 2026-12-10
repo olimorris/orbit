@@ -56,6 +56,8 @@ export type RebaseDeps = {
   on: Pick<Listener, "notice" | "thread">;
   worker: RebaseWorker;
   /** The engine's done checks and its commit of the worker's changes. extra: files outside the owned paths they allow. */
+  /** Keeps the files that match owned.autoWiden, adding them to the task's owned paths. Returns the rest. */
+  widen(task: Task, files: string[]): Promise<string[]>;
   checks: { run(task: Task, extra: string[]): Promise<string[]>; commit(task: Task, extra: string[]): Promise<unknown> };
   reload: RebaseReload;
   /** Most fix turns after the checks fail. */
@@ -223,7 +225,7 @@ export class Rebase {
     if (before) await git.unmoved(wt, task.branch!, ended ? { pushed: before.pushed } : before, task.id);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
+    const outside = await this.d.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);

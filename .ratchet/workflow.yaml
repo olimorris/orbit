@@ -5,6 +5,10 @@
 shared:
   - docs/GLOSSARY.md
 
+# Files a worker may edit outside its owned paths. The task then owns the exact files it changed.
+owned:
+  autoWiden: [test/**, README.md]
+
 done:
   # Must pass in the task's worktree before review.
   checks:

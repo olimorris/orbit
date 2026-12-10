@@ -315,8 +315,10 @@ export class MergeStage {
    */
   private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
     let changed: Change[] | undefined;
-    const attempt = (head?: string) => attemptMerge({
+    const attempt = async (head?: string) => attemptMerge({
       repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.d.workflow.merge, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
+      // A PR no reviewer gave a verdict on is held for you.
+      reviewed: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]").length > 0,
       changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
       // While a main-fix task is open, only its own PR merges. Your approval merges anyway.
       ...(byUser ? {} : { waitFor: () => this.fixFirst(task) }),
