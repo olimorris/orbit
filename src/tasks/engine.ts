@@ -108,6 +108,8 @@ const RESOLVED = "resolved.json";
 const REBASING = "rebasing.json";
 /** The task file there until a worker's turn is checked: what was uncommitted outside its owned paths before it. */
 const TURN = "turn.json";
+/** The task file naming the reviewers that are on the fallback agent, so a session that outlives a reload is still known as one. */
+const FALLBACKS = "fallback.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
@@ -167,6 +169,8 @@ export class Engine {
   private drafts = new Map<string, string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
+  /** Reviewers that hit a usage limit and were handed to the fallback agent, as "<task> <reviewer>". */
+  private fallen = new Set<string>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
@@ -794,7 +798,7 @@ export class Engine {
       held = await this.beforeTurn(task, extra);
       this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
       w.flow = { ...w.flow as WorkerFlow, putBack: true };
-      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`;
+      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
@@ -826,7 +830,8 @@ export class Engine {
     const allowed = [...extra, ...(await this.resolvedOutside(task))];
     const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     const now = await git.readContents(wt, paths);
-    const outside = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    const changed = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    const outside = await this.widen(task, changed);
     if (outside.length) {
       await git.revertPaths(wt, outside.filter((f) => !Object.hasOwn(held, f)));
       await git.restoreContents(wt, Object.fromEntries(outside.filter((f) => Object.hasOwn(held, f)).map((f) => [f, held[f]!])));
@@ -834,6 +839,21 @@ export class Engine {
     }
     await this.store.write(task.id, TURN, "");
     return outside;
+  }
+
+  /**
+   * Keeps the files outside the owned paths that match owned.autoWiden: the task owns those exact files from now on.
+   * Returns the rest.
+   */
+  private async widen(task: Task, outside: string[]): Promise<string[]> {
+    const wide = this.workflow.owned.autoWiden;
+    const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
+    if (!widened.length) return outside;
+    await this.moves.update(task, { owned: [...task.owned, ...widened] });
+    this.threadLine(task, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
+    await this.store.event(task.id, { type: "auto_widen", paths: widened });
+    log("engine", "auto_widen", { files: widened }, task.id);
+    return outside.filter((f) => !widened.includes(f));
   }
 
   /** Throws when a turn moved the branch or pushed it. Ratchet makes every commit and push, so a session that did is out of bounds, and the task blocks. */
@@ -963,7 +983,7 @@ export class Engine {
       }
       await this.moves.update(task, { step: "implement" });
       await this.startWorker(task);
-      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\nYou own: ${task.owned.join(", ")}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
@@ -1006,7 +1026,13 @@ export class Engine {
       this.threadLine(task, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
     }
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}\n\n`;
+  }
+
+  /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
+  private ownLine(task: Task): string {
+    const wide = this.workflow.owned.autoWiden;
+    return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
   }
 
   /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
@@ -1017,7 +1043,7 @@ export class Engine {
     const also = [...new Set([...extra, ...(await this.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", [...task.owned, ...also]),
+      ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
@@ -1249,6 +1275,8 @@ export class Engine {
         const holder: Reviewer = { seat, head: seatOf.head!, task };
         const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
         this.reviewers.set(task.id, open.set(label, holder));
+        const fallen: string[] = JSON.parse((await this.store.read(task.id, FALLBACKS)) ?? "[]");
+        if (fallen.includes(label)) this.fallen.add(`${task.id} ${label}`);
         onEvent = this.reviewEvents(holder);
       } else {
         seat.watch = { cwd: task.worktree! };
@@ -1462,7 +1490,13 @@ export class Engine {
       const judged = saved?.done[name];
       if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checksText(this.workflow.done.checks)}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name, status: "in_progress" });
+      const slot = `${task.id} ${name}`;
+      const spare = this.workflow.reviewFallback;
+      const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
+      const handed = `usage limit, handed to ${spareName}`;
+      /** What the feed line adds once the fallback has the review. */
+      const by = () => (spare && this.fallen.has(slot) ? ` (${handed})` : "");
+      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name + by(), status: "in_progress" });
       // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the task blocks.
       let failure = "";
       const first = open.get(name)?.seat;
@@ -1480,8 +1514,9 @@ export class Engine {
         } else {
           const holder = { task } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
+          if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
           const opened = await this.openSession(task, "review", name, {
-            cwd: task.worktree!, ...this.role(r, "read-only"), instructions: this.prompts.reviewer, headless: true,
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: this.prompts.reviewer, headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
@@ -1494,8 +1529,19 @@ export class Engine {
         catch (e) {
           if (this.handingOver && e instanceof Paused) throw e;
           open.delete(name); seat.seat.session.close();
+          const limit = limitOf(e);
+          // The first limit hands the review to the fallback, without using up a try. The fallback's own limit blocks the
+          // task, and a retry starts with the reviewer again.
+          if (!this.closing && limit !== undefined && spare && !this.fallen.delete(slot)) {
+            this.fallen.add(slot);
+            log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
+            this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
+            this.threadLine(task, `Review by ${name}: ${handed}`);
+            attempt--;
+            continue;
+          }
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.closing || limitOf(e) !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
+          if (this.closing || limit !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
@@ -1508,15 +1554,15 @@ export class Engine {
             const at = s.seats?.[name];
             if (at) at.head = head;
           });
-          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk`, status: "completed" });
+          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk${by()}`, status: "completed" });
           return v;
         }
         open.delete(name); seat.seat.session.close();
         failure = `It reported it can't review: "${trim(got.reason, 500)}"`;
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed`, status: "failed" });
-      throw new Error(`Reviewer ${name} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
+      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
+      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -1525,6 +1571,10 @@ export class Engine {
       if (!this.closing) await Promise.allSettled(runs);
       throw e;
     }
+  }
+
+  private fallenOf(taskId: string): string[] {
+    return [...this.fallen].filter((s) => s.startsWith(taskId + " ")).map((s) => s.slice(taskId.length + 1));
   }
 
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
@@ -1749,7 +1799,7 @@ export class Engine {
   /** What a worker that's new to a task needs to know about it. */
   private async context(task: Task, extra: string[] = []): Promise<string> {
     const also = extra.length ? `\nFor this rebase you may also edit: ${extra.join(", ")}` : "";
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}${also}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${also}\n\n`;
   }
 
   /**
@@ -1770,7 +1820,7 @@ export class Engine {
     if (before) await this.unmoved(task, ended ? { pushed: before.pushed } : before);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed =(f: string) => isOwned(wt, f, task.owned) || files.includes(f);
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
+    const outside = await this.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
@@ -1831,8 +1881,9 @@ export class Engine {
       waitsFor = await others();
       return waitsFor ? `Waiting for ${waitsFor}, which fixes the broken main` : this.forge.merge(cwd, pr, sha);
     } };
-    const attempt = (head?: string) => attemptMerge({
+    const attempt = async (head?: string) => attemptMerge({
       repo: this.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.workflow.merge, forge, risk: task.risk, overruled: task.overruled,
+      reviewed: (await this.verdictsOf(task.id)).length > 0,
       changes: async () => (changed = await git.prChanges(this.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.limits.checkWait ? { wait: this.limits.checkWait } : {}),
       serial: <T>(f: () => Promise<T>) => {
         const next = this.merging.then(f, f);

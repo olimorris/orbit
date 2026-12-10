@@ -73,6 +73,7 @@ export type Reason =
   | { why: "bad-config"; problem: string }
   | { why: "user-merges" }
   | { why: "overruled"; note: string }
+  | { why: "no-review" }
   | { why: "max-risk"; risk: Risk; max: Risk }
   | { why: "required-unreadable" }
   | { why: "no-required-checks" }
@@ -96,6 +97,8 @@ export type GateInput = {
   risk?: Risk;
   /** Why the PR is past the reviewers: an overrule, the review cap or you opening it. Shown as written. Holds the PR for you. */
   overruled?: string;
+  /** Whether any reviewer gave a verdict on the task. Without one the PR is held, whatever the policy. */
+  reviewed: boolean;
   /** When ratchet halt turned merging off. */
   halted?: string;
   /** Undefined when GitHub's answer couldn't be read. */
@@ -123,12 +126,13 @@ export function mergeGate(i: GateInput): Gate {
   return reasons.length ? { verdict: "hold", reasons } : { verdict: "allow" };
 }
 
-function configReasons({ merge, risk, overruled, halted }: GateInput): Reason[] {
+function configReasons({ merge, risk, overruled, reviewed, halted }: GateInput): Reason[] {
   return [
     ...(halted ? [{ why: "halted" as const, since: halted }] : []),
     ...(merge.problem ? [{ why: "bad-config" as const, problem: merge.problem }] : []),
     ...(merge.maxRisk === "none" ? [{ why: "user-merges" as const }] : []),
     ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
+    ...(reviewed ? [] : [{ why: "no-review" as const }]),
     ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk) ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }] : []),
   ];
 }
@@ -182,6 +186,7 @@ export function reasonText(r: Reason): string {
     case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
     // The note says why itself: an overrule, the review cap or you opening it.
     case "overruled": return r.note;
+    case "no-review": return "no reviewer gave a verdict on it";
     case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
     case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.required to name the checks)";
     case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.required, or require one in the repo's rules)";
