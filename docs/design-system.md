@@ -19,7 +19,7 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 - **Foreground** is for prose: the orchestrator's words, message bodies, spec criteria.
 - **Dim (8)** is for what supports it: times, labels, tool calls, stage headings, counts, hints.
 - **The band** (a background, `colour.band`) marks the selection and your messages in a thread. Inverse text vanishes on some themes.
-- **A section heading** opens each part of a thread or the chat: its name bold in its colour, the time, what's worth saying, then a faint `─` rule to the edge. What's under it is indented 2. Blank lines go between sections, not inside them.
+- **A section heading** opens each part of a thread or the chat: its name bold in its colour, the time, what's worth saying. What's under it is indented 2. Blank lines go between sections, not inside them.
 
 | Meaning | ANSI | Used for |
 | --- | --- | --- |

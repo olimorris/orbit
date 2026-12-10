@@ -173,17 +173,16 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
   return out;
 }
 
-/** A stage section's heading: "BUILD  15:42 · research, design · round 2 · 45k tokens ───", ruled to the edge. */
-export function stageHeading(stage: Stage, at: number, parts: string[], width: number): { name: string; rest: string; rule: string } {
+/** A stage section's heading: "BUILD  15:42 · research, design · round 2 · 45k tokens". */
+export function stageHeading(stage: Stage, at: number, parts: string[], width: number): { name: string; rest: string } {
   return sectionHeading(stage.toUpperCase(), at, parts, width);
 }
 
-/** A section's heading: its name, the time it started and its parts, ruled to the edge. A thread's stage, a chat's turn. */
-export function sectionHeading(name: string, at: number | undefined, parts: string[], width: number): { name: string; rest: string; rule: string } {
+/** A section's heading: its name, the time it started and its parts. A thread's stage, a chat's turn. */
+export function sectionHeading(name: string, at: number | undefined, parts: string[], width: number): { name: string; rest: string } {
   const shown = clip(name, width);
   const said = [...(at ? [clock(at)] : []), ...parts].join(" · ");
-  const rest = clip((said ? "  " + said : "") + " ", width - shown.length);
-  return { name: shown, rest, rule: "─".repeat(Math.max(0, width - Bun.stringWidth(shown + rest))) };
+  return { name: shown, rest: clip(said ? "  " + said : "", width - shown.length) };
 }
 
 /** A section's heading line, its name bold in its colour. It never wraps. */
@@ -193,7 +192,6 @@ export function SectionLine(props: { name: string; fg: string; at?: number; part
     <text id={props.id} fg={colour.dim} wrapMode="none" marginTop={props.first ? 0 : 1}>
       <span style={{ fg: props.fg, bold: true }}>{h().name}</span>
       {h().rest}
-      <span style={{ fg: colour.faint }}>{h().rule}</span>
     </text>
   );
 }
