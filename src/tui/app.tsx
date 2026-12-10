@@ -916,10 +916,12 @@ export function App(props: AppProps) {
 
   const mdStyle = createMarkdownStyle();
   // Working tasks show in the header only when the rail, which already shows them, is hidden.
-  const working = () => (showPanel() ? 0 : s.tasks.filter(beingWorked).length);
+  // The counts change only when a task does, so they're memos: the spinner's tick reads them without walking the tasks.
+  const counts = createMemo(() => ({ worked: s.tasks.filter(beingWorked).length, running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
+  const working = () => (showPanel() ? 0 : counts().worked);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (working() || s.tasks.some(beingWorked) || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (counts().worked || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
@@ -928,10 +930,10 @@ export function App(props: AppProps) {
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ");
-  const runState = () => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
-    running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length,
+  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
+    running: counts().running, queued: counts().queued,
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
-  });
+  }));
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.
@@ -962,7 +964,7 @@ export function App(props: AppProps) {
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "chat"} fallback={
             <Show when={!listing()} fallback={
-              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
+              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
@@ -1050,7 +1052,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} spinner={spinnerFrames[spin()]!} />
+            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} />
           </box>
         </Show>
       </box>
