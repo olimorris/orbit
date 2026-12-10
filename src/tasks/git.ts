@@ -520,6 +520,23 @@ export async function rebaseContinue(cwd: string, files: string[]): Promise<{ co
   return { conflicts };
 }
 
+/**
+ * Throws when a worker's turn moved the branch or pushed it. Ratchet makes every commit and push, so a session that did
+ * is out of bounds, and the task blocks.
+ */
+export async function unmoved(worktree: string, branch: string, before: { head?: string; pushed?: string }, task?: string) {
+  const head = await headSha(worktree);
+  if (before.head && head && head !== before.head) {
+    log("engine", "head_moved", { from: before.head, to: head }, task);
+    throw new Error(`The worker moved the branch ${branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Ratchet commits. Look at the branch in ${worktree}, then retry.`);
+  }
+  const pushed = await remoteHead(worktree, branch);
+  if (before.pushed !== undefined && pushed !== undefined && pushed !== before.pushed) {
+    log("engine", "pushed_by_agent", { from: before.pushed, to: pushed }, task);
+    throw new Error(`The worker pushed ${branch} to the remote. Only Ratchet pushes. Check the remote branch, then retry.`);
+  }
+}
+
 /** Files that still hold conflict markers. */
 export async function withMarkers(cwd: string, files: string[]): Promise<string[]> {
   const out: string[] = [];
