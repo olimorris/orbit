@@ -23,12 +23,16 @@ export type Workflow = {
   /** escalate: the agent that runs implement's fix rounds once checks or a review have failed. Unset, the same worker carries on. */
   implement: AgentRef & { instructions?: string; escalate?: AgentRef };
   reviewers: AgentRef[];
+  /** Takes over from a reviewer whose turn hits a usage limit. Unset, the task blocks. */
+  reviewFallback?: AgentRef;
   /** Most times the reviewers judge a task. When the last review still wants changes, the worker gets one fix round, then the PR opens and waits for you. */
   maxReviews: number;
   /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
+  /** Paths or globs a worker may edit outside its owned paths. Ratchet lets the edit through and adds the changed files to the task's owned paths. */
+  owned: { autoWiden: string[] };
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
@@ -55,6 +59,7 @@ export const defaultWorkflow: Workflow = {
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
+  owned: { autoWiden: [] },
   hooks: {},
   commits: "conventional",
 };
@@ -124,6 +129,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const fallback = defaultAgentOf(teamSettings(repo), mySettings(home));
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
+  const spare = y.stages?.review?.fallback;
   return {
     done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [] },
     spec: {
@@ -139,10 +145,12 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
       escalate: implement.escalate && typeof implement.escalate === "object" ? ref(implement.escalate) : undefined,
     },
     reviewers: (y.stages?.review?.reviewers ?? defaultWorkflow.reviewers.map(() => ({}))).map(ref),
+    reviewFallback: spare && typeof spare === "object" ? ref(spare) : undefined,
     maxReviews: positive(y.stages?.review?.maxReviews) ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
+    owned: { autoWiden: Array.isArray(y.owned?.autoWiden) ? y.owned.autoWiden.filter((p: unknown): p is string => typeof p === "string") : [] },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: y.commits === "plain" ? "plain" : "conventional",
   };
@@ -239,6 +247,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   named(file, "implement", build?.implement?.agent);
   named(file, "implement.escalate", build?.implement?.escalate?.agent);
   if (Array.isArray(reviewers)) reviewers.forEach((r, i) => named(file, `reviewer ${i + 1}`, r?.agent));
+  named(file, "review.fallback", y.stages?.review?.fallback?.agent);
   for (const event of ["postMerge", "taskDone", "taskBlocked"]) {
     const raw = y.hooks?.[event];
     if (raw !== undefined && raw !== null && commandsOf(raw) === undefined)
@@ -250,6 +259,11 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   if (y.shared !== undefined && y.shared !== null) {
     if (!Array.isArray(y.shared)) skip(file, "shared isn't a list, so the default is used.");
     else if (!y.shared.every((p: unknown) => typeof p === "string")) skip(file, "shared holds entries that aren't text, so they're skipped.");
+  }
+  const wide = y.owned?.autoWiden;
+  if (wide !== undefined && wide !== null) {
+    if (!Array.isArray(wide)) skip(file, "owned.autoWiden isn't a list, so it's empty.");
+    else if (!wide.every((p: unknown) => typeof p === "string")) skip(file, "owned.autoWiden holds entries that aren't text, so they're skipped.");
   }
 
   const configs = [

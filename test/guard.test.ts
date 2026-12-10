@@ -83,3 +83,10 @@ test("a permission request to run a forbidden command is denied, whatever the se
   expect(ask("git push")).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
   expect(ask("bun test")).toEqual({ outcome: { outcome: "selected", optionId: "yes" } });
 });
+
+test("an edit outside the owned paths is allowed when it matches owned.autoWiden, and denied when it doesn't", () => {
+  const owned = ["src", "test/**"];
+  const edit = (file_path: string) => preToolUse({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path } }, owned);
+  expect(edit("/repo/wt/test/a.test.ts")).toBe("");
+  expect(JSON.parse(edit("/repo/wt/docs/a.md")).hookSpecificOutput.permissionDecision).toBe("deny");
+});

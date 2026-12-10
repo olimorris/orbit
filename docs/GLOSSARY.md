@@ -68,6 +68,9 @@ _Avoid_: scope, allowed files
 Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `shared:` in `workflow.yaml`. A rebase conflict in one goes to the **Worker** to resolve.
 _Avoid_: common files
 
+**Auto-widen**:
+Paths or globs in `owned.autoWiden` that a **Worker** may edit outside its **Owned paths**. Ratchet lets the edit through and adds the changed files, by exact path, to the **Task**'s owned paths.
+
 **First in line**:
 A queued **Task** the **Orchestrator** chose with `prioritise`. It starts before other ready tasks, within the dependency and **Owned paths** rules.
 _Avoid_: urgent, high priority
@@ -129,6 +132,10 @@ _Avoid_: sub-stage
 **Check**:
 A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**.
 _Avoid_: gate, test (a test is one kind of check)
+
+**Grant**:
+What a stage agent session may hand in, and the private MCP link it hands in through. It ties each call to one **Task** and role, and stops working when the session closes.
+_Avoid_: token (that's only its link's secret), permission
 
 **Hand-in**:
 How a stage agent gives Ratchet its result: it calls its stage's tool (`submit_spec`, `submit_research`, `submit_design`, `submit_build` or `submit_verdict`), and Ratchet checks it against a schema. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.

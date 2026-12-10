@@ -106,6 +106,8 @@ async function setup(o: Setup = {}) {
   });
   const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low" };
   await store.save(task);
+  // The reviewers passed it: a PR with no verdict is held.
+  await store.write(task.id, "review.json", JSON.stringify([{ verdict: "pass", risk: "low", summary: "ok", findings: [] }]));
   const load = async (id = "T1") => (await store.load(id))!;
   return { repo, store, stage, task, load, calls, asked, reload, cards, thread, notices, news };
 }

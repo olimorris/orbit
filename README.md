@@ -89,7 +89,7 @@ The spec agent runs in your checkout. The spec step fails if files change there 
 
 A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch. If a merge conflicts, the task's worker resolves it. When a merge makes another task's held PR conflict, Ratchet rebases that PR at once, its worker resolves the conflicts, and the PR goes through the merge gate again. A PR whose branch on origin has commits the task lacks is left as it is, and so is one GitHub hasn't yet said conflicts.
 
-A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back.
+A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it.
 
@@ -102,6 +102,7 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 - it's too big
 - a required check doesn't pass
 - a reviewer was overruled
+- no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
 
 The task's thread says why. Press `a` to merge it, or `r` to leave it open.
@@ -222,6 +223,10 @@ If the new code fails to start, say on a syntax error, your agents stay alive an
 
 A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
+### Behind origin
+
+Old running code can look like a new bug, so Ratchet checks at start and every 5 minutes, in the background, against origin's default branch. When the running Ratchet is behind, it says so with the commit count: `Running Ratchet is 3 commits behind origin/main. /reload to run the new code.` When your local default branch is behind `origin/<default>`, it says `Local main is 2 commits behind origin/main. Pull it.` The chat gets a notice when a check first finds it behind, not on every check. `ratchet status` always shows the latest result, and `ratchet status --json` has `ratchetBehind` and `mainBehind` with `count` and `branch`. When both are up to date, or a check can't run (no origin, can't be reached, Ratchet not a git checkout), nothing is shown. Ratchet only reports: it never pulls or reloads for you.
+
 ### Tokens
 
 The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
@@ -296,7 +301,9 @@ Commit the two `.ratchet/` files, so your team shares one setup.
 
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
 
-Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared` that isn't a list of paths, or a bad MCP server. `ratchet doctor` warns about each, and the chat says so at launch.
+`owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
+
+Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared` or `owned.autoWiden` that isn't a list of paths, or a bad MCP server. `ratchet doctor` warns about each, and the chat says so at launch.
 
 The orchestrator can recreate a task that needs a fresh start (`recreate_task`). The copy starts from main, its worker can read the old branch with git, and tasks waiting on the old task wait on the copy.
 
@@ -323,12 +330,16 @@ stages:
       - agent: claude
         model: opus
       - agent: codex
+    fallback:          # takes over from a reviewer that hits its usage limit. Unset by default
+      agent: codex
   merge:
     maxRisk: low       # the default, none, means you merge every PR
     protect: [".github/workflows/**"]
     maxLines: 400
     checkRetries: 1    # reruns of a failed check before it goes back to the worker. The default is 1
 ```
+
+`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Ratchet opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Ratchet restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
 
 `commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. `plain` uses the title as written. Any other value counts as `conventional`.
 
