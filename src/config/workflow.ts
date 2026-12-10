@@ -29,6 +29,8 @@ export type Workflow = {
   merge: MergeConfig;
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
+  /** Paths or globs a worker may edit outside its owned paths. Ratchet lets the edit through and adds the changed files to the task's owned paths. */
+  owned: { autoWiden: string[] };
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
@@ -55,6 +57,7 @@ export const defaultWorkflow: Workflow = {
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
+  owned: { autoWiden: [] },
   hooks: {},
   commits: "conventional",
 };
@@ -143,6 +146,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
     shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
+    owned: { autoWiden: Array.isArray(y.owned?.autoWiden) ? y.owned.autoWiden.filter((p: unknown): p is string => typeof p === "string") : [] },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: y.commits === "plain" ? "plain" : "conventional",
   };
@@ -250,6 +254,11 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   if (y.shared !== undefined && y.shared !== null) {
     if (!Array.isArray(y.shared)) skip(file, "shared isn't a list, so the default is used.");
     else if (!y.shared.every((p: unknown) => typeof p === "string")) skip(file, "shared holds entries that aren't text, so they're skipped.");
+  }
+  const wide = y.owned?.autoWiden;
+  if (wide !== undefined && wide !== null) {
+    if (!Array.isArray(wide)) skip(file, "owned.autoWiden isn't a list, so it's empty.");
+    else if (!wide.every((p: unknown) => typeof p === "string")) skip(file, "owned.autoWiden holds entries that aren't text, so they're skipped.");
   }
 
   const configs = [

@@ -864,7 +864,7 @@ export class Engine {
       held = await this.beforeTurn(task, extra);
       this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
       w.flow = { ...w.flow as WorkerFlow, putBack: true };
-      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\nYou own: ${task.owned.join(", ")}. Edit only those. Redo what you need inside them, and finish with submit_build.`;
+      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await this.unmoved(task, before);
@@ -896,7 +896,8 @@ export class Engine {
     const allowed = [...extra, ...(await this.resolvedOutside(task))];
     const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     const now = await git.readContents(wt, paths);
-    const outside = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    const changed = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
+    const outside = await this.widen(task, changed);
     if (outside.length) {
       await git.revertPaths(wt, outside.filter((f) => !Object.hasOwn(held, f)));
       await git.restoreContents(wt, Object.fromEntries(outside.filter((f) => Object.hasOwn(held, f)).map((f) => [f, held[f]!])));
@@ -904,6 +905,21 @@ export class Engine {
     }
     await this.store.write(task.id, TURN, "");
     return outside;
+  }
+
+  /**
+   * Keeps the files outside the owned paths that match owned.autoWiden: the task owns those exact files from now on.
+   * Returns the rest.
+   */
+  private async widen(task: Task, outside: string[]): Promise<string[]> {
+    const wide = this.workflow.owned.autoWiden;
+    const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
+    if (!widened.length) return outside;
+    await this.update(task, { owned: [...task.owned, ...widened] });
+    this.on.thread?.(task.id, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
+    await this.store.event(task.id, { type: "auto_widen", paths: widened });
+    log("engine", "auto_widen", { files: widened }, task.id);
+    return outside.filter((f) => !widened.includes(f));
   }
 
   /** Throws when a turn moved the branch or pushed it. Ratchet makes every commit and push, so a session that did is out of bounds, and the task blocks. */
@@ -1033,7 +1049,7 @@ export class Engine {
       }
       await this.update(task, { step: "implement" });
       await this.startWorker(task);
-      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\nYou own: ${task.owned.join(", ")}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
@@ -1076,7 +1092,13 @@ export class Engine {
       this.on.thread?.(task.id, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
     }
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}\n\n`;
+  }
+
+  /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
+  private ownLine(task: Task): string {
+    const wide = this.workflow.owned.autoWiden;
+    return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
   }
 
   /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
@@ -1087,7 +1109,7 @@ export class Engine {
     const also = [...new Set([...extra, ...(await this.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", [...task.owned, ...also]),
+      ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, "implement"),
@@ -1838,7 +1860,7 @@ export class Engine {
   /** What a worker that's new to a task needs to know about it. */
   private async context(task: Task, extra: string[] = []): Promise<string> {
     const also = extra.length ? `\nFor this rebase you may also edit: ${extra.join(", ")}` : "";
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\nYou own: ${task.owned.join(", ")}${also}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${also}\n\n`;
   }
 
   /**
@@ -1859,7 +1881,7 @@ export class Engine {
     if (before) await this.unmoved(task, ended ? { pushed: before.pushed } : before);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed =(f: string) => isOwned(wt, f, task.owned) || files.includes(f);
-    const outside = (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f));
+    const outside = await this.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);

@@ -93,7 +93,7 @@ function fakeAgents(opts: Fake): StartAgent {
   };
 }
 
-function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}, forge: Forge = offline, thread: string[] = []) {
+function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}, forge: Forge = offline, thread: string[] = [], workflow: Partial<typeof defaultWorkflow> = {}) {
   const cards: Card[] = [];
   const notices: string[] = [];
   const updates: string[] = [];
@@ -104,7 +104,7 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   const reports: { taskId: string; event: StageEvent }[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec } }, store, agents,
+  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec }, ...workflow }, store, agents,
     { report: (taskId, event) => reports.push({ taskId, event }), task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: (n) => notices.push(n), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget }, forge);
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
@@ -288,6 +288,63 @@ test("an edit outside owned paths goes back to the worker, then to you", async (
   expect(h.tasks.get("T1")?.status).toBe("blocked");
   expect(h.tasks.get("T1")?.note).toContain("outside its owned paths twice");
   expect(h.cards[1]!.summary).toContain("docs/b.md");
+});
+
+for (const agent of ["claude", "codex"] as const) {
+  test(`owned.autoWiden keeps a ${agent} worker's edit to a matching file, owns that exact file and says so`, async () => {
+    const repo = await tempRepo();
+    const thread: string[] = [];
+    const workflow = { owned: { autoWiden: ["test/**"] }, implement: { agent } };
+    const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, thread, workflow);
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await h.engine.decide(await h.specCard("T1"), "approve");
+    await until(() => h.tasks.get("T1")?.status === "done");
+    // Not put back, and no second turn or block.
+    expect(h.tasks.get("T1")?.status).not.toBe("blocked");
+    expect(h.tasks.get("T1")?.owned).toEqual(["src", "test/b.test.ts"]);
+    expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+    const lines = thread.filter((l) => l.includes("owned.autoWiden"));
+    expect(lines).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
+    expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+  });
+}
+
+test("owned.autoWiden keeps a matching file the worker changes while resolving a rebase conflict", async () => {
+  const repo = await tempRepo();
+  // A clone stands in for GitHub, so main can move there during the build.
+  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  await $`git clone -q ${repo} ${origin}`.quiet();
+  await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
+  await githubOrigin(repo, origin);
+  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Ratchet is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
+  const conflicting: StartAgent = async (o) => {
+    const s = await agents(o);
+    return { ...s, prompt: async (text: string) => {
+      if (text.includes("Ratchet is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
+      else if (o.instructions?.includes("You are a worker")) await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
+      return s.prompt(text);
+    } };
+  };
+  const thread: string[] = [];
+  const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
+  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { autoWiden: ["test/**"] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
+  await until(() => h.notices.some((n) => n.includes("draft PR opened")));
+  expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
+  expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+  expect((await $`git ls-tree -r --name-only ratchet/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
+  expect(thread.filter((l) => l.includes("owned.autoWiden"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
+  expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+});
+
+test("owned.autoWiden leaves a file that matches nothing to be put back", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { autoWiden: ["test/**"] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.status).toBe("blocked");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src"]);
 });
 
 test("reviewers that want changes send the task back, then it comes to you", async () => {
