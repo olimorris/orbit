@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
@@ -2014,6 +2014,12 @@ test("after a restart a hold on a fix task that finished meanwhile is released",
   expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
 });
 
+test("a task's temp folder is a short path under /tmp, set by the repo and the task", () => {
+  expect(git.taskTmp("/a/repo", "T1")).toMatch(/^\/tmp\/ratchet-[0-9a-f]{8}-T1$/);
+  expect(git.taskTmp("/a/repo", "T1")).toBe(git.taskTmp("/a/repo", "T1"));
+  expect(git.taskTmp("/b/repo", "T1")).not.toBe(git.taskTmp("/a/repo", "T1"));
+});
+
 test("every session of a task gets TMPDIR at its folder, and the folder is gone once the task is done", async () => {
   const repo = await tempRepo();
   const seen: { role?: string; tmp?: string; existed: boolean }[] = [];
@@ -2025,7 +2031,8 @@ test("every session of a task gets TMPDIR at its folder, and the folder is gone 
   await h.engine.createTask({ title: "Add a", brief: "Make src/a.ts", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await h.reach("T1", "done");
-  const dir = join(repo, ".ratchet/state/tmp/T1");
+  const dir = git.taskTmp(repo, "T1");
+  onTestFinished(() => git.removeTaskTmp(repo, "T1"));
   expect(seen.length).toBeGreaterThan(2);
   for (const s of seen) expect(s).toMatchObject({ tmp: dir, existed: true });
   expect(existsSync(dir)).toBe(false);
@@ -2035,8 +2042,9 @@ test("a dropped task's temp folder is deleted, even with no worktree", async () 
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  onTestFinished(() => git.removeTaskTmp(repo, "T1"));
   await h.specCard("T1");
-  const dir = join(repo, ".ratchet/state/tmp/T1");
+  const dir = git.taskTmp(repo, "T1");
   expect(existsSync(dir)).toBe(true);
   await h.engine.dropTask("T1", "Not needed");
   expect(existsSync(dir)).toBe(false);
@@ -2045,7 +2053,8 @@ test("a dropped task's temp folder is deleted, even with no worktree", async () 
 test("sweep deletes temp folders left by finished tasks", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  const dir = join(repo, ".ratchet/state/tmp/T9");
+  const dir = git.taskTmp(repo, "T9");
+  onTestFinished(() => git.removeTaskTmp(repo, "T9"));
   await Bun.write(join(dir, "scratch.txt"), "x");
   await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [] });
   await h.engine.sweep();
