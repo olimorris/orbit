@@ -41,8 +41,8 @@ export type Listener = {
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
   reload?(): void;
-  /** The orchestrator dealt with a task, so anything waiting on you about it is answered. */
-  answered?(taskId: string, text: string): void;
+  /** The orchestrator or Ratchet dealt with a task, so anything waiting on you about it is answered. The orchestrator did, unless `by` says Ratchet. */
+  answered?(taskId: string, text: string, by?: "ratchet"): void;
   /**
    * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
@@ -419,7 +419,7 @@ export class Engine {
     if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
       ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
       : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
-    await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status });
+    await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
@@ -459,7 +459,7 @@ export class Engine {
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
-    await this.moves.update(task, { owned: [...task.owned, ...added], status: task.status });
+    await this.moves.update(task, { owned: [...task.owned, ...added], status: task.status, question: undefined });
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
@@ -536,18 +536,49 @@ export class Engine {
     await this.choice(task, "overrule", reason, { reviewer });
     this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
     const overruled = Object.entries(overruledReviewers).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
-    await this.moves.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you" });
+    await this.moves.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you", question: undefined });
     if (left.length) throw new Error(`Overruled ${reviewer}, but ${left.map((x) => x.reviewer).join(", ")} still want changes. Overrule them too, send it back, ask the user or drop it.`);
     void this.mergeStage.run(task, { why: "deliver", verdicts });
     return task;
   }
 
-  /** The orchestrator's move: put the reviewers' disagreement to the user, as a new message in the task's thread. */
-  async askUser(id: string, question: string): Promise<Task> {
-    const { task, verdicts } = await this.atReview(id, "ask the user about the reviewers");
-    await this.choice(task, "ask_user", question);
-    this.on.card({ id: cardId(task.id, "review"), taskId: task.id, stage: "review", from: "Orchestrator", title: `${task.id} ${task.title} - reviewers disagree`, summary: `${question}\n\n${verdictText(verdicts)}`, actions: ["open PR anyway", "stop"] });
+  /** Tasks with an ask_user call part way through, so two at once can't both post. */
+  private asking = new Set<string>();
+
+  /**
+   * The orchestrator's move: put a question about a stopped task to the user, as a waiting message in its thread. It has
+   * no a and r: the user answers with a written reply. A task holds one open question at a time, saved on the task.
+   */
+  async askUser(id: string, question: string, options: string[]): Promise<Task> {
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (task.stage === "spec") throw new Error(`${id} is at spec, ${task.status}. The spec agent talks to the user there, so ask in the chat or wait until the task stops after spec.`);
+    if (task.status === "queued" || task.status === "working") throw new Error(`${id} is at ${task.stage}, ${task.status}. Wait until it stops (blocked, needs-you, done or dropped), then ask.`);
+    if (task.question || this.asking.has(id)) throw new Error(`${id} already has an open question for the user${task.question ? `: "${task.question.text.split("\n")[0]}"` : ""}. Wait for their reply, or make another move on the task.`);
+    if (!question.trim()) throw new Error("A question needs some text. Say what you need decided.");
+    const choices = options.map((o) => o.trim()).filter(Boolean);
+    if (choices.length < 2) throw new Error("options needs at least two choices. Send each as its own string.");
+    this.asking.add(id);
+    try {
+      await this.choice(task, "ask_user", question);
+      await this.moves.ask(task, `${question.trim()}\n${choices.map((o, i) => `${String.fromCharCode(97 + i)}) ${o}`).join("\n")}`);
+    } finally {
+      this.asking.delete(id);
+    }
     return task;
+  }
+
+  /** The user replied in the thread: the open question is answered, and the message it replaced shows again. */
+  async questionAnswered(id: string): Promise<void> {
+    const task = await this.store.load(id);
+    if (!task?.question) return;
+    await this.moves.update(task, { question: undefined });
+    await this.restore(task);
+  }
+
+  /** Posts again what a stopped task waits with. A held PR's card lists its waivers. */
+  private async restore(task: Task) {
+    this.moves.restore(task, task.stage === "merge" && task.pr ? await this.waiversOf(task.id) : []);
   }
 
   /**
@@ -594,6 +625,11 @@ export class Engine {
       waiting.push(t.id);
     }
     if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`);
+    // Dropping it closes a question. One that was already dropped has to be closed here.
+    else if (old.question) {
+      await this.moves.update(old, { question: undefined });
+      this.on.answered?.(id, `recreated as ${copy.id}: ${reason}`);
+    }
     return { old, copy, waiting };
   }
 
@@ -1135,22 +1171,24 @@ export class Engine {
         // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
         if (task.parked) await this.moves.update(task, { parked: undefined });
         heldBehind.add(task.heldBy);
+      } else if (task.status === "done" || task.status === "dropped") {
+        if (task.question) await this.restore(task);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
       } else if (task.status === "blocked" && task.halted) {
-        // No card: it carries on when the halt is lifted, below if it already has been.
-        continue;
+        // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
+        if (task.question) await this.restore(task);
       } else if (task.status === "blocked") {
         if (task.parked) await this.moves.update(task, { parked: undefined });
         // The last run already told of this block.
-        this.moves.restore(task, []);
+        await this.restore(task);
       } else if (task.status === "needs-you" && task.stage === "spec") {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
       } else if (task.status === "needs-you") {
-        this.moves.restore(task, task.stage === "merge" && task.pr ? await this.waiversOf(task.id) : []);
+        await this.restore(task);
       }
     }
     // A fix task that finished while Ratchet was closed never released its holds.

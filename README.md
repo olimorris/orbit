@@ -84,6 +84,7 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 - Answer a message with `a` or `r`.
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
+- The orchestrator can ask you a question in a stopped task's thread, with lettered options. It has no `a` or `r`: reply with a letter or words, like `b` or `b, but keep the old flag`. A task holds one open question at a time. When you answer, the message it replaced shows again.
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count.
 
@@ -271,7 +272,7 @@ Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet se
 
 - `serve` listens on `.ratchet/state/ratchet.sock` and writes `.ratchet/state/serve.json`. It clears a stale socket and refuses to start while another serve in the repo is alive. It prints one line, then stays quiet: read `.ratchet/state/log.jsonl`. `stop`, SIGINT or SIGTERM stop it cleanly.
 - A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, merge, leave it), or `a` or `r`.
-- `reply` goes to the spec agent in the spec stage. Otherwise it goes to the orchestrator, and its answer is printed. The message stays waiting, so answer it with `decide`.
+- `reply` goes to the spec agent in the spec stage. Otherwise it goes to the orchestrator, and its answer is printed. The message stays waiting, so answer it with `decide`. A question from the orchestrator is the exception: your reply answers it, and `decide` refuses it.
 - `wait` returns when a message needs you, or when every task is done, dropped or blocked with nothing running and the orchestrator idle. A message you've replied to doesn't count as needing you, but the run isn't settled until you answer it. It prints why, then the same as `status`.
 - `say`, `reply` and `wait` take `--timeout <seconds>`, 600 by default.
 

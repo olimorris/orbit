@@ -476,7 +476,7 @@ export class MergeStage {
         if (!(await this.d.rebase.originKept(task))) continue;
         this.toGate(task.id);
         await moves.update(task, { status: "working" });
-        this.d.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
+        this.d.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.", "ratchet");
         const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", "Couldn't rebase the PR after another merge. ");
         if (!r) continue;
         if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
