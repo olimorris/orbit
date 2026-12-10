@@ -248,6 +248,8 @@ Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clip
 
 `/reload` and `ratchet reload` replace only that child, so a reload takes seconds. It doesn't wait for agent turns. Agents keep running with their context, and the new Ratchet picks up their turns. It does wait for Ratchet's own work in hand: git commands, checks, opening a PR and hooks. `ratchet serve`'s commands fail for the moment it's down.
 
+The chat stays across a reload. A full restart, such as quitting and starting Ratchet again, starts with an empty chat.
+
 If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
 
 A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.

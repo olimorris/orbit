@@ -1,11 +1,11 @@
-import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
+import { createModel, recordDecision, recordReply, agentCommand, type SavedChat } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
 import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
@@ -65,6 +65,25 @@ function readQueue(repo: string): Saved {
   }
 }
 
+/** The chat, and the supervisor session of the orchestrator it was with. */
+const chatFile = (repo: string) => join(repo, ".ratchet/state/chat.json");
+
+function readChat(repo: string, session: string): SavedChat | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
+    return saved.session === session && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0 } : undefined;
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
+  }
+}
+
+/** Writes a state file whole, so a reader never finds half of one. */
+function writeState(file: string, value: unknown) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file + ".tmp", JSON.stringify(value));
+  renameSync(file + ".tmp", file);
+}
+
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
 const restartNotice = (files: string[]) =>
   files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Quit and start Ratchet again to use it.` : undefined;
@@ -96,6 +115,11 @@ export async function startRuntime(opts: {
   if (problems.unknownAgents.length) throw new UnknownAgentError(problems.unknownAgents.map((p) => p.message).join(" "));
   const model = createModel();
   if (opts.demo) (opts.heavy ? loadHeavyDemo : loadDemo)(model);
+  // The orchestrator session the supervisor kept, and what the last runtime left on disk.
+  const adopted = supervisor?.welcome.sessions.filter((s) => s.meta.role === "orchestrator") ?? [];
+  const held = adopted.pop();
+  const saved: Saved = supervisor ? readQueue(opts.cwd) : { turns: [], news: [] };
+  const rejoining = !!held && (held.turn !== undefined || !!saved.running);
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
@@ -112,6 +136,10 @@ export async function startRuntime(opts: {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
     for (const [event, fn] of onCrash) process.on(event, fn);
   }
+  // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
+  const restored = held && readChat(opts.cwd, held.session);
+  let restoredItems = restored?.items.length ?? 0;
+  if (restored) model.loadChat(restored, rejoining);
   const restart = restartNotice(supervisor?.welcome.changed ?? []);
   if (restart) model.notice(restart, "bad");
   const store = new TaskStore(opts.cwd);
@@ -159,12 +187,21 @@ export async function startRuntime(opts: {
     // After a quit there's no next runtime to tell.
     if (!supervisor || (stopped && !reloading)) return;
     const file = queueFile(opts.cwd);
-    try {
-      mkdirSync(join(opts.cwd, ".ratchet/state"), { recursive: true });
-      writeFileSync(file + ".tmp", JSON.stringify({ turns: waiting, news: [...taken, ...updates], running } satisfies Saved));
-      renameSync(file + ".tmp", file);
-    } catch (e) { logError("engine", "save_orchestrator_queue", e); }
+    try { writeState(file, { turns: waiting, news: [...taken, ...updates], running } satisfies Saved); }
+    catch (e) { logError("engine", "save_orchestrator_queue", e); }
   };
+  // The supervisor's ID for the orchestrator's session. Unset without a supervisor, or while there's no session.
+  let chatSession: string | undefined;
+  let chatTimer: ReturnType<typeof setTimeout> | undefined;
+  const saveChat = () => {
+    clearTimeout(chatTimer);
+    chatTimer = undefined;
+    if (!chatSession) return;
+    try { writeState(chatFile(opts.cwd), { session: chatSession, ...model.chat() }); }
+    catch (e) { logError("engine", "save_chat", e); }
+  };
+  // Streamed text changes the chat many times a second, so changes are saved together. A reload saves at once.
+  if (supervisor) model.onChat(() => { chatTimer ??= setTimeout(saveChat, 500); });
   /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
   const warnLimit = (error: unknown) => {
     const limit = limitOf(error);
@@ -235,14 +272,10 @@ export async function startRuntime(opts: {
     }));
   };
 
-  // What the last runtime left in the supervisor and on disk.
-  const adopted = supervisor?.welcome.sessions.filter((s) => s.meta.role === "orchestrator") ?? [];
-  const held = adopted.pop();
-  const saved: Saved = supervisor ? readQueue(opts.cwd) : { turns: [], news: [] };
   updates.push(...saved.news);
   /** Resolves when the turn the last runtime left has ended. */
   const rejoined = Promise.withResolvers<void>();
-  if (held && (held.turn !== undefined || saved.running)) {
+  if (rejoining) {
     running = saved.running ?? {};
     routed = running.thread;
     inTurn = true;
@@ -341,9 +374,11 @@ export async function startRuntime(opts: {
   // Whether it keeps the agent's own MCP servers too. Only the orchestrator's session ever gets this.
   let agentMcp = settings.orchestrator.agentMcpServers ?? false;
   const onEvent = (e: ClientEvent) => {
+    // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
+    const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
-    if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
-    else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else model.tool(e.id, e.title, e.status); }
+    if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else if (!shown) model.stream(e.text); }
+    else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else if (!shown) model.tool(e.id, e.title, e.status); }
     else if (e.kind === "tokens") {
       metered = true;
       // A replay of one already counted.
@@ -365,9 +400,11 @@ export async function startRuntime(opts: {
       if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
     }
     else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
-    else if (e.kind === "error") { model.notice("Orchestrator error: " + e.message, "bad"); setBusy(false); }
+    else if (e.kind === "error") { if (!shown) model.notice("Orchestrator error: " + e.message, "bad"); setBusy(false); }
+    // The client acks what it delivers, so what arrives after the last save is saved at once.
+    if (stopped && reloading) saveChat();
   };
-  const startOrchestrator = () => (startError = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+  const startOrchestrator = () => (startError = undefined, chatSession = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
     cwd: opts.cwd,
     agent: settings.orchestrator.agent,
     model: settings.orchestrator.model,
@@ -382,7 +419,12 @@ export async function startRuntime(opts: {
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
     agentMcp,
     onEvent,
-  }).then((s) => { if (stopped) s.close(); else orchestrator = s; }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
+  }).then((s) => {
+    if (stopped) return s.close();
+    orchestrator = s;
+    // Replaces the last session's saved chat.
+    if (supervisor) { chatSession = (s as Partial<ClientSession>).id; saveChat(); }
+  }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });
@@ -392,11 +434,16 @@ export async function startRuntime(opts: {
     try {
       // The answer comes after everything the supervisor kept, so a turn that ended while Ratchet was down has all arrived.
       await supervisor!.setMeta(session, meta);
+      chatSession = session;
+      saveChat();
       if (live === undefined) rejoined.resolve();
     } catch (e) {
       logError("acp", "rejoin_orchestrator", e);
       orchestrator?.close();
       orchestrator = undefined;
+      // A new session starts with an empty chat.
+      model.unloadChat(restoredItems);
+      restoredItems = 0;
       rejoined.resolve();
       await startOrchestrator();
     }
@@ -614,12 +661,16 @@ export async function startRuntime(opts: {
       host?.reloading();
       await answered();
       await engine.park();
+      saveChat();
       markReloaded(opts.cwd);
       log("engine", "reload_ready");
     },
     /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
       stopped = true;
+      // Whatever came since reload(), such as the turn's own text, goes to disk before this process exits.
+      if (reloading) saveChat();
+      clearTimeout(chatTimer);
       clearInterval(watcher);
       behind?.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);

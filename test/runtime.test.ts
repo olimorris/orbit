@@ -236,3 +236,82 @@ test("a thread line goes under the task's own stage, not always build", async ()
   const line = r.model.state.threads.T1?.find((e) => e.kind === "move");
   expect(line).toMatchObject({ kind: "move", stage: "merge", text: 'The orchestrator waived "1. a": Not worth it' });
 });
+
+/** Runs a first Ratchet with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */
+async function reloadedChat(dir: string) {
+  const first = supervisor();
+  const a = await start(dir, first);
+  a.model.shell("ls", "a.ts", 0);
+  void a.say("hello");
+  await until(() => first.prompts.length === 1);
+  first.event({ kind: "text", text: "Looking. " });
+  first.event({ kind: "tool", id: "a", title: "Read", status: "in_progress" });
+  a.model.record("yes", "You approved T1's spec");
+  a.model.warn("Careful");
+  a.model.notice("Reloading. Agents keep working.");
+  await a.reload();
+  first.event({ kind: "text", text: "Nearly. " });
+  a.stop();
+  running.splice(0);
+  first.event({ kind: "tool", id: "a", title: "Read", status: "completed" });
+  return JSON.parse(JSON.stringify(a.model.state.items)) as Runtime["model"]["state"]["items"];
+}
+const chatFile = (dir: string) => JSON.parse(readFileSync(join(dir, ".ratchet/state/chat.json"), "utf8"));
+const items = (r: Runtime) => JSON.parse(JSON.stringify(r.model.state.items));
+/** What the supervisor replays of that turn: all of it, the delivered part marked seen, then what came while Ratchet was down. */
+const replayed: ClientEvent[] = [
+  { kind: "text", text: "Looking. ", seen: true },
+  { kind: "tool", id: "a", title: "Read", status: "in_progress", seen: true },
+  { kind: "text", text: "Nearly. ", seen: true },
+  { kind: "tool", id: "a", title: "Read", status: "completed", seen: true },
+  { kind: "text", text: "Found it." },
+];
+
+test("the chat comes back after a reload during a turn, with nothing shown twice", async () => {
+  const dir = await repo();
+  const before = await reloadedChat(dir);
+  expect(before.map((i) => i.kind)).toEqual(["shell", "you", "orchestrator", "tool", "record", "warning", "notice", "orchestrator"]);
+  expect(chatFile(dir)).toMatchObject({ session: "new", items: before });
+
+  const second = supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed);
+  second.client.welcome.changed = ["src/log.ts"];
+  const b = await start(dir, second);
+  // The start's own notice follows the restored chat, and only the text that's new is added.
+  expect(items(b).slice(0, before.length)).toEqual(before);
+  expect(items(b).slice(before.length)).toMatchObject([{ kind: "notice", tone: "bad" }, { kind: "orchestrator", text: "Found it." }]);
+  // The turn in hand keeps its number, and the next one gets its own.
+  second.event({ kind: "tool", id: "b", title: "Grep", status: "completed" });
+  second.turnEnd("t1");
+  await b.idle();
+  void b.say("more");
+  await until(() => second.prompts.length === 1);
+  second.event({ kind: "tool", id: "c", title: "Edit", status: "completed" });
+  const turns = new Map(b.model.state.items.flatMap((i) => (i.kind === "tool" ? [[i.id, i.turn] as const] : [])));
+  expect(turns.get("b")).toBe(turns.get("a"));
+  expect(turns.get("c")).toBe(turns.get("a")! + 1);
+});
+
+test("a saved chat isn't shown to a new orchestrator session, which replaces it", async () => {
+  const dir = await repo();
+  await reloadedChat(dir);
+  const r = await start(dir, supervisor());
+  expect(r.model.state.items).toEqual([]);
+  expect(chatFile(dir)).toMatchObject({ session: "new", items: [] });
+});
+
+test("a saved chat of another session than the one kept isn't shown", async () => {
+  const dir = await repo();
+  await reloadedChat(dir);
+  const r = await start(dir, supervisor([orchestratorSession]));
+  expect(r.model.state.items.filter((i) => i.kind !== "notice")).toEqual([]);
+});
+
+test("a saved chat isn't shown when the kept session can't be adopted", async () => {
+  const dir = await repo();
+  await reloadedChat(dir);
+  const sup = supervisor([{ ...orchestratorSession, session: "new" }]);
+  sup.client.setMeta = async () => { throw new Error("gone"); };
+  const r = await start(dir, sup);
+  expect(sup.starts.length).toBe(1);
+  expect(r.model.state.items).toEqual([]);
+});
