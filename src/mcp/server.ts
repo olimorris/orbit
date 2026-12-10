@@ -18,7 +18,7 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
-type Prop = { type: "string" | "array"; description: string; enum?: string[] };
+type Prop = { type: "string" | "array"; description: string; enum?: string[]; items?: { type: "string" } };
 type Tool = {
   name: string;
   description: string;
@@ -116,7 +116,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
-        options: { type: "array", description: "The choices, at least two. Ratchet letters them a), b), c)" },
+        options: { type: "array", items: { type: "string" }, description: "The choices, at least two. Ratchet letters them a), b), c)" },
       },
       required: ["id", "question", "options"],
       async run(args) { const t = await engine.askUser(args.id as string, args.question as string, Array.isArray(args.options) ? (args.options as unknown[]).map(String) : []); return `Asked the user about ${t.id}.`; },

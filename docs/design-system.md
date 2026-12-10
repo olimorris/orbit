@@ -164,7 +164,7 @@ Spec v2 · 2 added, 1 removed
 
 The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. In quiet it's the only place the ask shows. In full, a failed check's message folds to one line in the history (`Needs you · From Ratchet · 12:02 · see below · build`).
 
-Under the ask line comes the **lead**: why it waits on you, in sentences that wrap. A held PR's lead is the gate's reasons. A block with no failed check is its note. An ask with no evidence of its own, like a question, is its message, to six lines. Then only the evidence that helps decide: a failed check's command, errors, rounds and owned paths, a PR's size, checks, reviews, risk and link.
+Under the ask line comes the **lead**: why it waits on you, in sentences that wrap. A held PR's lead is the gate's reasons. A block with no failed check is its note. A question from the orchestrator is its whole message, so every option shows. Any other ask with no evidence of its own is its message, to six lines. Then only the evidence that helps decide: a failed check's command, errors, rounds and owned paths, a PR's size, checks, reviews, risk and link.
 
 A halt is your own call, so it never asks you anything: a task it stops waits under Queued (`◌`, dim, "stopped by the halt") and carries on when the halt is lifted.
 

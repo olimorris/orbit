@@ -736,6 +736,11 @@ export class Engine {
       waiting.push(t.id);
     }
     if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`);
+    // Dropping it closes a question. One that was already dropped has to be closed here.
+    else if (old.question) {
+      await this.update(old, { question: undefined, status: old.status });
+      this.on.answered?.(id, `recreated as ${copy.id}: ${reason}`);
+    }
     return { old, copy, waiting };
   }
 

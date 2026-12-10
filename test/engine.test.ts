@@ -1661,6 +1661,17 @@ test("recreate_task drops the task, copies it, and moves a queued dependent to t
   expect(dep.note ?? "").not.toContain("dropped");
 });
 
+test("recreate_task closes the open question on a task that was already dropped", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const answered: string[] = [];
+  (h.engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "dropped", owned: ["src/a.ts"] });
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  const r = await h.engine.recreateTask("T1", "back");
+  expect((await h.store.load("T1"))?.question).toBeUndefined();
+  expect(answered).toEqual([`T1 recreated as ${r.copy.id}: back`]);
+});
+
 test("recreate_task refuses a done or missing task, and copies an already dropped one", async () => {
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "done", owned: ["src/a.ts"] });

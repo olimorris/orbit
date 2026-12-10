@@ -1,6 +1,7 @@
 import type { FeedItem } from "../tasks/engine.ts";
 import { MAX_ROUNDS } from "../tasks/engine.ts";
 import { reasonText } from "../merge/gate.ts";
+import { isQuestion } from "../tasks/thread.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
 
 /** How many items a list shows in the dock before it says how many more there are. */
@@ -136,12 +137,14 @@ const sentence = (s: string) => {
 
 /**
  * Why the ask is waiting on you, from what Ratchet saved: what held the PR, or what stopped the task. A failed check
- * says it in its rows. An ask with no evidence of its own (a question) is its message, to six lines.
+ * says it in its rows. A question is its whole message, since in quiet this is the only place its options are. Any
+ * other ask with no evidence of its own is its message, to six lines.
  */
 export function leadOf(kind: Kind | undefined, task: Task, message: Message): string | undefined {
   if (kind === "spec") return undefined;
   if (kind === "review") return task.gate?.reasons.length ? task.gate.reasons.map((r) => sentence(reasonText(r))).join(" ") : undefined;
   if (kind === "block") return task.failure ? undefined : task.note ? sentence(task.note) : undefined;
+  if (isQuestion(message)) return message.summary.trim();
   const lines = message.summary.trim().split("\n");
   return lines.slice(0, 6).join("\n") + (lines.length > 6 ? "\n…" : "");
 }
