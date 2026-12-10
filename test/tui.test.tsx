@@ -2466,6 +2466,32 @@ test("a code block in the orchestrator's reply never wraps and shows 6 lines of 
   expect(f).toContain("Done.");
 });
 
+test("copying a code block leaves out the gutter and keeps indentation and blank lines", async () => {
+  const model = createModel({ quiet: false });
+  const copied: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCopy={(x) => copied.push(x)} />, { width: 80, height: 30 });
+  const lines = ["jobs:", "  test:", "", "    run: bun test │ tee log"];
+  model.stream("Look:\n\n```yaml\n" + lines.join("\n") + "\n```\n\nDone.");
+  await settle(t);
+  const frame = t.captureCharFrame().split("\n");
+  const top = frame.findIndex((l) => l.includes("│ jobs:"));
+  const left = frame[top]!.indexOf("│ jobs:");
+  expect(frame[top + 1]!.slice(left)).toStartWith("│   test:");
+  expect(frame[top + 2]![left]).toBe("│");
+  // From the gutter, and from the first character of the code.
+  for (const from of [left, left + 2]) {
+    await t.mockMouse.drag(from, top, 70, top + lines.length - 1);
+    await settle(t);
+    expect(copied.pop()).toBe(lines.join("\n"));
+  }
+  // Prose around the block copies as shown.
+  const done = frame.findIndex((l) => l.includes("Done."));
+  const at = frame[done]!.indexOf("Done.");
+  await t.mockMouse.drag(at, done, at + 5, done);
+  await settle(t);
+  expect(copied.pop()).toBe("Done.");
+});
+
 test("pasting over 10 lines puts [Pasted N lines] in the input, and sending hands the whole text over", async () => {
   const t = await pasting([]);
   const long = Array.from({ length: 12 }, (_, i) => "pasted line " + i).join("\n");
