@@ -228,7 +228,7 @@ const KINDS = /^(feat|fix|chore|docs|refactor|test|perf|build|ci|style)(\([^)]*\
 export type CommitFormat = "conventional" | "plain";
 /**
  * The commit message for a task title. conventional: "Add truncate(s, n)" becomes "feat: add truncate(s, n)".
- * plain: the title as written.
+ * A first word with another capital, like README or OpenTUI, keeps its case. plain: the title as written.
  */
 export function commitMessage(title: string, format: CommitFormat = "conventional"): string {
   if (format === "plain") return title;
@@ -239,7 +239,9 @@ export function commitMessage(title: string, format: CommitFormat = "conventiona
     : /^(test|cover)\b/i.test(t) ? "test"
     : /^(doc|document|readme)/i.test(t) ? "docs"
     : "feat";
-  return `${kind}: ${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  const [first = ""] = t.split(/\s/);
+  const subject = /\p{Lu}/u.test(first.slice(1)) ? t : `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  return `${kind}: ${subject}`;
 }
 
 export async function diff(worktree: string, base: string): Promise<string> {

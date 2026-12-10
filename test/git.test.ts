@@ -28,6 +28,9 @@ test("slugs and conventional commit messages", () => {
   expect(commitMessage("Rename a to b")).toBe("refactor: rename a to b");
   expect(commitMessage("Test the parser")).toBe("test: test the parser");
   expect(commitMessage("Document the CLI")).toBe("docs: document the CLI");
+  expect(commitMessage("README: show the config")).toBe("docs: README: show the config");
+  expect(commitMessage("TUI shows the model")).toBe("feat: TUI shows the model");
+  expect(commitMessage("OpenTUI layout for reviews")).toBe("feat: OpenTUI layout for reviews");
   expect(commitMessage("fix(core)!: stop it")).toBe("fix(core)!: stop it");
 });
 

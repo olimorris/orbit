@@ -377,7 +377,7 @@ stages:
 
 `done.docs` lists docs every task must keep in step. Ratchet adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
 
-`commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. `plain` uses the title as written. Any other value counts as `conventional`.
+`commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. A first word with another capital in it, like README or OpenTUI, keeps its case. `plain` uses the title as written. Any other value counts as `conventional`.
 
 And a `config.json`:
 
