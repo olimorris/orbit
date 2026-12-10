@@ -6,8 +6,9 @@ import { parseWaivers } from "../tasks/spec.ts";
 import { combine, trim, verdictText, type Verdict } from "../tasks/review.ts";
 import type { Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
-import type { MergeFlow, WorkerFlow } from "../tasks/live.ts";
+import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
+import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
 import type { GateEvidence, Task, TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import type { Forge } from "./forge.ts";
@@ -16,22 +17,15 @@ import { holdText, reasonText, type Change } from "./gate.ts";
 /** Why a task comes to the merge stage. */
 export type MergeWhy =
   /** Its work is committed. The PR opens or updates, then goes through the gate. joined: a worker's turn in this merge's rebase outlived a reload. */
-  | { why: "deliver"; verdicts?: Verdict[]; joined?: WorkerFlow & { merge: MergeFlow } }
+  | { why: "deliver"; verdicts?: Verdict[]; joined?: Joined }
   /** You approved its held PR. The gate is skipped, but a halt still stops it. */
   | { why: "approved" };
 
-/** What the merge stage asks of the engine. Rebasing and the worker's turns in it stay in the engine for now. */
+/** A worker's turn in this merge's rebase that outlived a reload, with how the merge got there. */
+export type Joined = RebaseRejoin & { merge: MergeFlow };
+
+/** What the merge stage asks of the engine: the task's moves outside the merge. */
 export type MergeWork = {
-  /** Commits the worker's changes before the PR opens or updates. A rebase a closed Ratchet left part way is dropped first. */
-  commit(task: Task): Promise<void>;
-  /** Rebases the task's own commits onto origin's branch. False when there was nothing to rebase onto. */
-  rebase(task: Task, branch: string, joined?: WorkerFlow): Promise<boolean>;
-  /** Runs the checks after a rebase the worker had to resolve, and gives the worker turns to fix them. */
-  checkRebased(task: Task, joined?: WorkerFlow): Promise<void>;
-  /** Rebases a PR that conflicts with its base and pushes it. Returns the new head, or undefined when it can't rebase. */
-  unconflict(task: Task, base: string | undefined, joined?: WorkerFlow): Promise<string | undefined>;
-  /** The files a rebase resolved whose checks haven't passed yet. */
-  unchecked(task: Task): Promise<string[]>;
   /** Ratchet's own send-back for a required check that still fails after its reruns. */
   sendBack(task: Task, checks: string[], output: string): Promise<void>;
   /** The task can't go on without you. */
@@ -56,6 +50,8 @@ export type MergeReload = {
   tidying(): () => void;
   /** Ratchet is draining for a reload. */
   draining(): boolean;
+  /** The error that leaves the work for the next Ratchet. */
+  pause(): Error;
   /** The error is a reload pausing the work, not a failure. */
   paused(e: unknown): boolean;
 };
@@ -69,6 +65,8 @@ export type MergeDeps = {
   on: Pick<Listener, "notice" | "thread" | "answered">;
   /** How long to wait for checks and for GitHub's mergeable answer, and how often to look. */
   checkWait?: { total: number; every: number };
+  /** The task's worker-resolved rebase. */
+  rebase: Pick<Rebase, "commit" | "onto" | "checks" | "update" | "unchecked" | "originKept">;
   work: MergeWork;
   reload: MergeReload;
 };
@@ -113,13 +111,13 @@ export class MergeStage {
         this.line(t, `${fix.id} ${fix.status === "done" ? "merged" : "was dropped"}. Bringing this PR up to ${t.prBase ?? "the base"} and running the merge gate again.`);
         await this.d.moves.update(t, { heldBy: undefined, status: "working", note: undefined });
         this.toGate(t.id, []);
-        const head = fix.status === "done" ? await this.d.work.unconflict(t, t.prBase) : undefined;
+        const head = fix.status === "done" ? await this.unconflict(t, t.prBase) : undefined;
         await this.gate(t, "", false, head);
       });
     }
   }
 
-  /** How the task's merge got where it is. The engine's rebase records the branch on it and saves it with a worker's turn. */
+  /** How the task's merge got where it is. It's saved with a worker's turn in the rebase. */
   flow(taskId: string): MergeFlow | undefined {
     return this.flows.get(taskId);
   }
@@ -145,8 +143,8 @@ export class MergeStage {
     return { branch, rebase: unmerged.length === 0 };
   }
 
-  private async deliver(task: Task, verdicts: Verdict[], joined?: WorkerFlow & { merge: MergeFlow }) {
-    const { reload, work, moves } = this.d;
+  private async deliver(task: Task, verdicts: Verdict[], joined?: Joined) {
+    const { reload, work, moves, rebase } = this.d;
     reload.opening(task.id);
     reload.atMerge(task.id);
     try {
@@ -158,7 +156,7 @@ export class MergeStage {
         const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
         const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
         // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
-        if (task.worktree && !joined) await work.commit(task);
+        if (task.worktree && !joined) await rebase.commit(task);
         // A repo with no remote has nowhere to open a PR, so the task finishes with its work on the branch.
         if (!(await git.hasRemote(task.worktree!))) {
           const news = `${await this.outcome(task)}. The repo has no remote, so the work is on branch ${task.branch}.${reviewed}`;
@@ -172,12 +170,13 @@ export class MergeStage {
           if (!r) return;
           head = r.head;
         } else if (joined && joined.merge.path !== "open") {
-          head = await work.unconflict(task, joined.merge.branch, joined);
+          head = await this.unconflict(task, joined.merge.branch, joined);
         } else if (!task.pr) {
           const target = joined ? { branch: joined.merge.branch!, rebase: joined.then === "conflict" } : await this.target(task);
           // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
-          const base = target.rebase && !(await work.rebase(task, target.branch, joined)) ? undefined : target.branch;
-          await work.checkRebased(task, joined);
+          let base: string | undefined = target.branch;
+          if (!target.rebase) await rebase.checks(task, joined);
+          else if (!(await rebase.onto(task, this.onto(task.id, target.branch), joined))) base = undefined;
           const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, task.title, body, base, this.d.workflow.commits);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
@@ -220,13 +219,44 @@ export class MergeStage {
    * Rebases a PR that conflicts with its base. Returns its new head, if any. A failure blocks the task and returns
    * undefined. A reload's pause is thrown on.
    */
-  private async rebased(task: Task, base: string | undefined, event: string, note: string, joined?: WorkerFlow): Promise<{ head?: string } | undefined> {
-    try { return { head: await this.d.work.unconflict(task, base, joined) }; } catch (e) {
+  private async rebased(task: Task, base: string | undefined, event: string, note: string, joined?: Joined): Promise<{ head?: string } | undefined> {
+    try { return { head: await this.unconflict(task, base, joined) }; } catch (e) {
       if (this.d.reload.paused(e)) throw e;
       logError("engine", event, e, task.id);
       await this.d.work.block(task, note + message(e));
       return undefined;
     }
+  }
+
+  /**
+   * Rebases a PR that conflicts with its base, runs the checks if the worker had to resolve anything, and updates the PR.
+   * Returns its new head, or undefined when Ratchet can't rebase this branch. Throws when the rebase or the checks fail.
+   */
+  private async unconflict(task: Task, base: string | undefined, joined?: Joined): Promise<string | undefined> {
+    const { reload } = this.d;
+    // Without a worktree git would run in whatever folder Ratchet is in.
+    if (!task.worktree || !task.base || !task.branch) return undefined;
+    // Left for the next Ratchet, which tries the merge again.
+    if (reload.draining() && !joined) throw reload.pause();
+    // A reload waits for this, as it does for a PR opening.
+    reload.opening(task.id);
+    try {
+      const branch = base ?? (await git.defaultBranch(task.worktree));
+      // With one of several parents unmerged, its commits are only on this branch, and a rebase would drop them.
+      if (!joined) {
+        const target = await this.target(task);
+        if (!target.rebase && !(task.after?.length === 1 && target.branch === branch)) return undefined;
+        this.d.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
+      }
+      return await this.d.rebase.update(task, joined?.then === "rebaseCheck" ? branch : this.onto(task.id, branch), joined);
+    } finally { reload.opened(task.id); }
+  }
+
+  /** The branch a rebase goes onto, recorded on the merge's flow so a worker's turn in it is saved with it. */
+  private onto(taskId: string, branch: string): string {
+    const flow = this.flows.get(taskId);
+    if (flow) flow.branch = branch;
+    return branch;
   }
 
   /**
@@ -237,7 +267,7 @@ export class MergeStage {
   private async updatePr(task: Task): Promise<string | undefined> {
     const view = await this.d.forge.view(this.d.repo, task.pr!).catch(() => undefined);
     if (view && view.state !== "OPEN") return undefined;
-    if (view && (view.mergeable === "CONFLICTING" || (await this.d.work.unchecked(task)).length)) return this.d.work.unconflict(task, view.base ?? task.prBase);
+    if (view && (view.mergeable === "CONFLICTING" || (await this.d.rebase.unchecked(task)).length)) return this.unconflict(task, view.base ?? task.prBase);
     return this.pushNew(task);
   }
 
@@ -247,7 +277,7 @@ export class MergeStage {
    */
   private async pushNew(task: Task): Promise<string | undefined> {
     const wt = task.worktree, branch = task.branch;
-    if (!wt || !branch || (await this.d.work.unchecked(task)).length) return undefined;
+    if (!wt || !branch || (await this.d.rebase.unchecked(task)).length) return undefined;
     const pushed = await git.remoteHead(wt, branch);
     const head = await git.headSha(wt);
     if (!pushed || !head || pushed === head) return undefined;
@@ -454,7 +484,7 @@ export class MergeStage {
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
         if (task.stage !== "merge" || task.status !== "needs-you") continue;
-        if (!(await this.originKept(task))) continue;
+        if (!(await this.d.rebase.originKept(task))) continue;
         this.toGate(task.id);
         await moves.update(task, { status: "working" });
         this.d.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
@@ -481,19 +511,6 @@ export class MergeStage {
       view = (await forge.view(repo, pr).catch(() => undefined)) ?? view;
     }
     return view;
-  }
-
-  /** Whether the task's branch has everything its PR branch has on origin. If not, the thread says why and nothing is pushed. */
-  private async originKept(task: Task): Promise<boolean> {
-    const wt = task.worktree!, branch = task.branch!;
-    const pushed = await git.remoteHead(wt, branch);
-    const head = await git.headSha(wt);
-    if (!pushed || !head || pushed === head) return true;
-    const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
-    await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
-    if (await contains(pushed, head)) return true;
-    this.line(task, `${branch} on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was.`);
-    return false;
   }
 
   /** A line in the task's thread, under the stage it's at. */

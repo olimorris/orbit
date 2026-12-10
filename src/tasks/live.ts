@@ -26,13 +26,13 @@ export type LiveSession = {
 /** How a merge got to a worker's turn, so a rejoined one can finish it. path: opening the PR, updating it, or after the gate found a conflict. */
 export type MergeFlow = { path: "open" | "update" | "gate"; verdicts: Verdict[]; branch?: string };
 
-/** Which turn a worker is on, and what Ratchet compares against after it. */
-export type WorkerFlow = (
-  | { then: "build" }
-  | { then: "review" }
-  | { then: "conflict"; onto: string; files: string[]; dirty: string[]; round: number; merge: MergeFlow }
-  | { then: "rebaseCheck"; round: number; merge: MergeFlow }
-) & {
+/** A worker's turn in a rebase: resolving its conflicts, or fixing the checks after it. */
+export type RebaseFlow =
+  | { then: "conflict"; onto: string; files: string[]; dirty: string[]; round: number }
+  | { then: "rebaseCheck"; round: number };
+
+/** What Ratchet compares against after a worker's turn. */
+export type TurnMarks = {
   /** The turn is the one reminder after Ratchet put out-of-bounds edits back. */
   putBack?: boolean;
   /** A Codex worker's branch before the turn. */
@@ -40,6 +40,9 @@ export type WorkerFlow = (
   /** Files outside the owned paths this turn may change. */
   extra?: string[];
 };
+
+/** Which turn a worker is on, and what Ratchet compares against after it. A rebase's turn also says how its merge got there. */
+export type WorkerFlow = ({ then: "build" } | { then: "review" } | (RebaseFlow & { merge: MergeFlow })) & TurnMarks;
 
 export type SpecFlow = { round: number; revised: boolean };
 export type StepFlow = { round: number };

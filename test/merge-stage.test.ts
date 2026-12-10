@@ -9,10 +9,10 @@ import { Moves, cardKind } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
 import type { MergeConfig } from "../src/merge/gate.ts";
-import { MergeStage, type MergeWork } from "../src/merge/stage.ts";
+import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 
-// The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine.
+// The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 setDefaultTimeout(30_000);
 
 const dirs: string[] = [];
@@ -69,12 +69,15 @@ async function setup(o: Setup = {}) {
   /** What the merge stage asked of the engine, in order. */
   const asked: string[] = [];
   let made = 1;
-  const work: MergeWork = {
+  const rebase: MergeDeps["rebase"] = {
     commit: async (t) => { asked.push(`commit ${t.id}`); },
-    rebase: async () => true,
-    checkRebased: async () => {},
-    unconflict: async (t, b) => { asked.push(`unconflict ${t.id} ${b}`); return o.unconflict?.(t); },
+    onto: async () => true,
+    checks: async () => {},
+    update: async (t, b) => { asked.push(`unconflict ${t.id} ${b}`); return o.unconflict?.(t); },
     unchecked: async () => [],
+    originKept: async () => true,
+  };
+  const work: MergeWork = {
     sendBack: async (t, checks, output) => {
       asked.push(`sendBack ${t.id} ${checks.join(",")} ${output}`);
       await moves.update(t, { checkSentBack: true, gate: undefined });
@@ -93,7 +96,7 @@ async function setup(o: Setup = {}) {
   /** The reload's counts the merge stage keeps. Every opening is matched by an opened. */
   const reload = { opening: new Set<string>(), atMerge: [] as string[], tidying: 0 };
   const stage = new MergeStage({
-    repo, store, moves, forge, on, work, checkWait: { total: 0, every: 1 },
+    repo, store, moves, forge, on, rebase, work, checkWait: { total: 0, every: 1 },
     workflow: { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge } },
     reload: {
       atMerge: (id) => reload.atMerge.push(id),
@@ -101,6 +104,7 @@ async function setup(o: Setup = {}) {
       opened: (id) => { reload.opening.delete(id); },
       tidying: () => { reload.tidying++; return () => { reload.tidying--; }; },
       draining: () => false,
+      pause: () => new Error("paused"),
       paused: () => false,
     },
   });
