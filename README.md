@@ -202,8 +202,11 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `/` | List slash commands in the chat |
 | `up` / `down` | Move through the `/` list |
 | `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
+| `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
 
 On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing.
+
+`up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.ratchet/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `ratchet reset` leaves the file alone.
 
 ### Header and narrow terminals
 

@@ -14,6 +14,7 @@ const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
+import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
@@ -2662,4 +2663,166 @@ test("a question has no a and r keys, they do nothing, and the dock shows it in 
   expect(decided).toEqual([]);
   expect(model.waiting().length).toBe(1);
   t.renderer.destroy();
+});
+
+/** A chat with an empty input, and what you do in it. */
+async function promptChat(props: { prompts?: Prompts } = {}) {
+  const model = createModel({ planning: false });
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} {...props} />, { width: 100, height: 24 });
+  await t.renderOnce();
+  const input = () => t.renderer.currentFocusedEditor!;
+  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  const press = async (...keys: ("up" | "down")[]) => { for (const k of keys) { t.mockInput.pressArrow(k); await settle(t); } };
+  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+  const send = async (text: string) => { await type(text); await enter(); };
+  const newline = async () => { t.mockInput.pressKey("j", { ctrl: true }); await settle(t); };
+  return { ...t, model, sent, input, text: () => input().plainText, type, press, enter, send, newline };
+}
+
+test("up and down step through the prompts you sent", async () => {
+  const c = await promptChat();
+  await c.type("?");
+  expect(c.captureCharFrame()).toMatch(/↑\/↓\s+past prompts/);
+  c.mockInput.pressEnter();
+  await settle(c);
+  await c.press("up");
+  expect(c.text()).toBe("");
+  await c.send("first prompt");
+  await c.send("second prompt");
+  await c.press("up");
+  expect(c.text()).toBe("second prompt");
+  await c.press("up");
+  expect(c.text()).toBe("first prompt");
+  // The oldest is the end of the line.
+  await c.press("up");
+  expect(c.text()).toBe("first prompt");
+  await c.press("down");
+  expect(c.text()).toBe("second prompt");
+  await c.press("down");
+  expect(c.text()).toBe("");
+});
+
+test("down past the newest prompt puts back your draft", async () => {
+  const c = await promptChat();
+  await c.send("sent");
+  await c.type("half typed");
+  await c.press("up");
+  expect(c.text()).toBe("sent");
+  await c.press("down");
+  expect(c.text()).toBe("half typed");
+  // Down again is the input's own.
+  await c.press("down");
+  expect(c.text()).toBe("half typed");
+});
+
+test("an edited prompt is the new draft, and sending it records it as the newest", async () => {
+  const c = await promptChat();
+  await c.send("one");
+  await c.send("two");
+  await c.press("up", "up");
+  await c.type(" more");
+  await c.press("down");
+  expect(c.text()).toBe("one more");
+  await c.press("up");
+  expect(c.text()).toBe("two");
+  await c.press("down");
+  expect(c.text()).toBe("one more");
+  await c.enter();
+  expect(c.sent).toEqual(["one", "two", "one more"]);
+  await c.press("up");
+  expect(c.text()).toBe("one more");
+});
+
+test("with the / list open, up and down move its highlight, not through prompts", async () => {
+  const c = await promptChat();
+  await c.send("earlier");
+  await c.type("/");
+  await c.press("down");
+  expect(c.captureCharFrame()).toContain("›/halt");
+  await c.press("up");
+  expect(c.captureCharFrame()).toContain("›/reload");
+  await c.press("up");
+  expect(c.text()).toBe("/");
+});
+
+test("a recalled / or ! line doesn't stop you going further back", async () => {
+  const c = await promptChat();
+  await c.send("hello");
+  await c.send("/keys");
+  c.mockInput.pressEscape();
+  await Bun.sleep(30);
+  await settle(c);
+  await c.press("up");
+  expect(c.text()).toBe("/keys");
+  await c.press("up");
+  expect(c.text()).toBe("hello");
+});
+
+test("up moves the cursor until it's on the input's first line", async () => {
+  const c = await promptChat();
+  await c.send("earlier");
+  await c.type("top");
+  await c.newline();
+  await c.type("bottom");
+  await c.press("up");
+  expect(c.text()).toBe("top\nbottom");
+  expect(c.input().logicalCursor.row).toBe(0);
+  await c.press("up");
+  expect(c.text()).toBe("earlier");
+  await c.press("down");
+  expect(c.text()).toBe("top\nbottom");
+});
+
+test("a wrapped line counts as several: up moves the cursor first", async () => {
+  const c = await promptChat();
+  await c.send("earlier");
+  const long = "word ".repeat(40).trim();
+  await c.type(long);
+  await c.press("up");
+  expect(c.text()).toBe(long);
+});
+
+test("replies in a task's thread aren't recorded, and up there recalls nothing", async () => {
+  const added: string[] = [];
+  const t = await setupPrompts(memoryPrompts(["from the chat"], (x) => added.push(x)));
+  await toTasks(t);
+  await t.mockInput.typeText("i");
+  await settle(t);
+  await t.mockInput.typeText("a reply");
+  t.mockInput.pressArrow("up");
+  await settle(t);
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("a reply");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["a reply"]);
+  expect(added).toEqual([]);
+});
+
+async function setupPrompts(prompts: Prompts) {
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  const replies: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} prompts={prompts} onReply={(_id, text) => replies.push(text)} />, { width: 130, height: 30 });
+  await t.renderOnce();
+  return { ...t, replies };
+}
+
+test("prompts are kept one JSON string per line under .ratchet/state, and read back", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const path = join(repo, ".ratchet/state/prompts.jsonl");
+  const c = await promptChat({ prompts: filePrompts(repo) });
+  await c.send("hello");
+  await c.type("two");
+  await c.newline();
+  await c.send("lines");
+  await c.send("two");
+  await c.send("two");
+  expect(await Bun.file(path).text()).toBe('"hello"\n"two\\nlines"\n"two"\n');
+  expect(filePrompts(repo).all()).toEqual(["hello", "two\nlines", "two"]);
+
+  // A line cut short is skipped, and the next prompt gets a line of its own.
+  await Bun.write(path, '"kept"\n"cut');
+  filePrompts(repo).add("next");
+  expect(filePrompts(repo).all()).toEqual(["kept", "next"]);
 });
