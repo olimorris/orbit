@@ -130,6 +130,10 @@ _Avoid_: sub-stage
 A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**.
 _Avoid_: gate, test (a test is one kind of check)
 
+**Grant**:
+What a stage agent session may hand in, and the private MCP link it hands in through. It ties each call to one **Task** and role, and stops working when the session closes.
+_Avoid_: token (that's only its link's secret), permission
+
 **Hand-in**:
 How a stage agent gives Ratchet its result: it calls its stage's tool (`submit_spec`, `submit_research`, `submit_design`, `submit_build` or `submit_verdict`), and Ratchet checks it against a schema. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
 _Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
