@@ -18,8 +18,9 @@ import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { MergeStage, type MergeReload, type MergeWork } from "../merge/stage.ts";
+import { MergeStage, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseWorker } from "./rebase.ts";
+import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
@@ -70,8 +71,6 @@ type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
 type Reviewer = { seat: Seat; head: string; task: Task };
 
-/** Ratchet is reloading, so no new prompt goes out. The task stays as it is, and the new Ratchet picks it up. */
-export class Paused extends Error {}
 /** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
 class StageBlocked extends Error {}
 /** A stage agent ended its turn, and then its reminder's turn, without calling its tool. */
@@ -111,12 +110,6 @@ export class Engine {
   private workers = new Map<string, Worker>();
   /** Research and design sessions taken over from before a reload, until their step runs. */
   private steps = new Map<string, Seat>();
-  /** Set by handOver(): turns aren't waited for, and no session closes. */
-  private handingOver = false;
-  private handedOver = Promise.withResolvers<never>();
-  /** Merged tasks still updating the base branch and cleaning up. */
-  private tidying = 0;
-  private owned: (() => void)[] = [];
   /** Every copy of a task that tokens were counted on, so handOver() can save them. */
   private counting = new Set<Task>();
   /** The merge stage: from committed work to a merged, held or blocked PR. */
@@ -141,24 +134,6 @@ export class Engine {
   /** What the orchestrator said when it sent a task back, for the worker's next turn. */
   private feedback = new Map<string, string>();
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
-  /** Set when Ratchet is quitting. Nothing that ends after that counts as a result, so the task stays as it was and resumes next launch. */
-  private closing = false;
-  /** Set by drain(): no task starts and no prompt goes out, so running turns can finish before a reload. */
-  private draining = false;
-  /** Agent turns running now, and tasks building, reviewing or drafting a spec. drain() waits for none of either. A task waiting at merge isn't counted: it carries on safely after a reload. */
-  private inflight = 0;
-  /** Flows running per task. A spec that advances starts the build before its own flow ends, so one task can have two. */
-  private busy = new Map<string, number>();
-  private hold(id: string) { this.busy.set(id, (this.busy.get(id) ?? 0) + 1); }
-  private unhold(id: string) { const n = (this.busy.get(id) ?? 1) - 1; if (n > 0) this.busy.set(id, n); else this.busy.delete(id); this.checkDrained(); }
-  private settled: (() => void)[] = [];
-  /** Tasks at merge opening their PR. drain() waits for them, so a rebase that fails is saved as blocked before a reload. */
-  private opening = new Set<string>();
-  private checkDrained() {
-    if (this.busy.size || this.opening.size) return;
-    if (this.inflight === 0) for (const r of this.settled.splice(0)) r();
-    if (this.tidying === 0) for (const r of this.owned.splice(0)) r();
-  }
   private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
   private drafts = new Map<string, string>();
@@ -181,6 +156,8 @@ export class Engine {
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
     private source: string = SOURCE,
+    /** Every unit of work in flight, for a reload. The runtime passes its own, so the orchestrator's turns count too. */
+    readonly reload: Reload = new Reload(),
   ) {
     this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t) });
     this.rebases = new Rebase({
@@ -189,15 +166,11 @@ export class Engine {
         run: (task, extra) => { this.base.set(task.id, task.base!); return this.check(task, extra); },
         commit: (task, extra) => this.commit(task, extra),
       },
-      reload: {
-        noTurns: (rejoined) => (this.draining && !this.handingOver && !rejoined) || this.closing,
-        handedOver: (e) => this.handingOver && e instanceof Paused,
-      },
+      reload: this.reload,
     });
-    this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.mergeReload() });
+    this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
-    this.handedOver.promise.catch(() => {});
     // Every session is tracked, so ratchet halt can stop them all.
     const start = this.startAgent;
     this.startAgent = async (o) => {
@@ -259,7 +232,7 @@ export class Engine {
     const t = ((task.tokens ??= {})[step] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
     t.input += e.input; t.output += e.output; t.cacheRead += e.cacheRead; t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
     // The old engine's acked events aren't sent again, so they're on disk at once.
-    if (this.handingOver) this.store.keepTokens(task);
+    if (this.reload.handingOver) this.store.keepTokens(task);
   }
 
   /** Notes on the task which agent and model a step's session runs, and saves it. */
@@ -361,8 +334,10 @@ export class Engine {
    */
   pump(id?: string): Promise<boolean> {
     let started = false;
+    // Counted as work, so a handover can't miss a build it starts.
+    const end = this.reload.begin("flow");
     this.pumping = this.pumping.then(async () => {
-      if (this.draining) return;
+      if (this.reload.draining) return;
       const all = await this.store.list();
       const byId = new Map(all.map((t) => [t.id, t]));
       const budget = await this.budget();
@@ -416,7 +391,7 @@ export class Engine {
         if (task.id === id) started = true;
         void this.build(task);
       }
-    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Ratchet couldn't start queued tasks: " + String(e), "bad"); });
+    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Ratchet couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
   }
 
@@ -623,7 +598,8 @@ export class Engine {
    * the user's next reply.
    */
   private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void, joined?: SpecFlow) {
-    this.hold(task.id);
+    // A spec that advances starts the build before this flow ends, so one task can have two.
+    const end = this.reload.begin("flow", task.id);
     try {
       const spec = this.workflow.spec;
       await this.moves.update(task, { status: "working", note: undefined });
@@ -694,7 +670,7 @@ export class Engine {
       logError("engine", "spec_failed", e, task.id);
       if (await this.pastSpec(task.id)) return;
       await this.blocked(task, String(e instanceof Error ? e.message : e));
-    } finally { checked?.(true); this.unhold(task.id); }
+    } finally { checked?.(true); end(); }
   }
 
   /** Whether the user already decided on a draft: the task is dropped or has left spec, so a revision stands down. */
@@ -891,7 +867,7 @@ export class Engine {
 
   /** rejoined: a research or design session from before a reload is taken over, so no session closes first. */
   async build(task: Task, rejoined = false) {
-    this.hold(task.id);
+    const end = this.reload.begin("flow", task.id);
     try {
       await this.moves.update(task, { stage: "build", status: "working", note: undefined });
       // A retry reuses the task's worktree and branch.
@@ -921,7 +897,7 @@ export class Engine {
         return await this.afterBuild(task, reply);
       }
       // A handover closes no session, so the next engine starts this step.
-      if (this.handingOver) throw new Paused("Ratchet is reloading");
+      this.reload.stopIfHandingOver();
       if (!rejoined) this.finish(task.id);
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
       // Research then design, when configured. Each hands the next a file in the task's folder. A retry keeps what's written.
@@ -949,7 +925,7 @@ export class Engine {
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
-    } finally { this.unhold(task.id); }
+    } finally { end(); }
   }
 
   /**
@@ -974,7 +950,7 @@ export class Engine {
     const ref = this.workflow.implement.escalate;
     const first = ref && !this.escalated.has(task.id);
     if (!first && this.workers.has(task.id)) return "";
-    if (this.handingOver && (first || needsWorker)) throw new Paused("Ratchet is reloading");
+    if (first || needsWorker) this.reload.stopIfHandingOver();
     if (first) {
       this.workers.get(task.id)?.session.close();
       this.workers.delete(task.id);
@@ -1046,7 +1022,7 @@ export class Engine {
         prompt = `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` + problems.join("\n\n");
       }
     } catch (e) {
-      keep = this.handingOver && e instanceof Paused;
+      keep = this.reload.handedOver(e);
       throw e;
     } finally { if (!keep) w.session.close(); }
   }
@@ -1082,7 +1058,7 @@ export class Engine {
   /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
   private async blocked(task: Task, note: string, wake = true) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
-    if (this.closing && (task.stage !== "merge" || note.includes("Ratchet is closing"))) return;
+    if (this.reload.closing && (task.stage !== "merge" || note.includes("Ratchet is closing"))) return;
     const halted = haltRefusal(this.repo);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     // A halt is your call, not a problem: the task waits without a card and carries on when the halt is lifted.
@@ -1096,7 +1072,7 @@ export class Engine {
     this.release(task.id);
     this.forgetStep(task.id);
     // While closing there's nobody to tell. The next Ratchet puts the card back.
-    if (await this.moves.block(task, note, { wake, quiet: this.closing })) void this.hook("taskBlocked", task);
+    if (await this.moves.block(task, note, { wake, quiet: this.reload.closing })) void this.hook("taskBlocked", task);
   }
 
   /** The halt is lifted: every task it stopped carries on from where it was, and the queue starts again. */
@@ -1283,21 +1259,18 @@ export class Engine {
   /** Carries on from a worker's turn that outlived a reload. */
   private async rejoinWorker(task: Task, flow: WorkerFlow) {
     if (flow.then === "conflict" || flow.then === "rebaseCheck") return this.mergeStage.run(task, { why: "deliver", verdicts: flow.merge.verdicts, joined: flow });
-    this.hold(task.id);
+    const end = this.reload.begin("flow", task.id);
     try {
       if (flow.then === "build") await this.afterBuild(task, await this.turn(task, "", flow, flow.extra));
       else if (await this.fixRound(task, "", flow)) await this.review(task);
     } catch (e) {
       await this.failed(task, e);
-    } finally { this.unhold(task.id); }
+    } finally { end(); }
   }
 
   /** Carries on a review round that was part way through. */
   private async rejoinReview(task: Task) {
-    this.hold(task.id);
-    try { await this.review(task, true); }
-    catch (e) { await this.failed(task, e); }
-    finally { this.unhold(task.id); }
+    await this.reload.around("flow", task.id, () => this.review(task, true).catch((e) => this.failed(task, e)));
   }
 
   /** A task stopped, so nothing of its turns is left to carry on. */
@@ -1474,10 +1447,10 @@ export class Engine {
         seat.seat.flow = { attempt };
         try { got = await this.handoff(task, `reviewer ${name}`, seat.seat, prompt); }
         catch (e) {
-          if (this.handingOver && e instanceof Paused) throw e;
+          if (this.reload.handedOver(e)) throw e;
           open.delete(name); seat.seat.session.close();
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.closing || limitOf(e) !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
+          if (this.reload.closing || limitOf(e) !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
@@ -1504,7 +1477,7 @@ export class Engine {
     catch (e) {
       // The other reviewers finish first. A turn still running could save over the block or a retry, or be prompted again
       // by the retry. A handover waits for their own work too. Quitting waits for nobody.
-      if (!this.closing) await Promise.allSettled(runs);
+      if (!this.reload.closing) await Promise.allSettled(runs);
       throw e;
     }
   }
@@ -1513,10 +1486,6 @@ export class Engine {
     this.release(task.id);
     this.forgetStep(task.id);
     await this.moves.needsYou(task, stage, title, summary, `${task.id} needs the user: ${title}.\n\n${trim(forOrchestrator, 3000)}`);
-  }
-
-  private opened(taskId: string) {
-    if (this.opening.delete(taskId)) this.checkDrained();
   }
 
   /** What the merge stage asks of the engine: the task's other moves. */
@@ -1538,23 +1507,6 @@ export class Engine {
         if (await synced) this.on.reload?.();
         await this.cleanUp(task);
       },
-    };
-  }
-
-  /** The one place the merge stage reaches the reload's counts. */
-  private mergeReload(): MergeReload {
-    return {
-      atMerge: (id) => { this.busy.delete(id); this.checkDrained(); },
-      opening: (id) => { this.opening.add(id); },
-      opened: (id) => this.opened(id),
-      tidying: () => {
-        this.inflight++;
-        this.tidying++;
-        return () => { this.inflight--; this.tidying--; this.checkDrained(); };
-      },
-      draining: () => this.draining,
-      pause: () => new Paused("Ratchet is reloading"),
-      paused: (e) => e instanceof Paused,
     };
   }
 
@@ -1588,7 +1540,7 @@ export class Engine {
     const w = this.workers.get(task.id);
     const outside = files.filter((f) => !isOwned(task.worktree!, f, task.owned));
     if (w && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
-    if (this.handingOver) throw new Paused("Ratchet is reloading");
+    this.reload.stopIfHandingOver();
     w?.session.close();
     this.workers.delete(task.id);
     await this.startWorker(task, undefined, outside);
@@ -1603,8 +1555,10 @@ export class Engine {
 
   /** Runs after whatever hook is running. An error is logged and never reaches the task. */
   private serial<T>(task: Task, run: () => Promise<T>, otherwise: T): Promise<T> {
+    const end = this.reload.begin("hook", task.id);
     const next = this.hooking.then(run).catch((e) => { logError("engine", "hook", e, task.id); return otherwise; });
     this.hooking = next;
+    void next.finally(end);
     return next;
   }
 
@@ -1666,8 +1620,8 @@ export class Engine {
     }
   }
 
-  /** Resolves once every hook queued so far has run. */
-  async hooksIdle(): Promise<void> { await this.hooking; }
+  /** Resolves once no hook is queued or running. */
+  hooksIdle(): Promise<void> { return this.reload.idle("hook"); }
 
   private finish(taskId: string) {
     this.steps.get(taskId)?.session.close();
@@ -1705,18 +1659,15 @@ export class Engine {
 
   /** Waits for one turn. It throws if the turn errored or Ratchet is quitting, so the caller never uses a partial reply. */
   private async ask(grant: Grant, run: () => Promise<void>) {
-    this.inflight++;
-    try {
+    // One that ends during a handover is saved, since the next engine won't hear of it.
+    const ended = (error?: string) => {
+      if (this.reload.handingOver) this.store.patchState(grant.task, (s) => { const t = s.seats?.[grant.session]?.turn; if (t) t.ended = { error }; });
+    };
+    await this.reload.turn(() => {
       const turn = run();
-      // One that ends during a handover is saved, since the next engine won't hear of it.
-      const ended = (error?: string) => {
-        if (this.handingOver) this.store.patchState(grant.task, (s) => { const t = s.seats?.[grant.session]?.turn; if (t) t.ended = { error }; });
-      };
       turn.then(() => ended(), (e) => ended(String(e instanceof Error ? e.message : e)));
-      await Promise.race([turn, this.handedOver.promise]);
-    } catch (e) { if (this.closing) throw new Error("Ratchet is closing"); throw e; }
-    finally { this.inflight--; this.checkDrained(); }
-    if (this.closing) throw new Error("Ratchet is closing");
+      return turn;
+    });
   }
 
   /**
@@ -1725,17 +1676,13 @@ export class Engine {
    * opening or rebasing, and hooks. Call park() after it.
    */
   async handOver(): Promise<void> {
-    this.draining = true;
-    this.handingOver = true;
-    log("engine", "hand_over", { turns: this.inflight, busy: [...this.busy.keys()] });
+    log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
+    const done = this.reload.handOver();
     for (const t of this.counting) this.store.keepTokens(t);
-    this.handedOver.reject(new Paused("Ratchet is reloading"));
-    await this.pumping;
-    const done = new Promise<void>((r) => this.owned.push(r));
-    this.checkDrained();
     await done;
     await this.mergeStage.idle();
-    await this.hooking;
+    // Hooks the merge queued.
+    await this.reload.idle("hook");
   }
 
   /**
@@ -1743,15 +1690,9 @@ export class Engine {
    * A task whose next step would prompt an agent stops where it is, still working, for the new Ratchet to pick up.
    */
   drain(): Promise<void> {
-    this.draining = true;
-    log("engine", "drain", { turns: this.inflight, busy: [...this.busy.keys()] });
-    const p = new Promise<void>((r) => this.settled.push(r));
-    this.checkDrained();
-    return p;
+    log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
+    return this.reload.drain();
   }
-
-  /** Tasks a reload is waiting for, for the notice while it waits. */
-  get waitingFor() { return [...new Set([...this.busy.keys(), ...this.opening])]; }
 
   /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
   park() { return this.moves.park(); }
@@ -1762,7 +1703,7 @@ export class Engine {
    */
   private async openSession(task: Task, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task"> & { agent: AgentKind }, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
     // While Ratchet drains for a reload, no new agent starts. The new Ratchet starts it.
-    if (this.draining) throw new Paused("Ratchet is reloading");
+    this.reload.stopIfDraining();
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
@@ -1810,8 +1751,9 @@ export class Engine {
         w.grant.expect();
         const record: TurnRecord = { attempt, flow: w.flow, ...(before ? { before: { dirty: [...before.dirty], head: before.head } } : {}) };
         // A handover sends nothing: the next engine gets the prompt to send.
-        if (this.handingOver) at(() => ({ ...record, prompt: send.text, images: send.images }));
-        if (this.draining) { if (!this.handingOver) w.grant.take(); throw new Paused("Ratchet is reloading"); }
+        if (this.reload.handingOver) at(() => ({ ...record, prompt: send.text, images: send.images }));
+        else if (this.reload.draining) w.grant.take();
+        this.reload.stopIfDraining();
         at(() => record);
         tell();
         run = () => w.session.prompt(send.text, send.images);
@@ -1830,7 +1772,7 @@ export class Engine {
         await this.settle(task);
       } catch (e) {
         // A turn handed over is still running, so its grant and record stay.
-        if (this.handingOver && e instanceof Paused) throw e;
+        if (this.reload.handedOver(e)) throw e;
         w.grant.take();
         at(() => undefined);
         throw e;
@@ -1853,7 +1795,7 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.closing = true; for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+  closeAll() { this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like docs/GLOSSARY.md, never clash. */

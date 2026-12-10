@@ -10,6 +10,7 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
 import type { MergeConfig } from "../src/merge/gate.ts";
 import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
+import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
@@ -93,25 +94,22 @@ async function setup(o: Setup = {}) {
     done: async (t) => { asked.push(`done ${t.id}`); },
     merged: async (t, b, sha) => { asked.push(`merged ${t.id} ${b} ${sha}`); },
   };
-  /** The reload's counts the merge stage keeps. Every opening is matched by an opened. */
-  const reload = { opening: new Set<string>(), atMerge: [] as string[], tidying: 0 };
+  /** The reload the merge stage registers with, and what it registered. Every opening ends. */
+  const reload = new Reload();
+  const registered = { begun: [] as string[], atMerge: [] as string[] };
+  const begin = reload.begin.bind(reload);
+  reload.begin = (kind, id) => { registered.begun.push(kind); return begin(kind, id); };
+  const atMerge = reload.atMerge.bind(reload);
+  reload.atMerge = (id) => { registered.atMerge.push(id); atMerge(id); };
   const stage = new MergeStage({
     repo, store, moves, forge, on, rebase, work, checkWait: { total: 0, every: 1 },
     workflow: { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge } },
-    reload: {
-      atMerge: (id) => reload.atMerge.push(id),
-      opening: (id) => { reload.opening.add(id); },
-      opened: (id) => { reload.opening.delete(id); },
-      tidying: () => { reload.tidying++; return () => { reload.tidying--; }; },
-      draining: () => false,
-      pause: () => new Error("paused"),
-      paused: () => false,
-    },
+    reload,
   });
   const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low" };
   await store.save(task);
   const load = async (id = "T1") => (await store.load(id))!;
-  return { repo, store, stage, task, load, calls, asked, reload, cards, thread, notices, news };
+  return { repo, store, stage, task, load, calls, asked, reload, registered, cards, thread, notices, news };
 }
 
 const mergeCards = (cards: Card[]) => cards.filter((c) => cardKind(c.id) === "merge");
@@ -123,7 +121,10 @@ test("a PR the gate passes is merged, and the engine updates and frees the task"
   expect(h.calls.merged).toEqual([PR]);
   expect(h.asked).toEqual(["commit T1", "merged T1 main abc123"]);
   // A reload doesn't wait for the flow, waited while the PR updated, and waited for the tidy after the merge.
-  expect(h.reload).toEqual({ opening: new Set(), atMerge: ["T1"], tidying: 0 });
+  expect(h.registered.atMerge).toEqual(["T1"]);
+  expect(h.registered.begun).toContain("opening");
+  expect(h.registered.begun).toContain("tidy");
+  expect(h.reload.count()).toBe(0);
   expect(h.notices).toContain(`T1 merged: ${PR}`);
 });
 
@@ -227,5 +228,5 @@ test("a failure blocks the task at merge, and leaves no reload waiting", async (
   await h.stage.run({ ...h.task, worktree: join(h.repo, "gone") });
   expect(await h.load()).toMatchObject({ stage: "merge", status: "blocked" });
   expect((await h.load()).note).toStartWith("Couldn't update the PR.");
-  expect(h.reload.opening.size).toBe(0);
+  expect(h.reload.count()).toBe(0);
 });

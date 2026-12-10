@@ -298,7 +298,8 @@ test("handing over waits for checks, not turns, and starts nothing", async () =>
   const worker = sup.of("worker");
   await build(worker);
   sup.end(worker);
-  await Bun.sleep(100);
+  // The turn has ended, so the checks are running.
+  await old.engine.reload.idle("turn");
   await old.engine.handOver();
   await old.engine.park();
   expect(worker.prompts).toHaveLength(1);

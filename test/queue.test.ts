@@ -526,7 +526,7 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
     second.open();
     await until(() => tasks.get(t.id)?.status === "done" && !tasks.get(t.id)?.worktree);
     // With a reload, T2 is left for the new Ratchet. Without one, it starts.
-    if (reloads) await Bun.sleep(300);
+    if (reloads) await engine.drain();
     else await until(() => seen.some((s) => s.task === "T2"));
     expect(seen.some((s) => s.task === "T2")).toBe(!reloads);
     expect(notices).toContain("Updated local main to origin.");

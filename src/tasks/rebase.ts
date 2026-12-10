@@ -6,6 +6,7 @@ import { log } from "../log.ts";
 import type { Listener } from "./engine.ts";
 import type { RebaseFlow, TurnMarks } from "./live.ts";
 import type { Moves } from "./moves.ts";
+import type { Reload } from "./reload.ts";
 import type { Task, TaskStore } from "./store.ts";
 
 /** The task file naming what a worker resolved in a rebase, until the checks pass. */
@@ -42,13 +43,8 @@ export type RebaseWorker = {
   turn(task: Task, turn: RebaseTurn): Promise<string>;
 };
 
-/** What a reload needs of a rebase. The engine keeps the state. */
-export type RebaseReload = {
-  /** No worker can take a new turn: Ratchet is closing, or draining for a restart. A rejoined turn still runs while draining. */
-  noTurns(rejoined: boolean): boolean;
-  /** The error is a handover pausing the rebase. It stays stopped for the next Ratchet to carry on or drop. */
-  handedOver(e: unknown): boolean;
-};
+/** What a rebase asks of the reload: whether a worker can take a turn, and whether an error is a handover pausing it. */
+export type RebaseReload = Pick<Reload, "noTurns" | "handedOver">;
 
 export type RebaseDeps = {
   store: TaskStore;

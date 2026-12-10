@@ -609,9 +609,9 @@ test("drop_task stops a task for good, even mid-build", async () => {
   // The worker's turn has started: "working" alone comes before its worktree and session, which a slow runner shows.
   await until(() => started.n >= 2);
   await h.engine.dropTask("T1", "Not needed");
-  // The spec agent's turn and the worker's have ended. The grace after it is for what must not happen next.
+  // The spec agent's turn and the worker's have ended. Once their flows end, nothing more can happen.
   await until(() => ended.n >= 2);
-  await Bun.sleep(200);
+  await h.engine.reload.idle("flow");
   expect((await h.store.load("T1"))?.status).toBe("dropped");
   expect(h.cards.filter((c) => c.title.includes("blocked"))).toEqual([]);
 });
@@ -670,7 +670,7 @@ for (const ends of ["hands in", "fails"]) {
     await until(() => drafts === 2);
     await h.engine.decide(first, "approve");
     held.resolve();
-    await until(() => !(h.engine as unknown as { busy: Map<string, number> }).busy.has("T1"));
+    await until(() => !h.engine.reload.waitingFor.includes("T1"));
     expect(await h.store.load("T1")).toMatchObject({ stage: "build", status: "queued", owned: ["src/a.ts"] });
     expect(await h.store.read("T1", "spec.md")).toContain("FIRST DRAFT");
     expect(h.cards.map((c) => c.id)).toEqual([first]);
@@ -697,7 +697,7 @@ test("a draft approved while the revision's checks run keeps its own spec.md", a
   await until(() => existsSync(checking));
   await h.engine.decide(first, "approve");
   await Bun.write(go, "");
-  await until(() => !(h.engine as unknown as { busy: Map<string, number> }).busy.has("T1"));
+  await until(() => !h.engine.reload.waitingFor.includes("T1"));
   expect(await h.store.read("T1", "spec.md")).toContain("FIRST DRAFT");
   expect(await h.store.load("T1")).toMatchObject({ stage: "build", status: "queued" });
   expect(h.cards.map((c) => c.id)).toEqual([first]);
@@ -943,8 +943,8 @@ test("a spec prompt that fails while Ratchet quits makes no draft and leaves the
   h.engine.closeAll();
   release();
   await until(() => ended.n === 1);
-  // The prompt has thrown. The grace after it is for what must not happen next.
-  await Bun.sleep(100);
+  // The prompt has thrown. Once the spec's flow ends, nothing more can happen.
+  await h.engine.reload.idle("flow");
   expect(h.cards.filter((c) => c.taskId === t.id)).toEqual([]);
   expect(h.notices.filter((n) => n.includes("owned"))).toEqual([]);
   expect(await Bun.file(join(repo, ".ratchet/state/tasks", t.id, "spec.md")).exists()).toBe(false);
@@ -1571,7 +1571,8 @@ test("recreate_task drops the task, copies it, and moves a queued dependent to t
   expect((await h.store.load("T1"))?.status).toBe("dropped");
   expect(await h.store.load("T3")).toMatchObject({ title: "a", owned: ["src/T1.ts"] });
   expect(await h.store.read("T3", "brief.md")).toBe(`Do a.\n\nRecreated from T1, because wrong approach. Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.\n`);
-  await Bun.sleep(100);
+  // The old task's flow and the queue have settled.
+  await h.engine.reload.idle("flow");
   const dep = (await h.store.load("T2"))!;
   expect(dep.after).toEqual(["T3"]);
   expect(dep.status).toBe("queued");
