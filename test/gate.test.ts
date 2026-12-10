@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { holdText, mergeGate, parseMerge, parseNumstat, reasonText, defaultMerge, type GateInput, type Reason } from "../src/merge/gate.ts";
+import { heldText, tryText, mergeGate, parseMerge, parseNumstat, reasonText, defaultMerge, type GateInput, type Reason } from "../src/merge/gate.ts";
 
 const ok = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}): GateInput => ({
   merge: { ...defaultMerge, maxRisk: "medium", ...merge }, risk: "low", reviewed: true, required: ["ci"], checks: [{ name: "ci", state: "pass" }],
   changes: [{ file: "src/a.ts", lines: 10 }], merges: [], now: 1_000_000, ...over,
 });
 const why = (i: GateInput): Reason["why"][] => { const g = mergeGate(i); return g.verdict === "hold" ? g.reasons.map((r) => r.why) : []; };
+
+const held = (reasons: Reason[]) => heldText({ reasons, checks: [], verdicts: [], waivers: [] });
 
 test("a clean low-risk PR under maxRisk medium is allowed", () => {
   expect(mergeGate(ok())).toEqual({ verdict: "allow" });
@@ -37,7 +39,7 @@ test("a PR no reviewer gave a verdict on is held, even when every other rule pas
 test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {
   const cap = "the reviewers wanted changes on their last review (review.maxReviews is 1)";
   expect(reasonText({ why: "overruled", note: cap })).toBe(cap);
-  expect(holdText([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toBe("Held for you: claude overruled: wrong about tabs.");
+  expect(held([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toStartWith("### Held because\n- claude overruled: wrong about tabs\n\n");
 });
 
 test("a protected path, too many lines and too many files each hold it", () => {
@@ -122,10 +124,10 @@ test("parseMerge reads checkRetries: missing is 1, a whole number 0 or more is k
 
 test("the hold message names each rule in words", () => {
   const g = mergeGate(ok({ risk: "high", changes: [{ file: ".github/x.yml", lines: 1 }] }, { protect: [".github/**"] }));
-  const text = holdText(g.verdict === "hold" ? g.reasons : []);
+  const text = held(g.verdict === "hold" ? g.reasons : []);
   expect(text).toContain('its risk is high (merge.maxRisk is "medium")');
   expect(text).toContain("protected path .github/x.yml (merge.protect)");
-  expect(holdText([{ why: "user-merges" }])).toBe('Held for you: merge.maxRisk is "none", so you merge every PR.');
+  expect(held([{ why: "user-merges" }])).toStartWith('### Held because\n- merge.maxRisk is "none", so you merge every PR\n\n');
   expect(reasonText({ why: "cooldown", minutes: 5, waitMs: 61_000 })).toContain("2 more minutes");
 });
 
@@ -154,4 +156,32 @@ test("a held PR comes back with the checks the gate saw, for the dock", async ()
   const repo = await mkdtemp(join(tmpdir(), "ratchet-gate-"));
   const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
+});
+
+test("a held PR's message has the five sections, from the facts", () => {
+  const verdicts = [
+    { reviewer: "claude", verdict: "changes" as const, risk: "high" as const, summary: "s", findings: ["Tabs break\nthe layout", "No test"] },
+    { reviewer: "codex", verdict: "approve" as const, risk: "low" as const, summary: "s", findings: ["A nit"] },
+  ];
+  const facts = {
+    reasons: [{ why: "failed-checks" as const, checks: ["ci"] }, { why: "pending-checks" as const, checks: ["e2e"] }, { why: "protect" as const, files: ["a", "b", "c", "d"] }, { why: "halted" as const, since: "today" }],
+    checks: [{ name: "ci", state: "fail" as const }, { name: "e2e", state: "pending" as const }, { name: "lint", state: "pass" as const }],
+    verdicts, overruled: "claude overruled: wrong", waivers: [{ criterion: "2. Emoji", reason: "Nobody types them" }],
+  };
+  expect(heldText(facts)).toBe([
+    "### Held because", ...facts.reasons.map((r) => "- " + reasonText(r)), "",
+    "### Not re-reviewed", "- claude: Tabs break", "  the layout", "- claude: No test", "",
+    "### Checks", "- ci: fail", "- e2e: pending", "- lint: pass", "",
+    "### Waivers", "- 2. Emoji", "  Reason: Nobody types them", "",
+    "### What to try",
+    "- Rerun ci on GitHub, or reply to have the task sent back.",
+    "- Wait for e2e to finish on GitHub, then merge it.",
+    "- Read a, b, c and d in the PR.",
+    "- Run `ratchet halt --lift`, then merge it. Nothing merges while halted.",
+  ].join("\n"));
+  // With nothing overruled, the last review's findings aren't waiting on a re-review.
+  expect(heldText({ ...facts, overruled: undefined })).toContain("### Not re-reviewed\nNone.\n\n");
+  // Overruled with no findings, no checks and no waivers: every section is still there.
+  const bare = heldText({ reasons: [{ why: "user-merges" }], checks: [], verdicts: [], overruled: "x", waivers: [] });
+  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
 });

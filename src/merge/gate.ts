@@ -1,3 +1,6 @@
+import type { Verdict } from "../tasks/review.ts";
+import { waiverList, type Waiver } from "../tasks/spec.ts";
+
 /** How risky reviewers rated a task. */
 export type Risk = "low" | "medium" | "high";
 export type MaxRisk = Risk | "none";
@@ -204,9 +207,57 @@ export function reasonText(r: Reason): string {
   }
 }
 
-/** The message in the task's thread when the gate holds a PR. */
-export function holdText(reasons: Reason[]): string {
-  return reasons.length === 1 ? `Held for you: ${reasonText(reasons[0]!)}.` : `Held for you:\n${reasons.map((r) => "- " + reasonText(r)).join("\n")}`;
+/** What you can do about one rule that held a PR. */
+// "no-review" is named so this stays exhaustive beside the change that adds that reason.
+export function tryText(r: Reason | { why: "no-review" }): string {
+  switch (r.why) {
+    case "halted": return "Run `ratchet halt --lift`, then merge it. Nothing merges while halted.";
+    case "bad-config": return "Fix the `merge:` block in .ratchet/workflow.yaml. Read this PR and merge it yourself.";
+    case "user-merges": return "Read the PR, then merge it.";
+    case "overruled": return "Read the PR and anything under Not re-reviewed before you merge it.";
+    case "no-review": return "Review the PR yourself before you merge it.";
+    case "max-risk": return "Read the PR closely before you merge it.";
+    case "required-unreadable": return "Look at the PR's checks on GitHub yourself, or set merge.required to name them.";
+    case "no-required-checks": return "Test the PR yourself, or set merge.required so later PRs are checked.";
+    case "missing-checks": return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
+    case "pending-checks": return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
+    case "failed-checks": return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;
+    case "changes-unreadable": return "Read the PR's changed files on GitHub before you merge it.";
+    case "protect": return `Read ${andList(r.files)} in the PR.`;
+    case "max-lines": return "Read the whole diff, or reply to have the task made smaller.";
+    case "lines-uncounted": return `Look at ${andList(r.files)} in the PR.`;
+    case "max-files": return "Read every changed file, or reply to have the task made smaller.";
+    case "merges-unreadable": return "Check .ratchet/state/merges.jsonl. You can still merge this PR.";
+    case "quota-reached": return "Merge it yourself: your merges don't count against merge.perRun.";
+    case "cooldown": return "Wait out the cooldown, or merge it now.";
+  }
+}
+
+export type Held = {
+  reasons: Reason[];
+  checks: Check[];
+  /** The last review's verdicts. */
+  verdicts: Verdict[];
+  /** Why the PR is past the reviewers. Unset, nothing is left to re-review. */
+  overruled?: string;
+  waivers: Waiver[];
+};
+
+/**
+ * The held-PR message, for the task's thread and the orchestrator. Built only from what code holds. The sections and
+ * their order never change: an empty one says so.
+ */
+export function heldText({ reasons, checks, verdicts, overruled, waivers }: Held): string {
+  const list = (xs: string[]) => xs.map((x) => "- " + x.replace(/\n/g, "\n  ")).join("\n");
+  const unreviewed = overruled ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`)) : [];
+  const sections: [string, string][] = [
+    ["Held because", list(reasons.map(reasonText)) || "No reason on record."],
+    ["Not re-reviewed", list(unreviewed) || "None."],
+    ["Checks", list(checks.map((c) => `${c.name}: ${c.state}`)) || "None read by the gate."],
+    ["Waivers", waiverList(waivers) || "None."],
+    ["What to try", list(reasons.map(tryText)) || "Read the PR before you merge it."],
+  ];
+  return sections.map(([heading, body]) => `### ${heading}\n${body}`).join("\n\n");
 }
 
 /** Parses git's numstat -z output into changes. */

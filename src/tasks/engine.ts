@@ -9,7 +9,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
-import { addWaiver, parseOwnedPaths, parseWaivers, waiverList, type Waiver } from "./spec.ts";
+import { addWaiver, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
@@ -19,7 +19,7 @@ import { attemptMerge } from "../merge/deliver.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { holdText, reasonText, type Change } from "../merge/gate.ts";
+import { heldText, reasonText, type Change } from "../merge/gate.ts";
 import type { LiveEvent, LiveSession, MergeFlow, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
@@ -1274,7 +1274,7 @@ export class Engine {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
         this.postSpec(task, spec, false);
       } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-        this.postHeld(task, "Held: " + (task.note ?? "the merge gate held it."), await this.waiversOf(task.id));
+        this.postHeld(task, await this.heldMessage(task, task.gate));
       } else if (task.status === "needs-you") {
         this.on.card({ id: `${task.id}-review-${fresh()}`, taskId: task.id, stage: task.stage, from: task.stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${(task.note ?? "needs you").toLowerCase()}`,
           summary: task.note ?? "", actions: ["open PR anyway", "stop"] });
@@ -2039,10 +2039,10 @@ export class Engine {
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
     // Read first, so nothing waits between the task showing as held and its message.
-    const waivers = await this.waiversOf(task.id);
+    const held = await this.heldMessage(task, gate);
     await this.update(task, { stage: "merge", status: "needs-you", note: trim(why, 200), gate });
-    this.postHeld(task, holdText(result.reasons), waivers);
-    this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. ${holdText(result.reasons)}${reviewed}`);
+    this.postHeld(task, held);
+    this.stopped(task, `${await this.reviewOutcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. The task's thread shows them this:\n\n${held}${reviewed}`);
   }
 
   /** The open main-fix task: one that's not done or dropped. */
@@ -2281,10 +2281,14 @@ export class Engine {
   /** Resolves once every hook queued so far has run. */
   async hooksIdle(): Promise<void> { await this.hooking; }
 
-  private postHeld(task: Task, text: string, waivers: Waiver[]) {
-    const waived = waivers.length ? `\n\nWaived criteria:\n\n${waiverList(waivers)}` : "";
+  /** The message for a held PR, from what the gate saw and the task's files, so a restart rebuilds the same one. */
+  private async heldMessage(task: Task, gate?: GateEvidence) {
+    return heldText({ reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], verdicts: await this.verdictsOf(task.id), overruled: task.overruled, waivers: await this.waiversOf(task.id) });
+  }
+
+  private postHeld(task: Task, text: string) {
     this.on.card({ id: `${task.id}-merge-${fresh()}`, taskId: task.id, stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}${waived}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
+      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
   }
 
   private finish(taskId: string) {

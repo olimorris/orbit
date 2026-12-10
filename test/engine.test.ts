@@ -1514,7 +1514,58 @@ test("a waiver added after the first review reaches the re-review, and the held 
   expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
   expect(prompts[1]).toContain("## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them");
   const card = h.cards.find((c) => c.id.includes("-merge-"))!;
-  expect(card.summary).toContain("Waived criteria:\n\n- 2. Handle emoji\n  Reason: Nobody types them\n\nApprove to merge it now");
+  expect(card.summary).toContain("### Waivers\n- 2. Handle emoji\n  Reason: Nobody types them\n\n### What to try\n");
+});
+
+test("a held PR's message is the same after a restart, and the orchestrator gets it too", async () => {
+  const repo = await tempRepo();
+  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  const toRemote = ["push", "-q", "origin", "main"];
+  await $`git ${toRemote}`.cwd(repo).quiet();
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }, { name: "e2e", state: "pending" }] }),
+    required: async () => ["ci"],
+    merge: async () => undefined,
+    close: async () => undefined,
+  };
+  let h: ReturnType<typeof harness>;
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => {
+    if (!o.instructions?.includes("You are a reviewer")) return inner(o);
+    return {
+      async prompt() {
+        await h.engine.waive("T1", "2. Handle emoji", "Nobody types them");
+        await callTool(o, "submit_verdict", { ...verdictArgs("changes"), findings: ["Tabs break the layout"] });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+  // One review: the fix round after it is never re-reviewed.
+  const workflow = { ...defaultWorkflow, reviewers: [{ agent: "claude" }], maxReviews: 1, merge: { ...defaultWorkflow.merge, maxRisk: "high" as const } };
+  const start = () => {
+    const next = harness(repo, agents, 3, undefined, {}, forge);
+    (next.engine as any).workflow = workflow;
+    (next.engine as any).limits.checkWait = { total: 0, every: 1 };
+    return next;
+  };
+  h = start();
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.woke.some((w) => w.text.includes("merge gate held it")));
+  const card = h.cards.find((c) => c.id.includes("-merge-"))!;
+  expect(card.actions).toEqual(["merge", "leave it"]);
+  for (const part of ["### Held because\n- ", "- check ci failed", "- check e2e is still pending", "### Not re-reviewed\n- claude: Tabs break the layout", "### Checks\n- ci: fail\n- e2e: pending", "### Waivers\n- 2. Handle emoji\n  Reason: Nobody types them", "### What to try\n- ", "Approve to merge it now, or leave it open to merge yourself."]) expect(card.summary).toContain(part);
+  const message = card.summary.slice(card.summary.indexOf("### Held because"), card.summary.indexOf("\n\nApprove to merge"));
+  expect(h.woke.find((w) => w.text.includes("merge gate held it"))!.text).toContain(message);
+
+  const again = start();
+  await again.engine.resume();
+  expect(again.cards.find((c) => c.id.includes("-merge-"))!.summary).toBe(card.summary);
 });
 
 test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {
