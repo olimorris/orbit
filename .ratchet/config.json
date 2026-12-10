@@ -1,7 +1,8 @@
 {
   "orchestrator": {
     "agent": "claude",
-    "model": "opus"
+    "model": "opus",
+    "foundIssues": "task"
   },
   "budget": {
     "task": 1000000000,

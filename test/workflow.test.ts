@@ -18,6 +18,17 @@ async function setup(files: { workflow?: string; team?: object; mine?: object } 
   if (files.mine) await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify(files.mine));
   return { repo, home };
 }
+test("foundIssues defaults to roadmap, the personal config wins, and a bad value counts as roadmap", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "task" } }));
+  expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("task");
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "ask" } }));
+  expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("ask");
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "nope" } }));
+  expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");
+});
+
 test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the team's", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).roadmap).toBe("docs/ROADMAP.md");
