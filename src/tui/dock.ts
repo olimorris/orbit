@@ -1,5 +1,6 @@
 import type { FeedItem } from "../tasks/engine.ts";
 import { MAX_ROUNDS } from "../tasks/engine.ts";
+import { cardKind } from "../tasks/moves.ts";
 import { reasonText } from "../merge/gate.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
 
@@ -19,7 +20,7 @@ type Kind = "spec" | "block" | "review";
 
 /** What an ask is about, from its ID (`T3-review-x`) and the stage it came from. Checks that still fail are a block, even as a needs-you. */
 export function askKind(m: Pick<Message, "id" | "stage">): Kind | undefined {
-  const k = m.id.split("-")[1];
+  const k = cardKind(m.id);
   if (k === "spec") return "spec";
   if (k === "blocked") return "block";
   if (k === "review") return m.stage === "build" ? "block" : "review";

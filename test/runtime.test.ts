@@ -10,6 +10,7 @@ import { UsageLimitError } from "../src/acp/limits.ts";
 import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore } from "../src/tasks/store.ts";
 
 setDefaultTimeout(30_000);
 
@@ -222,4 +223,16 @@ test("a turn that hits the usage limit shows the orchestrator's warning", async 
   const r = await start(dir, undefined, async () => ({ images: true, async prompt() { throw new UsageLimitError("claude", "You've hit your 5-hour limit"); }, async cancel() {}, close() {} }));
   await r.say("hi");
   expect(JSON.stringify(r.model.state)).toContain("The orchestrator's usage limit is reached, so it can't answer until it resets. You've hit your 5-hour limit");
+});
+
+test("a thread line goes under the task's own stage, not always build", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const store = new TaskStore(dir);
+  await store.save({ id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["a.ts"] });
+  await store.write("T1", "spec.md", "# T\n\n## Acceptance criteria\n1. a");
+  await r.engine.waive("T1", "1. a", "Not worth it");
+  const line = r.model.state.threads.T1?.find((e) => e.kind === "move");
+  expect(line).toMatchObject({ kind: "move", stage: "merge", text: 'The orchestrator waived "1. a": Not worth it' });
 });

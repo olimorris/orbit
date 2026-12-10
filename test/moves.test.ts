@@ -1,0 +1,210 @@
+import { expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Card, Listener } from "../src/tasks/engine.ts";
+import { Moves, cardId, cardKind, parseCardId } from "../src/tasks/moves.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import type { Forge } from "../src/merge/forge.ts";
+
+/** A Moves on a fresh repo, with everything it reports kept. */
+async function setup(forge: Partial<Forge> = {}) {
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-moves-"));
+  const store = new TaskStore(repo);
+  const cards: Card[] = [];
+  const notices: string[] = [];
+  const news: string[] = [];
+  const lines: string[] = [];
+  const answered: string[] = [];
+  const shown: Task[] = [];
+  const cleaned: string[] = [];
+  const closed: string[] = [];
+  const on: Listener = {
+    task: (t) => shown.push(t), card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
+    update: (text, wake, id) => news.push(`${wake ? "[wake] " : ""}${id}: ${text}`),
+    thread: (id, text, stage) => lines.push(`${id} ${stage}: ${text}`),
+    answered: (id, text) => answered.push(`${id} ${text}`),
+  };
+  const fake: Forge = {
+    open: async () => "", required: async () => [], merge: async () => undefined,
+    view: async () => ({ state: "OPEN", checks: [] }),
+    close: async (_cwd, pr, branch) => { closed.push(`${pr} ${branch}`); return undefined; },
+    ...forge,
+  };
+  const moves = new Moves({ repo, store, on, forge: fake, cleanUp: async (t) => { cleaned.push(t.id); } });
+  return { repo, store, moves, cards, notices, news, lines, answered, shown, cleaned, closed };
+}
+
+const task = (o: Partial<Task> = {}): Task => ({ id: "T1", title: "Add a", stage: "build", status: "working", owned: ["src/a.ts"], ...o });
+
+test("a dropped task stays dropped, even when a running copy saves", async () => {
+  const h = await setup();
+  await h.store.save(task({ status: "dropped" }));
+  expect(await h.moves.update(task(), { note: "still going" })).toBe(false);
+  expect(await h.store.load("T1")).toMatchObject({ status: "dropped" });
+  expect(h.shown).toEqual([]);
+});
+
+test("a spec agent's copy is refused once the task has left spec", async () => {
+  const h = await setup();
+  await h.store.save(task({ stage: "build" }));
+  expect(await h.moves.update(task({ stage: "spec", status: "needs-you" }), { status: "needs-you" })).toBe(false);
+  expect(await h.store.load("T1")).toMatchObject({ stage: "build", status: "working" });
+});
+
+test("a block is told once, until the task works again", async () => {
+  const h = await setup();
+  const t = task();
+  await h.moves.update(t);
+  expect(await h.moves.block(t, "No disk")).toBe(true);
+  expect(await h.moves.block(t, "No disk")).toBe(false);
+  expect(h.cards.map((c) => c.title)).toEqual(["T1 Add a - blocked"]);
+  await h.moves.update(t, { status: "working" });
+  expect(await h.moves.block(t, "No disk")).toBe(true);
+  expect(h.news).toEqual(["[wake] T1: T1 is blocked at build: No disk", "[wake] T1: T1 is blocked at build: No disk"]);
+  // quiet saves it and tells nobody.
+  await h.moves.update(t, { status: "working" });
+  expect(await h.moves.block(t, "No net", { quiet: true })).toBe(false);
+  expect(await h.store.load("T1")).toMatchObject({ status: "blocked", note: "No net" });
+  expect(h.cards).toHaveLength(2);
+});
+
+test("the step's start time is set when the stage or step moves, and only then", async () => {
+  const h = await setup();
+  const t = task({ step: "research" });
+  await h.moves.update(t);
+  expect(t.stepAt).toBeUndefined();
+  await h.moves.update(t, { step: "design" });
+  const at = t.stepAt!;
+  expect(at).toBeGreaterThan(0);
+  await Bun.sleep(5);
+  await h.moves.update(t, { note: "thinking", rounds: 1 });
+  expect(t.stepAt).toBe(at);
+  await h.moves.update(t, { stage: "review" });
+  expect(t.stepAt).toBeGreaterThan(at);
+});
+
+test("owned paths are read back from the store, unless the save sets them", async () => {
+  const h = await setup();
+  const running = task({ owned: ["src/old.ts"] });
+  await h.store.save(task({ owned: ["src/new.ts"] }));
+  await h.moves.update(running, { note: "going" });
+  expect(running.owned).toEqual(["src/new.ts"]);
+  await h.moves.update(running, { owned: ["src/b.ts"] });
+  expect((await h.store.load("T1"))!.owned).toEqual(["src/b.ts"]);
+});
+
+test("a note goes when the stage or status moves, unless the move sets one", async () => {
+  const h = await setup();
+  const t = task({ note: "Waiting for T2 to finish." });
+  await h.moves.update(t, { stage: "review" });
+  expect(t.note).toBeUndefined();
+  await h.moves.update(t, { status: "needs-you", note: "Review failed" });
+  expect(t.note).toBe("Review failed");
+});
+
+test("after park, a task saved as working is parked, and a blocked one never is", async () => {
+  const h = await setup();
+  const t = task();
+  await h.moves.update(t);
+  await h.moves.update(task({ id: "T2", status: "queued" }));
+  await h.moves.park();
+  expect((await h.store.load("T1"))!.parked).toBe(true);
+  expect((await h.store.load("T2"))!.parked).toBeUndefined();
+  const t2 = (await h.store.load("T2"))!;
+  await h.moves.update(t2, { status: "working" });
+  expect(t2.parked).toBe(true);
+  await h.moves.block(t2, "boom");
+  expect((await h.store.load("T2"))!.parked).toBeUndefined();
+});
+
+test("an approval is spent once the task stops for you again", async () => {
+  const h = await setup();
+  const t = task({ stage: "merge", approved: true });
+  await h.moves.update(t, { status: "working" });
+  expect(t.approved).toBe(true);
+  await h.moves.update(t, { status: "needs-you" });
+  expect(t.approved).toBeUndefined();
+  const u = task({ id: "T2", stage: "merge", approved: true });
+  await h.moves.block(u, "CI is down");
+  expect(u.approved).toBeUndefined();
+});
+
+test("a save is written, recorded in the task's events and shown", async () => {
+  const h = await setup();
+  await h.moves.update(task(), { status: "queued", note: "Waiting for a free worker." });
+  const events = (await h.store.read("T1", "events.jsonl"))!.trim().split("\n").map((l) => JSON.parse(l));
+  expect(events).toMatchObject([{ type: "task", stage: "build", status: "queued", note: "Waiting for a free worker." }]);
+  expect(h.shown).toMatchObject([{ id: "T1", status: "queued" }]);
+});
+
+test("a task that's done or dropped is marked in the roadmap", async () => {
+  const h = await setup();
+  await Bun.write(join(h.repo, "docs/ROADMAP.md"), "## Plan\n\n- T1 - Add a\n- T2 - Add b\n");
+  await h.moves.done(task({ branch: "ratchet/t1" }), "Merged.", { notice: "T1 merged." });
+  await h.moves.drop(task({ id: "T2", title: "Add b" }), "You dropped it.", { notice: "Dropped T2." });
+  const roadmap = await Bun.file(join(h.repo, "docs/ROADMAP.md")).text();
+  expect(roadmap).toContain("- **T1 - Add a.** On branch ratchet/t1.");
+  expect(roadmap).toContain("- **T2 - Add b.** Dropped: You dropped it.");
+});
+
+test("a drop saves the task as dropped, says what it was told to, frees the task and closes its PR", async () => {
+  const h = await setup();
+  const t = task({ stage: "review", status: "needs-you", pr: "http://pr/1", branch: "ratchet/t1" });
+  await h.moves.drop(t, "You stopped it at review.", { notice: "Stopped T1.", news: "The user stopped T1 at review.", answered: "dropped: why" });
+  expect(await h.store.load("T1")).toMatchObject({ status: "dropped", note: "You stopped it at review." });
+  expect(h.notices).toEqual(["Stopped T1."]);
+  expect(h.news).toEqual(["[wake] T1: The user stopped T1 at review."]);
+  expect(h.answered).toEqual(["T1 dropped: why"]);
+  expect(h.cleaned).toEqual(["T1"]);
+  expect(h.closed).toEqual(["http://pr/1 ratchet/t1"]);
+  // Without news, the orchestrator isn't woken.
+  await h.moves.drop(task({ id: "T2" }), "The orchestrator dropped it: x", { notice: "The orchestrator dropped T2: x" });
+  expect(h.news).toHaveLength(1);
+});
+
+test("a PR that won't close is noted in the thread, under the task's stage", async () => {
+  const h = await setup({ view: async () => { throw new Error("gh is down"); } });
+  await h.moves.drop(task({ stage: "merge", status: "needs-you", pr: "http://pr/1", branch: "b" }), "You dropped it.", { notice: "Dropped T1." });
+  expect(h.lines).toEqual(["T1 merge: Dropped, but Ratchet couldn't close the PR: gh is down"]);
+});
+
+test("a card ID names its task and kind, and every card gets its own", () => {
+  const a = cardId("T3", "review");
+  const b = cardId("T3", "review");
+  expect(a).not.toBe(b);
+  expect(parseCardId(a)).toEqual({ taskId: "T3", kind: "review" });
+  for (const kind of ["spec", "blocked", "review", "merge"] as const) expect(parseCardId(cardId("T12", kind))).toEqual({ taskId: "T12", kind });
+  expect(cardKind("T2-merge-x")).toBe("merge");
+  expect(parseCardId("T3-other-x")).toBeUndefined();
+  expect(parseCardId("nonsense")).toBeUndefined();
+});
+
+test("restore posts again the card of a task that was waiting, and a restored block counts as told", async () => {
+  const h = await setup();
+  const blocked = task({ status: "blocked", note: "No disk" });
+  h.moves.restore(blocked, []);
+  h.moves.restore(task({ id: "T2", stage: "merge", status: "needs-you", pr: "http://pr/2", note: "risk is high" }), [{ criterion: "1. a", reason: "later" }]);
+  h.moves.restore(task({ id: "T3", stage: "review", status: "needs-you", note: "Review failed" }), []);
+  expect(h.cards.map((c) => [cardKind(c.id), c.title])).toEqual([["blocked", "T1 Add a - blocked"], ["merge", "T2 Add a - PR held for you"], ["review", "T3 Add a - review failed"]]);
+  expect(h.cards[1]!.summary).toContain("Held: risk is high\n\nWaived criteria:");
+  expect(await h.moves.block(blocked, "No disk")).toBe(false);
+});
+
+test("next resolves on the task's first saved state that matches, the current one included", async () => {
+  const h = await setup();
+  const t = task();
+  await h.moves.update(t);
+  expect(await h.moves.next("T1", (x) => x.status === "working")).toMatchObject({ status: "working" });
+  const blocked = h.moves.next("T1", (x) => x.status === "blocked");
+  const other = h.moves.next("T2", (x) => x.status === "blocked");
+  let settled = false;
+  void other.then(() => { settled = true; });
+  await h.moves.update(t, { status: "queued" });
+  await h.moves.block(t, "No disk");
+  // It resolves with the state it matched, after what the move did at once: the card is there.
+  expect(await blocked).toMatchObject({ status: "blocked", note: "No disk" });
+  expect(h.cards).toHaveLength(1);
+  await Bun.sleep(10);
+  expect(settled).toBe(false);
+});
