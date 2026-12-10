@@ -398,3 +398,98 @@ And a `config.json`:
 - `ask`: it tells you in the chat and asks whether to add the issue to the roadmap or make it a task. It does neither until you answer.
 - `roadmap`: it adds the issue to the roadmap with `update_roadmap` and tells you in a line. It creates no task.
 - `task`: it creates a fix task with `create_task` and tells you in a line.
+
+#### Ratchet's own setup
+
+This is the full setup Ratchet uses on its own repo. Copy both files into your project's `.ratchet/`.
+
+`.ratchet/workflow.yaml`:
+
+```yaml
+# Ratchet's lifecycle for Ratchet's own repo.
+# Stages run in order: plan -> spec -> build -> review -> merge.
+
+# Docs any number of tasks may own at once.
+shared:
+  - docs/GLOSSARY.md
+
+# Files a worker may edit outside its owned paths. The task then owns the exact files it changed.
+owned:
+  autoWiden: [test/**, README.md]
+
+done:
+  # Must pass in the task's worktree before review.
+  checks:
+    - bun run test
+    - bun run typecheck
+  # Every task may edit these, and the reviewers check they stay in step.
+  docs: [README.md]
+  # The reviewers judge every task against these, on top of its spec.
+  criteria:
+    - Docs, prompts and UI text are short and plain, with a plain dash, never an em dash.
+    - New behaviour has a test, and nothing is checked against a live agent without saying so.
+
+stages:
+  spec:
+    # Auto approve every spec
+    advance: auto
+  build:
+    implement:
+      agent: claude
+      model: sonnet
+      instructions:
+        rules:
+          always: [Follow AGENTS.md]
+          never: [Weaken or delete a test to make it pass]
+  review:
+    # One review. If it wants changes, the worker fixes them once and the PR waits for you.
+    maxReviews: 2
+    # Two different agents, for a real second opinion.
+    reviewers:
+      - agent: claude
+        model: sonnet
+      - agent: claude
+        model: opus
+
+  # Ratchet merges low-risk PRs itself once CI's check passes.
+  # Changes to how Ratchet guards, merges or prompts its agents always wait for you.
+  merge:
+    maxRisk: low
+    maxLines: 400
+    perRun: 3
+    required: [check]
+    protect:
+      - ".github/**"
+      - ".ratchet/**"
+      - "package.json"
+      - "bun.lock"
+      - "AGENTS.md"
+      - "prompts/**"
+      - "src/guard/**"
+      - "src/merge/**"
+      - "src/acp/**"
+      - "docs/adr/**"
+```
+
+`.ratchet/config.json`:
+
+```json
+{
+  "orchestrator": {
+    "agent": "claude",
+    "model": "opus",
+    "foundIssues": "task"
+  },
+  "budget": {
+    "task": 1000000000,
+    "run": 1000000000000
+  },
+  "workers": {
+    "max": 2
+  }
+}
+```
+
+For another repo, change the `done.checks` commands, the `merge.protect` paths and the `merge.required` check name (`check` is this repo's CI job).
+
+A top-level `merge:` block is also read, and `stages.merge` wins when both are set.
