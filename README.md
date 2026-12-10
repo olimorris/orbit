@@ -224,12 +224,15 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 | `/reload` | Start Ratchet again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
-| `/mcp` | List the MCP servers you've added to the orchestrator |
+| `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
 | `/mcp add <name> <url or command>` | Add an MCP server. The orchestrator starts a fresh conversation |
+| `/mcp agent on` or `off` | Let the orchestrator use the agent's own MCP servers too. Off by default. The orchestrator starts a fresh conversation |
 | `/keys` | Show every key |
 | `/quit` | Quit Ratchet |
 
 `/mcp add` takes an `http://` or `https://` URL, or else a stdio command with its arguments. Quotes keep an argument with spaces together. It saves the server to `orchestrator.mcpServers` in `~/.config/ratchet/config.json`, replacing one of the same name. It writes nothing when the line is incomplete, the name is `ratchet`, a URL has extra arguments, the command doesn't exist, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. To remove or edit a server, edit the file.
+
+The agent's own MCP servers are the ones you set up in the agent itself: for Claude Code, those in `~/.claude.json`, the repo's `.mcp.json` and your claude.ai connectors. Ratchet leaves them out by default, because they cost tokens in every session. `/mcp agent on` gives all of them to the orchestrator, never a chosen few. Workers, spec agents and reviewers never get them, and Claude's plugins stay off either way. Codex keeps its own MCP servers whatever the setting says. Ratchet's read-only guard covers files and commands, not MCP tools: a Claude orchestrator can call any tool on these servers, including ones that send or change things. The command saves `orchestrator.agentMcpServers` to `~/.config/ratchet/config.json`. It writes nothing when the line isn't `on` or `off`, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. A value that's already set changes nothing.
 
 Picking one of the orchestrator's sends `/name args` to it as your message. Ratchet's commands win a name clash.
 
@@ -327,11 +330,13 @@ Claude and Codex are the only agents. If any role or `defaultAgent` names anothe
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
-Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, or a bad MCP server. `ratchet doctor` warns about each, and the chat says so at launch.
+Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch.
 
 The orchestrator can recreate a task that needs a fresh start (`recreate_task`). The copy starts from main, its worker can read the old branch with git, and tasks waiting on the old task wait on the copy.
 
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
+
+`orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `ratchet doctor` says which it is.
 
 A short `workflow.yaml`:
 

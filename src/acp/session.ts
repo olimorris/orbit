@@ -26,6 +26,9 @@ export type AgentCommand = { name: string; desc: string };
 
 export type AgentKind = "claude" | "codex";
 
+/** Whether this agent can keep its own MCP servers in a session Ratchet starts. */
+export const keepsAgentMcp = (kind: AgentKind) => kind === "claude" || kind === "codex";
+
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
 export type McpServer =
   | { name: string; url: string; headers?: Record<string, string>; command?: undefined }
@@ -75,6 +78,11 @@ export type SessionOptions = {
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
    */
   lean?: boolean;
+  /**
+   * Keep the agent's own MCP servers in a lean session. Claude then loads the servers in its own config and its claude.ai
+   * connectors, and its plugins stay off. Codex keeps its own anyway. An agent that can't (see keepsAgentMcp) never starts.
+   */
+  agentMcp?: boolean;
   /** MCP servers the agent can call. */
   mcp?: McpServer[];
   /** Run without the terminal's identity, so the agent can't act on the tab Ratchet runs in. Workers and reviewers are headless. */
@@ -197,14 +205,16 @@ const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: strin
   choose(session, { id: kind === "codex" ? "reasoning_effort" : "effort", noun: "effort", plural: "efforts" }, effort);
 
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
+  // Fails closed, before anything is spawned.
+  if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A Codex session that must not edit is also denied every permission request that would, behind its sandbox.
   const readOnly = opts.readOnly || (kind === "codex" && opts.access === "read-only");
   // The packages export only their library, so run the bin installed beside Ratchet, whatever the cwd.
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
-  // A lean Claude session leaves out the claude.ai connectors too.
-  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
+  // A lean Claude session leaves out the claude.ai connectors too, unless it keeps the agent's own MCP servers.
+  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
   const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: opts.cwd, env });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
@@ -241,7 +251,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const options: Record<string, unknown> = {};
       const settings = { ...opts.settings };
       if (opts.lean ?? true) {
-        options.strictMcpConfig = true;
+        if (!opts.agentMcp) options.strictMcpConfig = true;
         const off = await userPlugins();
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }

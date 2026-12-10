@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem } from "../tasks/git.ts";
-import type { AgentKind, OfferedOption, Probed } from "../acp/session.ts";
+import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
@@ -55,7 +55,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   group = "Agents";
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
-  try { roles = rolesOf(await loadWorkflow(repo, home), await loadSettings(repo, home)); } catch {}
+  let orchestrator: Settings["orchestrator"] | undefined;
+  try {
+    const settings = await loadSettings(repo, home);
+    orchestrator = settings.orchestrator;
+    roles = rolesOf(await loadWorkflow(repo, home), settings);
+  } catch {}
   const claude = await exec(["claude", "auth", "status"], repo);
   let auth: { loggedIn?: boolean; authMethod?: string } = {};
   try { auth = JSON.parse(claude.out); } catch {}
@@ -115,6 +120,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       }
       const kept = ref.agent === "codex" ? `sandbox mode ${access}` : "Ratchet's hook";
       add(!problems.length, label, `${shown} · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
+    }
+    // Whether the orchestrator keeps its agent's own MCP servers. An agent that can't never starts with the setting on.
+    if (orchestrator && isAgent(orchestrator.agent)) {
+      const on = orchestrator.agentMcpServers === true;
+      const ok = !on || keepsAgentMcp(orchestrator.agent);
+      add(ok, "Agent MCP", `${on ? "on" : "off"} · the orchestrator keeping its agent's own MCP servers`,
+        ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
     }
     // Pasted images go to the orchestrator and the spec agent. An agent that can't take them is a warning: messages with images are refused, the rest works.
     for (const [kind, takes] of images) {

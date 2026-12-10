@@ -44,7 +44,7 @@ export type FoundIssues = "ask" | "roadmap" | "task";
 export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === "task" ? v : "roadmap");
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; foundIssues?: FoundIssues };
+  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -207,9 +207,22 @@ export function addMcpServer(repo: string, server: McpServer, home = homedir()):
   const mine = mySettings(home);
   const list: any[] = Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : [];
   mine.orchestrator = { ...mine.orchestrator, mcpServers: [...list.filter((s) => s?.name !== server.name), server] };
+  writeMine(home, mine);
+  return mergeServers(team, mine);
+}
+
+/** Saves orchestrator.agentMcpServers to the personal config, keeping its other keys. */
+export function setAgentMcpServers(repo: string, on: boolean, home = homedir()) {
+  // As above: a team file that doesn't parse stops this too.
+  teamSettings(repo);
+  const mine = mySettings(home);
+  mine.orchestrator = { ...mine.orchestrator, agentMcpServers: on };
+  writeMine(home, mine);
+}
+
+function writeMine(home: string, mine: object) {
   mkdirSync(dirname(personalConfig(home)), { recursive: true });
   writeFileSync(personalConfig(home), JSON.stringify(mine, null, 2) + "\n");
-  return mergeServers(team, mine);
 }
 
 export async function loadSettings(repo: string, home = homedir()): Promise<Settings> {
@@ -223,7 +236,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
@@ -285,6 +298,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     try { c = read(); } catch {}
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
+    const own = c.orchestrator?.agentMcpServers;
+    if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
     const list = c.orchestrator?.mcpServers;
     if (list === undefined || list === null) continue;
     if (!Array.isArray(list)) { skip(shown, "orchestrator.mcpServers isn't a list, so it's skipped."); continue; }

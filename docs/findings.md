@@ -117,6 +117,8 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - Measured 6 Dec 2026, Claude Sonnet, one-line prompt in the test repo: 23.8k tokens counted with the user's full setup, 17.3k lean (no plugins, MCP servers or claude.ai connectors). The rest is Claude Code's own prompt and tools, rules and the skills list.
 - Most MCP tools load on demand, so MCP servers cost less than their tool count suggests. The plugins' session-start hooks and skills cost more.
 - `strictMcpConfig` keeps the MCP servers passed over ACP. Turning a plugin off takes `enabledPlugins: { id: false }` in the session's settings, one entry per plugin the user turned on.
+- Leaving out `strictMcpConfig` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` is all it takes for claude-agent-acp to load the user's own servers and claude.ai connectors, beside the ones passed over ACP (live, 10 Dec 2026). Not every configured one showed up: one server in `~/.claude.json` and some once-connected connectors were missing from the model's list, with no error to Ratchet.
+- A shell inside Claude Code already has `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and agents inherit Ratchet's environment. A Ratchet started from one has no connectors even with `orchestrator.agentMcpServers` on. Unset it for live tests.
 
 ## Terminal status
 
