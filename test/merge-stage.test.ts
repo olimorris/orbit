@@ -1,0 +1,227 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultWorkflow } from "../src/config/workflow.ts";
+import type { Card, Listener } from "../src/tasks/engine.ts";
+import { Moves, cardKind } from "../src/tasks/moves.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import type { Forge, PrView } from "../src/merge/forge.ts";
+import type { MergeConfig } from "../src/merge/gate.ts";
+import { MergeStage, type MergeWork } from "../src/merge/stage.ts";
+import { githubOrigin } from "./fixtures/origin.ts";
+
+// The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine.
+setDefaultTimeout(30_000);
+
+const dirs: string[] = [];
+afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
+const tmp = async (name: string) => { const d = await mkdtemp(join(tmpdir(), name)); dirs.push(d); return d; };
+
+const PR = "https://example.test/pr/1";
+
+/** A repo on the task's branch, one commit ahead of main, both pushed to a local bare origin that passes for GitHub. */
+async function repoAtMerge() {
+  const repo = await tmp("ratchet-stage-");
+  const bare = await tmp("ratchet-stage-origin-");
+  await $`git init -q --bare -b main`.cwd(bare).quiet();
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
+  await githubOrigin(repo, bare);
+  await $`git push -q origin main && git checkout -qb ratchet/t1 && echo a > a.txt && git add . && git commit -qm "feat: add a" && git push -q -u origin ratchet/t1`.cwd(repo).quiet();
+  const base = (await $`git rev-parse main`.cwd(repo).text()).trim();
+  return { repo, base };
+}
+
+type Setup = {
+  merge?: Partial<MergeConfig>;
+  /** ci's state on the PR, given the reruns so far. */
+  ci?: (reruns: number) => "pass" | "fail";
+  /** ci's state on main. Unset, the forge can't read main's checks. */
+  main?: () => "pass" | "fail";
+  view?: (pr: string) => Partial<PrView>;
+  unconflict?: (task: Task) => Promise<string | undefined>;
+};
+
+async function setup(o: Setup = {}) {
+  const { repo, base } = await repoAtMerge();
+  const store = new TaskStore(repo);
+  const cards: Card[] = [];
+  const thread: string[] = [];
+  const notices: string[] = [];
+  const news: string[] = [];
+  const on: Listener = {
+    task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
+    thread: (id, text) => thread.push(`${id}: ${text}`), update: (text) => news.push(text),
+  };
+  const calls = { reruns: 0, merged: [] as string[], opened: 0 };
+  const forge: Forge = {
+    open: async () => { calls.opened++; return PR; },
+    view: async (_c, pr) => ({ state: calls.merged.includes(pr) ? "MERGED" : "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }], ...o.view?.(pr) }),
+    required: async () => ["ci"],
+    merge: async (_c, pr) => { calls.merged.push(pr); return undefined; },
+    close: async () => undefined,
+    rerun: async () => { calls.reruns++; return undefined; },
+    failures: async () => "FAILING OUTPUT",
+    ...(o.main ? { branchChecks: async () => ({ sha: "mainsha", checks: [{ name: "ci", state: o.main!() }] }) } : {}),
+  };
+  const moves = new Moves({ repo, store, on, forge, cleanUp: async () => {} });
+  /** What the merge stage asked of the engine, in order. */
+  const asked: string[] = [];
+  let made = 1;
+  const work: MergeWork = {
+    commit: async (t) => { asked.push(`commit ${t.id}`); },
+    rebase: async () => true,
+    checkRebased: async () => {},
+    unconflict: async (t, b) => { asked.push(`unconflict ${t.id} ${b}`); return o.unconflict?.(t); },
+    unchecked: async () => [],
+    sendBack: async (t, checks, output) => {
+      asked.push(`sendBack ${t.id} ${checks.join(",")} ${output}`);
+      await moves.update(t, { checkSentBack: true, gate: undefined });
+    },
+    block: async (t, note) => { asked.push(`block ${t.id}`); await moves.block(t, note); },
+    release: (id) => { asked.push(`release ${id}`); },
+    createTask: async (input, mark) => {
+      const t: Task = { id: `T${++made}`, title: input.title, stage: "spec", status: "working", owned: input.owned, ...mark };
+      await store.save(t);
+      await store.write(t.id, "brief.md", input.brief);
+      return t;
+    },
+    done: async (t) => { asked.push(`done ${t.id}`); },
+    merged: async (t, b, sha) => { asked.push(`merged ${t.id} ${b} ${sha}`); },
+  };
+  /** The reload's counts the merge stage keeps. Every opening is matched by an opened. */
+  const reload = { opening: new Set<string>(), atMerge: [] as string[], tidying: 0 };
+  const stage = new MergeStage({
+    repo, store, moves, forge, on, work, checkWait: { total: 0, every: 1 },
+    workflow: { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge } },
+    reload: {
+      atMerge: (id) => reload.atMerge.push(id),
+      opening: (id) => { reload.opening.add(id); },
+      opened: (id) => { reload.opening.delete(id); },
+      tidying: () => { reload.tidying++; return () => { reload.tidying--; }; },
+      draining: () => false,
+      paused: () => false,
+    },
+  });
+  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low" };
+  await store.save(task);
+  const load = async (id = "T1") => (await store.load(id))!;
+  return { repo, store, stage, task, load, calls, asked, reload, cards, thread, notices, news };
+}
+
+const mergeCards = (cards: Card[]) => cards.filter((c) => cardKind(c.id) === "merge");
+
+test("a PR the gate passes is merged, and the engine updates and frees the task", async () => {
+  const h = await setup();
+  await h.stage.run(h.task);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Ratchet: the merge gate passed." });
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.asked).toEqual(["commit T1", "merged T1 main abc123"]);
+  // A reload doesn't wait for the flow, waited while the PR updated, and waited for the tidy after the merge.
+  expect(h.reload).toEqual({ opening: new Set(), atMerge: ["T1"], tidying: 0 });
+  expect(h.notices).toContain(`T1 merged: ${PR}`);
+});
+
+test("a PR the gate holds waits for you with its evidence, and gives up its worker slot", async () => {
+  const h = await setup({ merge: { maxRisk: "none" } });
+  await h.stage.run(h.task);
+  const t = await h.load();
+  expect(t.status).toBe("needs-you");
+  expect(t.gate?.reasons).toEqual([{ why: "user-merges" }]);
+  expect(mergeCards(h.cards)).toHaveLength(1);
+  expect(h.calls.merged).toEqual([]);
+  expect(h.asked).toContain("release T1");
+});
+
+test("a held PR you approve merges without the gate", async () => {
+  const h = await setup({ merge: { maxRisk: "none" } });
+  await h.stage.run(h.task);
+  await h.stage.run(await h.load(), { why: "approved" });
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Ratchet, as you approved." });
+  expect(h.calls.merged).toEqual([PR]);
+});
+
+test("a failed check is rerun, and merges once it passes", async () => {
+  const h = await setup({ ci: (n) => (n < 1 ? "fail" : "pass") });
+  await h.stage.run(h.task);
+  expect(h.calls.reruns).toBe(1);
+  expect(h.calls.merged).toEqual([PR]);
+  expect((await h.load()).checkReruns).toEqual({ head: "abc123", count: 1 });
+  expect(h.thread).toContain("T1: Reran failed check ci (rerun 1 of 1).");
+  expect(h.asked.some((a) => a.startsWith("sendBack"))).toBe(false);
+});
+
+test("a check that fails again after its rerun goes back to the worker once, then the PR waits for you", async () => {
+  const h = await setup({ ci: () => "fail" });
+  await h.stage.run(h.task);
+  expect(h.calls.reruns).toBe(1);
+  expect(h.asked).toContain("sendBack T1 ci FAILING OUTPUT");
+  expect(mergeCards(h.cards)).toEqual([]);
+  // The worker's fix comes back with the same head, and ci still fails: no second rerun or send-back.
+  await h.stage.run(await h.load());
+  expect(h.calls.reruns).toBe(1);
+  expect(h.asked.filter((a) => a.startsWith("sendBack"))).toHaveLength(1);
+  expect((await h.load()).status).toBe("needs-you");
+  expect(mergeCards(h.cards)).toHaveLength(1);
+  expect(h.calls.merged).toEqual([]);
+});
+
+test("a check that also fails on main creates a fix task and holds the PR for it, with no card", async () => {
+  const h = await setup({ ci: () => "fail", main: () => "fail" });
+  await h.stage.run(h.task);
+  const fix = await h.load("T2");
+  expect(fix).toMatchObject({ mainFix: true, owned: [], title: "Fix the broken main: ci" });
+  expect(await h.store.read("T2", "brief.md")).toContain("mainsha");
+  expect(await h.load()).toMatchObject({ status: "working", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
+  expect(h.asked.some((a) => a.startsWith("sendBack"))).toBe(false);
+  expect(h.cards).toEqual([]);
+  expect(h.notices.some((n) => n.includes("created T2"))).toBe(true);
+});
+
+test("while a fix task is open, a PR the gate passes waits for it instead of merging", async () => {
+  const h = await setup();
+  await h.store.save({ id: "T2", title: "fix", stage: "build", status: "working", owned: [], mainFix: true });
+  await h.stage.run(h.task);
+  expect(h.calls.merged).toEqual([]);
+  expect(await h.load()).toMatchObject({ status: "working", heldBy: "T2" });
+});
+
+test("once the fix task merges, the held PR is brought up to date and goes through the gate again", async () => {
+  let broken = true;
+  const h = await setup({ ci: () => (broken ? "fail" : "pass"), main: () => (broken ? "fail" : "pass") });
+  await h.stage.run(h.task);
+  expect((await h.load()).heldBy).toBe("T2");
+  broken = false;
+  const fix = { ...(await h.load("T2")), status: "done" as const };
+  await h.store.save(fix);
+  await h.stage.release(fix);
+  expect(h.asked).toContain("unconflict T1 main");
+  expect(await h.load()).toMatchObject({ status: "done" });
+  expect((await h.load()).heldBy).toBeUndefined();
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.thread).toContain("T1: T2 merged. Bringing this PR up to main and running the merge gate again.");
+});
+
+test("a PR that conflicts at the gate is rebased by the engine once, then merged", async () => {
+  let rebased = false;
+  let looks = 0;
+  const h = await setup({
+    // The PR is fine when it's updated, and conflicts by the time the gate looks.
+    view: () => (looks++ === 0 ? {} : rebased ? { sha: "def456", mergeable: "MERGEABLE" } : { mergeable: "CONFLICTING" }),
+    unconflict: async () => { rebased = true; return "def456"; },
+  });
+  await h.stage.run(h.task);
+  expect(h.asked.filter((a) => a.startsWith("unconflict"))).toEqual(["unconflict T1 main"]);
+  expect(h.stage.flow("T1")?.path).toBe("gate");
+  expect(h.calls.merged).toEqual([PR]);
+});
+
+test("a failure blocks the task at merge, and leaves no reload waiting", async () => {
+  const h = await setup();
+  await h.store.save({ ...h.task, worktree: join(h.repo, "gone") });
+  await h.stage.run({ ...h.task, worktree: join(h.repo, "gone") });
+  expect(await h.load()).toMatchObject({ stage: "merge", status: "blocked" });
+  expect((await h.load()).note).toStartWith("Couldn't update the PR.");
+  expect(h.reload.opening.size).toBe(0);
+});
