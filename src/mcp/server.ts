@@ -4,7 +4,7 @@ import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
-import { STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
+import { RUN_CHECKS_TOOL, STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
 /**
@@ -248,7 +248,7 @@ function stageTools(grant: Grant): Tool[] {
       required: def.required,
       stage: true,
       async run(args: Args) {
-        const r = grant.submit(name, args);
+        const r = name === RUN_CHECKS_TOOL ? await grant.runChecks(args) : grant.submit(name, args);
         if (!r.ok) throw new Error(r.error);
         return r.text;
       },
@@ -294,7 +294,7 @@ export function createServer(engine: Engine, store: TaskStore, scope: "all" | "k
         const tool = list.find((t) => t.name === params.name);
         // A stage agent calling another stage's tool is told which one is its own.
         if (!tool && grant && params.name in STAGE_TOOLS) {
-          const r = grant.submit(params.name, params.arguments);
+          const r = params.name === RUN_CHECKS_TOOL ? await grant.runChecks(params.arguments) : grant.submit(params.name, params.arguments);
           return text(r.ok ? "" : r.error, true);
         }
         if (!tool) throw new RpcError(-32602, `unknown tool: ${params.name}`);

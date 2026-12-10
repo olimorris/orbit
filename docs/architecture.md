@@ -62,7 +62,7 @@ Ratchet serves its tools as one MCP server on localhost (`src/mcp/server.ts`). T
 | Path | Who gets it | Tools |
 |---|---|---|
 | `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks` and the knowledge tools |
-| `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools |
+| `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
 
 Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
@@ -91,7 +91,8 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 |---|---|---|
 | An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
-| A check | It waits for the command to exit. The check runs in its own session, with no terminal. | `checks.minutes`, 15 by default |
+| A check | It waits for a free slot, then for the command to exit. Every check goes through one set of slots in the engine (`src/tasks/checks.ts`): the spec's, a build step's, a worker's `run_checks` and the done checks at hand-in. The check runs in its own session, with no terminal, under `nice`. | `checks.minutes`, 15 by default, from when it gets a slot. `checks.concurrency` slots, 1 by default |
+| A worker's `run_checks` | The tool call waits up to 45 seconds for the run. Then it answers that the checks are still running, and the next call waits on the same run. | 45 seconds a call, so no agent's tool call times out |
 | A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |

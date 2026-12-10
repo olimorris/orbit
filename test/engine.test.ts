@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
@@ -2089,4 +2089,30 @@ test("with no done.docs, the owned paths and the review prompt are unchanged", a
   const { owned, prompt } = await reviewedWith([]);
   expect(owned).toEqual(["src"]);
   expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n\n## Checks");
+});
+
+// A worker that ran run_checks and passed, then handed in without changing anything, doesn't have the checks run again.
+test("a hand-in after a passing run_checks on the same files doesn't run the checks again", async () => {
+  const repo = await tempRepo();
+  const agents: StartAgent = async (o) => ({
+    async prompt(text: string) {
+      if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"], "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+      if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
+      else {
+        await $`echo x >> a.txt`.cwd(o.cwd);
+        expect((await callTool(o, "run_checks", {})).text).toContain("All 1 checks passed");
+        await callTool(o, "submit_build", { summary: "Done." });
+      }
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
+  });
+  // The check counts its runs outside the worktree, so counting doesn't change what it checks.
+  const count = join(await mkdtemp(join(tmpdir(), "ratchet-count-")), "runs");
+  const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, [], { done: { ...defaultWorkflow.done, checks: [`echo ran >> ${count}`] } });
+  const task = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await until(() => h.tasks.get(task.id)?.stage === "review" || h.tasks.get(task.id)?.stage === "merge" || h.tasks.get(task.id)?.status === "blocked", 20_000);
+  expect(h.tasks.get(task.id)?.status).not.toBe("blocked");
+  expect((await readFile(count, "utf8")).trim().split("\n")).toEqual(["ran"]);
 });

@@ -312,7 +312,7 @@ export async function startRuntime(opts: {
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkConcurrency: settings.checks.concurrency }, undefined, undefined, inFlight);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
   // MCP calls the supervisor delivered and Ratchet hasn't answered yet.

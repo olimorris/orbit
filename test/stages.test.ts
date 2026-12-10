@@ -102,7 +102,7 @@ test("a link works for one session only: wrong, closed or made-up tokens are ref
   const { open, mcp, engine } = await server();
   const grant = open("implement");
   const ok = await rpc(grant.url, "tools/list");
-  expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "run_checks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   const wrong = await fetch(mcp.url.replace(/\/mcp$/, "/stage/not-a-token"), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
   expect(wrong.status).toBe(404);
   expect(((await wrong.json()) as any).error.message).toContain("isn't open");
@@ -121,7 +121,7 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   expect(await tools("spec")).toEqual(["submit_spec", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("research")).toEqual(["submit_research", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("design")).toEqual(["submit_design", "report_blocked", "report_progress", ...knowledge]);
-  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", "run_checks", ...knowledge]);
   expect(await tools("review")).toEqual(["submit_verdict", "report_blocked", "report_progress", ...knowledge]);
   // Every tool carries alwaysLoad, so Claude Code doesn't defer its schema.
   const first = (await rpc(open("review").url, "tools/list")).result.tools[0];
@@ -339,4 +339,23 @@ test("report_progress leaves the hand-in as it was, and refuses empty text", asy
   grant.expect();
   const refused = grant.submit("report_progress", { text: " \n " });
   expect(refused.ok ? "" : refused.error).toContain("text can't be empty");
+});
+
+// A worker runs the checks through run_checks. Only a worker has it, only during its turn, and it never counts as a hand-in.
+test("run_checks is a worker's, answers with the checks' result, and isn't a hand-in", async () => {
+  const { open, engine } = await server();
+  engine.stages.onRunChecks = async () => "All 1 checks passed.";
+  const worker = open("implement");
+  const so = { mcp: [{ name: "ratchet", url: worker.url }] };
+  worker.take();
+  expect((await callTool(so, "run_checks", {})).text).toContain("isn't waiting");
+  worker.expect();
+  const ran = await callTool(so, "run_checks", {});
+  expect(ran).toMatchObject({ isError: false, text: "All 1 checks passed." });
+  expect(worker.take()).toBeUndefined();
+  const reviewer = open("review");
+  reviewer.expect();
+  const refused = await callTool({ mcp: [{ name: "ratchet", url: reviewer.url }] }, "run_checks", {});
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("Only a worker runs the checks");
 });

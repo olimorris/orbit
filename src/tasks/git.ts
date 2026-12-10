@@ -265,10 +265,11 @@ export const CHECK_MINUTES = 15;
 
 /**
  * Runs a check. It runs in a session of its own, with no terminal, so nothing it starts can be paused by Ratchet's
- * terminal, and its process group can be stopped whole. Past `minutes` it's stopped and fails.
+ * terminal, and its process group can be stopped whole. Past `minutes` it's stopped and fails. It runs at a lower
+ * priority, so the agents and the TUI stay quick while a test suite runs. Call it through Checks, which limits how many run at once.
  */
 export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
-  const p = Bun.spawn(["sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  const p = Bun.spawn(["nice", "-n", "10", "sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   runningChecks.add(p.pid);
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stopGroup(p.pid); }, minutes * 60_000);

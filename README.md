@@ -392,11 +392,15 @@ And a `config.json`:
   "budget": { "task": 2000000, "run": 20000000 },
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
-  "checks": { "minutes": 15 }
+  "checks": { "minutes": 15, "concurrency": 1 }
 }
 ```
 
 `checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
+
+`checks.concurrency` is how many checks run at once, across every task. The default is 1, so two workers never run two test suites side by side. A check waits for a free slot, and its minutes start when it gets one. Checks run at a lower priority (`nice`), so the agents and the TUI stay quick. Your personal file wins.
+
+A worker runs the checks with its `run_checks` tool, not by itself. It runs the same `done.checks` Ratchet runs at hand-in, in the same slots. When they pass and the worker changes nothing more, Ratchet doesn't run them again at hand-in.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
 

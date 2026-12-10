@@ -130,7 +130,7 @@ One of the three parts of the **Build** stage: research, design, implement.
 _Avoid_: sub-stage
 
 **Check**:
-A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**.
+A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**. Ratchet runs every check command, a fixed number at once (`checks.concurrency`). A **Worker** runs them through its `run_checks` tool.
 _Avoid_: gate, test (a test is one kind of check)
 
 **Grant**:

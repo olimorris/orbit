@@ -14,6 +14,7 @@ import { Moves, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
+import { Checks } from "./checks.ts";
 import { spent, type Task, type TaskStore } from "./store.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
@@ -144,6 +145,8 @@ export class Engine {
   private fallen = new Set<string>();
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
+  /** Runs every check, a fixed number at once across all tasks. */
+  private checks: Checks;
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
   readonly moves: Moves;
 
@@ -154,7 +157,7 @@ export class Engine {
     private startAgent: StartAgent,
     private on: Listener,
     private prompts: { worker: string; reviewer: string; spec?: string },
-    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkConcurrency?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -173,7 +176,13 @@ export class Engine {
       reload: this.reload,
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
+    this.checks = new Checks({ minutes: limits.checkMinutes, concurrency: limits.checkConcurrency });
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
+    this.stages.onRunChecks = async (grant) => {
+      const task = await this.store.load(grant.task);
+      if (!task?.worktree) return "This task has no worktree, so there's nothing to check.";
+      return this.checks.forWorker(task.id, task.worktree, this.workflow.done.checks);
+    };
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
     // Every session is tracked, so ratchet halt can stop them all.
     const start = this.startAgent;
@@ -677,13 +686,8 @@ export class Engine {
         const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
         if (await this.pastSpec(task.id)) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
-        const problems: string[] = [];
-        const ran: { cmd: string; ok: boolean; output: string }[] = [];
-        for (const c of spec.checks) {
-          const r = await git.runCheck(this.repo, c, task.id, this.limits.checkMinutes);
-          ran.push({ cmd: c, ...r });
-          if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
-        }
+        const ran = await this.checks.run(this.repo, spec.checks, task.id);
+        const problems = ran.filter((r) => !r.ok).map((r) => `\`${r.cmd}\` failed:\n${r.output}`);
         await this.saveFailure(task, ran);
         if (!problems.length) break;
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
@@ -1074,13 +1078,8 @@ export class Engine {
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(name === "research" ? v.notes : v.design).trim();
-        const problems: string[] = [];
-        const ran: { cmd: string; ok: boolean; output: string }[] = [];
-        for (const c of step.checks) {
-          const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
-          ran.push({ cmd: c, ...r });
-          if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
-        }
+        const ran = await this.checks.run(task.worktree!, step.checks, task.id);
+        const problems = ran.filter((r) => !r.ok).map((r) => `\`${r.cmd}\` failed:\n${r.output}`);
         await this.saveFailure(task, ran);
         if (!problems.length) return result;
         if (round >= MAX_ROUNDS) throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
@@ -1366,12 +1365,12 @@ export class Engine {
     const allowed = [...extra, ...(await this.rebases.unchecked(task)), ...(await this.rebases.resolvedOutside(task))];
     const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned) && !allowed.includes(f));
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
-    const ran: { cmd: string; ok: boolean; output: string }[] = [];
-    for (const c of this.workflow.done.checks) {
-      const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
-      ran.push({ cmd: c, ...r });
-      if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
-    }
+    const commands = this.workflow.done.checks;
+    // The worker's own run_checks passed on exactly these files, so the commands don't run twice.
+    const reused = commands.length > 0 && (await this.checks.stillPassing(task.id, task.worktree!, commands));
+    if (reused) log("check", "reused", { commands }, task.id);
+    const ran = reused ? commands.map((cmd) => ({ cmd, ok: true, output: "" })) : await this.checks.run(task.worktree!, commands, task.id);
+    for (const r of ran) if (!r.ok) problems.push(`\`${r.cmd}\` failed:\n${r.output}`);
     await this.saveFailure(task, ran, outside.length ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}` : undefined);
     return problems;
   }
