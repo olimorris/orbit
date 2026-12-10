@@ -33,7 +33,7 @@ test("a PR no reviewer gave a verdict on is held, even when every other rule pas
   expect(mergeGate(ok({ reviewed: false }, { maxRisk: "high" }))).toEqual({ verdict: "hold", reasons: [{ why: "no-review" }] });
   expect(why(ok({ reviewed: false }, { maxRisk: "none" }))).toEqual(["user-merges", "no-review"]);
   expect(why(ok({ reviewed: false }, { problem: "merge: is wrong" }))).toEqual(["bad-config", "no-review"]);
-  expect(holdText([{ why: "no-review" }])).toBe("Held for you: no reviewer gave a verdict on it.");
+  expect(held([{ why: "no-review" }])).toStartWith("### Held because\n- no reviewer gave a verdict on it\n\n");
 });
 
 test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {

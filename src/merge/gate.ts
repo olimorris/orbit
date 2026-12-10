@@ -208,8 +208,7 @@ export function reasonText(r: Reason): string {
 }
 
 /** What you can do about one rule that held a PR. */
-// "no-review" is named so this stays exhaustive beside the change that adds that reason.
-export function tryText(r: Reason | { why: "no-review" }): string {
+export function tryText(r: Reason): string {
   switch (r.why) {
     case "halted": return "Run `ratchet halt --lift`, then merge it. Nothing merges while halted.";
     case "bad-config": return "Fix the `merge:` block in .ratchet/workflow.yaml. Read this PR and merge it yourself.";
