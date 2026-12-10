@@ -14,7 +14,8 @@ export type AgentRef = { agent: "claude" | "codex"; model?: string; effort?: str
 /** A build step that runs before implement. Read-only: it hands the next step a written result. */
 export type Step = AgentRef & { instructions?: string; checks: string[] };
 export type Workflow = {
-  done: { checks: string[]; criteria: string[] };
+  /** docs: docs every task must keep in step. Each task owns them, they're shared, and the reviewers check them. */
+  done: { checks: string[]; criteria: string[]; docs: string[] };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
   spec: AgentRef & { advance: "auto" | "approve"; instructions?: string; checks: string[] };
   /** Build steps not set in workflow.yaml are skipped. */
@@ -52,7 +53,7 @@ export type Settings = {
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 export const defaultWorkflow: Workflow = {
-  done: { checks: [], criteria: [] },
+  done: { checks: [], criteria: [], docs: [] },
   spec: { agent: "claude", advance: "approve", checks: [] },
   implement: { agent: "claude" },
   reviewers: [{ agent: "claude" }, { agent: "claude" }],
@@ -121,6 +122,11 @@ export async function loadSpecTemplate(repo: string, home = homedir()): Promise<
   return (await readIf(join(repo, ".ratchet/spec.md"))) ?? (await readIf(join(home, ".config/ratchet/spec.md"))) ?? defaultSpecTemplate;
 }
 
+/** The paths that never make two tasks clash: the shared docs, and the docs every task keeps in step. */
+export const neverClash = (w: Workflow): string[] => [...w.shared, ...w.done.docs];
+
+const textsOf = (raw: unknown[]): string[] => raw.filter((p): p is string => typeof p === "string");
+
 const positive = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
 
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
@@ -131,7 +137,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const implement = y.stages?.build?.implement ?? {};
   const spare = y.stages?.review?.fallback;
   return {
-    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [] },
+    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docs: Array.isArray(y.done?.docs) ? textsOf(y.done.docs) : defaultWorkflow.done.docs },
     spec: {
       ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? defaultWorkflow.spec.advance,
@@ -149,8 +155,8 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     maxReviews: positive(y.stages?.review?.maxReviews) ? y.stages.review.maxReviews : defaultWorkflow.maxReviews,
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge),
-    shared: Array.isArray(y.shared) ? y.shared.filter((p: unknown): p is string => typeof p === "string") : defaultWorkflow.shared,
-    owned: { autoWiden: Array.isArray(y.owned?.autoWiden) ? y.owned.autoWiden.filter((p: unknown): p is string => typeof p === "string") : [] },
+    shared: Array.isArray(y.shared) ? textsOf(y.shared) : defaultWorkflow.shared,
+    owned: { autoWiden: Array.isArray(y.owned?.autoWiden) ? textsOf(y.owned.autoWiden) : [] },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: y.commits === "plain" ? "plain" : "conventional",
   };
@@ -256,9 +262,10 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const maxReviews = y.stages?.review?.maxReviews;
   if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
     skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
-  if (y.shared !== undefined && y.shared !== null) {
-    if (!Array.isArray(y.shared)) skip(file, "shared isn't a list, so the default is used.");
-    else if (!y.shared.every((p: unknown) => typeof p === "string")) skip(file, "shared holds entries that aren't text, so they're skipped.");
+  for (const [key, list] of [["shared", y.shared], ["done.docs", y.done?.docs]] as const) {
+    if (list === undefined || list === null) continue;
+    if (!Array.isArray(list)) skip(file, `${key} isn't a list, so the default is used.`);
+    else if (textsOf(list).length < list.length) skip(file, `${key} holds entries that aren't text, so they're skipped.`);
   }
   const wide = y.owned?.autoWiden;
   if (wide !== undefined && wide !== null) {

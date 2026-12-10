@@ -85,7 +85,7 @@ async function held(o: Setup) {
     async cancel() {},
     close() {},
   });
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [] } };
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [], docs: [] } };
   const engine = new Engine(repo, workflow, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (_id, text) => thread.push(text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },

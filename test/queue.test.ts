@@ -122,7 +122,7 @@ const gate = () => { let open!: () => void; const p = new Promise<void>((r) => (
 
 test("opening a PR past failed checks commits the worker's changes first", async () => {
   const repo = await repoWith();
-  const h = harness(repo, {}, { workflow: { done: { checks: ["false"], criteria: [] } } });
+  const h = harness(repo, {}, { workflow: { done: { checks: ["false"], criteria: [], docs: [] } } });
   const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.cards.some((c) => c.id.includes("-review-")));
   const saved = (await h.store.load(t.id))!;
@@ -306,6 +306,20 @@ test("tasks that share only GLOSSARY.md run at once", () => {
   expect(overlaps(["GLOSSARY.md"], ["GLOSSARY.md"])).toBe(true);
 });
 
+test("every task owns done.docs, and two tasks sharing only one run at once", async () => {
+  const repo = await repoWith();
+  const hold = gate();
+  const h = harness(repo, { hold: { T1: hold.p, T2: hold.p } }, { workflow: { done: { checks: [], criteria: [], docs: ["README.md"] } } });
+  const a = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
+  const b = await h.engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt", "./README.md"] });
+  expect(a.owned).toEqual(["T1.txt", "README.md"]);
+  expect(b.owned).toEqual(["T2.txt", "./README.md"]);
+  // Both workers are held mid-turn, so both being there means neither waited for the other.
+  await until(() => ["T1", "T2"].every((id) => h.seen.some((s) => s.task === id && s.role === "worker")));
+  hold.open();
+  await until(() => h.status("T1") !== "working" && h.status("T2") !== "working");
+});
+
 type Conflict = { onMain?: Record<string, string>; fix?: Record<string, string>; checks?: string[]; seed?: Record<string, string>; owned?: string[]; land?: (repo: string) => Promise<void>; during?: (cwd: string) => Promise<void>; worker?: Workflow["implement"] };
 
 /** T1 and T2 build at once. T1 lands on main first, so T2's rebase meets it. resolve and fix are what T2's worker writes. */
@@ -322,7 +336,7 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
       for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
       if (prompt.includes("Ratchet is rebasing")) await o.during?.(cwd);
     },
-  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
+  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [], docs: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: o.owned ?? [...Object.keys(files.t2)] });
   // Both own GLOSSARY.md, and both build at once.
