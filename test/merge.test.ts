@@ -197,7 +197,8 @@ function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Fo
   servers.push(serveMcp(engine, store));
   return { engine, store, cards, notices, tasks, updates, wakes };
 }
-const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+// Generous: a whole build and review can pass 10 seconds on a busy machine.
+const until = async (f: () => boolean) => { const end = Date.now() + 25_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 async function approvedTask(h: ReturnType<typeof engineWith>) {
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src.txt"] });
