@@ -1459,6 +1459,7 @@ test("/mcp with arguments is a command, never a message, and / lists it", async 
   await t.mockInput.typeText("/");
   await settle(t);
   expect(t.captureCharFrame()).toContain("list or add the orchestrator's MCP servers");
+  expect(t.captureCharFrame()).toContain("agent on|off");
   await t.mockInput.typeText("mcp add docs https://example.com/mcp");
   t.mockInput.pressEnter();
   await settle(t);

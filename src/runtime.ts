@@ -1,8 +1,8 @@
 import { createModel, recordDecision, recordReply, agentCommand } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
-import { findCommand, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
-import { addMcpServer, checkConfig, loadSettings, loadWorkflow, UnknownAgentError } from "./config/workflow.ts";
+import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
+import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -69,7 +69,7 @@ function readQueue(repo: string): Saved {
 const restartNotice = (files: string[]) =>
   files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Quit and start Ratchet again to use it.` : undefined;
 
-const MCP_USAGE = "Usage: /mcp add <name> <url>, or /mcp add <name> <command> [args...]. /mcp lists them.";
+const MCP_USAGE = "Usage: /mcp add <name> <url>, /mcp add <name> <command> [args...], or /mcp agent on|off. /mcp lists them.";
 
 /**
  * Everything Ratchet does that isn't drawing: config, log, model, engine, MCP server, halt watcher and the
@@ -338,6 +338,8 @@ export async function startRuntime(opts: {
   let sized = false, toldUnsized = false;
   // The servers you added. ACP takes them only when a session starts, so adding one starts a new session.
   let servers: McpServer[] = settings.orchestrator.mcpServers ?? [];
+  // Whether it keeps the agent's own MCP servers too. Only the orchestrator's session ever gets this.
+  let agentMcp = settings.orchestrator.agentMcpServers ?? false;
   const onEvent = (e: ClientEvent) => {
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
     if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else model.stream(e.text); }
@@ -378,6 +380,7 @@ export async function startRuntime(opts: {
     // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.
     headless: true,
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
+    agentMcp,
     onEvent,
   }).then((s) => { if (stopped) s.close(); else orchestrator = s; }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
@@ -479,14 +482,45 @@ export async function startRuntime(opts: {
   /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
   const decide = async (id: string, choice: "approve" | "reject") => { if (!opts.demo) await engine.decide(id, choice); };
 
+  /** Replaces the orchestrator's session. Turns wait on ready, so a message sent now goes to the new one. */
+  const restartOrchestrator = () => {
+    ready = ready.then(async () => {
+      orchestrator?.close();
+      orchestrator = undefined;
+      if (!stopped) await startOrchestrator();
+    });
+  };
+
+  /** /mcp agent on|off. Like adding a server, it saves to your config and starts a fresh orchestrator session. */
+  const agentMcpCommand = (value?: string, extra?: string) => {
+    const refuse = (why: string) => model.notice(why, "bad");
+    if ((value !== "on" && value !== "off") || extra !== undefined) return refuse(MCP_USAGE);
+    const on = value === "on";
+    if (opts.demo) return refuse("The demo can't change MCP servers.");
+    if (reloading) return refuse("Ratchet is reloading. Change it once it's back.");
+    if (!isIdle()) return refuse("The orchestrator is busy, so the setting wasn't changed. Try again when it's idle.");
+    if (on === agentMcp) return model.notice(`The agent's own MCP servers are already ${value}.`);
+    // Saved, it would stop the orchestrator starting, now and on every later launch.
+    if (on && !keepsAgentMcp(settings.orchestrator.agent)) return refuse(`${settings.orchestrator.agent} can't keep its own MCP servers, so the setting wasn't changed.`);
+    try { setAgentMcpServers(opts.cwd, on, home); }
+    catch (e) { logError("engine", "mcp_agent", e); return refuse(`Couldn't change the setting: ${e instanceof Error ? e.message : e}`); }
+    agentMcp = on;
+    log("engine", "mcp_agent", { on });
+    model.notice(`The agent's own MCP servers are ${value}. The orchestrator starts a fresh conversation ${on ? "to get them" : "without them"}.`);
+    restartOrchestrator();
+  };
+
   /**
-   * /mcp in the chat. args is what follows it: nothing lists the added servers, and "add <name> <target...>" saves one
-   * and starts a fresh orchestrator session that has it. It runs without a pause up to the restart, so no turn can start in between.
+   * /mcp in the chat. args is what follows it: nothing lists the added servers, "add <name> <target...>" saves one
+   * and starts a fresh orchestrator session that has it, and "agent on|off" sets whether it keeps the agent's own.
+   * It runs without a pause up to the restart, so no turn can start in between.
    */
   const mcpCommand = (args = "") => {
     const [verb, serverName, target, ...rest] = words(args);
     const refuse = (why: string) => model.notice(why, "bad");
+    if (verb === "agent") return agentMcpCommand(serverName, target);
     if (!verb) {
+      model.notice(`The agent's own MCP servers are ${agentMcp ? "on" : "off"}.`);
       if (!servers.length) return model.notice("No MCP servers added. " + MCP_USAGE);
       for (const s of servers) model.notice(`MCP server ${s.name}: ${s.url || [s.command, ...((s as { args?: string[] }).args ?? [])].join(" ")}`);
       return;
@@ -505,12 +539,7 @@ export async function startRuntime(opts: {
     catch (e) { logError("engine", "mcp_add", e); return refuse(`Couldn't add ${serverName}: ${e instanceof Error ? e.message : e}`); }
     log("engine", "mcp_added", { name: serverName });
     model.notice(`Added the MCP server ${serverName}. The orchestrator starts a fresh conversation to get it.`);
-    // Turns wait on ready, so a message sent now goes to the new session.
-    ready = ready.then(async () => {
-      orchestrator?.close();
-      orchestrator = undefined;
-      if (!stopped) await startOrchestrator();
-    });
+    restartOrchestrator();
   };
 
   return {

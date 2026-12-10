@@ -47,7 +47,7 @@ export type AppProps = {
 
 /** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
 const keys = BASE_COMMANDS.findIndex((c) => c.name === "keys");
-export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keys, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers" });
+export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keys, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers, agent on|off" });
 
 type SlashMatch = SlashCommand & { agent?: boolean };
 

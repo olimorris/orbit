@@ -39,3 +39,15 @@ test("doctor checks the review fallback like any reviewer", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor says whether the orchestrator keeps its agent's own MCP servers", async () => {
+  const dir = await tempRepo();
+  const line = async () => (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).find((c) => c.label === "Agent MCP");
+  try {
+    expect(await line()).toMatchObject({ ok: true, group: "Agents", detail: expect.stringMatching(/^off /) });
+    await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
+    expect(await line()).toMatchObject({ ok: true, group: "Agents", detail: expect.stringMatching(/^on /) });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -7,7 +7,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import { decidePermission, headlessEnv, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { decidePermission, headlessEnv, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
 setDefaultTimeout(30_000);
@@ -218,6 +218,32 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
     // Claude keeps its own system prompt, so ACP's systemPrompt is left out and the first prompt is untouched.
     expect(seen.session.systemPrompt).toBeUndefined();
   } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
+});
+
+test("agentMcp keeps the agent's own MCP servers and connectors, with plugins still off and Ratchet's servers passed", async () => {
+  const home = await mkdtemp(join(tmpdir(), "ratchet-claude-"));
+  await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true } }));
+  const before = { dir: process.env.CLAUDE_CONFIG_DIR, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS };
+  process.env.CLAUDE_CONFIG_DIR = home;
+  delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
+  try {
+    const { session, text, until } = await start({ agentMcp: true, mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    const seen = JSON.parse(text());
+    expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["ratchet", "docs"]);
+    expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { enabledPlugins: { "a@m": false } } } } });
+    expect(seen.env.connectors).toBeUndefined();
+  } finally {
+    for (const [key, value] of [["CLAUDE_CONFIG_DIR", before.dir], ["ENABLE_CLAUDEAI_MCP_SERVERS", before.connectors]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+test("an agent that can't keep its own MCP servers doesn't start with agentMcp", async () => {
+  expect([keepsAgentMcp("claude"), keepsAgentMcp("codex"), keepsAgentMcp("other" as never)]).toEqual([true, true, false]);
+  await expect(start({ agent: "other" as never, agentMcp: true })).rejects.toThrow("other can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.");
 });
 
 test("a session that isn't lean keeps the user's whole setup", async () => {
