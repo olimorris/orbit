@@ -740,6 +740,8 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
  */
 export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events));
+  // A question shows in full: in quiet this is the only place its options are.
+  const lead = () => (props.message && isQuestion(props.message) ? props.message.summary.trim() : dock()?.lead);
   return (
     <Show when={dock()}>
       {(d) => {
@@ -751,7 +753,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
               <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
             </text>
-            <Show when={d().lead}>{(l) => <Md text={l()} width={props.width - 2} />}</Show>
+            <Show when={lead()}>{(l) => <Md text={l()} width={props.width - 2} />}</Show>
             <Index each={d().rows}>
               {(r) => (
                 <text fg={colour.dim} wrapMode="none">

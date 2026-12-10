@@ -109,6 +109,17 @@ test("a held PR that a merge makes conflict is rebased, resolved by the worker a
   expect(s.thread.some((t) => t.startsWith("T2:") && t.includes("made this PR conflict"))).toBe(true);
 });
 
+test("rebasing a held PR closes its open question, so the new merge card stands and another can be asked", async () => {
+  const s = await two(["CONFLICTING"]);
+  await s.engine.askUser("T2", "Merge it?", ["yes", "no"]);
+  await s.mergeT1();
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect((await s.store.load("T2"))!.question).toBeUndefined();
+  expect(s.answered).toContain("T2: Ratchet moved the task on, so the question is closed.");
+  expect(s.cards.filter((c) => c.taskId === "T2").at(-1)!.id).toMatch(/^T2-merge-/);
+  await s.engine.askUser("T2", "And now?", ["yes", "no"]);
+});
+
 test("a PR that's UNKNOWN at first is rebased once GitHub says it conflicts", async () => {
   const s = await two(["UNKNOWN", "CONFLICTING"]);
   await s.mergeT1();

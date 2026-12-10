@@ -44,8 +44,8 @@ export type Listener = {
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
   reload?(): void;
-  /** The orchestrator dealt with a task, so anything waiting on you about it is answered. */
-  answered?(taskId: string, text: string): void;
+  /** The orchestrator or Ratchet dealt with a task, so anything waiting on you about it is answered. The orchestrator did, unless `by` says Ratchet. */
+  answered?(taskId: string, text: string, by?: "ratchet"): void;
   /**
    * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
@@ -282,6 +282,11 @@ export class Engine {
     if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return;
     // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
     if (task.stage === "spec" && saved && saved.stage !== "spec") return;
+    // The saved question wins over the caller's copy, which may be older than the question.
+    if (saved && !("question" in patch)) task.question = saved.question;
+    // A question is about a stopped task. Once Ratchet moves the task on, it's closed.
+    const closed = !!task.question && (patch.status === "working" || patch.status === "queued");
+    if (closed) patch = { ...patch, question: undefined };
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     if (patch.status === "working") this.announced.delete(task.id);
     const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
@@ -302,6 +307,7 @@ export class Engine {
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
     if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.on.task({ ...task });
+    if (closed) this.on.answered?.(task.id, "Ratchet moved the task on, so the question is closed.", "ratchet");
   }
 
   /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
@@ -1281,8 +1287,8 @@ export class Engine {
       } else if (task.status === "working") {
         await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
       } else if (task.status === "blocked" && task.halted) {
-        // No card: it carries on when the halt is lifted, below if it already has been.
-        continue;
+        // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
+        if (task.question) this.postOpen(task);
       } else if (task.status === "blocked") {
         if (task.parked) await this.update(task, { parked: undefined });
         // The last run already told of this block.
@@ -2132,7 +2138,7 @@ export class Engine {
         if (!(await this.originKept(task))) continue;
         this.merges.set(task.id, { path: "gate", verdicts: this.merges.get(task.id)?.verdicts ?? [] });
         await this.update(task, { status: "working" });
-        this.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.");
+        this.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.", "ratchet");
         let head: string | undefined;
         try { head = await this.unconflict(task, view.base ?? task.prBase); } catch (e) {
           if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: "merge" }, task.id); continue; }

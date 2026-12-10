@@ -1548,6 +1548,23 @@ test("a task a halt stopped carries on at start when the halt was lifted while R
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
 });
 
+test("a halted task's open question shows after a restart, and closes when the halt is lifted", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const answered: string[] = [];
+  (h.engine as any).on.answered = (id: string, t: string) => answered.push(id + " " + t);
+  halt(repo);
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by ratchet halt." });
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  h.cards.length = 0;
+  await h.engine.resume();
+  expect(h.cards.map((c) => c.id.split("-")[1])).toEqual(["question"]);
+  lift(repo);
+  await h.engine.lifted();
+  expect(h.tasks.get("T1")?.question).toBeUndefined();
+  expect(answered).toEqual(["T1 Ratchet moved the task on, so the question is closed."]);
+});
+
 /** A task whose PR the gate holds on a failed check `ci`. `fails` says whether ci still fails, given the reruns so far. */
 async function failedCheckRun(o: { retries: number; fails: (reruns: number) => boolean; rerun?: boolean; failures?: boolean }) {
   const repo = await tempRepo();

@@ -256,7 +256,7 @@ export async function startRuntime(opts: {
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text) => model.addThread(id, { kind: "move", stage: "build", text }),
     report: (id, event) => model.addThread(id, event),
-    answered: (taskId, text) => model.handled(taskId, "the orchestrator " + text),
+    answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
     feed: (id, item) => model.feed(id, item),
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
