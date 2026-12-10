@@ -56,7 +56,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
   };
   const workflow: Workflow = {
     ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
-    done: { checks: ["test -f ok.txt"], criteria: [] },
+    done: { checks: ["test -f ok.txt"], criteria: [], docs: [] },
     reviewers: opts.reviewers ?? [{ agent: "claude", model: "opus" }],
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };

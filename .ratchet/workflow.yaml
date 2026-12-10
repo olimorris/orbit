@@ -14,9 +14,10 @@ done:
   checks:
     - bun run test
     - bun run typecheck
+  # Every task may edit these, and the reviewers check they stay in step.
+  docs: [README.md]
   # The reviewers judge every task against these, on top of its spec.
   criteria:
-    - README.md changes in the same PR as any change to what the user does or sees.
     - Docs, prompts and UI text are short and plain, with a plain dash, never an em dash.
     - New behaviour has a test, and nothing is checked against a live agent without saying so.
 

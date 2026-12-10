@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
-import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow } from "../config/workflow.ts";
+import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow, neverClash } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -255,6 +255,13 @@ export class Engine {
     if (over) throw new BudgetError(over);
   }
 
+  /** A task's owned paths plus the docs every task keeps in step, each listed once. */
+  private withDocs(owned: string[]): string[] {
+    const all = [...owned];
+    for (const doc of this.workflow.done.docs) if (!all.some((p) => normPath(p) === normPath(doc))) all.push(doc);
+    return all;
+  }
+
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
   async createTask(input: { title: string; brief: string; owned: string[]; after?: string[] }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
@@ -270,7 +277,7 @@ export class Engine {
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: input.owned, ...(after.length ? { after } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
@@ -379,8 +386,8 @@ export class Engine {
           continue;
         }
         const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
-        const clash = running.find((r) => overlaps(r.owned, task.owned, this.workflow.shared));
-        const ahead = first.find((r) => overlaps(r.owned, task.owned, this.workflow.shared));
+        const clash = running.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
+        const ahead = first.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
         const note = runOver ? "Waiting: the run's token budget is spent." : waiting.length ? `Waiting for ${waiting.join(" and ")} to finish.`
           : running.length >= this.limits.workers ? `Waiting for a free worker. ${this.limits.workers} are busy.`
           : clash ? `Waiting for ${clash.id}, which owns some of the same paths.`
@@ -696,7 +703,8 @@ export class Engine {
       if (await this.pastSpec(task.id)) return;
       const text = (await this.store.read(task.id, "spec.md")) ?? "";
       // submit_spec only takes a spec with owned paths, and they define what the worker owns.
-      const owned = parseOwnedPaths(text);
+      const parsed = parseOwnedPaths(text);
+      const owned = parsed && this.withDocs(parsed);
       if (owned) await this.moves.update(task, { owned });
       // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
       this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...this.workflow.done.checks] });
@@ -1473,7 +1481,9 @@ export class Engine {
     const summary = (await this.store.read(task.id, "build.md")) ?? "";
     const waivers = parseWaivers(spec);
     const waived = waivers.length ? `\n\n## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n${waiverList(waivers)}` : "";
-    const done = this.workflow.done.criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria";
+    const { criteria, docs } = this.workflow.done;
+    const done = (criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria")
+      + (docs.length ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.` : "");
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
     // A reviewer's session, verdict and overrule are keyed by its name, so two on the same agent and model are numbered.
@@ -1887,12 +1897,13 @@ export class Engine {
   closeAll() { this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
+const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
+
 /** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like docs/GLOSSARY.md, never clash. */
 export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
-  const norm = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
-  const own = (l: string[]) => l.filter((p) => !shared.some((s) => norm(s) === norm(p)));
+  const own = (l: string[]) => l.filter((p) => !shared.some((s) => normPath(s) === normPath(p)));
   return own(a).some((x) => own(b).some((y) => {
-    const [p, q] = [norm(x), norm(y)];
+    const [p, q] = [normPath(x), normPath(y)];
     return p === q || p === "" || q === "" || p === "." || q === "." || q.startsWith(p + "/") || p.startsWith(q + "/");
   }));
 }
