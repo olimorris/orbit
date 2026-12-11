@@ -179,6 +179,19 @@ test("queued messages and news survive a reload and go in order after the rejoin
   expect(saved(dir)).toEqual({ turns: [], news: [] });
 });
 
+test("an update about a task ends with the moves it allows when the turn starts", async () => {
+  const dir = await repo();
+  const store = new TaskStore(dir);
+  // The news was queued while T1 was working. What it allows is read when the turn starts.
+  await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["a.ts"], sentBack: 1 });
+  await seed(dir, { turns: [{ text: "hi" }], news: [{ text: "T1 is blocked.", task: "T1" }, { text: "Main is red." }, { text: "T9 went.", task: "T9" }] });
+  const sup = supervisor();
+  await start(dir, sup);
+  await until(() => sup.prompts.length === 1);
+  expect(sup.prompts[0]).toBe("[Ratchet updates]\n- T1 is blocked. Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 1.\n- Main is red.\n- T9 went.\n\nhi");
+  sup.end();
+});
+
 test("with no orchestrator session, a fresh one gets what was saved, and a quit clears the file", async () => {
   const dir = await repo();
   await seed(dir, { turns: [{ text: "hello" }], news: [{ text: "T2 blocked" }], running: {} });

@@ -15,6 +15,7 @@ import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
+import { movesText } from "./tasks/moves.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
 import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
@@ -245,6 +246,16 @@ export async function startRuntime(opts: {
     save();
     return said;
   };
+  /** The moves a task allows, to end its line in an update. A task that can't be read gets none, and the update still goes. */
+  const movesOf = async (id: string) => {
+    try {
+      const task = await store.load(id);
+      return task ? movesText(task) : "";
+    } catch (e) {
+      logError("engine", "moves_of", e, id);
+      return "";
+    }
+  };
   /** command: userText is one of the agent's slash commands. It goes alone, and news waits for the next turn. */
   const turn = (userText?: string, thread?: string, images?: Image[], command = false) => {
     pending++;
@@ -264,6 +275,8 @@ export async function startRuntime(opts: {
         if (!userText && news.length === 0) { leave(); save(); return ""; }
         taken = news;
         await ready;
+        // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the news.
+        const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await movesOf(u.task) : "")));
         // The next runtime sends it, since this one no longer waits for the turn to end.
         if (supervisor && reloading) { updates.unshift(...taken.splice(0)); return ""; }
         if (!orchestrator) {
@@ -283,7 +296,7 @@ export async function startRuntime(opts: {
         leave();
         running = { thread };
         save();
-        const header = news.length ? `[Ratchet updates]\n${news.map((u) => "- " + u.text).join("\n")}\n\n` : "";
+        const header = news.length ? `[Ratchet updates]\n${lines.join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;

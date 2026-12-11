@@ -31,6 +31,43 @@ export const cardKind = (id: string): CardKind | undefined => parseCardId(id)?.k
 /** What a move tells you and the orchestrator. news wakes the orchestrator. answered marks what waited on you as dealt with. */
 export type Said = { notice: string; tone?: "good" | "bad"; news?: string; answered?: string };
 
+/** How many rounds a stage gets to pass, and how many times the orchestrator can send a task back in its life. */
+export const MAX_ROUNDS = 2;
+
+/** The orchestrator's moves on a task, named as its tools are. */
+export type Move = "send_back" | "add_owned_paths" | "overrule" | "ask_user" | "waive" | "prioritise" | "drop_task" | "recreate_task";
+
+/**
+ * The one place that says which moves a task allows now. The engine refuses a move this leaves out, and the
+ * orchestrator is told what it lists, so the two can't drift apart.
+ */
+export function allowedMoves(task: Task): { moves: Move[]; sendBacksLeft: number } {
+  const sendBacksLeft = Math.max(0, MAX_ROUNDS - (task.sentBack ?? 0));
+  const { stage, status } = task;
+  const pastSpec = stage !== "spec";
+  const open = status !== "done" && status !== "dropped";
+  const waitingOnUser = status === "needs-you";
+  const rules: Record<Move, boolean> = {
+    send_back: pastSpec && (status === "blocked" || waitingOnUser) && sendBacksLeft > 0,
+    add_owned_paths: status === "blocked" || (waitingOnUser && pastSpec),
+    overrule: stage === "review" && waitingOnUser,
+    ask_user: pastSpec && status !== "queued" && status !== "working" && !task.question,
+    waive: pastSpec && open,
+    prioritise: open,
+    drop_task: open,
+    recreate_task: status !== "done",
+  };
+  return { moves: (Object.keys(rules) as Move[]).filter((m) => rules[m]), sendBacksLeft };
+}
+
+export const allows = (task: Task, move: Move) => allowedMoves(task).moves.includes(move);
+
+/** What ends a task's line for the orchestrator, space included. */
+export function movesText(task: Task): string {
+  const { moves, sendBacksLeft } = allowedMoves(task);
+  return ` Moves: ${moves.join(", ") || "none"}. Send-backs left: ${sendBacksLeft}.`;
+}
+
 type Deps = {
   repo: string;
   store: TaskStore;

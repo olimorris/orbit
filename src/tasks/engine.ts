@@ -10,7 +10,7 @@ import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
-import { Moves, cardId, parseCardId } from "./moves.ts";
+import { Moves, MAX_ROUNDS, allows, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
@@ -94,8 +94,7 @@ const short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? 
 /** A task or the run hit its token budget. */
 export class BudgetError extends Error {}
 
-/** Most rounds a worker gets to fix failed checks or review findings before it comes to you. */
-export const MAX_ROUNDS = 2;
+export { MAX_ROUNDS };
 
 /**
  * Moves tasks through the lifecycle. This is code, not a model: the orchestrator proposes tasks,
@@ -447,13 +446,14 @@ export class Engine {
   async sendBack(id: string, note: string): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.stage === "spec") throw new Error(`${id} hasn't started yet. Its spec is with the user and the spec agent.`);
-    if (task.status !== "blocked" && task.status !== "needs-you") throw new Error(`${id} is ${task.status}, so there's nothing to send back. Only a blocked task or one waiting on the user can go back.`);
-    // Code holds the round limit for the task's life: past it, the orchestrator can only overrule, ask the user or drop.
-    const fromReview = task.stage === "review" && task.status === "needs-you";
-    if ((task.sentBack ?? 0) >= MAX_ROUNDS) throw new Error(fromReview
-      ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
-      : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
+    if (!allows(task, "send_back")) {
+      if (task.stage === "spec") throw new Error(`${id} hasn't started yet. Its spec is with the user and the spec agent.`);
+      if (task.status !== "blocked" && task.status !== "needs-you") throw new Error(`${id} is ${task.status}, so there's nothing to send back. Only a blocked task or one waiting on the user can go back.`);
+      // Code holds the round limit for the task's life: past it, the orchestrator can only overrule, ask the user or drop.
+      throw new Error(task.stage === "review" && task.status === "needs-you"
+        ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
+        : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
+    }
     await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
@@ -524,13 +524,13 @@ export class Engine {
   }
 
   /**
-   * The orchestrator's move for a blocked task whose worker needs more files. The task stays blocked until send_back.
+   * The orchestrator's move for a stopped task whose worker needs more files. The task keeps its status until send_back.
    * A running worker's edit guard holds the old paths, so its session closes and the next round starts a new one.
    */
   async addOwnedPaths(id: string, paths: string[], reason: string): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.status !== "blocked") throw new Error(`${id} is ${task.status}. Only a blocked task's owned paths can be widened.`);
+    if (!allows(task, "add_owned_paths")) throw new Error(`${id} is ${task.status}. Only a blocked task, or one waiting on the user past its spec, can have its owned paths widened.`);
     const asked = paths.map((p) => p.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "")).filter(Boolean);
     if (!asked.length) throw new Error("paths needs at least one path.");
     const outside = asked.filter((p) => p.startsWith("/") || p.split("/").includes(".."));
@@ -540,11 +540,17 @@ export class Engine {
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
     // Reviewers judge against spec.md, so the paths and the reason go there.
     if (added.length) await this.editSpec(id, (spec) => addAddedPaths(spec, added, reason));
+    const hadQuestion = !!task.question;
     await this.moves.update(task, { owned: [...task.owned, ...added], status: task.status, question: undefined });
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
-    this.on.answered?.(id, text);
+    // A task waiting on the user keeps its message, since widening paths doesn't answer it.
+    if (task.status === "blocked") this.on.answered?.(id, text);
+    else if (hadQuestion) {
+      this.on.answered?.(id, text);
+      await this.moves.restore(task);
+    } else this.threadLine(task, `The orchestrator ${text}`);
     return task;
   }
 
@@ -569,8 +575,10 @@ export class Engine {
     return this.editingSpec(async () => {
       const task = await this.store.load(id);
       if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-      if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
-      if (task.stage === "spec") throw new Error(`${id} is still at spec. A criterion can be waived once its spec is approved.`);
+      if (!allows(task, "waive")) {
+        if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
+        throw new Error(`${id} is still at spec. A criterion can be waived once its spec is approved.`);
+      }
       if (!criterion.trim()) throw new Error("A waiver needs the criterion it waives.");
       if (!reason.trim()) throw new Error("A waiver needs a written reason.");
       await this.store.write(id, "spec.md", addWaiver((await this.store.read(id, "spec.md")) ?? "", { criterion, reason }));
@@ -601,7 +609,7 @@ export class Engine {
   private async atReview(id: string, move: string): Promise<{ task: Task; verdicts: Verdict[] }> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.stage !== "review" || task.status !== "needs-you") throw new Error(`${id} is at ${task.stage}, ${task.status}. You can ${move} only a task whose reviewers still want changes.`);
+    if (!allows(task, "overrule")) throw new Error(`${id} is at ${task.stage}, ${task.status}. You can ${move} only a task whose reviewers still want changes.`);
     return { task, verdicts: await this.verdictsOf(id) };
   }
 
@@ -636,9 +644,11 @@ export class Engine {
   async askUser(id: string, question: string, options: string[]): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.stage === "spec") throw new Error(`${id} is at spec, ${task.status}. The spec agent talks to the user there, so ask in the chat or wait until the task stops after spec.`);
-    if (task.status === "queued" || task.status === "working") throw new Error(`${id} is at ${task.stage}, ${task.status}. Wait until it stops (blocked, needs-you, done or dropped), then ask.`);
-    if (task.question || this.asking.has(id)) throw new Error(`${id} already has an open question for the user${task.question ? `: "${task.question.text.split("\n")[0]}"` : ""}. Wait for their reply, or make another move on the task.`);
+    if (!allows(task, "ask_user") || this.asking.has(id)) {
+      if (task.stage === "spec") throw new Error(`${id} is at spec, ${task.status}. The spec agent talks to the user there, so ask in the chat or wait until the task stops after spec.`);
+      if (task.status === "queued" || task.status === "working") throw new Error(`${id} is at ${task.stage}, ${task.status}. Wait until it stops (blocked, needs-you, done or dropped), then ask.`);
+      throw new Error(`${id} already has an open question for the user${task.question ? `: "${task.question.text.split("\n")[0]}"` : ""}. Wait for their reply, or make another move on the task.`);
+    }
     if (!question.trim()) throw new Error("A question needs some text. Say what you need decided.");
     const choices = options.map((o) => o.trim()).filter(Boolean);
     if (choices.length < 2) throw new Error("options needs at least two choices. Send each as its own string.");
@@ -667,7 +677,7 @@ export class Engine {
   async prioritise(id: string): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
+    if (!allows(task, "prioritise")) throw new Error(`${id} is already ${task.status}.`);
     await this.choice(task, "prioritise", "first in line");
     await this.moves.update(task, { priority: Date.now(), status: task.status });
     await this.pump(id);
@@ -678,7 +688,7 @@ export class Engine {
   async dropTask(id: string, reason: string): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
+    if (!allows(task, "drop_task")) throw new Error(`${id} is already ${task.status}.`);
     await this.choice(task, "drop", reason);
     // The orchestrator made this move itself, so it needs no news of it.
     await this.moves.drop(task, "The orchestrator dropped it: " + reason, { answered: "dropped: " + reason, notice: `The orchestrator dropped ${id}: ${reason}` });
@@ -692,7 +702,7 @@ export class Engine {
   async recreateTask(id: string, reason: string): Promise<{ old: Task; copy: Task; waiting: string[] }> {
     const old = await this.store.load(id);
     if (!old) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (old.status === "done") throw new Error(`${id} is already done, so it can't be recreated.`);
+    if (!allows(old, "recreate_task")) throw new Error(`${id} is already done, so it can't be recreated.`);
     const brief = (await this.store.read(id, "brief.md")) ?? "";
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
     const copy = await this.createTask({ title: old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: old.after });
