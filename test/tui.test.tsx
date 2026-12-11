@@ -3064,3 +3064,27 @@ test("prompts are kept one JSON string per line under .ratchet/state, and read b
   filePrompts(repo).add("next");
   expect(filePrompts(repo).all()).toEqual(["kept", "next"]);
 });
+
+test("a checks stop has a third key, e, which answers it and does nothing on other messages", async () => {
+  const model = createModel();
+  model.upsertTask({ ...base, stage: "build" });
+  model.message({ ...msg("T1-spec-a", "spec", "T1 Add a - approve the spec"), actions: ["approve", "reject"] });
+  model.openThread("T1");
+  const decided: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => { decided.push(id + " " + choice); recordDecision(model, id, choice); }} />, { width: 130, height: 40 });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("run checks again");
+  t.mockInput.pressKey("e");
+  await settle(t);
+  expect(decided).toEqual([]);
+  model.message({ ...msg("T1-review-b", "build", "T1 Add a - checks still fail after 2 rounds"), actions: ["open PR anyway", "stop", "run checks again"] });
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/a open PR anyway +r stop +e run checks again/);
+  t.mockInput.pressKey("e");
+  await settle(t);
+  expect(decided).toEqual(["T1-review-b again"]);
+  expect(model.state.messages.find((m) => m.id === "T1-review-b")?.answer).toEqual({ kind: "yes", text: "run checks again" });
+  expect(JSON.stringify(model.chatSince())).toContain("You ran T1's checks again");
+  expect(t.captureCharFrame()).toContain("You ran the checks again");
+  t.renderer.destroy();
+});

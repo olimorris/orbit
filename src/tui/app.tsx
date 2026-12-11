@@ -15,7 +15,7 @@ import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
-import { isQuestion } from "../tasks/thread.ts";
+import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
@@ -30,8 +30,8 @@ export type AppProps = {
   /** Reads the image a paste stands for, from the file it names or the system clipboard. Tests replace it. */
   pasteImage?: (pasted: string) => Promise<Image | undefined>;
   onQuit: () => void;
-  /** A decision you made on a message with a or r. The handler records it (recordDecision) before it returns, then acts on it. */
-  onDecide?: (messageId: string, choice: "approve" | "reject") => void;
+  /** A decision you made on a message with a, r or e. The handler records it (recordDecision) before it returns, then acts on it. */
+  onDecide?: (messageId: string, choice: Choice) => void;
   /** A written reply in a task's thread. The handler records it (recordReply) before it returns. It goes to the spec agent in spec, and to the orchestrator otherwise. */
   onReply?: (taskId: string, text: string, images?: Image[]) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
@@ -855,9 +855,10 @@ export function App(props: AppProps) {
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying && !listing();
   const inRail = railFocused;
-  const decide = (choice: "approve" | "reject") => {
+  const decide = (choice: Choice) => {
     const msg = m.current();
     if (!msg || msg.answer || isQuestion(msg)) return;
+    if (choice === "again" && !msg.actions?.[2]) return;
     const before = m.waitingTasks();
     // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
     props.onDecide?.(msg.id, choice);
@@ -944,6 +945,7 @@ export function App(props: AppProps) {
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
+      { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },

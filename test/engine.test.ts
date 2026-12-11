@@ -393,6 +393,10 @@ test("reviewers that want changes send the task back, then it comes to you", asy
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
   expect(h.cards[1]!.stage).toBe("review");
+  expect(h.cards[1]!.actions).toEqual(["open PR anyway", "stop"]);
+  // A card with no third choice ignores it.
+  await h.engine.decide(h.cards[1]!.id, "again");
+  expect(h.tasks.get("T1")?.status).toBe("needs-you");
 });
 
 test("a task's note goes when it moves, so \"open PR anyway\" leaves no review note behind", async () => {
@@ -2137,4 +2141,55 @@ test("with no done.docs, the owned paths and the review prompt are unchanged", a
   const { owned, prompt } = await reviewedWith([]);
   expect(owned).toEqual(["src"]);
   expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n\n## Checks");
+});
+
+/** A task stopped on a check that passes only once `gate` exists, a file outside the repo. */
+async function stoppedOnChecks() {
+  const repo = await tempRepo();
+  const gate = join(await mkdtemp(join(tmpdir(), "ratchet-gate-")), "open");
+  const prompts: string[] = [];
+  const agents = fakeAgents({ write: ["src/a.ts"] });
+  const counting: StartAgent = async (o) => {
+    const s = await agents(o);
+    return { ...s, prompt: async (text: string) => { if (o.instructions?.includes("You are a worker")) prompts.push(text); return s.prompt(text); } };
+  };
+  const check = `test -f ${gate} || { cat ${gate}.why 2>/dev/null; echo gate shut; false; }`;
+  const h = harness(repo, counting, 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [check] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  return { repo, gate, prompts, h, card: h.cards[1]! };
+}
+
+test("run checks again passes: no worker prompt, no round counted, and the round is committed and reviewed", async () => {
+  const { repo, gate, prompts, h, card } = await stoppedOnChecks();
+  expect(card.stage).toBe("build");
+  expect(card.actions).toEqual(["open PR anyway", "stop", "run checks again"]);
+  const before = { prompts: prompts.length, rounds: h.tasks.get("T1")!.rounds, sentBack: h.tasks.get("T1")!.sentBack };
+  await Bun.write(gate, "");
+  await h.engine.decide(card.id, "again");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(prompts.length).toBe(before.prompts);
+  expect(h.tasks.get("T1")!.rounds).toBe(before.rounds);
+  expect(h.tasks.get("T1")!.sentBack).toBe(before.sentBack);
+  expect(h.tasks.get("T1")!.reviews).toBe(1);
+  expect(await $`git show ratchet/t1-add-a:src/a.ts`.cwd(repo).text()).toContain("x");
+  expect(await h.store.read("T1", "build.md")).toBe("Done.");
+});
+
+test("run checks again fails: the same stop comes back with the new output", async () => {
+  const { gate, prompts, h, card } = await stoppedOnChecks();
+  const before = { prompts: prompts.length, rounds: h.tasks.get("T1")!.rounds };
+  await Bun.write(gate + ".why", "a new reason\n");
+  await h.engine.decide(card.id, "again");
+  await until(() => h.cards.length === 3);
+  const again = h.cards[2]!;
+  expect(again.title).toBe(card.title);
+  expect(again.stage).toBe("build");
+  expect(again.actions).toEqual(card.actions);
+  expect(again.summary).toContain("a new reason");
+  expect(h.tasks.get("T1")?.status).toBe("needs-you");
+  expect(h.tasks.get("T1")!.rounds).toBe(before.rounds);
+  expect(h.tasks.get("T1")!.sentBack).toBeUndefined();
+  expect(prompts.length).toBe(before.prompts);
 });

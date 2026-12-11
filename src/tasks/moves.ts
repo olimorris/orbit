@@ -241,7 +241,9 @@ export class Moves {
   }
 
   private reviewCard(task: Task, stage: Stage, title: string, summary: string) {
-    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary, actions: ["open PR anyway", "stop"] });
+    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary,
+      // At build it's the checks that stopped it.
+      actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"] });
   }
 
   private heldCard(task: Task, text: string) {

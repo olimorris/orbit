@@ -5,7 +5,7 @@ import { runningServe, serveFiles } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { isQuestion } from "../tasks/thread.ts";
+import { choiceOrder, isQuestion, type Choice } from "../tasks/thread.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 
 /** A unix socket path can't be longer than this on macOS (104 with the terminator). */
@@ -34,7 +34,7 @@ export type Status = {
 };
 
 /** What a waiting message offers: the labels the a and r keys show in the TUI. */
-export const choicesOf = (m: Pick<Message, "actions">): [string, string] => m.actions ?? ["approve", "reject"];
+export const choicesOf = (m: Pick<Message, "actions">): string[] => (m.actions as string[] | undefined) ?? ["approve", "reject"];
 
 export function status(rt: Runtime): Status {
   const { model } = rt;
@@ -61,13 +61,14 @@ export function status(rt: Runtime): Status {
   };
 }
 
-/** Which key a typed choice means: the key's label, approve or reject, or a or r. */
-export function pickChoice(m: Pick<Message, "actions">, typed: string): "approve" | "reject" | undefined {
+/** Which key a typed choice means: the key's label, approve or reject, or a, r or e. */
+export function pickChoice(m: Pick<Message, "actions">, typed: string): Choice | undefined {
   const norm = (s: string) => s.trim().toLowerCase().replace(/[-_\s]+/g, " ");
-  const [yes, no] = choicesOf(m).map(norm);
+  const [yes, no, again] = choicesOf(m).map(norm);
   const t = norm(typed);
   if (t === yes || t === "approve" || t === "a") return "approve";
   if (t === no || t === "reject" || t === "r") return "reject";
+  if (again && (t === again || t === "e")) return "again";
   return undefined;
 }
 
@@ -156,7 +157,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           if (isQuestion(msg)) return fail(`${id} is a question, with no choices to decide. Answer it with ratchet reply ${msg.taskId} "<text>".`);
           const choice = pickChoice(msg, String(body.choice ?? ""));
           if (!choice) return fail(`${id} offers: ${choicesOf(msg).join(", ")}. Pick one of those.`);
-          const label = choicesOf(msg)[choice === "approve" ? 0 : 1];
+          const label = choicesOf(msg)[choiceOrder.indexOf(choice)];
           await rt.userDecide(id, choice);
           const task: Task | undefined = model.state.tasks.find((t) => t.id === msg.taskId);
           return Response.json({ message: id, task: msg.taskId, choice: label, now: task ? { stage: task.stage, status: task.status, note: task.note } : undefined });
