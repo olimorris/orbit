@@ -1399,6 +1399,18 @@ test("a second ask_user is refused while a question is open, and works once it's
   await h.engine.askUser("T2", "Q2?", ["x", "y"]);
 });
 
+test("widening a waiting task's paths closes its question and shows the message it replaced again", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.askUser("T1", "Q?", ["x", "y"]);
+  const n = h.cards.length;
+  await h.engine.addOwnedPaths("T1", ["docs"], "needs docs");
+  expect(await h.store.load("T1")).toMatchObject({ status: "needs-you", owned: ["src", "docs"] });
+  expect((await h.store.load("T1"))!.question).toBeUndefined();
+  expect(h.answered).toEqual(["T1 added owned paths docs: needs docs"]);
+  expect(h.cards.length).toBe(n + 1);
+  expect(h.cards.at(-1)!.id).toMatch(/^T1-review-/);
+});
+
 test("answering a question shows the message it replaced again, with its a and r", async () => {
   const h = await atReview(await tempRepo());
   await h.engine.askUser("T1", "Q?", ["x", "y"]);

@@ -4,6 +4,7 @@ import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
+import { movesText } from "../tasks/moves.ts";
 import { STAGE_TOOLS, type Grant } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
@@ -70,7 +71,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "add_owned_paths",
-      description: "Add paths to a blocked task's owned paths, such as when its worker needs a file outside them. The reason goes in the task's thread. The task stays blocked, so call send_back next.",
+      description: "Add paths to the owned paths of a blocked task or one waiting on the user, past its spec when it's waiting, such as when its worker needs a file outside them. The reason goes in the task's thread. The task keeps its status, so call send_back next.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         paths: { type: "array", description: "Paths or globs to add, relative to the repo root, like 'src/status.ts' or 'docs/'" },
@@ -79,7 +80,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       required: ["id", "paths", "reason"],
       async run(args) {
         const t = await engine.addOwnedPaths(args.id as string, args.paths as string[], args.reason as string);
-        return `${t.id} now owns: ${t.owned.join(", ")}. It's still blocked: send_back it so its worker carries on.`;
+        return `${t.id} now owns: ${t.owned.join(", ")}. It keeps its status: send_back it next so its worker carries on.`;
       },
     },
     {
@@ -173,12 +174,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "list_tasks",
-      description: "List every task with its stage, status, dependencies, branch, PR and any note on why it's waiting.",
+      description: "List every task with its stage, status, dependencies, branch, PR and any note on why it's waiting. A task that isn't done or dropped also lists the moves it allows now and its send-backs left.",
       properties: {},
       async run() {
         const tasks = await store.list();
         return tasks.length
-          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}`).join("\n")
+          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${t.status === "done" || t.status === "dropped" ? "" : movesText(t)}`).join("\n")
           : "No tasks yet.";
       },
     },

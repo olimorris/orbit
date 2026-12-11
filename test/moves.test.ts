@@ -2,8 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Card, Listener } from "../src/tasks/engine.ts";
-import { Moves, cardId, cardKind, parseCardId } from "../src/tasks/moves.ts";
+import { Engine, type Card, type Listener } from "../src/tasks/engine.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
+import { MAX_ROUNDS, Moves, allowedMoves, cardId, cardKind, movesText, parseCardId, type Move } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
@@ -227,4 +228,61 @@ test("next resolves on the task's first saved state that matches, the current on
   expect(h.cards).toHaveLength(1);
   await Bun.sleep(10);
   expect(settled).toBe(false);
+});
+
+test("each kind of task allows its own moves", () => {
+  const moves = (o: Partial<Task>) => allowedMoves(task(o)).moves.join(" ");
+  expect(moves({ stage: "spec", status: "needs-you" })).toBe("prioritise drop_task recreate_task");
+  expect(moves({ stage: "spec", status: "blocked" })).toBe("add_owned_paths prioritise drop_task recreate_task");
+  expect(moves({ status: "working" })).toBe("waive prioritise drop_task recreate_task");
+  expect(moves({ status: "blocked" })).toBe("send_back add_owned_paths ask_user waive prioritise drop_task recreate_task");
+  expect(moves({ stage: "review", status: "needs-you" })).toBe("send_back add_owned_paths overrule ask_user waive prioritise drop_task recreate_task");
+  expect(moves({ status: "blocked", question: { id: "q", text: "?" } })).not.toContain("ask_user");
+  expect(moves({ status: "done" })).toBe("ask_user");
+  expect(moves({ status: "dropped" })).toBe("ask_user recreate_task");
+  expect(movesText(task({ stage: "spec", status: "done" }))).toBe(" Moves: none. Send-backs left: 2.");
+});
+
+test("send-backs left count down to none, and then send_back goes", () => {
+  const at = (sentBack?: number) => allowedMoves(task({ status: "blocked", sentBack }));
+  expect(at().sendBacksLeft).toBe(MAX_ROUNDS);
+  expect(at(1).sendBacksLeft).toBe(1);
+  expect(at(1).moves).toContain("send_back");
+  for (const n of [MAX_ROUNDS, MAX_ROUNDS + 1]) {
+    expect(at(n).sendBacksLeft).toBe(0);
+    expect(at(n).moves).not.toContain("send_back");
+  }
+});
+
+test("the engine refuses a move exactly when allowedMoves leaves it out", async () => {
+  const { repo, store } = await setup();
+  const engine = new Engine(repo, defaultWorkflow, store, async () => { throw new Error("no agents"); },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  // Each call stops just past its guard, so an allowed move changes nothing that matters and starts nothing.
+  const past = "past the guard";
+  const event = store.event.bind(store);
+  store.event = async (id, e) => { if ((e as { type: string }).type === "choice") throw new Error(past); return event(id, e); };
+  engine.createTask = async () => { throw new Error(past); };
+  const calls: Record<Move, [() => Promise<unknown>, string]> = {
+    send_back: [() => engine.sendBack("T1", "n"), past],
+    add_owned_paths: [() => engine.addOwnedPaths("T1", [], "r"), "at least one path"],
+    overrule: [() => engine.overrule("T1", "x", " "), "needs a written reason"],
+    ask_user: [() => engine.askUser("T1", " ", []), "needs some text"],
+    waive: [() => engine.waive("T1", " ", "r"), "needs the criterion"],
+    prioritise: [() => engine.prioritise("T1"), past],
+    drop_task: [() => engine.dropTask("T1", "r"), past],
+    recreate_task: [() => engine.recreateTask("T1", "r"), past],
+  };
+  const wrong: string[] = [];
+  for (const stage of ["spec", "build", "review", "merge"] as const)
+    for (const status of ["queued", "working", "blocked", "needs-you", "done", "dropped"] as const)
+      for (const sentBack of [0, MAX_ROUNDS])
+        for (const question of [undefined, { id: "q", text: "?" }])
+          for (const [move, [call, through]] of Object.entries(calls) as [Move, [() => Promise<unknown>, string]][]) {
+            const t = task({ stage, status, sentBack, question });
+            await store.save(t);
+            const said = await call().then(() => "no error", (e: Error) => e.message);
+            if (said.includes(through) !== allowedMoves(t).moves.includes(move)) wrong.push(`${move} ${stage} ${status} ${sentBack} ${!!question}: ${said}`);
+          }
+  expect(wrong).toEqual([]);
 });

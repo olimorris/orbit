@@ -77,7 +77,7 @@ test("list_tasks says when there are none, then lists each task with its depende
   expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No tasks yet.");
   await store.save(task("T1", { status: "done", pr: "http://pr/1" }));
   await store.save(task("T2", { status: "blocked", after: ["T1"], note: "Review failed" }));
-  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\nT2 Task T2: build, blocked, after T1 - Review failed");
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\nT2 Task T2: build, blocked, after T1 - Review failed Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.");
 });
 
 test("drop_task drops a task, and says why it can't when it is gone or already over", async () => {
@@ -115,7 +115,7 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   const { rpc, store, answered } = await setup();
   await store.save(task("T1", { status: "blocked", note: "Needs b" }));
   await store.save(task("T2", { status: "working" }));
-  await store.save(task("T3", { status: "needs-you", stage: "review" }));
+  await store.save(task("T3", { status: "needs-you", stage: "spec" }));
   const add = async (a: object) => (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b", ...a })).result;
   const refused = async (a: object, why: string) => {
     const r = await add(a);
@@ -137,12 +137,40 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
 
   const ok = await add({ paths: ["src/b.ts", "src/T1.ts", "./docs/", "src/b.ts"] });
   expect(ok.isError).toBeUndefined();
-  expect(ok.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts, docs. It's still blocked: send_back it so its worker carries on.");
+  expect(ok.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts, docs. It keeps its status: send_back it next so its worker carries on.");
   expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts", "docs"], status: "blocked", note: "Needs b" });
   expect(answered).toEqual(["T1 added owned paths src/b.ts, docs: It needs b"]);
   const events = await Bun.file(join(store.repo, ".ratchet/state/tasks/T1/events.jsonl")).text();
   const choice = events.trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "choice");
   expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
+});
+
+test("add_owned_paths widens a task waiting on the user, which keeps its status and its message", async () => {
+  const { rpc, store, answered, lines } = await setup();
+  await store.save(task("T1", { stage: "review", status: "needs-you", note: "Reviewers still want changes" }));
+  const r = (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b" })).result;
+  expect(r.isError).toBeUndefined();
+  expect(r.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts. It keeps its status: send_back it next so its worker carries on.");
+  expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts"], status: "needs-you", note: "Reviewers still want changes" });
+  expect(answered).toEqual([]);
+  expect(lines).toEqual(["T1 review: The orchestrator added owned paths src/b.ts: It needs b"]);
+});
+
+test("list_tasks ends each open task with its moves and send-backs left, and send_back is refused at the cap", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked", sentBack: 1 }));
+  await store.save(task("T2", { stage: "review", status: "needs-you" }));
+  await store.save(task("T3"));
+  await store.save(task("T4", { status: "blocked", sentBack: 2 }));
+  expect((await call(rpc, "list_tasks")).result.content[0].text.split("\n")).toEqual([
+    "T1 Task T1: build, blocked Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 1.",
+    "T2 Task T2: review, needs-you Moves: send_back, add_owned_paths, overrule, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.",
+    "T3 Task T3: build, working Moves: waive, prioritise, drop_task, recreate_task. Send-backs left: 2.",
+    "T4 Task T4: build, blocked Moves: add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 0.",
+  ]);
+  const refused = (await call(rpc, "send_back", { id: "T4", note: "n" })).result;
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toBe("T4 has been sent back 2 times. Ask the user to retry it in its thread, or drop it.");
 });
 
 test("waive records the criterion on the spec, and refuses what it can't waive", async () => {
