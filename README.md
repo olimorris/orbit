@@ -390,7 +390,7 @@ And a `config.json`:
 
 ```json
 {
-  "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium", "foundIssues": "roadmap" },
+  "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium", "foundIssues": "roadmap", "reviewNits": "roadmap" },
   "budget": { "task": 2000000, "run": 20000000 },
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
@@ -413,6 +413,12 @@ And a `config.json`:
 - `ask`: it tells you in the chat and asks whether to add the issue to the roadmap or make it a task. It does neither until you answer.
 - `roadmap`: it adds the issue to the roadmap with `update_roadmap` and tells you in a line. It creates no task.
 - `task`: it creates a fix task with `create_task` and tells you in a line.
+
+`orchestrator.reviewNits` sets what the orchestrator does with a reviewer's findings that don't block the merge, like nits on a passed review or leftovers on a held PR. The default is `roadmap`. Any other value counts as `roadmap`. Your personal file wins.
+
+- `ignore`: it leaves them alone. They don't go to the roadmap, a task or a send-back.
+- `roadmap`: it adds them to the roadmap with `update_roadmap` and tells you in a line. It creates no task and doesn't send the work back for them.
+- `task`: it creates a follow-up task with `create_task` and tells you in a line. It doesn't add them to a send-back.
 
 #### Ratchet's own setup
 
