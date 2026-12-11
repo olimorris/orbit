@@ -697,15 +697,24 @@ export class Engine {
 
   /**
    * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths and `after`.
+   * `changes` gives the copy another title or `after`.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
-  async recreateTask(id: string, reason: string): Promise<{ old: Task; copy: Task; waiting: string[] }> {
+  async recreateTask(id: string, reason: string, changes: { title?: string; after?: string[] } = {}): Promise<{ old: Task; copy: Task; waiting: string[] }> {
     const old = await this.store.load(id);
     if (!old) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(old, "recreate_task")) throw new Error(`${id} is already done, so it can't be recreated.`);
+    // The old task's dependents move to the copy, so a copy that built on one would wait on itself.
+    const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
+    const chain = (changes.after ?? []).filter((a) => tasks.get(a)?.status !== "dropped");
+    for (const next of chain) {
+      if (next === id) throw new Error(`The copy can't build on ${id} or on a task that waits on it. Recreate it with another after.`);
+      const t = tasks.get(next);
+      if (t && t.status !== "done") chain.push(...(t.after ?? []).filter((a) => !chain.includes(a)));
+    }
     const brief = (await this.store.read(id, "brief.md")) ?? "";
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
-    const copy = await this.createTask({ title: old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: old.after });
+    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after });
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {

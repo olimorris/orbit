@@ -1997,6 +1997,33 @@ test("recreate_task refuses a done or missing task, and copies an already droppe
   expect(await h.store.read(r.copy.id, "brief.md")).toBe("Do b.\n\nRecreated from T2, because back.\n");
 });
 
+test("recreate_task takes a new title and after, and an empty after clears it", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "done", owned: ["src/a.ts"] });
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "done", owned: ["src/b.ts"] });
+  await h.store.save({ id: "T3", title: "c", stage: "build", status: "dropped", owned: ["src/c.ts"], after: ["T1"] });
+  const titled = await h.engine.recreateTask("T3", "x", { title: "new" });
+  expect(titled.copy).toMatchObject({ title: "new", after: ["T1"] });
+  const moved = await h.engine.recreateTask("T3", "x", { after: ["T2"] });
+  expect(moved.copy).toMatchObject({ title: "c", after: ["T2"] });
+  const cleared = await h.engine.recreateTask("T3", "x", { after: [] });
+  expect(cleared.copy.after).toBeUndefined();
+});
+
+test("recreate_task changes nothing when the new after is missing, dropped or would loop", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src/a.ts"] });
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "queued", owned: ["src/b.ts"], after: ["T1"] });
+  await h.store.save({ id: "T3", title: "c", stage: "build", status: "queued", owned: ["src/c.ts"], after: ["T2"] });
+  await h.store.save({ id: "T4", title: "d", stage: "build", status: "dropped", owned: ["src/d.ts"] });
+  const before = await h.store.list();
+  await expect(h.engine.recreateTask("T1", "x", { after: ["T9"] })).rejects.toThrow("There's no task T9");
+  await expect(h.engine.recreateTask("T1", "x", { after: ["T4"] })).rejects.toThrow("T4 was dropped");
+  await expect(h.engine.recreateTask("T1", "x", { after: ["T1"] })).rejects.toThrow("can't build on T1");
+  await expect(h.engine.recreateTask("T1", "x", { after: ["T3"] })).rejects.toThrow("can't build on T1");
+  expect(await h.store.list()).toEqual(before);
+});
+
 /** PR 1 fails ci. `main` is what GitHub says about ci on the base branch. Later PRs pass ci. */
 async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   const repo = await tempRepo();

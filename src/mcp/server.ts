@@ -148,14 +148,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same title, brief, owned paths and after. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task.",
+      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },
+        title: { type: "string", description: "A new title for the copy. Leave out to keep the old one." },
+        after: { type: "array", description: "IDs of tasks the copy builds on, like ['T1']. It starts once they're done, from their branches. It replaces the old list, and [] means none. Leave out to keep the old one." },
       },
       required: ["id", "reason"],
       async run(args) {
-        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string);
+        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined });
         return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + " Ratchet tells you when it stops.";
       },
     },
