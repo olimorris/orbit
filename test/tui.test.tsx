@@ -555,15 +555,15 @@ test("ctrl+c drops the input's pasted images and long pastes", async () => {
   await settle(t);
   await t.mockInput.pasteBracketedText(long);
   await settle(t);
-  expect(t.captureCharFrame()).toContain("[Image 1][Pasted 12 lines]");
+  expect(t.captureCharFrame()).toContain("[Image 1][Pasted Text #1]");
   t.mockInput.pressKey("c", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("[Image 1]");
   // Typed by hand, the placeholders are only text.
-  await t.mockInput.typeText("[Image 1] [Pasted 12 lines]");
+  await t.mockInput.typeText("[Image 1] [Pasted Text #1]");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.sent).toEqual([{ text: "[Image 1] [Pasted 12 lines]", images: undefined }]);
+  expect(t.sent).toEqual([{ text: "[Image 1] [Pasted Text #1]", images: undefined }]);
 });
 
 test("ctrl+j adds a line and enter sends both", async () => {
