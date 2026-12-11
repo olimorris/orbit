@@ -20,7 +20,8 @@ import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { MergeStage, type MergeWork } from "../merge/stage.ts";
-import { Rebase, type RebaseWorker } from "./rebase.ts";
+import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
+import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
@@ -116,6 +117,9 @@ const TURN = "turn.json";
 const FALLBACKS = "fallback.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
+/** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
+const DUE = "rebase-due.json";
+type Due = { branch?: string; note?: string };
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -128,6 +132,10 @@ export class Engine {
   private readonly mergeStage: MergeStage;
   /** A task's worker-resolved rebase, and what it resolved outside the owned paths. */
   private readonly rebases: Rebase;
+  /** Tasks in a build's rebase now. One that fails while Ratchet closes still blocks, saying why. */
+  private rebasingBuild = new Set<string>();
+  /** Stops the check for held PRs' bases moving. */
+  private readonly unwatch: () => void;
   /** Tasks whose fix rounds run on the implement step's escalate agent. */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
@@ -164,7 +172,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -183,6 +191,7 @@ export class Engine {
       reload: this.reload,
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
+    this.unwatch = this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
     // Every session is tracked, so ratchet halt can stop them all.
@@ -314,6 +323,7 @@ export class Engine {
         // Your retry is your call to spend more, so the task's rounds start again.
         if (task.rounds || task.sentBack || task.reviews) await this.moves.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
+        await this.oweRebase(task);
         if (task.stage === "spec") void this.draftSpec(task, undefined);
         else if (task.stage === "merge") void this.mergeStage.run(task); else await this.queue(task);
       }
@@ -440,8 +450,52 @@ export class Engine {
     this.on.answered?.(id, "sent back: " + note);
     this.feedback.set(id, note);
     this.store.patchState(id, (s) => { s.note = note; });
+    await this.oweRebase(task);
     await this.queue(task, `The orchestrator sent ${id} back.`);
     return task;
+  }
+
+  /** A task stopped at build with a branch to its name is rebased before its worker's next turn. */
+  private async oweRebase(task: Task) {
+    if (task.stage === "build" && task.worktree && task.branch) await this.store.write(task.id, DUE, "{}");
+  }
+
+  /**
+   * The rebase a sent back or retried build owes, onto the branch its PR would target. A task stacked on an unmerged
+   * parent isn't rebased. rejoin: a worker's turn in it outlived a reload.
+   */
+  private async rebaseDue(task: Task, note: string | undefined, rejoin?: RebaseRejoin) {
+    const saved = await this.store.read(task.id, DUE);
+    if (!saved) return;
+    let due: Due = JSON.parse(saved);
+    const wt = task.worktree!;
+    if (!rejoin) {
+      // Left for the next Ratchet.
+      this.reload.stopIfDraining();
+      // Finding the base can need origin too. Without it the turn still runs.
+      const target = task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
+        logError("engine", "rebase_skipped", e, task.id);
+        this.on.notice(`${task.id}'s branch wasn't rebased: ${e instanceof Error ? e.message : e}`, "bad");
+        return undefined;
+      }) : undefined;
+      if (!target?.rebase) return this.store.write(task.id, DUE, "");
+      due = { branch: target.branch, note };
+      await this.store.write(task.id, DUE, JSON.stringify(due));
+      // A turn that stopped before its check left its record. It's checked now, before the files move under it.
+      const unchecked = await this.store.read(task.id, TURN);
+      if (unchecked) await this.revertOutside(task, [], JSON.parse(unchecked));
+    }
+    const from = task.base;
+    this.base.set(task.id, task.base!);
+    this.rebasingBuild.add(task.id);
+    await this.rebases.beforeBuild(task, due.branch!, rejoin);
+    this.rebasingBuild.delete(task.id);
+    // The reviewers' last verdicts were on commits that are gone, so they judge the whole change again.
+    if (task.base !== from) {
+      for (const r of this.reviewers.get(task.id)?.values() ?? []) r.seat.session.close();
+      this.reviewers.delete(task.id);
+    }
+    await this.store.write(task.id, DUE, "");
   }
 
   /**
@@ -930,8 +984,11 @@ export class Engine {
     this.on.notice(`${agent} reports no token usage, so its tokens aren't counted and budgets can't stop it.`, "bad");
   }
 
-  /** rejoined: a research or design session from before a reload is taken over, so no session closes first. */
-  async build(task: Task, rejoined = false) {
+  /**
+   * rejoined: a research or design session from before a reload is taken over, so no session closes first.
+   * rebase: a worker's turn in this build's rebase outlived a reload.
+   */
+  async build(task: Task, rejoined = false, rebase?: RebaseRejoin) {
     const end = this.reload.begin("flow", task.id);
     try {
       await this.moves.update(task, { stage: "build", status: "working", note: undefined });
@@ -952,22 +1009,28 @@ export class Engine {
         if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Ratchet rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
       }
       await this.setUp(task);
-      this.base.set(task.id, task.base!);
-      const note = this.feedback.get(task.id);
+      const due = await this.store.read(task.id, DUE);
+      const note = this.feedback.get(task.id) ?? (due ? (JSON.parse(due) as Due).note : undefined);
       this.feedback.delete(task.id);
       // Blocked in review: the build is done and committed, so review resumes with nothing re-run.
-      if (task.step === "review" && !note) {
+      const resume = task.step === "review" && !note;
+      // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
+      const carry = !!note && this.workers.has(task.id);
+      if (!resume && !carry) {
+        // A handover closes no session, so the next engine starts this step.
+        this.reload.stopIfHandingOver();
+        if (!rejoined && !rebase) this.finish(task.id);
+      }
+      await this.rebaseDue(task, note, rebase);
+      this.base.set(task.id, task.base!);
+      if (resume) {
         log("engine", "resume_at_review", {}, task.id);
         return await this.review(task);
       }
-      // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
-      if (note && this.workers.has(task.id)) {
+      if (carry) {
         const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Ratchet commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
         return await this.afterBuild(task, reply);
       }
-      // A handover closes no session, so the next engine starts this step.
-      this.reload.stopIfHandingOver();
-      if (!rejoined) this.finish(task.id);
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
       // Research then design, when configured. Each hands the next a file in the task's folder. A retry keeps what's written.
       let handed = "";
@@ -989,7 +1052,8 @@ export class Engine {
         handed += `\n\n## ${name === "research" ? "Research" : "Design"}\n${result}`;
       }
       await this.moves.update(task, { step: "implement" });
-      await this.startWorker(task);
+      // One that resolved the rebase's conflicts carries on.
+      if (!this.workers.has(task.id)) await this.startWorker(task);
       const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
       await this.afterBuild(task, reply);
     } catch (e) {
@@ -1133,7 +1197,8 @@ export class Engine {
   /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
   private async blocked(task: Task, note: string, wake = true) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
-    if (this.reload.closing && (task.stage !== "merge" || note.includes("Ratchet is closing"))) return;
+    const rebasing = this.rebasingBuild.delete(task.id);
+    if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Ratchet is closing"))) return;
     const halted = haltRefusal(this.repo);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     // A halt is your call, not a problem: the task waits without a card and carries on when the halt is lifted.
@@ -1337,6 +1402,7 @@ export class Engine {
 
   /** Carries on from a worker's turn that outlived a reload. */
   private async rejoinWorker(task: Task, flow: WorkerFlow) {
+    if ((flow.then === "conflict" || flow.then === "rebaseCheck") && task.stage === "build") return this.build(task, false, flow);
     if (flow.then === "conflict" || flow.then === "rebaseCheck") return this.mergeStage.run(task, { why: "deliver", verdicts: flow.merge.verdicts, joined: flow });
     const end = this.reload.begin("flow", task.id);
     try {
@@ -1620,7 +1686,8 @@ export class Engine {
   private rebaseWorker(): RebaseWorker {
     return {
       turn: async (task, t) => {
-        const merge = this.mergeStage.flow(task.id)!;
+        // A build's rebase has no merge to go back to. A rejoined one goes by the task's stage.
+        const merge = this.mergeStage.flow(task.id) ?? { path: "open" as const, verdicts: [] };
         if (t.flow.then === "conflict") {
           const intro = t.joined ? "" : await this.mergeWorker(task, t.extra);
           const w = this.workers.get(task.id)!;
@@ -1779,6 +1846,7 @@ export class Engine {
    * opening or rebasing, and hooks. Call park() after it.
    */
   async handOver(): Promise<void> {
+    this.unwatch();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     const done = this.reload.handOver();
     for (const t of this.counting) this.store.keepTokens(t);
@@ -1793,6 +1861,7 @@ export class Engine {
    * A task whose next step would prompt an agent stops where it is, still working, for the new Ratchet to pick up.
    */
   drain(): Promise<void> {
+    this.unwatch();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     return this.reload.drain();
   }
@@ -1898,7 +1967,7 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+  closeAll() { this.unwatch(); this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Where Ratchet's own updates of your base branch left HEAD. In a file, so a reload keeps it. */

@@ -80,6 +80,12 @@ export class MergeStage {
   private runStart = Date.now();
   /** Merges run one at a time, so two PRs finishing together can't both pass the quota. */
   private merging: Promise<unknown> = Promise.resolve();
+  /** Each held PR's base branch, with origin's sha for it at the last check. */
+  private bases = new Map<string, string>();
+  /** Held tasks a check is about to rebase, so two checks can't take the same one. */
+  private claimed = new Set<string>();
+  /** Ratchet's own merges being tidied up. They check the held PRs themselves. */
+  private tidying = 0;
   /** Main-fix tasks are found or created one at a time. */
   private fixing: Promise<unknown> = Promise.resolve();
 
@@ -88,6 +94,58 @@ export class MergeStage {
   /** The one way in for a task: its committed work, or your approval of its held PR. */
   run(task: Task, why: MergeWhy = { why: "deliver" }): Promise<void> {
     return why.why === "approved" ? this.approved(task) : this.deliver(task, why.verdicts ?? [], why.joined);
+  }
+
+  /**
+   * Every `every` ms, checks whether origin moved a held PR's base without a Ratchet merge, such as a PR you merged on
+   * GitHub. Returns how to stop. allowed: false while nothing may start.
+   */
+  watch(every: number, allowed: () => boolean): () => void {
+    let busy = false, stopped = false;
+    const timer = setInterval(async () => {
+      if (busy || this.tidying || this.d.reload.draining || !allowed()) return;
+      busy = true;
+      try {
+        const moved = await this.movedBases();
+        // Not waited for: a rebase and its gate can take many checks' time.
+        if (moved.size && !stopped) void this.rebaseHeld({ moved }).catch((e) => logError("engine", "rebase_held", e));
+      } catch (e) { logError("engine", "check_bases", e); } finally { busy = false; }
+    }, every);
+    timer.unref?.();
+    return () => { stopped = true; clearInterval(timer); };
+  }
+
+  /** The tasks whose PR is held for you, with what a rebase needs. */
+  private async heldTasks(): Promise<Task[]> {
+    return (await this.d.store.list()).filter((t) => t.stage === "merge" && t.status === "needs-you" && t.pr && t.worktree && t.branch && t.base);
+  }
+
+  private async baseOf(task: Task): Promise<string> {
+    return task.prBase ?? (await git.defaultBranch(task.worktree!));
+  }
+
+  /**
+   * Fetches each held PR's base. Returns those that moved since the last check, each with what's now at its tip. A base
+   * seen for the first time has moved when a held task didn't start from where it is.
+   */
+  private async movedBases(): Promise<Map<string, string>> {
+    const byBase = new Map<string, Task[]>();
+    for (const t of await this.heldTasks()) {
+      const base = await this.baseOf(t);
+      byBase.set(base, [...(byBase.get(base) ?? []), t]);
+    }
+    const moved = new Map<string, string>();
+    for (const [base, tasks] of byBase) {
+      if (!(await git.fetchBranch(this.d.repo, base))) continue;
+      const sha = await git.revParse(this.d.repo, `refs/remotes/origin/${base}`);
+      const last = this.bases.get(base);
+      this.bases.set(base, sha);
+      if (last === undefined ? tasks.every((t) => t.base === sha) : last === sha) continue;
+      const tip = (await $`git log -1 --format=${"%h \"%s\""} ${sha}`.cwd(this.d.repo).quiet().text()).trim();
+      log("engine", "base_moved", { base, sha: sha.slice(0, 7) });
+      moved.set(base, tip);
+    }
+    return moved;
   }
 
   /** A main-fix task is done or dropped: each PR held for it is brought up to the new base and goes through the gate again. */
@@ -373,8 +431,13 @@ export class MergeStage {
     await this.d.moves.done(task, byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
     // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
-      await this.d.work.merged(task, result.base, result.sha);
-      await this.rebaseHeld(task);
+      this.tidying++;
+      try {
+        await this.d.work.merged(task, result.base, result.sha);
+        // This merge's move of the base is checked here, not again by the timer.
+        await this.movedBases().catch((e) => logError("engine", "check_bases", e, task.id));
+      } finally { this.tidying--; }
+      await this.rebaseHeld({ merged: task });
     });
   }
 
@@ -455,31 +518,43 @@ export class MergeStage {
   }
 
   /**
-   * After a merge, rebases each other task's held PR that GitHub says now conflicts. The worker resolves the conflicts,
-   * and the PR goes back through the gate. A PR that doesn't conflict, or whose answer is still UNKNOWN after the wait,
-   * is left as it is. So is one whose branch on origin has commits the task's lacks.
+   * After a merge, or origin moving a base some other way, rebases each held PR that GitHub says now conflicts. The
+   * worker resolves the conflicts, and the PR goes back through the gate. A PR that doesn't conflict, or whose answer is
+   * still UNKNOWN after the wait, is left as it is. So is one whose branch on origin has commits the task's lacks.
+   * moved: only the PRs on these bases, each with what's now at its tip.
    */
-  private async rebaseHeld(merged: Task) {
+  private async rebaseHeld(cause: { merged: Task } | { moved: Map<string, string> }) {
     const { store, moves } = this.d;
+    const merged = "merged" in cause ? cause.merged : undefined;
     let tasks: Task[];
-    try { tasks = await store.list(); } catch (e) { return logError("engine", "rebase_held", e, merged.id); }
+    try { tasks = await this.heldTasks(); } catch (e) { return logError("engine", "rebase_held", e, merged?.id); }
     for (const held of tasks) {
-      if (held.id === merged.id || held.stage !== "merge" || held.status !== "needs-you" || !held.pr || !held.worktree || !held.branch || !held.base) continue;
+      if (held.id === merged?.id) continue;
       try {
         if (this.d.reload.draining) return;
-        const view = await this.mergeableView(held.pr);
-        if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING") continue;
+        const on = "moved" in cause ? await this.baseOf(held) : "";
+        const tip = "moved" in cause ? cause.moved.get(on) : undefined;
+        if (!merged && !tip) continue;
+        const view = await this.mergeableView(held.pr!);
+        // GitHub didn't answer, so the next check asks again.
+        if (!view && !merged) this.bases.set(on, "");
+        if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING" || this.d.reload.draining) continue;
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
-        if (task.stage !== "merge" || task.status !== "needs-you") continue;
-        if (!(await this.d.rebase.originKept(task))) continue;
-        this.toGate(task.id);
-        await moves.update(task, { status: "working" });
-        this.d.on.answered?.(task.id, "Ratchet is rebasing the PR after another merge.", "ratchet");
-        const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", "Couldn't rebase the PR after another merge. ");
+        if (task.stage !== "merge" || task.status !== "needs-you" || this.claimed.has(task.id)) continue;
+        const after = merged ? "another merge" : `origin/${on} moved`;
+        this.claimed.add(task.id);
+        try {
+          if (!(await this.d.rebase.originKept(task))) continue;
+          this.toGate(task.id);
+          await moves.update(task, { status: "working" });
+        } finally { this.claimed.delete(task.id); }
+        this.d.on.answered?.(task.id, `Ratchet is rebasing the PR after ${after}.`, "ratchet");
+        const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
         if (!r) continue;
         if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
-        this.line(task, `${merged.id}'s merge made this PR conflict with its base. Ratchet rebased it and pushed it.`);
+        const why = merged ? `${merged.id}'s merge made this PR conflict with its base.` : `origin/${on} moved to ${tip}, so this PR conflicted with its base.`;
+        this.line(task, `${why} Ratchet rebased it and pushed it.`);
         await moves.update(task, { gate: undefined });
         await this.gate(task, "", task.approved, r.head, true);
       } catch (e) {

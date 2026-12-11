@@ -127,6 +127,26 @@ export class Rebase {
   }
 
   /**
+   * A build that's sent back or retried: commits the worker's changes and rebases onto origin's branch, then runs the
+   * checks a rebase owes. With a PR open, the rewritten branch is pushed too, so the merge can still update it. A PR
+   * branch with commits the task lacks isn't rebased.
+   */
+  async beforeBuild(task: Task, branch: string, rejoin?: RebaseRejoin) {
+    const wt = task.worktree!, from = task.base;
+    if (!rejoin) {
+      await this.drop(task);
+      // A rebase whose checks never passed rewrote the branch itself, so origin's different commits are the old ones.
+      if (task.pr && !(await this.unchecked(task)).length && !(await this.originKept(task))) return;
+      await this.d.checks.commit(task, await this.unchecked(task));
+    }
+    await this.onto(task, branch, rejoin);
+    if (!task.pr || (!rejoin && task.base === from) || !(await git.remoteHead(wt, task.branch!))) return;
+    await git.push(wt, task.branch!);
+    // The PR changed, so what the gate saw about it is stale.
+    await this.d.moves.update(task, { gate: undefined });
+  }
+
+  /**
    * After a rebase the worker had to resolve, runs the checks. Failures go back to the worker, at most maxRounds times.
    * These turns aren't the task's rounds or send-backs. Nothing runs when no checks are owed.
    */
@@ -214,7 +234,7 @@ export class Rebase {
     // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
     const dirty = new Set(rejoined ? rejoined.dirty : await git.dirtyFiles(wt));
     const before = rejoined ? rejoined.codex : { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) };
-    const prompt = `Ratchet is rebasing your branch onto ${onto} ${task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.`;
+    const prompt = `Ratchet is rebasing your branch onto ${onto} ${task.stage === "build" ? "before you carry on" : task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.`;
     await this.d.worker.turn(task, { prompt, extra: files, flow: { then: "conflict", onto, files, dirty: [...dirty], round, codex: before }, joined: !!rejoined });
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
     const ended = !(await git.rebasing(wt));
