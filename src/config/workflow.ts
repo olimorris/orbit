@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import type { McpServer } from "../acp/session.ts";
 import type { CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
-import { isKind, lifecycleProblems, type Stage } from "./lifecycle.ts";
+import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage } from "./lifecycle.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
 
@@ -14,6 +14,8 @@ export type { Stage, StageKind } from "./lifecycle.ts";
  * effort is low, medium, high or whatever else the agent offers (Claude's effort, Codex's reasoning_effort).
  */
 export type AgentRef = { agent: "claude" | "codex"; model?: string; effort?: string };
+/** One entry under lifecycles: (ADR 0025). when says what it's for. */
+export type NamedLifecycle = { when: string; stages: Stage[] };
 /** A build step that runs before implement. Read-only: it hands the next step a written result. */
 export type Step = AgentRef & { instructions?: string; checks: string[] };
 /** A named workflow's step: a report or review stage with no advance. */
@@ -48,8 +50,11 @@ export type Workflow = {
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
   commits?: CommitFormat;
-  /** The stages in run order: the default built from the fields above, or the written lifecycle: (ADR 0022). */
+  /** The stages in run order: the default built from the fields above, the written lifecycle: (ADR 0022), or the default one of lifecycles:. */
   lifecycle: Stage[];
+  /** The lifecycles: block, by name, and the name tasks get. Set only when lifecycles: is written. Ratchet doesn't launch with it yet (ADR 0025). */
+  lifecycles?: Record<string, NamedLifecycle>;
+  defaultLifecycle?: string;
   /** The workflows: block, by name. Nothing runs one yet (ADR 0022). */
   workflows: Record<string, NamedWorkflow>;
 };
@@ -89,7 +94,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   commits: "conventional",
   workflows: {},
 };
-export const defaultWorkflow: Workflow = { ...defaults, lifecycle: defaultLifecycle(defaults) };
+export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
 export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
@@ -126,7 +131,7 @@ function loadStep(raw: any, fallback: Agent): Step | undefined {
 }
 
 /** Today's lifecycle, as a stage list. research and design are there only when set. */
-function defaultLifecycle(w: Omit<Workflow, "lifecycle">): Stage[] {
+function builtInLifecycle(w: Omit<Workflow, "lifecycle">): Stage[] {
   const report = (name: string, step?: Step): Stage[] => (step ? [{ kind: "report", name, ...step, advance: "auto" }] : []);
   return [
     { kind: "spec", name: "spec", ...w.spec },
@@ -182,7 +187,12 @@ function fromLifecycle(w: Omit<Workflow, "lifecycle">, lifecycle: Stage[]): Work
   };
 }
 
-const isMap = (raw: unknown): raw is Record<string, any> => !!raw && typeof raw === "object" && !Array.isArray(raw);
+/** The lifecycles: block, by name. What breaks a rule is left to namedLifecycleProblems to report. */
+function namedLifecycles(raw: unknown, fallback: Agent): Record<string, NamedLifecycle> {
+  if (!isMap(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).map(([name, l]) =>
+    [name, { when: typeof l?.when === "string" ? l.when : "", stages: writtenLifecycle(l?.stages, fallback) }]));
+}
 
 /** The workflows: block, by name. What breaks a rule is left to workflowProblems to report. */
 function namedWorkflows(raw: unknown, fallback: Agent): Record<string, NamedWorkflow> {
@@ -291,8 +301,15 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     commits: y.commits === "plain" ? "plain" : "conventional",
     workflows: namedWorkflows(y.workflows, fallback),
   };
-  if (y.lifecycle === undefined) return { ...workflow, lifecycle: defaultLifecycle(workflow) };
-  return fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback));
+  const one = () => y.lifecycle === undefined
+    ? { ...workflow, lifecycle: builtInLifecycle(workflow) }
+    : fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback));
+  if (y.lifecycles === undefined) return one();
+  const lifecycles = namedLifecycles(y.lifecycles, fallback);
+  const byDefault = typeof y.defaultLifecycle === "string" ? y.defaultLifecycle : undefined;
+  // A default that names none is reported by checkConfig. Until it's fixed, the rest reads as without lifecycles:.
+  const picked = byDefault !== undefined && Object.hasOwn(lifecycles, byDefault) ? fromLifecycle(workflow, lifecycles[byDefault]!.stages) : one();
+  return { ...picked, lifecycles, defaultLifecycle: byDefault };
 }
 
 const personalConfig = (home: string) => join(home, ".config/ratchet/config.json");
@@ -380,7 +397,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
 }
 
 export type ConfigProblem = { file: string; message: string };
-/** unknownAgents and lifecycle, which also holds the workflows: problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
+/** unknownAgents and lifecycle, which also holds the lifecycles: and workflows: problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
 export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; lifecycle: ConfigProblem[]; skipped: ConfigProblem[] };
 
 /** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
@@ -396,12 +413,21 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const file = ".ratchet/workflow.yaml";
   let y: any = {};
   try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
+  const broken: string[] = [];
+  const clashes = (own: string, others: string[]) => {
+    for (const key of others) if (y[key] !== undefined) broken.push(`has both ${own}: and ${key}:. Keep only one.`);
+  };
   if (y.lifecycle !== undefined) {
-    const broken = lifecycleProblems(y.lifecycle);
-    for (const key of ["stages", "merge"]) if (y[key] !== undefined) broken.push(`has both lifecycle: and ${key}:. Keep only one.`);
-    found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
+    broken.push(...lifecycleProblems(y.lifecycle));
+    clashes("lifecycle", ["stages", "merge"]);
   }
-  found.lifecycle.push(...workflowProblems(y.workflows).map((m) => ({ file, message: `${file}: ${m}` })));
+  broken.push(...namedLifecycleProblems(y.lifecycles, y.defaultLifecycle));
+  if (y.lifecycles !== undefined) {
+    clashes("lifecycles", ["lifecycle", "stages", "merge"]);
+    broken.push("lifecycles: isn't supported yet. Use one lifecycle: for now.");
+  }
+  broken.push(...workflowProblems(y.workflows));
+  found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   const build = y.stages?.build;
   const reviewers = y.stages?.review?.reviewers;
   named(file, "spec", y.stages?.spec?.agent);
@@ -418,12 +444,14 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(file, `${role} fallback`, s?.fallback?.agent);
     named(file, `${role} escalate`, s?.escalate?.agent);
   };
-  (Array.isArray(y.lifecycle) ? y.lifecycle : []).forEach((s: any, i: number) => {
-    const role = `lifecycle.${stepName(s) ?? i + 1}`;
+  const lifecycleStages = (prefix: string, stages: unknown) => (Array.isArray(stages) ? stages : []).forEach((s: any, i: number) => {
+    const role = `${prefix}.${stepName(s) ?? i + 1}`;
     namedStage(role, s);
     if (s?.kind === "review" && s.maxReviews !== undefined && s.maxReviews !== null && !positive(s.maxReviews))
       skip(file, `${role}.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
   });
+  lifecycleStages("lifecycle", y.lifecycle);
+  for (const [name, l] of Object.entries(isMap(y.lifecycles) ? y.lifecycles : {})) lifecycleStages(`lifecycles.${name}`, (l as any)?.stages);
   for (const [name, w] of Object.entries(isMap(y.workflows) ? y.workflows : {})) {
     const steps = (w as any)?.steps;
     if (Array.isArray(steps)) steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
@@ -473,5 +501,5 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   return found;
 }
 
-/** Ratchet won't launch with a role it can't run, or a lifecycle: or workflows: block it can't follow. The message is one plain line. */
+/** Ratchet won't launch with a role it can't run, or a lifecycle:, lifecycles: or workflows: block it can't follow. The message is one plain line. */
 export class UnknownAgentError extends Error {}

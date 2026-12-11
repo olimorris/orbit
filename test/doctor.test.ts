@@ -103,3 +103,44 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor probes every stage of every named lifecycle, and says lifecycles: isn't supported yet", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), `defaultLifecycle: feature
+lifecycles:
+  feature:
+    when: New behaviour.
+    stages:
+      - kind: spec
+      - { name: design, kind: report }
+      - { kind: build, escalate: { agent: codex } }
+      - { kind: review, reviewers: [{ agent: claude }, { agent: codex }], fallback: { agent: codex } }
+      - kind: merge
+  bugfix:
+    when: A fix.
+    stages:
+      - kind: spec
+      - kind: build
+      - { name: polish, kind: build, agent: codex, model: gpt-y }
+      - { kind: review, reviewers: [{ agent: claude }], advance: later }
+      - kind: merge
+`);
+  try {
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const roles = checks.filter((c) => c.group === "Agents" && /^(Orchestrator|feature:|bugfix:)/.test(c.label));
+    expect(roles.map((c) => c.label)).toEqual([
+      "Orchestrator",
+      "feature: Spec agent", "feature: Design", "feature: Implement", "feature: Escalate",
+      "feature: Reviewer 1", "feature: Reviewer 2", "feature: Review fallback",
+      "bugfix: Spec agent", "bugfix: Implement", "bugfix: Implement (polish)", "bugfix: Reviewer 1",
+    ]);
+    expect(roles.find((c) => c.label === "bugfix: Implement (polish)")!.fix).toContain("It doesn't offer the model gpt-y.");
+    expect(checks.some((c) => c.label === "Spec agent" || c.label === "Implement")).toBe(false);
+    expect(checks.filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail])).toEqual([
+      [false, `.ratchet/workflow.yaml: lifecycle "bugfix" stage "review": advance must be auto or approve.`],
+      [false, ".ratchet/workflow.yaml: lifecycles: isn't supported yet. Use one lifecycle: for now."],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

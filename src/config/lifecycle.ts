@@ -29,10 +29,22 @@ const keysOf: Record<StageKind, string[]> = {
 
 export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
 const unset = (raw: unknown) => raw === undefined || raw === null;
+export const isMap = (raw: unknown): raw is Record<string, any> => !!raw && typeof raw === "object" && !Array.isArray(raw);
 
-/** Every rule a written lifecycle breaks, one message each, naming the stage. Empty means it passes them all. */
-export function lifecycleProblems(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return ["lifecycle: must be a list of stages."];
+/** The rule a stage's or a lifecycle's name breaks, if any. */
+function nameProblem(name: unknown): string | undefined {
+  if (typeof name !== "string" || !/^[a-z][a-z0-9-]{0,19}$/.test(name))
+    return "name must be a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters.";
+  return name === "plan" ? "name can't be plan." : undefined;
+}
+
+/**
+ * Every rule a written lifecycle breaks, one message each, naming the stage. Empty means it passes them all.
+ * of is the lifecycle's name under lifecycles:, and each message names it too.
+ */
+export function lifecycleProblems(raw: unknown, of?: string): string[] {
+  const lifecycle = of === undefined ? "lifecycle" : `lifecycle "${of}"`;
+  if (!Array.isArray(raw)) return [of === undefined ? "lifecycle: must be a list of stages." : `${lifecycle}: stages must be a list of stages.`];
   const problems: string[] = [];
   const stages = raw.map((entry, i) => {
     const s: Record<string, unknown> = entry && typeof entry === "object" && !Array.isArray(entry) ? entry : {};
@@ -41,15 +53,14 @@ export function lifecycleProblems(raw: unknown): string[] {
     const label = typeof name === "string" && name ? `stage "${name}"` : `stage ${i + 1}`;
     return { s, kind, name, label, at: i + 1 };
   });
-  const broke = (label: string, rule: string) => problems.push(`lifecycle ${label}: ${rule}`);
+  const broke = (label: string, rule: string) => problems.push(`${lifecycle} ${label}: ${rule}`);
 
   const seen = new Map<unknown, number>();
   for (const { s, kind, name, label, at } of stages) {
     if (!kind) broke(label, "kind must be spec, report, build, review or merge.");
     if (name !== undefined) {
-      if (typeof name !== "string" || !/^[a-z][a-z0-9-]{0,19}$/.test(name))
-        broke(label, "name must be a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters.");
-      else if (name === "plan") broke(label, "name can't be plan.");
+      const bad = nameProblem(name);
+      if (bad) broke(label, bad);
       const first = seen.get(name);
       if (first !== undefined) broke(label, `name must be unique, and stages ${first} and ${at} share it.`);
       else seen.set(name, at);
@@ -63,19 +74,41 @@ export function lifecycleProblems(raw: unknown): string[] {
       broke(label, "advance must be auto or approve.");
   }
 
-  const of = (kind: StageKind) => stages.filter((s) => s.kind === kind);
+  const ofKind = (kind: StageKind) => stages.filter((s) => s.kind === kind);
   for (const [kind, where, at] of [["spec", "first", 1], ["merge", "last", stages.length]] as const) {
-    const [one, two] = of(kind);
+    const [one, two] = ofKind(kind);
     const rule = `there must be exactly one ${kind} stage, and it comes ${where}.`;
-    if (!one) problems.push(`lifecycle has no ${kind} stage: ${rule}`);
+    if (!one) problems.push(`${lifecycle} has no ${kind} stage: ${rule}`);
     else if (two) broke(two.label, rule);
     else if (one.at !== at) broke(one.label, rule);
   }
-  if (!of("build").length) problems.push("lifecycle has no build stage: there must be at least one.");
-  const review = of("review").at(-1);
-  const late = review && of("build").find((s) => s.at > review.at);
+  if (!ofKind("build").length) problems.push(`${lifecycle} has no build stage: there must be at least one.`);
+  const review = ofKind("review").at(-1);
+  const late = review && ofKind("build").find((s) => s.at > review.at);
   if (late) broke(late.label, "no build stage may come after the last review stage.");
   const over = stages[MAX_STAGES];
   if (over) broke(over.label, `there can be at most ${MAX_STAGES} stages.`);
+  return problems;
+}
+
+/** Every rule lifecycles: and defaultLifecycle break (ADR 0025). Either argument is undefined when its key isn't written. */
+export function namedLifecycleProblems(raw: unknown, byDefault: unknown): string[] {
+  if (raw === undefined) return byDefault === undefined ? [] : ["defaultLifecycle is written without lifecycles:."];
+  const problems: string[] = [];
+  const entries = isMap(raw) ? Object.entries(raw) : [];
+  if (!entries.length) problems.push("lifecycles: must be a map of name to lifecycle, with at least one.");
+  if (unset(byDefault)) problems.push("defaultLifecycle is missing. Name one of the lifecycles.");
+  else if (!entries.some(([name]) => name === byDefault)) problems.push(`defaultLifecycle names "${byDefault}", and there's no lifecycle by that name.`);
+  for (const [name, entry] of entries) {
+    const broke = (rule: string) => problems.push(`lifecycle "${name}": ${rule}`);
+    const l: Record<string, unknown> = isMap(entry) ? entry : {};
+    const bad = nameProblem(name);
+    if (bad) broke(bad);
+    if (typeof l.when !== "string" || !l.when.trim()) broke("when must say what the lifecycle is for.");
+    const extra = Object.keys(l).filter((k) => k !== "when" && k !== "stages");
+    if (extra.length) broke(`a lifecycle takes when and stages, not ${extra.join(", ")}.`);
+    if (unset(l.stages)) broke("has no stages.");
+    else problems.push(...lifecycleProblems(l.stages, name));
+  }
   return problems;
 }
