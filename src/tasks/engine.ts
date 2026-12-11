@@ -497,7 +497,15 @@ export class Engine {
     const from = task.base;
     this.base.set(task.id, task.base!);
     this.rebasingBuild.add(task.id);
-    await this.rebases.beforeBuild(task, due.branch!, rejoin);
+    try {
+      await this.rebases.beforeBuild(task, due.branch!, rejoin);
+    } catch (e) {
+      // A failed rebase is done with: only a new send-back or retry owes another. A reload, quit or halt that cut it
+      // off isn't a failure, so it stays owed.
+      const cutOff = this.reload.paused(e) || (this.reload.closing && String(e).includes("Ratchet is closing")) || haltRefusal(this.repo);
+      if (!cutOff) await this.store.write(task.id, DUE, "");
+      throw e;
+    }
     this.rebasingBuild.delete(task.id);
     // The reviewers' last verdicts were on commits that are gone, so they judge the whole change again.
     if (task.base !== from) {
