@@ -32,7 +32,8 @@ type Runs = Partial<{ model: string; effort: string; instructions: string; check
 const runs = (name: string, o: Runs) => ({ name, agent: "claude" as const, checks: [] as string[], advance: "auto" as const, ...o });
 const report = (name: string, o: Runs = {}): Stage => ({ kind: "report", ...runs(name, o) });
 const build = (name: string, o: Runs = {}): Stage => ({ kind: "build", ...runs(name, o) });
-const list = (...middle: Stage[]): Stage[] => [{ kind: "spec", ...runs("spec", {}) }, ...middle, ...defaultWorkflow.lifecycle.slice(-2)];
+const review: Stage = { kind: "review", name: "review", reviewers: [{ agent: "claude", model: "judge" }], maxReviews: 3, checks: [], advance: "auto" };
+const list = (...middle: Stage[]): Stage[] => [{ kind: "spec", ...runs("spec", {}) }, ...middle, review, ...defaultWorkflow.lifecycle.slice(-1)];
 
 /** One prompt a stage agent got. who: the session's label. */
 type Prompt = { who: string; model?: string; instructions: string; access?: string; text: string };
@@ -72,7 +73,7 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}) {
     };
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, reviewers: [{ agent: "claude", model: "judge" }], lifecycle }, store, agents,
+  const engine = new Engine(repo, { ...defaultWorkflow, lifecycle }, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, forge);
   servers.push(serveMcp(engine, store));

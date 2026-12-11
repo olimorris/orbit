@@ -12,7 +12,7 @@ import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
 import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
-import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
+import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERDICTS, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { outsideError, type Outside } from "./outside.ts";
@@ -84,6 +84,7 @@ const stepPrompt = (name: string) => (name === "research" || name === "design" ?
 /** A spec or report stage: one agent, read-only. */
 type ReadStage = Extract<LifecycleStage, { kind: "spec" | "report" }>;
 type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
+type ReviewStage = Extract<LifecycleStage, { kind: "review" }>;
 
 /** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
 const ADR_RULES = {
@@ -103,7 +104,7 @@ type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: strin
 /** A task whose step was part way through at a reload, and how to carry it on. */
 type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
-type Reviewer = { seat: Seat; head: string; task: Task };
+type Reviewer = { seat: Seat; head: string; task: Task; /** The review stage it judges for, which its tokens count under. */ stage: string };
 
 /** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
 class StageBlocked extends Error {}
@@ -157,6 +158,10 @@ const BROKEN = "base-broken.json";
 const SETUP = "setup-pending";
 /** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
 const DUE = "rebase-due.json";
+/** The task file there from a review's fix round until review starts again, from the first review stage. */
+const REFIX = "review-again";
+/** The task file naming the build stages the task has moved on from, so a rerun of the reviews doesn't build them again. */
+const BUILT = "built.json";
 type Due = { branch?: string; note?: string };
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
@@ -275,8 +280,45 @@ export class Engine {
     return this.stagesOf(task).some((s) => s.name === task.step && s.kind === "review");
   }
 
-  private reviewName(task: Task): string {
-    return this.stagesOf(task).find((s) => s.kind === "review")?.name ?? "review";
+  private reviewStages(task: Task): ReviewStage[] {
+    return this.stagesOf(task).filter((s): s is ReviewStage => s.kind === "review");
+  }
+
+  /** The review stage the task is on, else the first. */
+  private reviewStage(task: Task): ReviewStage {
+    const all = this.reviewStages(task);
+    return all.find((s) => s.name === task.step) ?? all[0]!;
+  }
+
+  /** A stage's record. With one review stage, a task from an older Ratchet has only the list of them all. */
+  private async stageReview(task: Task, name: string): Promise<StageReview> {
+    const saved = await this.store.read(task.id, stageFile(name));
+    if (saved) return JSON.parse(saved);
+    return { verdicts: this.reviewStages(task).length === 1 ? await latestVerdicts(this.store, task.id) : [] };
+  }
+
+  /** Saves a stage's record, then every stage's latest verdicts as one list. */
+  private async saveReview(task: Task, name: string, patch: Partial<StageReview>) {
+    await this.store.write(task.id, stageFile(name), JSON.stringify({ ...(await this.stageReview(task, name)), ...patch }, null, 2));
+    const all: Verdict[] = [];
+    for (const s of this.reviewStages(task)) all.push(...(await this.stageReview(task, s.name)).verdicts);
+    await this.store.write(task.id, VERDICTS, JSON.stringify(all, null, 2));
+  }
+
+  /** Times this stage has judged the task. With one review stage, that's the task's own count. */
+  private async reviewsOf(task: Task, name: string): Promise<number> {
+    return this.reviewStages(task).length > 1 ? (await this.stageReview(task, name)).reviews ?? 0 : task.reviews ?? 0;
+  }
+
+  /** Saves the task's risk, the highest across the review stages, and why any of them leaves its PR held. */
+  private async judged(task: Task): Promise<{ verdicts: Verdict[]; risk?: Verdict["risk"] }> {
+    const verdicts = await latestVerdicts(this.store, task.id);
+    const held: string[] = [];
+    for (const s of this.reviewStages(task)) held.push((await this.stageReview(task, s.name)).held ?? "");
+    const overruled = held.filter(Boolean).join("; ") || undefined;
+    const risk = verdicts.length ? combine(verdicts).risk : overruled ? "high" : undefined;
+    await this.moves.update(task, { risk, overruled });
+    return { verdicts, risk };
   }
 
   /** Build stages' own checks, each listed once. before: only the stages before this place in the list. */
@@ -425,7 +467,7 @@ export class Engine {
       if (!waiting || task.status !== "needs-you") return;
       const name = waiting.stage;
       if (choice !== "approve") return this.moves.drop(task, `You rejected the ${name} stage.`, { notice: `Rejected ${task.id}'s ${name} stage.`, news: `The user rejected ${task.id}'s ${name} stage. Ask what they want changed, then create a new task.` });
-      const next = this.stagesOf(task)[this.at(task) + 1];
+      const next = this.stagesOf(task)[await this.onward(task, this.at(task))];
       if (waiting.note) this.feedback.set(task.id, waiting.note);
       await this.moves.update(task, { step: next?.name, status: task.status });
       await this.queue(task, `Approved ${task.id}'s ${name} stage.`, next?.kind === "build" ? "A worker is starting." : "It's carrying on.");
@@ -438,7 +480,10 @@ export class Engine {
       if (choice === "reject") await this.moves.drop(task, "You dropped it.", { notice: `Dropped ${task.id}.`, news: `The user dropped ${task.id} (${task.title}).` });
       else {
         // Your retry is your call to spend more, so the task's rounds start again.
-        if (task.rounds || task.sentBack || task.reviews) await this.moves.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
+        if (task.rounds || task.sentBack || task.reviews) {
+          for (const s of this.reviewStages(task)) if (await this.store.read(task.id, stageFile(s.name))) await this.saveReview(task, s.name, { reviews: 0 });
+          await this.moves.update(task, { rounds: 0, sentBack: 0, reviews: 0, status: task.status });
+        }
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         await this.oweRebase(task);
         if (task.stage === "spec") void this.draftSpec(task, undefined);
@@ -448,7 +493,7 @@ export class Engine {
       if (choice === "approve") {
         this.on.notice(`Opening ${task.id}'s PR as you asked. It waits for you to merge it.`);
         // The reviewers didn't pass it, so the gate holds the PR for you, whatever merge.maxRisk says.
-        const verdicts: Verdict[] = JSON.parse((await this.store.read(task.id, "review.json")) ?? "[]");
+        const verdicts = await latestVerdicts(this.store, task.id);
         await this.moves.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: "you opened the PR though the reviewers wanted changes or checks failed" });
         void this.mergeStage.run(task);
       } else await this.moves.drop(task, "You stopped it at review.", { notice: `Stopped ${task.id}.`, news: `The user stopped ${task.id} at review.` });
@@ -721,25 +766,22 @@ export class Engine {
     return this.store.event(task.id, { type: "choice", move, text, ...extra });
   }
 
-  /** The reviewers' last verdicts for a task. */
-  private async verdictsOf(id: string): Promise<Verdict[]> {
-    return JSON.parse((await this.store.read(id, "review.json")) ?? "[]");
-  }
-
   /** A task that stopped at review because reviewers still want changes, or an error saying what the orchestrator can do. */
-  private async atReview(id: string, move: string): Promise<{ task: Task; verdicts: Verdict[] }> {
+  private async atReview(id: string, move: string): Promise<{ task: Task; stage: ReviewStage; verdicts: Verdict[] }> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(task, "overrule")) throw new Error(`${id} is at ${task.stage}, ${task.status}. You can ${move} only a task whose reviewers still want changes.`);
-    return { task, verdicts: await this.verdictsOf(id) };
+    const stage = this.reviewStage(task);
+    return { task, stage, verdicts: (await this.stageReview(task, stage.name)).verdicts };
   }
 
   /**
    * The orchestrator's move: overrule a reviewer, with a written reason. The reason goes in the task's thread and
-   * events. Once no reviewer who wants changes is left, the PR opens, and the gate holds it for the user.
+   * events. Once no reviewer who wants changes is left, the task moves on from that review stage, and the gate holds
+   * its PR for the user.
    */
   async overrule(id: string, reviewer: string, reason: string): Promise<Task> {
-    const { task, verdicts } = await this.atReview(id, "overrule a reviewer");
+    const { task, stage, verdicts } = await this.atReview(id, "overrule a reviewer");
     if (!reason.trim()) throw new Error("An overrule needs a written reason.");
     const v = verdicts.find((x) => x.reviewer === reviewer);
     if (!v) throw new Error(`${id} has no reviewer called ${reviewer}. Its reviewers are ${verdicts.map((x) => x.reviewer).join(", ") || "none yet"}.`);
@@ -748,10 +790,18 @@ export class Engine {
     const left = verdicts.filter((x) => x.verdict === "changes" && !(x.reviewer in overruledReviewers));
     await this.choice(task, "overrule", reason, { reviewer });
     this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
-    const overruled = Object.entries(overruledReviewers).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
-    await this.moves.update(task, { overruledReviewers, overruled, risk: combine(verdicts).risk, status: "needs-you", question: undefined });
+    const held = Object.entries(overruledReviewers).filter(([r]) => verdicts.some((x) => x.reviewer === r)).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
+    await this.saveReview(task, stage.name, { held });
+    await this.moves.update(task, { overruledReviewers, status: "needs-you", question: undefined });
+    await this.judged(task);
     if (left.length) throw new Error(`Overruled ${reviewer}, but ${left.map((x) => x.reviewer).join(", ")} still want changes. Overrule them too, send it back, ask the user or drop it.`);
-    void this.mergeStage.run(task, { why: "deliver", verdicts });
+    const stages = this.stagesOf(task);
+    const to = await this.onward(task, stages.findIndex((s) => s.name === stage.name));
+    if (stages[to]!.kind === "merge") void this.walk(task, to).catch((e) => this.failed(task, e));
+    else {
+      await this.moves.update(task, { step: stages[to]!.name, status: task.status });
+      await this.queue(task, `${id} moved on from the ${stage.name} stage.`, "It's carrying on.");
+    }
     return task;
   }
 
@@ -987,7 +1037,7 @@ export class Engine {
   }
 
   private reviewEvents(holder: Reviewer): (e: AgentEvent) => void {
-    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, this.reviewName(holder.task), e); };
+    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, holder.stage, e); };
   }
 
   private stepEvents(task: Task, name: string, w: Seat): (e: AgentEvent) => void {
@@ -1249,8 +1299,39 @@ export class Engine {
     const stage = this.stagesOf(task)[i];
     if (stage?.kind === "report") return this.report(task, i, stage, note, redo);
     if (stage?.kind === "build") return this.work(task, i, stage, note);
-    if (stage?.kind === "review") return this.review(task);
-    throw new Error(`${task.id}'s lifecycle has no review stage after its last build stage, which Ratchet can't run yet.`);
+    if (stage?.kind === "review") {
+      await this.moves.update(task, { step: stage.name });
+      return this.review(task);
+    }
+    const { verdicts } = await this.judged(task);
+    // The build is done, so the slot and paths go to the next task while the PR waits on CI.
+    this.release(task.id);
+    return this.mergeStage.run(task, { why: "deliver", verdicts });
+  }
+
+  /**
+   * Where a task goes once the stage at i has passed. A build stage it had already moved on from was redone, so every
+   * review runs again from the first. Build stages already done are skipped on the way back.
+   */
+  private async onward(task: Task, i: number): Promise<number> {
+    const stages = this.stagesOf(task);
+    const built: string[] = JSON.parse((await this.store.read(task.id, BUILT)) ?? "[]");
+    const stage = stages[i]!;
+    if (stage.kind === "build") {
+      const first = stages.findIndex((s) => s.kind === "review");
+      if (!built.includes(stage.name)) await this.store.write(task.id, BUILT, JSON.stringify([...built, stage.name]));
+      else if (first >= 0 && first < i) return first;
+    }
+    let next = i + 1;
+    while (stages[next]?.kind === "build" && built.includes(stages[next]!.name)) next++;
+    return next;
+  }
+
+  private async advance(task: Task, to: number, note?: string): Promise<void> {
+    const next = this.stagesOf(task)[to]!;
+    // Saved before the next session starts, so a reload doesn't run the stage that passed again.
+    if (next.kind !== "merge") await this.moves.update(task, { step: next.name });
+    await this.walk(task, to, note);
   }
 
   /** A stage passed its checks: it waits for your approval, or the next one starts. */
@@ -1259,10 +1340,7 @@ export class Engine {
     const stages = this.stagesOf(task);
     const stage = stages[i] as ReadStage | BuildStage;
     if (stage.advance === "approve") return this.awaitApproval(task, { stage: stage.name, result, note });
-    const next = stages[i + 1];
-    // Saved before the next session starts, so a reload doesn't run the stage that passed again.
-    if (next?.kind === "report" || next?.kind === "build") await this.moves.update(task, { step: next.name });
-    await this.walk(task, i + 1, note);
+    await this.advance(task, await this.onward(task, i), note);
   }
 
   private async awaitApproval(task: Task, approval: Approval) {
@@ -1519,7 +1597,7 @@ export class Engine {
     const stage = this.buildStageOf(task);
     // You asked for the checks to run again, so an earlier run_checks doesn't count.
     this.checkRuns.forget(task.id);
-    const problems = await this.check(task, [], undefined, stage.checks);
+    const problems = await this.check(task, [], undefined, this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     if (!problems.length) {
       // Every check passed this time, so the reviewers hear of none as excused.
@@ -1602,7 +1680,7 @@ export class Engine {
       const said = owed && "reply" in owed ? owed : undefined;
       return void this.draftSpec(task, said?.reply, said?.images);
     }
-    if (stage === "merge") return void this.mergeStage.run(task, { why: "deliver", verdicts: await this.verdictsOf(id) });
+    if (stage === "merge") return void this.mergeStage.run(task);
     if (owed && "note" in owed) this.feedback.set(id, owed.note);
     // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
     await this.oweRebase(task);
@@ -1753,7 +1831,7 @@ export class Engine {
         onEvent = this.feed(task, stage, true);
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
-        const holder: Reviewer = { seat, head: seatOf.head!, task };
+        const holder: Reviewer = { seat, head: seatOf.head!, task, stage };
         const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
         this.reviewers.set(task.id, open.set(label, holder));
         const fallen: string[] = JSON.parse((await this.store.read(task.id, FALLBACKS)) ?? "[]");
@@ -1962,37 +2040,50 @@ export class Engine {
     return committed;
   }
 
-  /** rejoined: the round was part way through when Ratchet reloaded. A round counts only once its verdicts are in. */
+  /**
+   * Runs the review stage the task is on, with its fix rounds, then moves on. After a fix, the first review stage runs
+   * again. rejoined: the round was part way through when Ratchet reloaded. A round counts only once its verdicts are in.
+   */
   async review(task: Task, rejoined = false) {
     for (;;) {
+      if (await this.store.read(task.id, REFIX)) {
+        await this.moves.update(task, { step: this.reviewStages(task)[0]!.name });
+        await this.store.write(task.id, REFIX, "");
+      }
+      const stage = this.reviewStage(task);
+      const i = this.stagesOf(task).findIndex((s) => s.name === stage.name);
       if (!rejoined) {
-        // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
-        if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
+        // Past the stage's review cap (a send-back or a fix after its last review), it doesn't judge again.
+        if ((await this.reviewsOf(task, stage.name)) >= stage.maxReviews) return this.pastLastReview(task, stage, i);
         this.store.patchState(task.id, (s) => { delete s.review; });
-        await this.moves.update(task, { stage: "review", status: "working", step: this.reviewName(task) });
+        await this.moves.update(task, { stage: "review", status: "working", step: stage.name });
         // An earlier round's record says nothing about the fix for this review.
         await this.forgetRound(task);
       }
-      const verdicts = await this.runReviewers(task, rejoined);
+      const verdicts = await this.runReviewers(task, stage, i, rejoined);
       rejoined = false;
       const { pass, risk } = combine(verdicts);
-      await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
+      const reviews = (await this.reviewsOf(task, stage.name)) + 1;
+      await this.saveReview(task, stage.name, { verdicts, held: undefined });
       // Saved with the verdicts, before the round that holds it is forgotten. The held-PR message lists what came after it.
       await this.moves.update(task, { reviewedHead: this.store.state(task.id).review?.head });
       this.forgetRetries(task.id);
       this.store.patchState(task.id, (s) => { delete s.review; });
       // Counted after the round is forgotten, so a restart in between can't count it twice.
+      await this.saveReview(task, stage.name, { reviews });
       await this.moves.update(task, { reviews: (task.reviews ?? 0) + 1 });
       if (pass) {
-        this.on.notice(`${task.id} passed review (${risk} risk). Opening a PR.`, "good");
-        await this.moves.update(task, { risk, overruled: undefined });
-        // The build is done, so the slot and paths go to the next task while the PR waits on CI.
-        this.release(task.id);
-        return this.mergeStage.run(task, { why: "deliver", verdicts });
+        const all = await this.judged(task);
+        const to = await this.onward(task, i);
+        this.on.notice(this.stagesOf(task)[to]!.kind === "merge"
+          ? `${task.id} passed review (${all.risk} risk). Opening a PR.`
+          : `${task.id} passed the ${stage.name} stage (${risk} risk).`, "good");
+        return this.advance(task, to);
       }
       const findings = verdicts.filter((v) => v.verdict === "changes").map((v) => `${v.reviewer}: ${v.summary}\n${v.findings.map((f) => "- " + f).join("\n")}`).join("\n\n");
-      // The cap holds for the task's life: a send-back or a failed check doesn't start it again.
+      // The cap holds for the task's life: a send-back, a failed check or another review stage doesn't start it again.
       if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
+      await this.store.write(task.id, REFIX, "1");
       await this.moves.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
       const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
       this.unfinished.set(task.id, { fix, then: "review" });
@@ -2007,7 +2098,7 @@ export class Engine {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
     this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
-    const problems = await this.check(task, [], undefined, this.buildStageOf(task).checks);
+    const problems = await this.check(task, [], undefined, this.ownChecks(task, this.at(task)));
     if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
     await this.store.write(task.id, BROKEN, "[]");
     await this.commitRound(task);
@@ -2023,13 +2114,12 @@ export class Engine {
 
   private forgetRound(task: Task) { return this.store.write(task.id, "round.json", "{}"); }
 
-  private maxReviews() { return this.workflow.maxReviews ?? 3; }
-
-  /** No reviews are left: no more reviews, so the PR opens and waits for you. */
-  private async pastLastReview(task: Task, verdicts: Verdict[]) {
-    const n = this.maxReviews();
-    log("engine", "review_cap", { reviews: task.reviews, max: n }, task.id);
-    this.on.notice(`${task.id} has had ${n} review${n === 1 ? "" : "s"}, the most workflow.yaml allows. Opening its PR for you to judge.`);
+  /** The stage has no reviews left: it doesn't judge again, so the task moves on and its PR waits for you. */
+  private async pastLastReview(task: Task, stage: ReviewStage, i: number) {
+    const n = stage.maxReviews;
+    const several = this.reviewStages(task).length > 1;
+    const { verdicts } = await this.stageReview(task, stage.name);
+    log("engine", "review_cap", { stage: stage.name, reviews: await this.reviewsOf(task, stage.name), max: n }, task.id);
     // No record: a reload or restart cut the fix round off, or an older Ratchet ran it. build.md may be from before the review.
     const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
     let did = "Ratchet has no record of a fix round after it";
@@ -2037,13 +2127,18 @@ export class Engine {
       const said = trim(((await this.store.read(task.id, "build.md")) ?? "").trim(), 500);
       did = `${changed ? "the worker made changes without another review" : "the worker kept the code, with no further review"}. It said: "${said}"`;
     }
-    const last = verdicts.length && combine(verdicts).pass ? "the last review passed before a send-back" : "the reviewers wanted changes on their last review";
-    await this.moves.update(task, { risk: verdicts.length ? combine(verdicts).risk : "high", overruled: `${last} (review.maxReviews is ${n}), and ${did}` });
-    this.release(task.id);
-    return this.mergeStage.run(task, { why: "deliver", verdicts });
+    const passed = several ? "the last review passed before later changes" : "the last review passed before a send-back";
+    const last = verdicts.length && combine(verdicts).pass ? passed : "the reviewers wanted changes on their last review";
+    const cap = several ? `the ${stage.name} stage's maxReviews` : "review.maxReviews";
+    await this.saveReview(task, stage.name, { held: `${last} (${cap} is ${n}), and ${did}` });
+    await this.judged(task);
+    const to = await this.onward(task, i);
+    this.on.notice(`${task.id} has had ${n} ${several ? `${stage.name} ` : ""}review${n === 1 ? "" : "s"}, the most workflow.yaml allows. `
+      + (this.stagesOf(task)[to]!.kind === "merge" ? "Opening its PR for you to judge." : "It carries on, and its PR waits for you."));
+    return this.advance(task, to);
   }
 
-  private async runReviewers(task: Task, rejoined = false): Promise<Verdict[]> {
+  private async runReviewers(task: Task, stage: ReviewStage, i: number, rejoined = false): Promise<Verdict[]> {
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const base = this.base.get(task.id)!;
     const d = await git.diff(task.worktree!, base);
@@ -2061,24 +2156,26 @@ export class Engine {
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
     // A reviewer's session, verdict and overrule are keyed by its name, so two on the same agent and model are numbered.
-    const names = this.workflow.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
+    // With several review stages, the stage goes first, so no two stages share a session or a verdict.
+    const names = stage.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
+    const prefix = this.reviewStages(task).length > 1 ? `${stage.name}:` : "";
     // The reviewers mustn't hear that a check passed when it was only excused.
     const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
-    const passed = [...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task)])];
+    const passed = [...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task, i)])];
     // Reports written after a build are about the change being judged.
     const stages = this.stagesOf(task);
     const built = stages.findIndex((s) => s.kind === "build");
-    const reports = (await this.handed(task, stages.findIndex((s) => s.kind === "review"))).slice((await this.handed(task, built)).length);
+    const reports = (await this.handed(task, i)).slice((await this.handed(task, built)).length);
     const excused = broken.length ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}` : "";
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
-    const runs = this.workflow.reviewers.map(async (r, i) => {
-      const earlier = names.slice(0, i).filter((n) => n === names[i]).length;
-      const name = earlier ? `${names[i]}#${earlier + 1}` : names[i]!;
+    const runs = stage.reviewers.map(async (r, n) => {
+      const earlier = names.slice(0, n).filter((other) => other === names[n]).length;
+      const name = prefix + (earlier ? `${names[n]}#${earlier + 1}` : names[n]!);
       const judged = saved?.done[name];
       if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
-      const spare = this.workflow.reviewFallback;
+      const spare = stage.fallback;
       const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
       const handed = `usage limit, handed to ${spareName}`;
       /** What the feed line adds once the fallback has the review. */
@@ -2099,11 +2196,11 @@ export class Engine {
             : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
-          const holder = { task } as Reviewer;
+          const holder = { task, stage: stage.name } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
-          const opened = await this.openSession(task, this.reviewName(task), "review", name, {
-            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr)].filter(Boolean).join("\n\n"), headless: true,
+          const opened = await this.openSession(task, stage.name, "review", name, {
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
@@ -2149,7 +2246,7 @@ export class Engine {
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
-      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Fix the reviewer in .ratchet/workflow.yaml (the model may not exist), then retry.`);
+      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), fix .ratchet/workflow.yaml and recreate the task: a task keeps the reviewers it started with.`);
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -2471,7 +2568,7 @@ export class Engine {
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();
-    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""}${w.grant.role === "review" ? " Retry it, or check its agent and model in .ratchet/workflow.yaml." : " Retry it. If its agent or model is wrong, fix .ratchet/workflow.yaml and recreate the task: a task keeps the settings it started with."}`);
+    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it. If its agent or model is wrong, fix .ratchet/workflow.yaml and recreate the task: a task keeps the settings it started with.`);
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */

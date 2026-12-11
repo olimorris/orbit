@@ -1,3 +1,14 @@
+/** Every review stage's latest verdicts, in stage order. The merge stage, the held PR and the summary read it. */
+export const VERDICTS = "review.json";
+/** One review stage's own record, by its name. */
+export const stageFile = (name: string) => `verdicts-${name}.json`;
+/** A review stage's latest verdicts, how often it has judged the task, and why it leaves the PR held. */
+export type StageReview = { verdicts: Verdict[]; reviews?: number; held?: string };
+
+export async function latestVerdicts(store: { read(id: string, name: string): Promise<string | undefined> }, id: string): Promise<Verdict[]> {
+  return JSON.parse((await store.read(id, VERDICTS)) ?? "[]");
+}
+
 export type Verdict = { reviewer: string; verdict: "approve" | "changes"; risk: "low" | "medium" | "high"; summary: string; findings: string[] };
 
 /** Cuts text to n characters, with an ellipsis. */
