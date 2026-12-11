@@ -314,6 +314,8 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
   expect(h.updates.join()).toContain("T1 passed review. The repo has no remote, so the work is on branch ratchet/t1-add-a");
   expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("feat: add a");
+  // The commit the review judged is saved with the task, so the merge stage can list what came after it.
+  expect((await h.store.load("T1"))!.reviewedHead).toBe((await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim());
   expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".ratchet/state/");
 });
 

@@ -158,7 +158,7 @@ test("a held PR comes back with the checks the gate saw, for the dock", async ()
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
 });
 
-test("a held PR's message has the five sections, from the facts", () => {
+test("a held PR's message has the six sections, from the facts", () => {
   const verdicts = [
     { reviewer: "claude", verdict: "changes" as const, risk: "high" as const, summary: "s", findings: ["Tabs break\nthe layout", "No test"] },
     { reviewer: "codex", verdict: "approve" as const, risk: "low" as const, summary: "s", findings: ["A nit"] },
@@ -171,6 +171,7 @@ test("a held PR's message has the five sections, from the facts", () => {
   expect(heldText(facts)).toBe([
     "### Held because", ...facts.reasons.map((r) => "- " + reasonText(r)), "",
     "### Not re-reviewed", "- claude: Tabs break", "  the layout", "- claude: No test", "",
+    "### Commits since review", "None on record.", "",
     "### Checks", "- ci: fail", "- e2e: pending", "- lint: pass", "",
     "### Waivers", "- 2. Emoji", "  Reason: Nobody types them", "",
     "### What to try",
@@ -183,5 +184,7 @@ test("a held PR's message has the five sections, from the facts", () => {
   expect(heldText({ ...facts, overruled: undefined })).toContain("### Not re-reviewed\nNone.\n\n");
   // Overruled with no findings, no checks and no waivers: every section is still there.
   const bare = heldText({ reasons: [{ why: "user-merges" }], checks: [], verdicts: [], overruled: "x", waivers: [] });
-  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
+  expect(heldText({ ...facts, commits: ["1234abc fix: a", "5678def fix: b"] })).toContain("### Commits since review\n- 1234abc fix: a\n- 5678def fix: b\n\n### Checks");
+  expect(heldText({ ...facts, commits: [] })).toContain("### Commits since review\nNone.\n\n");
+  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
 });

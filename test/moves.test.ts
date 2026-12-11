@@ -200,7 +200,7 @@ test("a held PR's card is rebuilt after a restart from the task's saved files", 
   await h.moves.update(t);
   await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: ["No test"] }]));
   await h.store.write("T1", "spec.md", addWaiver("# Spec", { criterion: "1. a", reason: "later" }));
-  const gate = { checks: [{ name: "ci", state: "fail" as const }], reasons: [{ why: "failed-checks" as const, checks: ["ci"] }] };
+  const gate = { checks: [{ name: "ci", state: "fail" as const }], reasons: [{ why: "failed-checks" as const, checks: ["ci"] }], commits: ["1234abc fix: late"] };
   await h.moves.hold(t, { note: "check ci failed", gate, text: await h.moves.heldMessage(t, gate), news: "held" });
   // A new Moves has only what's on disk.
   const cards: Card[] = [];
@@ -209,7 +209,7 @@ test("a held PR's card is rebuilt after a restart from the task's saved files", 
   await restarted.restore((await store.load("T1"))!);
   expect(cards[0]!.summary).toBe(h.cards[0]!.summary);
   expect(cards[0]!.actions).toEqual(["merge", "leave it"]);
-  expect(cards[0]!.summary).toContain("### Not re-reviewed\n- claude: No test\n\n### Checks\n- ci: fail\n\n### Waivers\n- 1. a\n  Reason: later\n\n### What to try\n- Rerun ci");
+  expect(cards[0]!.summary).toContain("### Not re-reviewed\n- claude: No test\n\n### Commits since review\n- 1234abc fix: late\n\n### Checks\n- ci: fail\n\n### Waivers\n- 1. a\n  Reason: later\n\n### What to try\n- Rerun ci");
 });
 
 test("next resolves on the task's first saved state that matches, the current one included", async () => {

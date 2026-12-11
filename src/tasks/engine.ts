@@ -1663,6 +1663,8 @@ export class Engine {
       rejoined = false;
       const { pass, risk } = combine(verdicts);
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
+      // Saved with the verdicts, before the round that holds it is forgotten. The held-PR message lists what came after it.
+      await this.moves.update(task, { reviewedHead: this.store.state(task.id).review?.head });
       this.store.patchState(task.id, (s) => { delete s.review; });
       // Counted after the round is forgotten, so a restart in between can't count it twice.
       await this.moves.update(task, { reviews: (task.reviews ?? 0) + 1 });

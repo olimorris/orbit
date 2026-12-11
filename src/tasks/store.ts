@@ -17,6 +17,8 @@ export type GateEvidence = {
   lines?: number;
   checks: Check[];
   reasons: Reason[];
+  /** The PR's commits no reviewer saw, for the thread's message. Missing with no reviewed commit on record. */
+  commits?: string[];
 };
 /** The check that failed last. The dock shows it. Cleared when a check run passes. */
 export type CheckFailure = {
@@ -57,6 +59,8 @@ export type Task = {
   rounds?: number;
   /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml. */
   reviews?: number;
+  /** The commit the last finished review round judged. */
+  reviewedHead?: string;
   /** You approved the held PR and it isn't merged yet, so a reload still merges it as yours. */
   approved?: boolean;
   /** ratchet halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */

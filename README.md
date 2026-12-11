@@ -110,7 +110,7 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `
 - no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
 
-The message in the task's thread always has the same five sections. Ratchet's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
+The message in the task's thread always has the same six sections. Ratchet's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
 
 ```
 Held because
@@ -119,6 +119,9 @@ Held because
 
 Not re-reviewed
 - claude: Tabs break the layout
+
+Commits since review
+- 3f9c2ab fix: wrap tabs
 
 Checks
 - ci: fail
@@ -133,7 +136,7 @@ What to try
 - Rerun ci on GitHub, or reply to have the task sent back.
 ```
 
-**Not re-reviewed** lists the findings of reviewers who wanted changes, when the PR got past them: an overrule, the review cap or you opening it. The orchestrator gets the same message, and adds only whether it would merge.
+**Not re-reviewed** lists the findings of reviewers who wanted changes, when the PR got past them: an overrule, the review cap or you opening it. **Commits since review** lists each commit on the PR that no reviewer saw. It leaves out the base branch's commits, and rebased copies that didn't change. With no review on record, it says `None on record.` The orchestrator is told only that the PR is held, and gives a one-line recommendation.
 
 When a required check fails, Ratchet reruns it on GitHub, up to `merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
 
