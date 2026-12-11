@@ -422,8 +422,20 @@ export class Engine {
     return all;
   }
 
+  /** The lifecycle a new task runs: the named one, or else the default. A repo without lifecycles: saves no name. */
+  private lifecycleFor(name: string | undefined): Pick<Task, "lifecycle" | "lifecycleName"> {
+    const { lifecycle, lifecycles, defaultLifecycle } = this.workflow;
+    if (!lifecycles) {
+      if (name !== undefined) throw new Error(`There's no lifecycle "${name}": this repo has no named lifecycles. Leave lifecycle out.`);
+      return { lifecycle };
+    }
+    const picked = name ?? defaultLifecycle!;
+    if (!Object.hasOwn(lifecycles, picked)) throw new Error(`There's no lifecycle "${picked}". The lifecycles are: ${Object.keys(lifecycles).join(", ")}. Pass one of them as lifecycle.`);
+    return { lifecycle: lifecycles[picked]!.stages, lifecycleName: picked };
+  }
+
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[] }, mark: Partial<Task> = {}): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -431,13 +443,14 @@ export class Engine {
       this.on.notice(message);
       throw new Error(message);
     }
+    const runs = this.lifecycleFor(input.lifecycle);
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
       const dep = await this.store.load(id);
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), lifecycle: this.workflow.lifecycle, ...(after.length ? { after } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...runs, ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
@@ -886,10 +899,10 @@ export class Engine {
 
   /**
    * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths and `after`.
-   * `changes` gives the copy another title or `after`.
+   * `changes` gives the copy another title, `after` or lifecycle. Unchanged, it keeps its lifecycle's name, with the stages the config has now.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
-  async recreateTask(id: string, reason: string, changes: { title?: string; after?: string[] } = {}): Promise<{ old: Task; copy: Task; waiting: string[] }> {
+  async recreateTask(id: string, reason: string, changes: { title?: string; after?: string[]; lifecycle?: string } = {}): Promise<{ old: Task; copy: Task; waiting: string[] }> {
     const old = await this.store.load(id);
     if (!old) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(old, "recreate_task")) throw new Error(`${id} is already done, so it can't be recreated.`);
@@ -903,7 +916,9 @@ export class Engine {
     }
     const brief = (await this.store.read(id, "brief.md")) ?? "";
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
-    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after });
+    // A repo that has dropped lifecycles: has no names left to keep.
+    const lifecycle = changes.lifecycle ?? (this.workflow.lifecycles ? old.lifecycleName : undefined);
+    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle });
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {

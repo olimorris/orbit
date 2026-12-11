@@ -14,7 +14,7 @@ export { runningServe, serveFiles };
 /** Most seconds a call waits for a turn before it answers "not yet". */
 export const MAX_WAIT = 8;
 
-export type TaskView = { id: string; title: string; stage: string; status: string; step?: string; note?: string; pr?: string; waiting: boolean };
+export type TaskView = { id: string; title: string; stage: string; status: string; step?: string; note?: string; pr?: string; lifecycleName?: string; waiting: boolean };
 export type WaitingView = { id: string; task: string; kind: string; stage: string; from: string; title: string; body: string; choices: string[]; at: number };
 export type Status = {
   tasks: TaskView[];
@@ -40,7 +40,7 @@ export function status(rt: Runtime): Status {
   const { model } = rt;
   const waiting = model.waiting();
   const waitingTasks = new Set(waiting.map((m) => m.taskId));
-  const tasks = model.state.tasks.map((t): TaskView => ({ id: t.id, title: t.title, stage: t.stage, status: t.status, step: t.step, note: t.note, pr: t.pr, waiting: waitingTasks.has(t.id) }));
+  const tasks = model.state.tasks.map((t): TaskView => ({ id: t.id, title: t.title, stage: t.stage, status: t.status, step: t.step, note: t.note, pr: t.pr, lifecycleName: t.lifecycleName, waiting: waitingTasks.has(t.id) }));
   const idle = rt.isIdle();
   // A message you've replied to still waits, but it's old news to `wait`: the next new one is what you're after.
   const replied = (m: Message) => {

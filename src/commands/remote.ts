@@ -59,7 +59,7 @@ export function formatStatus(s: Status): string {
   const lines = [`Orchestrator: ${s.orchestrator}${s.halted ? ". Halted: nothing starts or merges" : ""}`, ...(s.notice ? [s.notice] : []), ...(s.ratchetBehind ? [ratchetLine(s.ratchetBehind)] : []), ...(s.mainBehind ? [mainLine(s.mainBehind)] : []), ""];
   lines.push(s.tasks.length ? `Tasks (${s.tasks.length}):` : "No tasks yet.");
   for (const t of s.tasks) {
-    lines.push(`${t.id}${t.waiting ? " [waiting on you]" : ""} ${t.title} - stage ${t.stage}, status ${t.status}, step ${dash(t.step)}, PR ${dash(t.pr)}`);
+    lines.push(`${t.id}${t.waiting ? " [waiting on you]" : ""} ${t.title} - stage ${t.stage}, status ${t.status}, step ${dash(t.step)}, PR ${dash(t.pr)}${t.lifecycleName ? `, lifecycle ${t.lifecycleName}` : ""}`);
     if (t.note) lines.push("    note: " + t.note);
   }
   lines.push("", s.waiting.length ? `Waiting on you (${s.waiting.length}):` : "Nothing is waiting on you.");

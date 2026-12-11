@@ -13,7 +13,7 @@ import { Engine } from "./tasks/engine.ts";
 import { Reload } from "./tasks/reload.ts";
 import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
-import type { AgentRef, FoundIssues, ReviewNits } from "./config/workflow.ts";
+import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
@@ -47,6 +47,23 @@ async function fitRepo(text: string, cwd: string, shared: string[]) {
   const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "ratchet", () => false);
   const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Ratchet sorts out their merge conflicts.` : "";
   return text.replace("{{shared}}", () => docs).replace(/^\{\{ratchet-repo\}\}(.*\n)/m, own ? "$1" : "");
+}
+
+/** The orchestrator's list of the repo's lifecycles to pick from. Empty in a repo without lifecycles:. */
+function lifecycleSection({ lifecycles, defaultLifecycle }: Workflow) {
+  if (!lifecycles) return "";
+  const lines = Object.entries(lifecycles).map(([name, l]) =>
+    `- \`${name}\`${name === defaultLifecycle ? " (default)" : ""}: ${l.when.trim()} Stages: ${l.stages.map((s) => s.name).join(", ")}.`);
+  return `\n## Lifecycles\n\nEach task runs one of this repo's lifecycles. Pick it with \`create_task\`'s \`lifecycle\`, going by what each is for. Leave it out for the default. The user can name one in the chat.\n\n${lines.join("\n")}\n`;
+}
+
+/** The orchestrator's instructions: its prompt, filled in from the repo and its config. */
+export async function fillOrchestratorPrompt(text: string, cwd: string, workflow: Workflow, settings: Settings) {
+  return (await fitRepo(text, cwd, workflow.shared))
+    .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
+    .replaceAll("{{roadmap}}", () => settings.roadmap)
+    .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
+    .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
 }
 
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent. */
@@ -153,7 +170,7 @@ export async function startRuntime(opts: {
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
     loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
-  const instructions = (await fitRepo(orchestratorPrompt, opts.cwd, workflow.shared)).replaceAll("{{roadmap}}", () => settings.roadmap).replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"]).replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
+  const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
