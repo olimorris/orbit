@@ -7,11 +7,16 @@ import type { Check } from "./gate.ts";
 /** mergeable is GitHub's word: MERGEABLE, CONFLICTING, or UNKNOWN while it works it out. */
 export type PrView = { state: string; sha?: string; base?: string; mergeable?: string; checks: Check[] };
 
+/** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
+export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
+
 /** Ratchet's only way to open, ready and merge a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
   open(cwd: string, branch: string, title: string, body: string, base?: string, commits?: CommitFormat): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
+  /** Reads a PR by number or URL, for `ratchet run`. Undefined when it can't be read. A forge without it can't run a workflow. */
+  info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
   /** The checks GitHub requires on a branch. Undefined when they can't be read. */
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
@@ -145,6 +150,11 @@ export const ghForge: Forge = {
   async view(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,mergeable,statusCheckRollup"]);
     return v && { state: v.state, sha: v.headRefOid, base: v.baseRefName, mergeable: v.mergeable, checks: checksOf(v.statusCheckRollup) };
+  },
+  async info(cwd, pr) {
+    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "number,url,title,headRefOid,baseRefName,isCrossRepository"]);
+    // A fork flag that's missing counts as a fork, so its code is never run by mistake.
+    return v && { number: v.number, url: v.url, title: v.title, sha: v.headRefOid, base: v.baseRefName, fork: v.isCrossRepository !== false };
   },
   required: requiredChecks,
   async merge(cwd, pr, sha) {

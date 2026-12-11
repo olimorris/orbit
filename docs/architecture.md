@@ -123,6 +123,17 @@ Every block goes through `Engine.blocked`, the merge stage's included. `src/task
 
 At start, `Engine.resume` carries on each task still saved as working, the same way it does one parked by a reload. So a restart during a wait starts the stage again, with a new count.
 
+## Named workflow runs
+
+`ratchet run` (`src/commands/run.ts`, ADR 0022) is the one case with no engine and no supervisor. It's one foreground process, and nothing in it survives a reload.
+
+- **Who starts the agents.** The command itself, with `startAgent`: one session per report step, and one per reviewer of a review step. Each is read-only and starts in your checkout.
+- **How work reaches them.** One prompt: the PR's number, title and URL, the path of its worktree, the diff, the step's instructions and every earlier step's result.
+- **How they hand in.** The command listens on localhost itself (`serveStages`). Each session gets a `/stage/<token>` link with only `submit_report` or `submit_verdict`, `report_blocked` and `report_progress`. There are no knowledge tools. A turn with no hand-in gets one reminder.
+- **How it waits.** It awaits each prompt's turn, then runs the step's checks, then starts the next step. A turn has no time limit. A check gets `checks.minutes`. Ctrl-C, or `ratchet halt` seen within 2 seconds, closes every session and stops the checks.
+
+The run's file in `.ratchet/state/runs/` is written as it goes. `TaskStore.lifetimeTokens` reads those files, so runs and tasks share the run budget.
+
 ## Where to look
 
 | To change | Start in |
@@ -134,3 +145,4 @@ At start, `Engine.resume` carries on each task still saved as working, the same 
 | The orchestrator's turns and Wake-ups | `src/runtime.ts` |
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |
 | Merging a PR | `src/merge/` |
+| `ratchet run` | `src/commands/run.ts` |
