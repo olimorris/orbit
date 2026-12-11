@@ -137,6 +137,25 @@ test("a rebase that fails leaves the branch as it was and blocks the task", asyn
   expect(await sha(s.task.worktree!)).toBe(s.before);
   expect(await rebasing(s.task.worktree!)).toBe(false);
   expect(s.turns).toHaveLength(2);
+  expect(await s.store.read("T1", "rebase-due.json")).toBe("");
+
+  // A build that no send-back or retry caused, as after a halt or a restart.
+  await s.store.save({ ...(await s.load()), status: "blocked", halted: true });
+  await s.engine.lifted();
+  // The merge stage does its own rebase and hits the same conflict, so the task ends blocked there.
+  await until(async () => (await s.load()).status === "blocked" && (await s.load()).stage === "merge");
+  expect(s.turns[2]!.text).toStartWith("# Task T1");
+  expect(s.turns[2]!.text).not.toContain("use the new name");
+  expect((await s.load()).base).toBe(s.task.base);
+});
+
+test("a send-back after a failed rebase rebases again", async () => {
+  const s = await conflicting("<<<<<<< ours\nstill\n>>>>>>> theirs\n");
+  await until(async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"));
+  await s.engine.sendBack("T1", "try again");
+  await until(() => s.turns.length === 3);
+  expect(s.turns[2]!.text).toContain("Ratchet is rebasing");
+  await until(async () => (await s.load()).status === "blocked" && (await s.store.read("T1", "rebase-due.json")) === "");
 });
 
 test("a task stacked on an unmerged parent isn't rebased", async () => {
