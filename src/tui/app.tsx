@@ -169,7 +169,7 @@ const inputKeys: KeyBinding[] = [
 const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 6;
-/** A text paste over this many lines goes in as [Pasted N lines]. */
+/** A text paste over this many lines goes in as [Pasted Text #N]. */
 const PASTE_LINES = 10;
 
 /** Under these the screen only says to make the terminal bigger. */
@@ -556,7 +556,7 @@ export function App(props: AppProps) {
   const [line, setLine] = createSignal("");
   const prompts = props.prompts ?? memoryPrompts();
   /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
-  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Image[]; longPastes: { lines: number; text: string }[] } }>();
+  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Image[]; longPastes: string[] } }>();
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands)));
@@ -571,17 +571,11 @@ export function App(props: AppProps) {
   let pasted: Image[] = [];
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
   let draft = 0;
-  // Text pastes over PASTE_LINES lines, which stand in the input as [Pasted N lines]. Cleared like the images.
-  let longPastes: { lines: number; text: string }[] = [];
+  // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
+  let longPastes: string[] = [];
   const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = []; longPastes = []; };
-  /** The text pastes whose placeholders are still in the text, put back. A placeholder takes the oldest unused paste of its length. */
-  const pastesIn = (text: string) => {
-    const left = [...longPastes];
-    return text.replace(/\[Pasted (\d+) lines\]/g, (all, n) => {
-      const at = left.findIndex((p) => p.lines === Number(n));
-      return at === -1 ? all : left.splice(at, 1)[0]!.text;
-    });
-  };
+  /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
+  const pastesIn = (text: string) => text.replace(/\[Pasted Text #(\d+)\]/g, (all, n) => longPastes[Number(n) - 1] ?? all);
   /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
     const used = new Map<number, number>();
@@ -618,9 +612,9 @@ export function App(props: AppProps) {
     const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
     if (lines > PASTE_LINES) {
       e.preventDefault();
-      longPastes.push({ lines, text });
+      longPastes.push(text);
       log("tui", "paste_text", { lines, chars: text.length });
-      input?.insertText(`[Pasted ${lines} lines]`);
+      input?.insertText(`[Pasted Text #${longPastes.length}]`);
       return;
     }
     // Text that isn't an image's path pastes as usual.

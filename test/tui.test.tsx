@@ -2529,14 +2529,14 @@ test("copying a code block leaves out the gutter and keeps indentation and blank
   expect(copied.pop()).toBe("Done.");
 });
 
-test("pasting over 10 lines puts [Pasted N lines] in the input, and sending hands the whole text over", async () => {
+test("pasting over 10 lines puts [Pasted Text #N] in the input, and sending hands the whole text over", async () => {
   const t = await pasting([]);
   const long = Array.from({ length: 12 }, (_, i) => "pasted line " + i).join("\n");
   await t.mockInput.typeText("see ");
   await t.mockInput.pasteBracketedText(long);
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("see [Pasted 12 lines]");
+  expect(f).toContain("see [Pasted Text #1]");
   expect(f).not.toContain("pasted line 3");
   await t.mockInput.typeText(" please");
   t.mockInput.pressEnter();
@@ -2561,7 +2561,7 @@ test("two long pastes each come back where their placeholder is, and a reply in 
   await t.mockInput.typeText(" & ");
   await t.mockInput.pasteBracketedText(b);
   await settle(t);
-  expect(t.captureCharFrame()).toContain("[Pasted 11 lines] & [Pasted 13 lines]");
+  expect(t.captureCharFrame()).toContain("[Pasted Text #1] & [Pasted Text #2]");
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent.at(-1)!.text).toBe(a + " & " + b);
@@ -2572,9 +2572,28 @@ test("two long pastes each come back where their placeholder is, and a reply in 
   await settle(t);
   await t.mockInput.pasteBracketedText(b);
   await settle(t);
+  // Sending started the numbers again.
+  expect(t.captureCharFrame()).toContain("[Pasted Text #1]");
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.replies).toEqual([{ text: b, images: undefined }]);
+});
+
+test("clearing the input starts the long paste numbers again, and an unknown number sends as typed", async () => {
+  const t = await pasting([]);
+  const long = Array.from({ length: 11 }, (_, i) => "c" + i).join("\n");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  for (const _ of "[Pasted Text #1]") t.mockInput.pressBackspace();
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("[Pasted");
+  await t.mockInput.pasteBracketedText(long);
+  await t.mockInput.typeText(" [Pasted Text #7]");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Pasted Text #1] [Pasted Text #7]");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: long + " [Pasted Text #7]", images: undefined }]);
 });
 
 test("the input grows to 6 lines then scrolls, and the rule shows the line count once there's more than one", async () => {
