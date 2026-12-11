@@ -47,7 +47,8 @@ async function two(mergeable: string[], heldEvery?: number) {
     moved = true;
   };
   const forge: Forge = {
-    async open(cwd, branch) { await push(cwd, branch); const url = `https://example.test/pr/${branches.size + 1}`; branches.set(url, { cwd, branch }); return url; },
+    // Numbered by task, not by the order they open: T2 can finish first, and the tests count on /1 being T1.
+    async open(cwd, branch) { await push(cwd, branch); const url = `https://example.test/pr/${branch.match(/\/t(\d+)/)![1]}`; branches.set(url, { cwd, branch }); return url; },
     async view(_cwd, pr): Promise<PrView> {
       views.push(pr);
       const b = branches.get(pr)!;
