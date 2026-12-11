@@ -166,7 +166,7 @@ The open ask, pinned above the key row, with a bar in its colour (`┃` yellow f
 
 Under the ask line comes the **lead**: why it waits on you, in sentences that wrap. A held PR's lead is the gate's reasons. A block with no failed check is its note. A question from the orchestrator is its whole message, so every option shows. Any other ask with no evidence of its own is its message, to six lines. Then only the evidence that helps decide: a failed check's command, errors, rounds and owned paths, a PR's size, checks, reviews, risk and link.
 
-A question from the orchestrator is a waiting message with lettered options and no `a` or `r`. The key row shows only `i` to reply, and the reply is its answer.
+A question from the orchestrator is a waiting message with lettered options and no approve or reject. Pressing an option's letter sends it as your reply, and the reply is its answer. Those letters come before their usual jobs in Tasks. `i`, `j`, `k` and `q` never answer. The key row shows each letter with its option, then `i` to reply (`a keep it   b warn   i reply to the orchestrator`). When that doesn't fit it shortens to `i reply`, then `a/b answer`, then `a-b answer`.
 
 A halt is your own call, so it never asks you anything: a task it stops waits under Queued (`◌`, dim, "stopped by the halt") and carries on when the halt is lifted.
 

@@ -2807,7 +2807,81 @@ test("moving through a long task list works out the task groups once per move, n
   t.renderer.destroy();
 });
 
-test("a question has no a and r keys, they do nothing, and the dock shows it in full", async () => {
+/** A thread open on a question with these options, and the replies sent from it. */
+async function openQuestion(options: string[], width = 130) {
+  const model = createModel();
+  model.upsertTask({ ...base });
+  const summary = ["What should happen?", ...options.map((o, i) => `${String.fromCharCode(97 + i)}) ${o}`)].join("\n");
+  model.message({ id: "T1-question-a", taskId: "T1", stage: "review", from: "Orchestrator", title: "T1 Add a - question", summary });
+  model.openThread("T1");
+  const replies: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />, { width, height: 40 });
+  await settle(t);
+  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  return { model, replies, press, ...t };
+}
+
+test("an option's letter answers a question as a typed reply does", async () => {
+  const t = await openQuestion(["keep it", "warn", "remove it"]);
+  await t.press("b");
+  expect(t.replies).toEqual(["T1: b"]);
+  expect(t.model.waiting()).toEqual([]);
+  expect(t.model.state.threads.T1!.at(-1)).toMatchObject({ kind: "answer", id: "T1-question-a", answer: { kind: "reply", text: "b" } });
+  expect(t.model.state.replying).toBe(false);
+  t.renderer.destroy();
+});
+
+test("c and d answer a question that has them, instead of their usual jobs", async () => {
+  for (const key of ["c", "d"]) {
+    const t = await openQuestion(["one", "two", "three", "four"]);
+    await t.press(key);
+    expect(t.replies).toEqual(["T1: " + key]);
+    expect(t.model.state.breakdown).toBe(false);
+    expect(t.model.state.showDone).toBe(false);
+    t.renderer.destroy();
+  }
+});
+
+test("a letter past a question's options answers nothing and keeps its job", async () => {
+  const t = await openQuestion(["keep it", "warn"]);
+  await t.press("e");
+  await t.press("r");
+  await t.press("d");
+  expect(t.model.state.showDone).toBe(true);
+  await t.press("c");
+  expect(t.model.state.breakdown).toBe(true);
+  expect(t.replies).toEqual([]);
+  expect(t.model.waiting().length).toBe(1);
+  t.renderer.destroy();
+});
+
+test("i, j, k and q never answer a question, and i and enter still start a reply", async () => {
+  const t = await openQuestion("abcdefghijklmnopq".split("").map((x) => "option " + x));
+  for (const key of ["j", "k"]) await t.press(key);
+  await t.press("i");
+  expect(t.model.state.replying).toBe(true);
+  t.model.setReplying(false);
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.replying).toBe(true);
+  expect(t.replies).toEqual([]);
+  t.renderer.destroy();
+});
+
+test("a question's key row shows its options, and shortens to fit", async () => {
+  const row = async (options: string[], width: number) => {
+    const t = await openQuestion(options, width);
+    const line = t.captureCharFrame().split("\n").find((l) => / i reply/.test(l))!.trim();
+    t.renderer.destroy();
+    return line;
+  };
+  expect(await row(["keep it", "warn", "remove it"], 130)).toStartWith("a keep it   b warn   c remove it   i reply to the orchestrator");
+  expect(await row(["keep it", "warn", "remove it"], 60)).toBe("a keep it   b warn   c remove it   i reply");
+  expect(await row(["keep the old flag for the two scripts", "warn", "remove it"], 60)).toStartWith("a/b/c answer   i reply");
+});
+
+test("a question has no a and r choices, and the dock shows it in full", async () => {
   const summary = "The old flag is still read.\nTwo scripts pass it.\nWhat should happen?\na) keep it\nb) warn\nc) remove it\nd) rename it";
   const model = createModel();
   model.upsertTask({ ...base });

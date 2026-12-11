@@ -5,7 +5,7 @@ import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, stages } from "./theme.ts";
-import { answerWords, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
+import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import type { Stage } from "./theme.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
@@ -711,16 +711,24 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
 export function AnswerKeys(props: { message?: Message; task?: Task; width?: number }) {
   const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
-  /** The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. */
+  /**
+   * The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. A question's last
+   * forms are its letters without their text.
+   */
   const keys = (): [string, string][] => {
+    const options = questionOptions(props.message);
     const full: [string, string][] = props.message && !isQuestion(props.message)
       ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
-      : [["i", "reply to " + to()]];
+      : [...options, ["i", "reply to " + to()]];
     const room = props.width ?? Infinity;
     const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
     const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
     const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : [k, "reply"]));
-    return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
+    if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
+    const letters = options.map(([k]) => k);
+    const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];
+    const range: [string, string][] = [[letters[0] + "-" + letters.at(-1), "answer"], ["i", "reply"]];
+    return [full, short, listed].find((ks) => wide(ks) <= room) ?? range;
   };
   return (
     <Show when={props.task}>
