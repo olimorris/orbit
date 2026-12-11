@@ -51,6 +51,10 @@ A prompt is plain text that the engine writes. It carries all the agent needs:
 - the reviewers' findings, or the diff since a reviewer's last verdict
 - the files with conflict markers during a rebase
 
+### The rebase before a build
+
+A **Send back** or retry of a task stopped at build owes a rebase, noted in the task's `rebase-due.json`. The engine does it before the worker's turn, with the same `Rebase` the merge uses (`src/tasks/rebase.ts`). A worker's turn in it that outlives a reload is rejoined: the task's stage says it was a build's rebase, not a merge's. A reload anywhere else in it leaves the task to start the build again, which drops the unfinished rebase first.
+
 An agent also reads the task's worktree. The task's own files, such as `brief.md` and `spec.md`, sit under `.ratchet/state/` (ADR 0002).
 
 The orchestrator's prompts are your messages, your replies in a **Thread**, and **Wake-ups**.
@@ -94,6 +98,7 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 | A check | It waits for the command to exit. The check runs in its own session, with no terminal. | `checks.minutes`, 15 by default |
 | A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
+| A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 

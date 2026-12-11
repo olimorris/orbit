@@ -23,7 +23,7 @@ const until = async (f: () => boolean, ms = 15_000) => {
 const remote = async (repo: string, branch: string) => (await $`git ls-remote --heads origin ${branch}`.cwd(repo).text()).split("\t")[0]!;
 
 /** T1 and T2 both held at merge. Approving T1 merges it on a fake forge, which moves main and says what T2's PR is. */
-async function two(mergeable: string[]) {
+async function two(mergeable: string[], heldEvery?: number) {
   const repo = await tmp();
   const origin = await tmp();
   await $`git init -q --bare -b main`.cwd(origin).quiet();
@@ -36,9 +36,18 @@ async function two(mergeable: string[]) {
   const asked: string[] = [];
   const rebased: { sha?: string } = {};
   const merges: string[] = [];
+  const views: string[] = [];
+  /** main moves on origin, and from then on T2's PR reads the answers in `mergeable`. */
+  const moveMain = async (subject: string) => {
+    await Bun.write(join(repo, "README.md"), "main\n");
+    await $`git add . && git commit -qm ${subject}`.cwd(repo).quiet();
+    await push(repo, "main");
+    moved = true;
+  };
   const forge: Forge = {
     async open(cwd, branch) { await push(cwd, branch); const url = `https://example.test/pr/${branches.size + 1}`; branches.set(url, { cwd, branch }); return url; },
     async view(_cwd, pr): Promise<PrView> {
+      views.push(pr);
       const b = branches.get(pr)!;
       const sha = await remote(b.cwd, b.branch);
       if (pr.endsWith("/2") && moved) { rebased.sha ??= sha; asked.push(sha); }
@@ -50,12 +59,7 @@ async function two(mergeable: string[]) {
     async required() { return ["ci"]; },
     async merge(_cwd, pr, sha) {
       merges.push(pr + "@" + sha);
-      if (pr.endsWith("/1")) {
-        await Bun.write(join(repo, "README.md"), "main\n");
-        await $`git add . && git commit -qm moved`.cwd(repo).quiet();
-        await push(repo, "main");
-        moved = true;
-      }
+      if (pr.endsWith("/1")) await moveMain("moved");
       return undefined;
     },
     async close() { return undefined; },
@@ -84,7 +88,7 @@ async function two(mergeable: string[]) {
   const engine = new Engine(repo, workflow, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 2, checkWait: { total: 3, every: 1 } }, forge);
+    { workers: 2, checkWait: { total: 3, every: 1 }, heldEvery }, forge);
   servers.push(serveMcp(engine, store));
   await engine.createTask({ title: "Add a", brief: "a", owned: ["README.md"] });
   await engine.createTask({ title: "Add b", brief: "b", owned: ["README.md"] });
@@ -95,7 +99,7 @@ async function two(mergeable: string[]) {
     await engine.decide(cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
     await until(() => tasks.get("T1")?.status === "done");
   };
-  return { engine, answered, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow };
+  return { engine, answered, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow, views, moveMain };
 }
 
 test("a held PR that a merge makes conflict is rebased, resolved by the worker and sent through the gate", async () => {
@@ -166,4 +170,25 @@ test("the held card is answered when Ratchet rebases the PR, and a stale one doe
   await s.engine.decide(stale, "reject");
   expect((await s.store.load("T2"))!.status).toBe("working");
   expect(s.merges.length).toBe(merges);
+});
+
+test("a held PR that a move of main outside Ratchet makes conflict is rebased and sent through the gate", async () => {
+  const s = await two(["CONFLICTING"], 50);
+  await s.moveMain("feat: merged on GitHub (#9)");
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(true);
+  expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
+  expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
+  const line = s.thread.find((t) => t.startsWith("T2:") && t.includes("origin/main moved"))!;
+  expect(line).toContain("feat: merged on GitHub (#9)");
+  expect(line).not.toContain("T1");
+  s.engine.closeAll();
+});
+
+test("held PRs whose base hasn't moved aren't looked at", async () => {
+  const s = await two(["CONFLICTING"], 50);
+  const views = s.views.length;
+  await Bun.sleep(600);
+  expect(s.views.length).toBe(views);
+  s.engine.closeAll();
 });
