@@ -68,6 +68,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         after: { type: "array", description: "IDs of tasks this one builds on, like ['T1']. It starts once they're done, from their branches. Leave out for independent tasks, so they run in parallel." },
         summary: { type: "string", description: "One line saying what the task does, for its roadmap line" },
         section: { type: "string", description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'." },
+        lifecycle: { type: "string", description: "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them." },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -75,7 +76,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined });
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Ratchet tells you when it stops.`;
       },
@@ -184,13 +185,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         after: { type: "array", description: "IDs of tasks the copy builds on, like ['T1']. It starts once they're done, from their branches. It replaces the old list, and [] means none. Leave out to keep the old one." },
         summary: { type: "string", description: "One line saying what the copy does, for its roadmap line. Leave out to keep the old line's text." },
         section: { type: "string", description: "The roadmap's '##' heading for the copy's line, used only when the old task has no line in the plan" },
+        lifecycle: { type: "string", description: "The name of the lifecycle the copy runs, in a repo with named lifecycles. Leave out to keep the old task's." },
       },
       required: ["id", "reason"],
       async run(args) {
         // Dropping the old task moves its item to Done, so note where it was first.
         const path = join(store.repo, roadmap);
         const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined });
+        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined });
         const dropped = await store.load(old.id);
         const summary = args.summary as string | undefined;
         const line = editRoadmap(copy.id, (md) => {
@@ -221,7 +223,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       async run() {
         const tasks = await store.list();
         return tasks.length
-          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${t.status === "done" || t.status === "dropped" ? "" : movesText(t)}`).join("\n")
+          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${t.status === "done" || t.status === "dropped" ? "" : movesText(t)}`).join("\n")
           : "No tasks yet.";
       },
     },

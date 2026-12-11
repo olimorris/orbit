@@ -1,0 +1,141 @@
+// A task's lifecycle in a repo with lifecycles: (ADR 0025). The Workflow is built by hand: loading lifecycles: is still refused.
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { formatStatus } from "../src/commands/remote.ts";
+import { status } from "../src/commands/serve.ts";
+import { defaultSettings, defaultWorkflow, type Stage, type Workflow } from "../src/config/workflow.ts";
+import { serveMcp } from "../src/mcp/server.ts";
+import { fillOrchestratorPrompt, type Runtime } from "../src/runtime.ts";
+import { Engine, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore } from "../src/tasks/store.ts";
+import { createModel } from "../src/tui/model.ts";
+import { callTool } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+setDefaultTimeout(30_000);
+skipOriginCheck();
+
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+
+const feature = defaultWorkflow.lifecycle;
+const bugfix: Stage[] = feature.filter((s) => s.kind !== "review");
+const named: Workflow = {
+  ...defaultWorkflow,
+  lifecycle: feature,
+  defaultLifecycle: "feature",
+  lifecycles: { feature: { when: "New behaviour.", stages: feature }, bugfix: { when: "A fix for something broken.", stages: bugfix } },
+};
+
+// The spec agent never finishes, so a task stays where it was created.
+const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
+
+async function setup(workflow: Workflow = named) {
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  const store = new TaskStore(repo);
+  const engineOn = (w: Workflow) => new Engine(repo, w, store, hangs, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "w", reviewer: "r", spec: "s" }, { workers: 3 });
+  const engine = engineOn(workflow);
+  const server = serveMcp(engine, store);
+  servers.push(server);
+  const call = async (name: string, args: object) => {
+    const res = await callTool({ mcp: [{ name: "ratchet", url: server.url }] } as never, name, args as never);
+    return JSON.stringify(res);
+  };
+  const make = (lifecycle?: string) => engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
+  return { repo, store, engine, engineOn, make, call };
+}
+const args = { title: "Add a", brief: "Make a", owned: ["a.txt"], summary: "Adds a." };
+const roadmap = (repo: string) => join(repo, defaultSettings.roadmap);
+
+test("a task saves the lifecycle it was given, or the default", async () => {
+  const h = await setup();
+  await h.make();
+  await h.make("bugfix");
+  expect(await h.store.load("T1")).toMatchObject({ lifecycleName: "feature", lifecycle: JSON.parse(JSON.stringify(feature)) });
+  expect(await h.store.load("T2")).toMatchObject({ lifecycleName: "bugfix", lifecycle: JSON.parse(JSON.stringify(bugfix)) });
+});
+
+test("create_task refuses a name that isn't there, and makes nothing", async () => {
+  const h = await setup();
+  for (const lifecycle of ["chore", "constructor", ""]) {
+    expect(await h.call("create_task", { ...args, lifecycle })).toContain("The lifecycles are: feature, bugfix.");
+  }
+  expect(await h.store.list()).toEqual([]);
+  expect(existsSync(roadmap(h.repo))).toBe(false);
+  expect(await h.call("create_task", { ...args, lifecycle: "bugfix" })).toContain("Created T1");
+  expect((await h.store.load("T1"))!.lifecycleName).toBe("bugfix");
+});
+
+test("a repo without lifecycles: refuses any name, saves none and shows none", async () => {
+  const h = await setup(defaultWorkflow);
+  expect(await h.call("create_task", { ...args, lifecycle: "feature" })).toContain("this repo has no named lifecycles");
+  expect(await h.store.list()).toEqual([]);
+  expect(existsSync(roadmap(h.repo))).toBe(false);
+  await h.make();
+  expect(await h.store.load("T1")).not.toHaveProperty("lifecycleName");
+  expect(await h.call("list_tasks", {})).not.toContain("lifecycle");
+  await expect(h.engine.recreateTask("T1", "again", { lifecycle: "feature" })).rejects.toThrow("no named lifecycles");
+});
+
+test("recreate_task keeps the old name with the config's stages now, or takes a new one", async () => {
+  const h = await setup();
+  await h.make("bugfix");
+  const changed = bugfix.filter((s) => s.kind !== "merge");
+  const later = h.engineOn({ ...named, lifecycles: { ...named.lifecycles, bugfix: { when: "A fix.", stages: changed } } });
+  const { copy } = await later.recreateTask("T1", "again");
+  expect(copy.lifecycleName).toBe("bugfix");
+  expect(copy.lifecycle).toEqual(changed);
+  expect(await h.call("recreate_task", { id: copy.id, reason: "bigger", lifecycle: "feature" })).toContain("Recreated T2 as T3");
+  expect((await h.store.load("T3"))!.lifecycleName).toBe("feature");
+});
+
+test("recreate_task is refused, and drops nothing, when the name has gone or is wrong", async () => {
+  const h = await setup();
+  await h.make("bugfix");
+  expect(await h.call("recreate_task", { id: "T1", reason: "x", lifecycle: "chore" })).toContain("The lifecycles are: feature, bugfix.");
+  const later = h.engineOn({ ...named, lifecycles: { feature: named.lifecycles!.feature! } });
+  await expect(later.recreateTask("T1", "x")).rejects.toThrow(`There's no lifecycle "bugfix". The lifecycles are: feature.`);
+  expect((await h.store.list()).map((t) => [t.id, t.status])).toEqual([["T1", "working"]]);
+  expect((await later.recreateTask("T1", "x", { lifecycle: "feature" })).copy.lifecycleName).toBe("feature");
+});
+
+test("recreate_task gives an unnamed task the default, and drops the name once lifecycles: has gone", async () => {
+  const h = await setup();
+  await h.engineOn(defaultWorkflow).createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  const { copy } = await h.engine.recreateTask("T1", "again");
+  expect(copy.lifecycleName).toBe("feature");
+  const { copy: plain } = await h.engineOn(defaultWorkflow).recreateTask(copy.id, "again");
+  expect(plain.lifecycleName).toBeUndefined();
+  expect(plain.lifecycle).toEqual(defaultWorkflow.lifecycle);
+});
+
+test("list_tasks and ratchet status show the task's lifecycle name", async () => {
+  const h = await setup();
+  await h.make("bugfix");
+  expect(await h.call("list_tasks", {})).toContain("T1 Add a: spec, working, lifecycle bugfix");
+  const model = createModel();
+  model.setTasks(await h.store.list());
+  const seen = status({ model, isIdle: () => true, behind: () => ({}) } as unknown as Runtime);
+  expect(seen.tasks[0]!.lifecycleName).toBe("bugfix");
+  expect(formatStatus(seen)).toContain("PR -, lifecycle bugfix");
+  expect(formatStatus({ ...seen, tasks: [{ ...seen.tasks[0]!, lifecycleName: undefined }] })).not.toContain("lifecycle");
+});
+
+test("the orchestrator's prompt lists the lifecycles only in a repo that has them", async () => {
+  const text = await Bun.file(new URL("../prompts/orchestrator.md", import.meta.url)).text();
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const withNames = await fillOrchestratorPrompt(text, repo, named, defaultSettings);
+  expect(withNames).toContain("## Lifecycles");
+  expect(withNames).toContain("`create_task`'s `lifecycle`");
+  expect(withNames).toContain("The user can name one in the chat.");
+  expect(withNames).toContain("- `feature` (default): New behaviour. Stages: spec, build, review, merge.\n- `bugfix`: A fix for something broken. Stages: spec, build, merge.\n\n\n## What's known");
+  const without = await fillOrchestratorPrompt(text, repo, defaultWorkflow, defaultSettings);
+  expect(without).not.toMatch(/lifecycle|\{\{/i);
+  expect(without).toContain("then bullets.\n\n\n## What's known");
+});

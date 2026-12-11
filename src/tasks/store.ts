@@ -48,6 +48,8 @@ export type Task = {
   note?: string;
   /** The stages the task started with. Missing on a task saved before they were kept: read it through lifecycleOf. */
   lifecycle?: LifecycleStage[];
+  /** Which of the repo's lifecycles: the task runs (ADR 0025). Missing in a repo without them. */
+  lifecycleName?: string;
   /** The name of the stage the task is in, so a retry after a block resumes there and keeps the earlier stages' results. */
   step?: LifecycleStage["name"];
   /** The highest risk any reviewer gave, once review passed. The merge gate reads it. */
