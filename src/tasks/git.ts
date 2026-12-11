@@ -364,6 +364,25 @@ export async function defaultBranch(cwd: string): Promise<string> {
   throw new Error("Can't find the repo's default branch. Check that origin can be reached, or run `git remote set-head origin --auto`.");
 }
 
+/**
+ * The commits on a task's PR that came after the reviewed one, as "<short sha> <subject>", oldest first. It leaves out
+ * merges, the base's own commits and rebased copies whose patch didn't change. Undefined when git can't tell.
+ */
+export async function commitsSince(worktree: string, reviewed: string, branch: string, bases: string[]): Promise<string[] | undefined> {
+  let tip = branch;
+  // The PR can be ahead on origin, say after a push of your own. The empty refmap leaves origin/<branch>, which push's lease trusts, as it was.
+  const pushed = await remoteHead(worktree, branch);
+  if (pushed) {
+    await logged(worktree, `git fetch --refmap= origin ${branch}`, oneAtATime(worktree, () => $`git fetch -q --refmap= origin ${branch}`.cwd(worktree).quiet().nothrow()));
+    if ((await $`git merge-base --is-ancestor ${branch} ${pushed}`.cwd(worktree).quiet().nothrow()).exitCode === 0) tip = pushed;
+  }
+  const not: string[] = [];
+  for (const b of bases) if ((await $`git rev-parse -q --verify ${b + "^{commit}"}`.cwd(worktree).quiet().nothrow()).exitCode === 0) not.push("^" + b);
+  const range = `${reviewed}...${tip}`;
+  const r = await logged(worktree, `git log --cherry-pick --right-only ${range}`, $`git log --no-merges --cherry-pick --right-only --topo-order --reverse --format=${"%h %s"} ${range} ${not} --`.cwd(worktree).quiet().nothrow());
+  return r.exitCode === 0 ? r.text().split("\n").filter(Boolean) : undefined;
+}
+
 /** Fetches one branch from origin, so origin/<branch> is current. Returns false when origin hasn't got it or can't be reached. */
 export async function fetchBranch(cwd: string, branch: string): Promise<boolean> {
   const r = await logged(cwd, `git fetch origin ${branch}`, oneAtATime(cwd, () => $`git fetch -q origin +refs/heads/${branch}:refs/remotes/origin/${branch}`.cwd(cwd).quiet().nothrow()));

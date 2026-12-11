@@ -396,7 +396,7 @@ export class MergeStage {
     if ("error" in result && result.waitsFor) return this.holdForFix(task, result.waitsFor);
     if ("error" in result) return this.d.work.block(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) return this.merged(task, result, reviewed, byUser);
-    return this.held(task, result, changed, reviewed);
+    return this.held(task, result, changed);
   }
 
   /** The PR must wait for this open main-fix task, unless it's that task's own. */
@@ -441,16 +441,32 @@ export class MergeStage {
     });
   }
 
-  private async held(task: Task, result: Extract<Attempt, { merged: false }>, changed: Change[] | undefined, reviewed: string) {
+  private async held(task: Task, result: Extract<Attempt, { merged: false }>, changed: Change[] | undefined) {
     this.d.work.release(task.id);
     const why = result.reasons.map(reasonText).join("; ");
     // What the gate saw, kept for the dock. The size is from this attempt, so a gate that held before it listed the changes has none.
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
-    const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons };
+    const commits = await this.unreviewed(task);
+    const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}) };
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
-    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. The task's thread shows them this:\n\n${text}${reviewed}`;
+    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
     await this.d.moves.hold(task, { note: trim(why, 200), gate, text, news });
+  }
+
+  /** The held PR's commits no reviewer saw. Undefined with no reviewed commit on record, or when git can't tell. */
+  private async unreviewed(task: Task): Promise<string[] | undefined> {
+    const { worktree, branch, reviewedHead } = task;
+    if (!worktree || !branch || !reviewedHead) return undefined;
+    try {
+      const base = await this.baseOf(task);
+      // The base may have moved on GitHub, say before its Update branch merged it into the PR.
+      await git.fetchBranch(worktree, base);
+      return await git.commitsSince(worktree, reviewedHead, branch, [`refs/remotes/origin/${base}`, ...(task.base ? [task.base] : [])]);
+    } catch (e) {
+      logError("engine", "commits_since_review", e, task.id);
+      return undefined;
+    }
   }
 
   /** How a note about a finished build opens: the review the task actually got. Read from review.json, as callers may hold none. */

@@ -109,7 +109,7 @@ async function setup(o: Setup = {}) {
   const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low" };
   await store.save(task);
   // The reviewers passed it: a PR with no verdict is held.
-  await store.write(task.id, "review.json", JSON.stringify([{ verdict: "pass", risk: "low", summary: "ok", findings: [] }]));
+  await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
   const load = async (id = "T1") => (await store.load(id))!;
   return { repo, store, stage, task, load, calls, asked, reload, registered, cards, thread, notices, news };
 }
@@ -140,14 +140,46 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   const message = [
     "### Held because", '- merge.maxRisk is "none", so you merge every PR', "",
     "### Not re-reviewed", "None.", "",
+    "### Commits since review", "None on record.", "",
     "### Checks", "None read by the gate.", "",
     "### Waivers", "None.", "",
     "### What to try", "- Read the PR, then merge it.",
   ].join("\n");
   expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
-  expect(h.news.join("\n")).toContain(message);
+  // The orchestrator hears only that it's held: no held text and no verdicts.
+  expect(h.news).toEqual([`T1 passed review and its draft PR is open: ${PR}. Ratchet's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
   expect(h.calls.merged).toEqual([]);
   expect(h.asked).toContain("release T1");
+});
+
+/** Runs a shell script in the repo, as someone changing the task's branch or main would. */
+const sh = (repo: string, script: string) => $`sh -ec ${script}`.cwd(repo).quiet().text();
+const save = (message: string, file: string, text = file) => `echo ${text} > ${file} && git add ${file} && git commit -qm '${message}'`;
+
+test("a held PR lists the commits after the reviewed one, leaving out the base's and unchanged rebased copies", async () => {
+  const h = await setup({ merge: { maxRisk: "none" } });
+  await h.store.save({ ...h.task, reviewedHead: (await sh(h.repo, "git rev-parse HEAD")).trim() });
+  await h.stage.run(await h.load());
+  expect(mergeCards(h.cards).at(-1)!.summary).toContain("### Commits since review\nNone.\n\n");
+
+  // main moves, the branch is rebased onto it, gets two commits nobody reviewed, then merges a newer main.
+  await sh(h.repo, `git checkout -q main && ${save("main: m", "m.txt")} && git push -q origin main`);
+  await sh(h.repo, `git checkout -q ratchet/t1 && git rebase -q main && ${save("feat: add b", "b.txt")} && ${save("fix: add c", "c.txt")}`);
+  await sh(h.repo, `git checkout -q main && ${save("main: n", "n.txt")} && git push -q origin main`);
+  await sh(h.repo, "git checkout -q ratchet/t1 && git merge -q --no-edit main && git push -q -f origin ratchet/t1");
+  const [c, b] = (await sh(h.repo, "git log --no-merges --format=%h -2 ratchet/t1 ^main")).trim().split("\n");
+  await h.stage.run(await h.load());
+  expect(mergeCards(h.cards).at(-1)!.summary).toContain(`### Commits since review\n- ${b} feat: add b\n- ${c} fix: add c\n\n`);
+});
+
+test("a held PR lists a commit that changed in a rebase, and one only on origin's branch", async () => {
+  const h = await setup({ merge: { maxRisk: "none" } });
+  await h.store.save({ ...h.task, reviewedHead: (await sh(h.repo, "git rev-parse HEAD")).trim() });
+  // The reviewed commit's patch changes, and someone else pushes on top of it.
+  await sh(h.repo, "echo resolved > a.txt && git commit -qa --amend -m 'feat: add a, resolved' && git push -q -f origin ratchet/t1");
+  await sh(h.repo, `git checkout -qb theirs && ${save("docs: theirs", "t.txt")} && git push -q origin theirs:ratchet/t1 && git checkout -q ratchet/t1`);
+  await h.stage.run(await h.load());
+  expect((await h.load()).gate?.commits?.map((x) => x.slice(x.indexOf(" ") + 1))).toEqual(["feat: add a, resolved", "docs: theirs"]);
 });
 
 test("a held PR you approve merges without the gate", async () => {
