@@ -925,6 +925,48 @@ test("colours follow the terminal when it switches light or dark", async () => {
   expect(colour.background).toBe("#1e1e1e");
 });
 
+test("a reload with no palette reply keeps the colours the terminal gave before", async () => {
+  const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import("../src/tui/theme.ts");
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const builtIn = () => {
+    setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
+    setStageColour("plan", "#8b5cf6");
+    setRainbow(0, "#ef4444");
+  };
+  const seen = () => ({ ...colour, plan: stageColour.plan, rainbow: [...rainbow] });
+  const run = async (reloaded: boolean, reply?: object) => {
+    builtIn();
+    const t = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, reloaded)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
+    (t.renderer as any).getPalette = async () => { if (!reply) throw new Error("timed out"); return reply; };
+    // The launch's own query has no terminal to answer it. A mode report asks again.
+    await settle(t);
+    t.renderer.emit("theme_mode", "dark");
+    await settle(t);
+    return t;
+  };
+  const palette = Array.from({ length: 16 }, (_, i) => "#4455" + i.toString(16).padStart(2, "0"));
+  await run(false, { palette, defaultForeground: "#c0caf5", defaultBackground: "#222435" });
+  const before = seen();
+  expect(before.faint).toBe(palette[8]!);
+
+  const t = await run(true);
+  expect(seen()).toEqual(before);
+  const spans = t.captureSpans().lines.flatMap((l) => l.spans);
+  const fg = (text: string) => spans.find((x) => x.text.includes(text))!.fg.toInts();
+  const saved = RGBA.fromHex(palette[8]!).toInts();
+  expect(fg("────")).toEqual(saved);
+  expect(fg("0 tokens")).toEqual(saved);
+
+  // A reply that has the background but not the ANSI colours takes the rest from before.
+  await run(true, { palette: [], defaultForeground: "#c0caf5", defaultBackground: "#222435" });
+  expect(seen()).toEqual(before);
+
+  // A start that isn't a reload may be in another terminal, so it falls back as a first launch does.
+  await run(false);
+  expect(colour.faint).toBe("#9ca3af");
+  expect(colour.background).toBe("#1e1e1e");
+});
+
 test("the rail groups tasks, each with a five-cell track", async () => {
   const t = await setup(130, 40);
   const f = t.captureCharFrame();
