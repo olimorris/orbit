@@ -154,7 +154,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
         const f = t.captureCharFrame();
-        expect(f).toMatch(/implement +3\.4M +0  claude\/claude-sonnet-5-5/);
+        expect(f).toMatch(/build +3\.4M +0  claude\/claude-sonnet-5-5/);
         expect(f).toMatch(/review +1k +123\.4M  claude\/claude-opus-5-5/);
         expect(f).toMatch(/total +3\.4M +123\.4M/);
         // Where the two reviewers don't fit, the models are cut with … and nothing else is.
@@ -233,7 +233,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "working") {
         const f = t.captureCharFrame();
         // The live line: stage, step, round, time on the step and the file, in the full view. No dock.
-        expect(f).toMatch(/▸ build · implement · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
+        expect(f).toMatch(/▸ build · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
         expect(f).not.toContain("┃");
       }
       if (name === "plan") {

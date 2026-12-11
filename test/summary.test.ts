@@ -24,11 +24,11 @@ test("short counts tokens in k and M", () => {
 
 const tokens = (input: number, cacheRead = 0) => ({ input, output: 100, cacheRead, cacheWrite: 0 });
 const input = () => ({
-  ready: [ready("T2", "low", 12, { task: task("T2", { tokens: { implement: tokens(4000, 90_000), review: tokens(900) } }) })],
+  ready: [ready("T2", "low", 12, { task: task("T2", { tokens: { build: tokens(4000, 90_000), review: tokens(900) } }) })],
   blocked: [task("T3", { status: "blocked", pr: undefined, note: "needs src/b.ts, which it doesn't own" })],
   waiting: [task("T4", { status: "needs-you", pr: undefined, note: "spec waiting for you" })],
   running: [task("T5", { status: "working", stage: "build", pr: undefined })],
-  tasks: [task("T2", { tokens: { implement: tokens(4000, 90_000), review: tokens(900) } })],
+  tasks: [task("T2", { tokens: { build: tokens(4000, 90_000), review: tokens(900) } })],
 });
 
 test("the summary lists PRs, what's blocked and why, what waits on you and tokens with cache reads apart", () => {
@@ -37,8 +37,16 @@ test("the summary lists PRs, what's blocked and why, what waits on you and token
   expect(text).toContain("  1. T2 Task T2\n     https://x/pull/2\n     risk low, 12 lines changed");
   expect(text).toContain("Blocked\n  T3 Task T3: needs src/b.ts, which it doesn't own");
   expect(text).toContain("Waiting on you\n  T4 Task T4: spec waiting for you");
-  expect(text).toContain("T2 5.1k (+90k cache reads)  implement 4.1k, review 1k");
+  expect(text).toContain("T2 5.1k (+90k cache reads)  build 4.1k, review 1k");
   expect(text).toContain("Run 5.1k (+90k cache reads, not counted)");
+});
+
+test("a task's tokens are listed in the order of its stages, its own or the workflow's", () => {
+  const used = { review: tokens(900), build: tokens(900), plan: tokens(900), spec: tokens(900) };
+  const stages = (...names: string[]) => names.map((name) => ({ kind: "report" as const, name, agent: "claude" as const, checks: [], advance: "auto" as const }));
+  const text = renderSummary({ ...input(), tasks: [task("T1", { tokens: used, lifecycle: stages("spec", "plan", "build", "review") }), task("T2", { tokens: used })], workflow: { lifecycle: stages("spec", "build", "review") } });
+  expect(text).toContain("spec 1k, plan 1k, build 1k, review 1k");
+  expect(text).toContain("spec 1k, build 1k, review 1k, plan 1k");
 });
 
 test("no colour unless asked, and an empty run still reads", () => {

@@ -139,7 +139,7 @@ export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Move
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];
 /** The token steps each stage's line adds up. */
-const STAGE_TOKENS: Partial<Record<Stage, string[]>> = { spec: ["spec"], build: BUILD_STEPS, review: ["review"] };
+const STAGE_TOKENS: Partial<Record<Stage, string[]>> = { spec: ["spec"], build: ["research", "design", "build"], review: ["review"] };
 
 /**
  * What each `move` event's stage heading says, besides the stage and time: the build steps that handed in, each reviewer's
@@ -315,7 +315,7 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
 }
 
 /** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */
-const STEPS: [string, Stage][] = [["spec", "spec"], ["research", "build"], ["design", "build"], ["implement", "build"], ["review", "review"]];
+const STEPS: [string, Stage][] = [["spec", "spec"], ["research", "build"], ["design", "build"], ["build", "build"], ["review", "review"]];
 
 export type BreakdownRow = { step: string; stage?: Stage; tokens: string; cache: string; models: string };
 

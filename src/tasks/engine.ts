@@ -265,7 +265,7 @@ export class Engine {
     return budget && n >= budget ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.task in .ratchet/config.json, then retry. Or drop the task.` : undefined;
   }
 
-  /** Adds a turn's tokens to the task under a stage or build step. */
+  /** Adds a turn's tokens to the task under a stage's name. */
   private count(task: Task, step: string, e: AgentEvent) {
     if (e.kind !== "tokens" || (e as LiveEvent).seen) return;
     this.counting.add(task);
@@ -275,7 +275,7 @@ export class Engine {
     if (this.reload.handingOver) this.store.keepTokens(task);
   }
 
-  /** Notes on the task which agent and model a step's session runs, and saves it. */
+  /** Notes on the task which agent and model a stage's session runs, and saves it. */
   private async ran(task: Task, step: string, label: string) {
     const labels = ((task.models ??= {})[step] ??= []);
     if (labels.includes(label)) return;
@@ -312,7 +312,7 @@ export class Engine {
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(after.length ? { after } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), lifecycle: this.workflow.lifecycle, ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
@@ -907,7 +907,7 @@ export class Engine {
     return (e) => {
       const w = this.workers.get(taskId);
       // A task sent back is a fresh copy, so count on the one the worker's current turn belongs to.
-      this.count(step === "implement" && w ? w.task : task, step, e);
+      this.count(step === "build" && w ? w.task : task, step, e);
       if (e.kind === "text") { if (w) w.text += e.text; this.on.feed(taskId, { kind: "text", text: e.text }); }
       else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status, toolKind: e.toolKind, locations: e.locations }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
     };
@@ -1136,7 +1136,7 @@ export class Engine {
         }
         handed += `\n\n## ${name === "research" ? "Research" : "Design"}\n${result}`;
       }
-      await this.moves.update(task, { step: "implement" });
+      await this.moves.update(task, { step: "build" });
       // One that resolved the rebase's conflicts carries on.
       if (!this.workers.has(task.id)) await this.startWorker(task);
       const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
@@ -1202,7 +1202,7 @@ export class Engine {
       ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
       instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
       headless: true,
-      onEvent: this.feed(task, "implement"),
+      onEvent: this.feed(task, "build"),
     });
     this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra: also });
     if (also.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = also; });
@@ -1457,7 +1457,7 @@ export class Engine {
         onEvent = this.specEvents(holder);
       } else if (role === "implement") {
         this.workers.set(task.id, Object.assign(seat, { task, agent, extra: seatOf.extra ?? [] }));
-        onEvent = this.feed(task, "implement");
+        onEvent = this.feed(task, "build");
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
         const holder: Reviewer = { seat, head: seatOf.head!, task };
@@ -2075,7 +2075,8 @@ export class Engine {
       const session = await this.startAgent(options);
       this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent }; });
       // The caller doesn't hold the session yet, so a failed save has to close it here.
-      await this.ran(task, role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
+      // The worker's role is implement, and its stage is build.
+      await this.ran(task, role === "implement" ? "build" : role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
     } catch (e) {
       grant.close();

@@ -6,7 +6,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
-import { TaskStore, spent, type Task, type TaskStatus } from "../src/tasks/store.ts";
+import { TaskStore, lifecycleOf, spent, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
 import type { StageEvent } from "../src/tasks/stages.ts";
@@ -196,6 +196,31 @@ test("the loader reads research and design, and leaves them off when absent", as
   const w = await loadWorkflow(repo);
   expect(w.research).toMatchObject({ model: "haiku", checks: ["true"] });
   expect(w.design).toBeUndefined();
+});
+
+test("a task keeps the stages it started with when workflow.yaml changes", async () => {
+  const repo = await tempRepo();
+  const yaml = join(repo, ".ratchet/workflow.yaml");
+  const names = (t?: Task) => t?.lifecycle?.map((s) => s.name);
+  await Bun.write(yaml, "stages:\n  build:\n    research: {}\n");
+  const before = await loadWorkflow(repo);
+  const old = stepHarness(repo, before, []);
+  const a = await old.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await old.reach(a.id, "needs-you");
+  const saved = (await old.store.load(a.id))!.lifecycle;
+  expect(saved?.map((s) => s.name)).toEqual(["spec", "research", "build", "review", "merge"]);
+
+  await Bun.write(yaml, "stages:\n  build:\n    design: {}\n");
+  const after = await loadWorkflow(repo);
+  const next = stepHarness(repo, after, []);
+  const b = await next.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+  await next.reach(b.id, "needs-you");
+  expect(names((await next.store.load(b.id))!)).toEqual(["spec", "design", "build", "review", "merge"]);
+  const kept = (await next.store.load(a.id))!;
+  expect(kept.lifecycle).toEqual(saved);
+  expect(lifecycleOf(kept, after)).toEqual(saved!);
+  // A task saved before the list was kept takes the current one.
+  expect(lifecycleOf({}, after)).toBe(after.lifecycle);
 });
 
 test("steps not in workflow.yaml are skipped", async () => {
@@ -1059,8 +1084,9 @@ test("tokens are recorded per step: input, cache writes and output count, cache 
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "done");
   const saved = await h.store.load(t.id);
-  expect(saved?.tokens?.implement).toEqual({ input: 100, output: 10, cacheRead: 5000, cacheWrite: 1000 });
+  expect(saved?.tokens?.build).toEqual({ input: 100, output: 10, cacheRead: 5000, cacheWrite: 1000 });
   expect(saved?.tokens?.review).toEqual({ input: 200, output: 20, cacheRead: 10000, cacheWrite: 2000 });
+  expect(Object.keys(saved!.models!).sort()).toEqual(["build", "review", "spec"]);
   expect(spent(saved!)).toBe(3330);
 });
 
@@ -1183,7 +1209,7 @@ test("a run that hits its token budget starts no new work", async () => {
   const a = await h.engine.createTask({ title: "A", brief: "a", owned: ["a"] });
   const b = await h.engine.createTask({ title: "B", brief: "b", owned: ["b"] });
   await h.engine.decide(await h.specCard(a.id), "approve");
-  await until(() => (h.tasks.get(a.id)?.tokens?.implement?.input ?? 0) > 0);
+  await until(() => (h.tasks.get(a.id)?.tokens?.build?.input ?? 0) > 0);
   await h.engine.decide(await h.specCard(b.id), "approve");
   await until(() => h.tasks.get(b.id)?.note?.includes("budget") === true);
   await h.engine.pump();

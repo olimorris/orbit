@@ -6,9 +6,9 @@ export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
   { id: "T2", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
   { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
-    tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, implement: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
-    models: { spec: ["claude/opus"], implement: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
-  { id: "T4", title: "Rail rows", stage: "build", status: "working", step: "implement", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
+    tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
+    models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
+  { id: "T4", title: "Rail rows", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
   { id: "T5", title: "Lifecycle track", stage: "build", status: "working", owned: [] },
   { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
     failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
@@ -142,7 +142,7 @@ const dockEvidence: Record<number, Partial<Task>> = {
   },
   7: { owned: crowdedPaths },
   8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
-  24: { stage: "build", step: "implement", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
+  24: { stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
 };
 export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
@@ -152,8 +152,8 @@ export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
   ...(i === 1 ? {
     stage: "review" as const,
-    tokens: { spec: { input: 5_000, output: 1_000, cacheRead: 0, cacheWrite: 0 }, research: { input: 8_000, output: 2_000, cacheRead: 0, cacheWrite: 0 }, design: { input: 6_000, output: 3_000, cacheRead: 0, cacheWrite: 0 }, implement: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
-    models: { spec: ["claude/claude-opus-5-5"], research: ["claude/claude-sonnet-5-5"], design: ["claude/claude-opus-5-5"], implement: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
+    tokens: { spec: { input: 5_000, output: 1_000, cacheRead: 0, cacheWrite: 0 }, research: { input: 8_000, output: 2_000, cacheRead: 0, cacheWrite: 0 }, design: { input: 6_000, output: 3_000, cacheRead: 0, cacheWrite: 0 }, build: { input: 3_000_000, output: 400_000, cacheRead: 0, cacheWrite: 0 }, review: { input: 1_000, output: 0, cacheRead: 123_400_000, cacheWrite: 0 } },
+    models: { spec: ["claude/claude-opus-5-5"], research: ["claude/claude-sonnet-5-5"], design: ["claude/claude-opus-5-5"], build: ["claude/claude-sonnet-5-5"], review: ["claude/claude-opus-5-5", "codex/gpt-6.2-codex-max"] },
   } : {}),
 }));
 
