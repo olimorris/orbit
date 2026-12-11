@@ -12,6 +12,7 @@ import { push, rebasing } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 setDefaultTimeout(60_000);
 const servers: { stop(): void }[] = [];
@@ -61,7 +62,7 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
     async close() { return undefined; },
   };
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
-  const engine = new Engine(repo, workflow, store, agents,
+  const engine = new Engine(repo, withStages(workflow), store, agents,
     { task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (t) => notices.push(t) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: 2, checkWait: { total: 3, every: 1 } }, forge);

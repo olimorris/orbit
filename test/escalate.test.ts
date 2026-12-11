@@ -10,6 +10,7 @@ import { defaultWorkflow, loadWorkflow, type AgentRef, type Workflow } from "../
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
@@ -62,7 +63,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, workflow, store, agents,
+  const engine = new Engine(repo, withStages(workflow), store, agents,
     { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, thread: (_id, text) => threads.push(text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
   servers.push(serveMcp(engine, store));
@@ -146,7 +147,7 @@ test("a session whose model can't be saved is closed", async () => {
   // Only the save that records the model fails, so the task can still be marked blocked.
   let failed = false;
   store.save = async (task) => { if (task.models && !failed) { failed = true; throw new Error("disk full"); } await save(task); };
-  const engine = new Engine(repo, defaultWorkflow, store,
+  const engine = new Engine(repo, withStages(defaultWorkflow), store,
     async () => { started++; return { async prompt() {}, async cancel() {}, close() { closed++; } }; },
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });

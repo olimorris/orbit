@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
-import { loadSettings, loadSpecTemplate, type AgentRef, type Step, type Workflow, neverClash } from "../config/workflow.ts";
+import { loadSettings, loadSpecTemplate, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -10,12 +10,13 @@ import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
-import { Moves, MAX_ROUNDS, allows, cardId, parseCardId } from "./moves.ts";
+import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { outsideError, type Outside } from "./outside.ts";
-import { spent, type Task, type TaskStore } from "./store.ts";
+import { lifecycleOf, spent, type Task, type TaskStore } from "./store.ts";
+import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { planMessage, type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
@@ -75,6 +76,14 @@ const STEP_PROMPTS = {
   design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
 };
 
+/** What a report stage with no prompt of its own is told. */
+const REPORT_PROMPT = (name: string) => `You are writing the ${name} report on a task, for the stages after yours and for the user. You can't edit files. Read the spec, the repo and any earlier reports, and do what your instructions ask. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.`;
+const stepPrompt = (name: string) => (name === "research" || name === "design" ? STEP_PROMPTS[name] : REPORT_PROMPT(name));
+
+/** A spec or report stage: one agent, read-only. */
+type ReadStage = Extract<LifecycleStage, { kind: "spec" | "report" }>;
+type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
+
 /** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
 const ADR_RULES = {
   spec: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, the spec says to write a new ADR in \`${dir}\`: put \`${dir}\` in the owned paths and add an acceptance criterion for the new ADR. You can't edit files, so the worker writes it.`,
@@ -88,7 +97,8 @@ const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
 type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
 type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
-type Worker = Seat & { task: Task; agent: AgentKind; extra: string[] };
+/** stage: the build stage this worker runs. */
+type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: string[] };
 /** A task whose step was part way through at a reload, and how to carry it on. */
 type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
@@ -148,7 +158,7 @@ const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrato
 
 export class Engine {
   private workers = new Map<string, Worker>();
-  /** Research and design sessions taken over from before a reload, until their step runs. */
+  /** Report sessions taken over from before a reload, until their stage runs. */
   private steps = new Map<string, Seat>();
   /** Every copy of a task that tokens were counted on, so handOver() can save them. */
   private counting = new Set<Task>();
@@ -160,7 +170,7 @@ export class Engine {
   private rebasingBuild = new Set<string>();
   /** Stops the check for held PRs' bases moving. */
   private readonly unwatch: () => void;
-  /** Tasks whose fix rounds run on the implement step's escalate agent. */
+  /** Build stages whose fix rounds run on their escalate agent, as "<task> <stage>". */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
   /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
@@ -212,7 +222,7 @@ export class Engine {
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),
       checks: {
-        run: (task, extra) => { this.base.set(task.id, task.base!); return this.check(task, extra); },
+        run: (task, extra) => { this.base.set(task.id, task.base!); return this.check(task, extra, undefined, this.builtChecks(task)); },
         commit: (task, extra) => this.commit(task, extra),
       },
       reload: this.reload,
@@ -228,6 +238,46 @@ export class Engine {
       this.live.add(s);
       return { ...s, close: () => { this.live.delete(s); s.close(); } };
     };
+  }
+
+  /** The stages the task walks: the list it started with. */
+  private stagesOf(task: Task): LifecycleStage[] {
+    return lifecycleOf(task, this.workflow);
+  }
+
+  /** Where the task is in its list: the stage task.step names, else the first after spec. */
+  private at(task: Task): number {
+    return Math.max(1, this.stagesOf(task).findIndex((s) => s.name === task.step));
+  }
+
+  private specStage(task: Task): ReadStage {
+    return this.stagesOf(task)[0] as ReadStage;
+  }
+
+  /** The build stage whose worker acts for the task now: the one it's on, else the nearest before it. */
+  private buildStageOf(task: Task): BuildStage {
+    const stages = this.stagesOf(task);
+    const build = (s: LifecycleStage): s is BuildStage => s.kind === "build";
+    return stages.slice(0, this.at(task) + 1).findLast(build) ?? stages.find(build)!;
+  }
+
+  /** Whether the task is on a review stage. */
+  private atReviewStage(task: Task): boolean {
+    return this.stagesOf(task).some((s) => s.name === task.step && s.kind === "review");
+  }
+
+  private reviewName(task: Task): string {
+    return this.stagesOf(task).find((s) => s.kind === "review")?.name ?? "review";
+  }
+
+  /** Build stages' own checks, each listed once. before: only the stages before this place in the list. */
+  private ownChecks(task: Task, before?: number): string[] {
+    return [...new Set(this.stagesOf(task).slice(0, before).flatMap((s) => (s.kind === "build" ? s.checks : [])))];
+  }
+
+  /** The build checks a rebase must still pass: every one at merge, else those of the build stages already passed. */
+  private builtChecks(task: Task): string[] {
+    return this.ownChecks(task, task.stage === "merge" ? undefined : this.at(task));
   }
 
   private live = new Set<AgentSession>();
@@ -360,6 +410,16 @@ export class Engine {
       // The stop's title, kept so the same stop comes back. In a file, as the task may queue across a reload.
       await this.store.write(task.id, RECHECK, task.note ?? "Checks still fail");
       await this.queue(task, `Running ${task.id}'s checks again.`, "");
+    } else if (kind === "stage") {
+      const waiting = await this.moves.approvalOf(task);
+      // A stale card must not move on a task that has left the stage.
+      if (!waiting || task.status !== "needs-you") return;
+      const name = waiting.stage;
+      if (choice !== "approve") return this.moves.drop(task, `You rejected the ${name} stage.`, { notice: `Rejected ${task.id}'s ${name} stage.`, news: `The user rejected ${task.id}'s ${name} stage. Ask what they want changed, then create a new task.` });
+      const next = this.stagesOf(task)[this.at(task) + 1];
+      if (waiting.note) this.feedback.set(task.id, waiting.note);
+      await this.moves.update(task, { step: next?.name, status: task.status });
+      await this.queue(task, `Approved ${task.id}'s ${name} stage.`, next?.kind === "build" ? "A worker is starting." : "It's carrying on.");
     } else if (kind === "spec") {
       const shown = this.drafts.get(taskId);
       if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
@@ -398,7 +458,9 @@ export class Engine {
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. */
   private async queue(task: Task, said?: string | false, starting = "A worker is starting.") {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
-    const stage = task.step === "review" && !this.feedback.has(task.id) ? "review" : "build";
+    const stage = this.atReviewStage(task) && !this.feedback.has(task.id) ? "review" : "build";
+    // A task that moves on waits for no approval.
+    await this.store.write(task.id, APPROVAL, "");
     await this.moves.update(task, { stage, status: "queued", note: undefined });
     const started = await this.pump(task.id);
     if (said === false) return;
@@ -808,7 +870,7 @@ export class Engine {
     // A spec that advances starts the build before this flow ends, so one task can have two.
     const end = this.reload.begin("flow", task.id);
     try {
-      const spec = this.workflow.spec;
+      const spec = this.specStage(task);
       await this.moves.update(task, { status: "working", note: undefined });
       let w = this.specs.get(task.id);
       let prompt: string;
@@ -822,7 +884,7 @@ export class Engine {
       } else {
         const template = await loadSpecTemplate(this.repo);
         const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task, watch: { cwd: this.repo, checkout: true } };
-        const opened = await this.openSession(task, "spec", "spec agent", {
+        const opened = await this.openSession(task, spec.name, "spec", "spec agent", {
           cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, adrRule("spec", this.prompts.adr), spec.instructions].filter(Boolean).join("\n\n"),
           headless: true,
           onEvent: this.specEvents(holder),
@@ -846,14 +908,7 @@ export class Engine {
         const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
         if (await this.pastSpec(task.id)) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
-        const problems: string[] = [];
-        const ran: { cmd: string; ok: boolean; output: string }[] = [];
-        for (const c of spec.checks) {
-          const r = await git.runCheck(this.repo, c, task.id, this.limits.checkMinutes);
-          ran.push({ cmd: c, ...r });
-          if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
-        }
-        await this.saveFailure(task, ran);
+        const problems = await this.stageChecks(task, this.repo, spec.checks);
         if (!problems.length) break;
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
@@ -867,7 +922,7 @@ export class Engine {
       const owned = parsed && this.withDocs(parsed);
       if (owned) await this.moves.update(task, { owned });
       // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
-      this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...this.workflow.done.checks] });
+      this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
       if (spec.advance === "approve") {
         await this.moves.update(task, { status: "needs-you" });
         this.postSpec(task, text, revised);
@@ -909,7 +964,7 @@ export class Engine {
   }
 
   private noImagesNotice(task: Task, who: string) {
-    this.on.notice(`${task.id}'s ${who} (${this.workflow.spec.agent}) can't take images, so your reply wasn't sent. Send it again without them.`, "bad");
+    this.on.notice(`${task.id}'s ${who} (${this.specStage(task).agent}) can't take images, so your reply wasn't sent. Send it again without them.`, "bad");
   }
 
   /** The spec agent can't take images: say so, and leave the spec waiting for a reply. */
@@ -919,24 +974,25 @@ export class Engine {
   }
 
   private specEvents(holder: Seat & { task: Task }): (e: AgentEvent) => void {
-    return (e) => { this.count(holder.task, "spec", e); if (e.kind === "text") holder.text += e.text; };
+    return (e) => { this.count(holder.task, this.specStage(holder.task).name, e); if (e.kind === "text") holder.text += e.text; };
   }
 
   private reviewEvents(holder: Reviewer): (e: AgentEvent) => void {
-    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, "review", e); };
+    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(holder.task, this.reviewName(holder.task), e); };
   }
 
-  private stepEvents(task: Task, name: "research" | "design", w: Seat): (e: AgentEvent) => void {
+  private stepEvents(task: Task, name: string, w: Seat): (e: AgentEvent) => void {
     const feed = this.feed(task, name);
     return (e) => { if (e.kind === "text") w.text += e.text; if (e.kind === "denied") (w.denied ??= []).push(e.title); feed(e); };
   }
 
-  private feed(task: Task, step: string): (e: AgentEvent) => void {
+  /** A task's live feed, its tokens counted under stage. worker: the events are its worker's. */
+  private feed(task: Task, stage: string, worker = false): (e: AgentEvent) => void {
     const taskId = task.id;
     return (e) => {
-      const w = this.workers.get(taskId);
+      const w = worker ? this.workers.get(taskId) : undefined;
       // A task sent back is a fresh copy, so count on the one the worker's current turn belongs to.
-      this.count(step === "build" && w ? w.task : task, step, e);
+      this.count(w?.task ?? task, stage, e);
       if (e.kind === "text") { if (w) w.text += e.text; this.on.feed(taskId, { kind: "text", text: e.text }); }
       else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status, toolKind: e.toolKind, locations: e.locations }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
     };
@@ -1092,7 +1148,8 @@ export class Engine {
   }
 
   /**
-   * rejoined: a research or design session from before a reload is taken over, so no session closes first.
+   * Walks the task's stage list from the stage it's on, once its worktree is ready.
+   * rejoined: a report session from before a reload is taken over, so no session closes first.
    * rebase: a worker's turn in this build's rebase outlived a reload.
    */
   async build(task: Task, rejoined = false, rebase?: RebaseRejoin) {
@@ -1128,9 +1185,10 @@ export class Engine {
       }
       if (note) this.unfinished.set(task.id, { note });
       // Blocked in review: the build is done and committed, so review resumes with nothing re-run.
-      const resume = task.step === "review" && !note;
+      const resume = this.atReviewStage(task) && !note;
+      const redo = note ? await this.sentTo(task) : false;
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
-      const carry = !!note && this.workers.has(task.id);
+      const carry = !!note && this.workers.get(task.id)?.stage === task.step;
       if (!resume && !carry) {
         // A handover closes no session, so the next engine starts this step.
         this.reload.stopIfHandingOver();
@@ -1149,35 +1207,127 @@ export class Engine {
         this.unfinished.delete(task.id);
         return await this.afterBuild(task, reply);
       }
-      const spec = (await this.store.read(task.id, "spec.md")) ?? "";
-      // Research then design, when configured. Each hands the next a file in the task's folder. A retry keeps what's written.
-      let handed = "";
-      for (const name of ["research", "design"] as const) {
-        const step = this.workflow[name];
-        if (!step) continue;
-        const file = name + ".md";
-        let result = await this.store.read(task.id, file);
-        if (result === undefined) {
-          await this.moves.update(task, { step: name });
-          result = await this.runStep(task, name, step, `# Task ${task.id}: ${task.title}\n\n${spec}` + handed);
-          await this.store.write(task.id, file, result);
-          // Later tasks, and every agent, can search these notes.
-          if (name === "research") await new Knowledge(this.repo).add({ kind: "research", title: `${task.id}: ${task.title}`, body: result, by: task.id }).catch((e) => {
-            logError("engine", "knowledge_save", e, task.id);
-            this.threadLine(task, `Couldn't save the research notes to the repo's knowledge, so later tasks can't search them. The build carries on. ${e instanceof Error ? e.message : e}`);
-          });
-        }
-        handed += `\n\n## ${name === "research" ? "Research" : "Design"}\n${result}`;
-      }
-      await this.moves.update(task, { step: "build" });
-      // One that resolved the rebase's conflicts carries on.
-      if (!this.workers.has(task.id)) await this.startWorker(task);
-      const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
-      this.unfinished.delete(task.id);
-      await this.afterBuild(task, reply);
+      await this.walk(task, this.at(task), note, redo);
     } catch (e) {
       await this.failed(task, e);
     } finally { end(); }
+  }
+
+  /**
+   * Where a send-back's note takes the task: the nearest build stage at or before the one it's on. With none, it stays
+   * where it is. Reports from there on are written again. Returns whether a report that had been written is redone.
+   */
+  private async sentTo(task: Task): Promise<boolean> {
+    const stages = this.stagesOf(task);
+    const at = this.at(task);
+    const build = stages.slice(0, at + 1).findLastIndex((s) => s.kind === "build");
+    const to = build < 0 ? at : build;
+    const redo = build < 0 && !!(await this.store.read(task.id, `${stages[to]!.name}.md`));
+    await this.forgetReports(task, to);
+    if (task.step) await this.moves.update(task, { step: stages[to]!.name });
+    return redo;
+  }
+
+  /** The reports from this place in the list on are out of date, so their stages run again. */
+  private async forgetReports(task: Task, from: number) {
+    for (const s of this.stagesOf(task).slice(from)) {
+      if (s.kind === "report" && (await this.store.read(task.id, `${s.name}.md`))) await this.store.write(task.id, `${s.name}.md`, "");
+    }
+  }
+
+  /** Runs the stage at this place in the task's list. note: the orchestrator's, for the next worker. */
+  private async walk(task: Task, i: number, note?: string, redo = false): Promise<void> {
+    const stage = this.stagesOf(task)[i];
+    if (stage?.kind === "report") return this.report(task, i, stage, note, redo);
+    if (stage?.kind === "build") return this.work(task, i, stage, note);
+    if (stage?.kind === "review") return this.review(task);
+    throw new Error(`${task.id}'s lifecycle has no review stage after its last build stage, which Ratchet can't run yet.`);
+  }
+
+  /** A stage passed its checks: it waits for your approval, or the next one starts. */
+  private async passed(task: Task, i: number, result: string, note?: string): Promise<void> {
+    if ((await this.store.load(task.id))?.status === "dropped") return;
+    const stages = this.stagesOf(task);
+    const stage = stages[i] as ReadStage | BuildStage;
+    if (stage.advance === "approve") return this.awaitApproval(task, { stage: stage.name, result, note });
+    const next = stages[i + 1];
+    // Saved before the next session starts, so a reload doesn't run the stage that passed again.
+    if (next?.kind === "report" || next?.kind === "build") await this.moves.update(task, { step: next.name });
+    await this.walk(task, i + 1, note);
+  }
+
+  private async awaitApproval(task: Task, approval: Approval) {
+    await this.store.write(task.id, APPROVAL, JSON.stringify(approval));
+    this.forgetRetries(task.id);
+    this.release(task.id);
+    this.forgetStep(task.id);
+    await this.moves.awaitApproval(task, approval);
+  }
+
+  /** The reports written before this place in the list, each under its stage's name. */
+  private async handed(task: Task, i: number): Promise<string> {
+    let out = "";
+    for (const s of this.stagesOf(task).slice(0, i)) {
+      const result = s.kind === "report" ? await this.store.read(task.id, `${s.name}.md`) : undefined;
+      if (result) out += `\n\n## ${s.name[0]!.toUpperCase() + s.name.slice(1)}\n${result}`;
+    }
+    return out;
+  }
+
+  private async taskPrompt(task: Task, i: number): Promise<string> {
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}` + (await this.handed(task, i));
+  }
+
+  /** A report stage. One already written is kept, so a retry doesn't run it again. */
+  private async report(task: Task, i: number, stage: ReadStage, note?: string, redo = false): Promise<void> {
+    const file = `${stage.name}.md`;
+    let result = (await this.store.read(task.id, file)) || undefined;
+    if (result === undefined) {
+      await this.moves.update(task, { stage: "build", step: stage.name });
+      // Failed checks go back to the build stage before this one. With none, the report's own session fixes them.
+      const back = this.stagesOf(task).slice(0, i).findLastIndex((s) => s.kind === "build");
+      const got = await this.runStep(task, stage, (await this.taskPrompt(task, i)) + (redo ? fromOrchestrator(note) : ""), back < 0);
+      if (got.problems.length) return this.goBack(task, back, stage.name, got.problems);
+      result = got.result;
+      await this.store.write(task.id, file, result);
+      // Later tasks, and every agent, can search these notes.
+      if (stage.name === "research") await new Knowledge(this.repo).add({ kind: "research", title: `${task.id}: ${task.title}`, body: result, by: task.id }).catch((e) => {
+        logError("engine", "knowledge_save", e, task.id);
+        this.threadLine(task, `Couldn't save the research notes to the repo's knowledge, so later tasks can't search them. The build carries on. ${e instanceof Error ? e.message : e}`);
+      });
+    }
+    await this.passed(task, i, result, note);
+  }
+
+  /** A report's checks failed after a build: that build stage's worker fixes them, and the task walks on from there again. */
+  private async goBack(task: Task, to: number, from: string, problems: string[]) {
+    if ((task.rounds ?? 0) >= MAX_ROUNDS) throw new Error(`The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
+    await this.forgetReports(task, to);
+    await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1, step: this.stagesOf(task)[to]!.name });
+    const fix = `Ratchet's checks failed at the ${from} stage. Fix these. Ratchet commits for you. Finish with submit_build:\n\n` + problems.join("\n\n");
+    this.unfinished.set(task.id, { fix, then: "build" });
+    const intro = await this.escalate(task, true);
+    const reply = await this.turn(task, intro + fix, { then: "build" });
+    this.unfinished.delete(task.id);
+    await this.afterBuild(task, reply);
+  }
+
+  /** A build stage: its own worker builds, then its checks run. */
+  private async work(task: Task, i: number, stage: BuildStage, note?: string) {
+    await this.moves.update(task, { stage: "build", step: stage.name });
+    // One that resolved the rebase's conflicts carries on. Another stage's worker is done with.
+    const open = this.workers.get(task.id);
+    if (open?.stage !== stage.name) {
+      if (open) {
+        this.reload.stopIfHandingOver();
+        open.session.close();
+        this.workers.delete(task.id);
+      }
+      await this.startWorker(task, stage);
+    }
+    const reply = await this.turn(task, `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+    this.unfinished.delete(task.id);
+    await this.afterBuild(task, reply);
   }
 
   /** A retry of a fix round whose turn failed: a new worker gets the same findings, and no new round is counted. */
@@ -1209,24 +1359,23 @@ export class Engine {
   }
 
   /**
-   * Before a fix round after failed checks or a failed review: with implement.escalate set, the first such round closes
-   * the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context for a
-   * worker that's new to it, else "". needsWorker: start a worker if none is running (a retry that resumed at review).
+   * Before a fix round after failed checks or a failed review: with the build stage's escalate set, the first such round
+   * closes the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context
+   * for a worker that's new to it, else "". needsWorker: start a worker if the stage's isn't running (a retry that resumed at review).
    */
   private async escalate(task: Task, needsWorker = false, extra: string[] = []): Promise<string> {
-    const ref = this.workflow.implement.escalate;
-    const first = ref && !this.escalated.has(task.id);
-    if (!first && this.workers.has(task.id)) return "";
-    if (first || needsWorker) this.reload.stopIfHandingOver();
-    if (first) {
-      this.workers.get(task.id)?.session.close();
-      this.workers.delete(task.id);
-    } else if (!needsWorker) return "";
-    await this.startWorker(task, first ? ref : undefined, extra);
+    const stage = this.buildStageOf(task);
+    const ref = stage.escalate;
+    const first = ref && !this.escalated.has(`${task.id} ${stage.name}`);
+    if (!first && (this.workers.get(task.id)?.stage === stage.name || !needsWorker)) return "";
+    this.reload.stopIfHandingOver();
+    this.workers.get(task.id)?.session.close();
+    this.workers.delete(task.id);
+    await this.startWorker(task, stage, first ? ref : undefined, extra);
     if (first) {
       // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
-      this.escalated.add(task.id);
-      this.store.patchState(task.id, (s) => { s.escalated = true; });
+      this.escalated.add(`${task.id} ${stage.name}`);
+      this.store.patchState(task.id, (s) => { s.escalated = [...this.escalated].filter((k) => k.startsWith(task.id + " ")).map((k) => k.slice(task.id.length + 1)); });
       const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
       this.threadLine(task, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
@@ -1240,35 +1389,44 @@ export class Engine {
     return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
   }
 
-  /** Starts the implement session for a task, on the escalate agent once the task has escalated. */
-  private async startWorker(task: Task, escalateTo?: AgentRef, extra: string[] = []) {
-    const impl = this.workflow.implement;
-    const ref = escalateTo ?? ((this.escalated.has(task.id) && impl.escalate) || impl);
+  /** Starts a build stage's worker, on its escalate agent once the stage has escalated. */
+  private async startWorker(task: Task, stage: BuildStage, escalateTo?: AgentRef, extra: string[] = []) {
+    const ref = escalateTo ?? ((this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage);
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
-    const { session, grant } = await this.openSession(task, "implement", "worker", {
+    const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,
       ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
-      instructions: [this.prompts.worker, this.workflow.implement.instructions].filter(Boolean).join("\n\n"),
+      instructions: [this.prompts.worker, stage.instructions].filter(Boolean).join("\n\n"),
       headless: true,
-      onEvent: this.feed(task, "build"),
+      onEvent: this.feed(task, stage.name, true),
     });
-    this.workers.set(task.id, { session, grant, text: "", task, agent: ref.agent, extra: also });
+    this.workers.set(task.id, { session, grant, text: "", task, stage: stage.name, agent: ref.agent, extra: also });
     if (also.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = also; });
   }
 
+  /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
+  private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
+    const ran: { cmd: string; ok: boolean; output: string }[] = [];
+    for (const c of commands) ran.push({ cmd: c, ...(await git.runCheck(cwd, c, task.id, this.limits.checkMinutes)) });
+    await this.saveFailure(task, ran);
+    return ran.filter((r) => !r.ok).map((r) => `\`${r.cmd}\` failed:\n${r.output}`);
+  }
+
   /**
-   * Runs a read-only build step in its own session and returns the result it hands in with submit_report.
-   * Its checks run in the worktree; on failure the same session gets MAX_ROUNDS to fix them.
+   * Runs a report stage in its own read-only session, and returns what it hands in with submit_report and the checks that
+   * failed in the worktree. ownRounds: the same session gets MAX_ROUNDS to fix them, then this throws.
    */
-  private async runStep(task: Task, name: "research" | "design", step: Step, prompt: string): Promise<string> {
+  private async runStep(task: Task, stage: ReadStage, prompt: string, ownRounds: boolean): Promise<{ result: string; problems: string[] }> {
+    const { name } = stage;
     let w = this.steps.get(task.id);
     const joined = w ? (w.flow as StepFlow) : undefined;
     this.steps.delete(task.id);
     if (!w) {
       const seat: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
-      const opened = await this.openSession(task, name, `${name} agent`, {
-        cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], name === "design" ? adrRule("design", this.prompts.adr) : undefined, step.instructions].filter(Boolean).join("\n\n"),
+      // Roles are fixed: any report stage but research hands in as design does.
+      const opened = await this.openSession(task, name, name === "research" ? "research" : "design", `${name} agent`, {
+        cwd: task.worktree!, ...this.role(stage, "read-only"), instructions: [stepPrompt(name), name === "design" ? adrRule("design", this.prompts.adr) : undefined, stage.instructions].filter(Boolean).join("\n\n"),
         headless: true,
         onEvent: this.stepEvents(task, name, seat),
       });
@@ -1282,15 +1440,8 @@ export class Engine {
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(v.report).trim();
-        const problems: string[] = [];
-        const ran: { cmd: string; ok: boolean; output: string }[] = [];
-        for (const c of step.checks) {
-          const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
-          ran.push({ cmd: c, ...r });
-          if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
-        }
-        await this.saveFailure(task, ran);
-        if (!problems.length) return result;
+        const problems = await this.stageChecks(task, task.worktree!, stage.checks);
+        if (!problems.length || !ownRounds) return { result, problems };
         if (round >= MAX_ROUNDS) throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` + problems.join("\n\n");
       }
@@ -1300,17 +1451,18 @@ export class Engine {
     } finally { if (!keep) w.session.close(); }
   }
 
-  /** Runs the checks, gives the worker rounds to fix them, then moves on to review. */
+  /** Runs a build stage's checks, gives its worker rounds to fix them, commits, then moves on. */
   private async afterBuild(task: Task, first: string) {
     let reply = first;
     try {
+      const stage = this.buildStageOf(task);
       for (;;) {
         const broken: string[] = [];
         const problems = await this.check(task, [], async (cmd, run) => {
           const judged = await this.judgeFailure(task, cmd, run);
           if (judged.onBase) broken.push(cmd);
           return judged;
-        });
+        }, stage.checks);
         if (problems.length === 0) {
           await this.store.write(task.id, BROKEN, JSON.stringify(broken));
           await this.commitRound(task);
@@ -1331,7 +1483,7 @@ export class Engine {
       }
       this.forgetRetries(task.id);
       await this.store.write(task.id, "build.md", reply);
-      await this.review(task);
+      await this.passed(task, this.stagesOf(task).findIndex((s) => s.name === stage.name), reply);
     } catch (e) {
       await this.failed(task, e);
     }
@@ -1339,7 +1491,9 @@ export class Engine {
 
   /** Runs only the checks, with no worker turn and no round counted. title is the stop you answered. */
   private async recheck(task: Task, title: string) {
-    const problems = await this.check(task);
+    this.base.set(task.id, task.base!);
+    const stage = this.buildStageOf(task);
+    const problems = await this.check(task, [], undefined, stage.checks);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     if (!problems.length) {
       // Every check passed this time, so the reviewers hear of none as excused.
@@ -1348,7 +1502,9 @@ export class Engine {
     }
     await this.store.write(task.id, RECHECK, "");
     if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
-    await this.review(task);
+    // A stop after review fixes goes back to review. One in a build stage moves on from it.
+    if (this.atReviewStage(task)) return this.review(task);
+    await this.passed(task, this.stagesOf(task).findIndex((s) => s.name === stage.name), (await this.store.read(task.id, "build.md")) ?? "");
   }
 
   /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */
@@ -1530,7 +1686,8 @@ export class Engine {
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
       if (s.note !== undefined) this.feedback.set(t.id, s.note);
-      if (s.escalated) this.escalated.add(t.id);
+      // true is from a Ratchet that escalated a whole task.
+      for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || []) this.escalated.add(`${t.id} ${name}`);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
     }
     const taken = new Set<string>();
@@ -1544,7 +1701,9 @@ export class Engine {
       const turnOf = task?.status === "working" ? seatOf?.turn : undefined;
       const key = `${task?.id} ${label}`;
       const grant = this.stages.restore(l.meta);
-      const fits = !!task && !!grant && !!seatOf && !taken.has(key) && task.status !== "done" && task.status !== "dropped" && this.fits(task, role)
+      // A seat saved by an older Ratchet names no stage: its role does.
+      const stage = seatOf?.stage ?? (role === "implement" && task ? this.buildStageOf(task).name : role);
+      const fits = !!task && !!grant && !!seatOf && !taken.has(key) && task.status !== "done" && task.status !== "dropped" && this.fits(task, role, stage, turnOf)
         // A reviewer with no verdict and no turn to finish has nothing to carry on.
         && (role !== "review" || !!seatOf.head || !!turnOf)
         && ((role !== "research" && role !== "design") || !!turnOf);
@@ -1556,7 +1715,7 @@ export class Engine {
       }
       taken.add(key);
       const seat: Seat = { session: undefined as never, grant, text: "", flow: turnOf?.flow };
-      const agent = seatOf.agent ?? this.workflow.implement.agent;
+      const agent = seatOf.agent ?? this.buildStageOf(task).agent;
       let onEvent: (e: AgentEvent) => void;
       if (role === "spec") {
         seat.watch = { cwd: this.repo, checkout: true };
@@ -1564,8 +1723,8 @@ export class Engine {
         this.specs.set(task.id, holder);
         onEvent = this.specEvents(holder);
       } else if (role === "implement") {
-        this.workers.set(task.id, Object.assign(seat, { task, agent, extra: seatOf.extra ?? [] }));
-        onEvent = this.feed(task, "build");
+        this.workers.set(task.id, Object.assign(seat, { task, stage, agent, extra: seatOf.extra ?? [] }));
+        onEvent = this.feed(task, stage, true);
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
         const holder: Reviewer = { seat, head: seatOf.head!, task };
@@ -1577,7 +1736,7 @@ export class Engine {
       } else {
         seat.watch = { cwd: task.worktree! };
         this.steps.set(task.id, seat);
-        onEvent = this.stepEvents(task, role, seat);
+        onEvent = this.stepEvents(task, stage, seat);
       }
       const { session, turn } = l.attach(this.meter(grant, agent, onEvent));
       turn?.catch(() => {});
@@ -1613,13 +1772,16 @@ export class Engine {
     return carry;
   }
 
-  /** Whether a session of this role still has a part in the task. */
-  private fits(task: Task, role: StageRole): boolean {
+  /** Whether a session of this role, started for this stage, still has a part in the task. */
+  private fits(task: Task, role: StageRole, stage: string, turn?: TurnRecord): boolean {
     if (role === "spec") return task.stage === "spec";
     if (task.stage === "spec" || !task.worktree) return false;
-    if (role === "research" || role === "design") return task.stage === "build" && task.step === role;
-    if (role === "review") return task.step === "review";
-    return task.step !== "research" && task.step !== "design";
+    if (role === "research" || role === "design") return task.stage === "build" && task.step === stage;
+    if (role === "review") return this.atReviewStage(task);
+    // A worker belongs to its build stage and the review after it. A rebase's turn can come at any stage.
+    const then = (turn?.flow as WorkerFlow | undefined)?.then;
+    const report = this.stagesOf(task).some((s) => s.name === task.step && s.kind === "report");
+    return stage === this.buildStageOf(task).name && (!report || then === "conflict" || then === "rebaseCheck");
   }
 
   /** Carries on from a worker's turn that outlived a reload. */
@@ -1723,8 +1885,11 @@ export class Engine {
     this.on.update?.(`${task.id}: ${text}`, false, task.id);
   }
 
-  /** The diff check backstop and the done checks. Returns what failed. judge has the last word on a command that failed. */
-  private async check(task: Task, extra: string[] = [], judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>): Promise<string[]> {
+  /**
+   * The diff check backstop and the done checks, then own: the build stage's checks. Returns what failed. judge has the
+   * last word on a done check that failed.
+   */
+  private async check(task: Task, extra: string[] = [], judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>, own: string[] = []): Promise<string[]> {
     const problems: string[] = [];
     // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
     const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
@@ -1735,6 +1900,11 @@ export class Engine {
     for (const c of this.workflow.done.checks) {
       let r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
       if (!r.ok && judge) r = await judge(c, r);
+      ran.push({ cmd: c, ...r });
+      if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
+    }
+    for (const c of own) {
+      const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
       ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
     }
@@ -1763,7 +1933,7 @@ export class Engine {
         // Past the review cap (a send-back after the last review), the work goes straight to a PR that waits for you.
         if ((task.reviews ?? 0) >= this.maxReviews()) return this.pastLastReview(task, await this.verdictsOf(task.id));
         this.store.patchState(task.id, (s) => { delete s.review; });
-        await this.moves.update(task, { stage: "review", status: "working", step: "review" });
+        await this.moves.update(task, { stage: "review", status: "working", step: this.reviewName(task) });
         // An earlier round's record says nothing about the fix for this review.
         await this.forgetRound(task);
       }
@@ -1801,7 +1971,7 @@ export class Engine {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
     this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
-    const problems = await this.check(task);
+    const problems = await this.check(task, [], undefined, this.buildStageOf(task).checks);
     if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
     await this.store.write(task.id, BROKEN, "[]");
     await this.commitRound(task);
@@ -1858,7 +2028,11 @@ export class Engine {
     const names = this.workflow.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
     // The reviewers mustn't hear that a check passed when it was only excused.
     const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
-    const passed = this.workflow.done.checks.filter((c) => !broken.includes(c));
+    const passed = [...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task)])];
+    // Reports written after a build are about the change being judged.
+    const stages = this.stagesOf(task);
+    const built = stages.findIndex((s) => s.kind === "build");
+    const reports = (await this.handed(task, stages.findIndex((s) => s.kind === "review"))).slice((await this.handed(task, built)).length);
     const excused = broken.length ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}` : "";
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
     const runs = this.workflow.reviewers.map(async (r, i) => {
@@ -1866,7 +2040,7 @@ export class Engine {
       const name = earlier ? `${names[i]}#${earlier + 1}` : names[i]!;
       const judged = saved?.done[name];
       if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = this.workflow.reviewFallback;
       const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
@@ -1892,7 +2066,7 @@ export class Engine {
           const holder = { task } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
-          const opened = await this.openSession(task, "review", name, {
+          const opened = await this.openSession(task, this.reviewName(task), "review", name, {
             cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr)].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           });
@@ -2013,11 +2187,12 @@ export class Engine {
   private async mergeWorker(task: Task, files: string[]): Promise<string> {
     const w = this.workers.get(task.id);
     const outside = files.filter((f) => !isOwned(task.worktree!, f, task.owned));
-    if (w && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
+    const stage = this.buildStageOf(task);
+    if (w && w.stage === stage.name && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
     this.reload.stopIfHandingOver();
     w?.session.close();
     this.workers.delete(task.id);
-    await this.startWorker(task, undefined, outside);
+    await this.startWorker(task, stage, undefined, outside);
     return await this.context(task, outside);
   }
 
@@ -2178,7 +2353,7 @@ export class Engine {
    * Starts a stage agent's session with its own MCP link, so its submissions are tied to this task and role. Closing the
    * session closes the link.
    */
-  private async openSession(task: Task, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task"> & { agent: AgentKind }, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
+  private async openSession(task: Task, stage: string, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task"> & { agent: AgentKind }, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
     // While Ratchet drains for a reload, no new agent starts. The new Ratchet starts it.
     this.reload.stopIfDraining();
     const grant = this.stages.open(task.id, role, label, context);
@@ -2186,10 +2361,9 @@ export class Engine {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
       const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
       const session = await this.startAgent(options);
-      this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent }; });
+      this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent, stage }; });
       // The caller doesn't hold the session yet, so a failed save has to close it here.
-      // The worker's role is implement, and its stage is build.
-      await this.ran(task, role === "implement" ? "build" : role, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
+      await this.ran(task, stage, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
     } catch (e) {
       grant.close();
@@ -2260,7 +2434,7 @@ export class Engine {
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();
-    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it, or check its agent and model in .ratchet/workflow.yaml.`);
+    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""}${w.grant.role === "review" ? " Retry it, or check its agent and model in .ratchet/workflow.yaml." : " Retry it. If its agent or model is wrong, fix .ratchet/workflow.yaml and recreate the task: a task keeps the settings it started with."}`);
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */

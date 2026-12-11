@@ -14,6 +14,7 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { decidePermission, tokensOf } from "../src/acp/session.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
@@ -107,7 +108,7 @@ function harness(repo: string, plan: Plan, o: { workers?: number; workflow?: Par
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...o.workflow };
-  const engine = new Engine(repo, workflow, store, agentsFor(plan, seen),
+  const engine = new Engine(repo, withStages(workflow), store, agentsFor(plan, seen),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: (text, tone) => notices.push({ text, tone }) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: o.workers ?? 3, checkWait: o.checkWait ?? { total: 0, every: 1 } }, o.forge ?? fakeForge().forge);
@@ -528,7 +529,7 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
     const tasks = new Map<string, Task>();
     let reloaded = 0;
     const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, merge: { ...defaultMerge, maxRisk: "low" } };
-    const engine: Engine = new Engine(repo, workflow, store, agentsFor({ hold: { T1: second.p } }, seen),
+    const engine: Engine = new Engine(repo, withStages(workflow), store, agentsFor({ hold: { T1: second.p } }, seen),
       { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: (n) => notices.push(n), reload: () => { reloaded++; void engine.drain(); } },
       { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
       { workers: 1, checkWait: { total: 0, every: 1 } }, f.forge, join(repo, "src"));

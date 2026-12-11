@@ -8,6 +8,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import { decidePermission, headlessEnv, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
 setDefaultTimeout(30_000);
@@ -335,7 +336,7 @@ test("closing mid-prompt rejects the prompt and stops the agent", async () => {
 test("a session reaches Ratchet's stage tools over HTTP at the URL it got in session/new, and only its own", async () => {
   const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, defaultWorkflow, store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
   const grant = engine.stages.open("T1", "implement", "worker");
   try {

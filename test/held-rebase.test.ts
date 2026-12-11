@@ -12,6 +12,7 @@ import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 setDefaultTimeout(60_000);
 
@@ -85,7 +86,8 @@ async function held(o: Setup) {
     async cancel() {},
     close() {},
   });
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [], docs: [] } };
+  // Built once: a test changes it while the engine runs.
+  const workflow = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [], docs: [] } });
   const engine = new Engine(repo, workflow, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (_id, text) => thread.push(text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },

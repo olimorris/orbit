@@ -9,9 +9,9 @@ import { parseWaivers } from "./spec.ts";
 import type { Card, Listener } from "./engine.ts";
 import type { GateEvidence, Task, TaskStore } from "./store.ts";
 
-/** What a decision on a card does: approve or drop a spec, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. */
-export type CardKind = "spec" | "blocked" | "review" | "merge" | "question";
-const KINDS: readonly string[] = ["spec", "blocked", "review", "merge", "question"] satisfies CardKind[];
+/** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. */
+export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question";
+const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question"] satisfies CardKind[];
 
 let sequence = 0;
 /** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
@@ -30,6 +30,11 @@ export const cardKind = (id: string): CardKind | undefined => parseCardId(id)?.k
 
 /** What a move tells you and the orchestrator. news wakes the orchestrator. answered marks what waited on you as dealt with. */
 export type Said = { notice: string; tone?: "good" | "bad"; news?: string; answered?: string };
+
+/** The task file there while a stage with advance: approve waits for you. */
+export const APPROVAL = "approve.json";
+/** The stage waiting, what it came to, and an orchestrator's note still owed to the next worker. */
+export type Approval = { stage: string; result: string; note?: string };
 
 /** How many rounds a stage gets to pass, and how many times the orchestrator can send a task back in its life. */
 export const MAX_ROUNDS = 2;
@@ -172,6 +177,20 @@ export class Moves {
     this.d.on.update?.(news, true, task.id);
   }
 
+  /** A stage passed and its advance is approve: the task waits for you with its result. */
+  async awaitApproval(task: Task, approval: Approval) {
+    if (!(await this.update(task, { stage: "build", step: approval.stage, status: "needs-you", note: `Approve the ${approval.stage} stage` }))) return;
+    this.stageCard(task, approval);
+    this.d.on.update?.(`${task.id} needs the user: approve its ${approval.stage} stage.`, true, task.id);
+  }
+
+  /** The approval the task is waiting for, if it's waiting for one. */
+  async approvalOf(task: Task): Promise<Approval | undefined> {
+    const saved = await this.d.store.read(task.id, APPROVAL);
+    const approval: Approval | undefined = saved ? JSON.parse(saved) : undefined;
+    return approval && task.stage === "build" && task.step === approval.stage ? approval : undefined;
+  }
+
   /** The message for a held PR, from what the gate saw and the task's saved files, so a restart rebuilds the same one. */
   async heldMessage(task: Task, gate: GateEvidence | undefined = task.gate): Promise<string> {
     return heldText({
@@ -209,7 +228,9 @@ export class Moves {
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
       this.heldCard(task, await this.heldMessage(task));
     } else if (task.status === "needs-you") {
-      this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "");
+      const approval = await this.approvalOf(task);
+      if (approval) this.stageCard(task, approval);
+      else this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "");
     }
   }
 
@@ -270,6 +291,10 @@ export class Moves {
   /** It has no actions: you answer it with a written reply. */
   private questionCard(task: Task, id: string, text: string) {
     this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text });
+  }
+
+  private stageCard(task: Task, approval: Approval) {
+    this.card("stage", task, { stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] });
   }
 
   private blockedCard(task: Task, again: boolean) {

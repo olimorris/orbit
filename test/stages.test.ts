@@ -14,6 +14,7 @@ import { formatThread } from "../src/commands/remote.ts";
 import { taskStatus } from "../src/tasks/thread.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
@@ -31,7 +32,7 @@ const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++
 async function server() {
   const repo = await tempRepo();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, defaultWorkflow, store, async () => { throw new Error("no agents"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("no agents"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
   servers.push(mcp);
   const open = (role: StageRole, task = "T1") => {
@@ -176,7 +177,7 @@ function harness(repo: string, agents: StartAgent, workflow = defaultWorkflow) {
   const model = createModel();
   const saves: Promise<unknown>[] = [];
   model.onThread((id, e) => void saves.push(store.thread(id, e)));
-  const engine = new Engine(repo, { ...workflow, spec: { ...workflow.spec, advance: "auto" } }, store, agents,
+  const engine = new Engine(repo, withStages({ ...workflow, spec: { ...workflow.spec, advance: "auto" } }), store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, update: (u) => updates.push(u), report: (id, e) => model.addThread(id, e) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
   servers.push(serveMcp(engine, store));

@@ -11,6 +11,7 @@ import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 // Generous: with many tasks running at once, one rebase can take well over 15 seconds.
 setDefaultTimeout(120_000);
@@ -86,7 +87,7 @@ async function two(mergeable: string[], heldEvery?: number) {
     close() {},
   });
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
-  const engine = new Engine(repo, workflow, store, agents,
+  const engine = new Engine(repo, withStages(workflow), store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: 2, checkWait: { total: 3, every: 1 }, heldEvery }, forge);

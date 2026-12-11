@@ -17,6 +17,7 @@ import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
@@ -192,7 +193,7 @@ function engineWith(repo: string, merge: Partial<typeof defaultMerge>, forge: Fo
   const cards: Card[] = [], notices: string[] = [], updates: string[] = [], wakes: string[] = [], tasks = new Map<string, Task>();
   const wf = { ...defaultWorkflow, ...workflow, merge: { ...defaultMerge, ...merge } };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, wf, store, start, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u, wake) => { updates.push(u); if (wake) wakes.push(u); } },
+  const engine = new Engine(repo, withStages(wf), store, start, { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (n) => notices.push(n), update: (u, wake) => { updates.push(u); if (wake) wakes.push(u); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
   servers.push(serveMcp(engine, store));
   return { engine, store, cards, notices, tasks, updates, wakes };
