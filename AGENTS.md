@@ -1,6 +1,6 @@
 # Ratchet
 
-Ratchet runs coding agents through a fixed lifecycle over ACP, shown in one TUI. Bun, TypeScript, OpenTUI with Solid.
+Ratchet runs coding agents through a lifecycle the user defines, over ACP, shown in one TUI. Bun, TypeScript, OpenTUI with Solid.
 
 ## What Ratchet is
 
@@ -9,14 +9,23 @@ You're the CEO: you set the vision and say what the output should look like. The
 Principles:
 
 - **Code decides, models advise.** A stage passes only when its checks, run by code, pass.
-- **Every stage is configurable, none is optional.** The stages are fixed. What runs inside them is yours to set.
+- **The user defines the lifecycle. Code keeps the guarantees.** No lifecycle can turn these off (ADR 0022):
+  - A stage passes only on code-run checks.
+  - Stage agents hand in only through a tool.
+  - Workers edit only their owned paths. Every other stage is read-only.
+  - Only Ratchet's code commits, pushes and merges, through the merge gate.
+  - Nothing merges by itself without a reviewer's verdict.
+  - Rounds, budgets and halt stop any stage.
+  - Every role runs on any supported agent.
+  - All state is in plain files.
 - **Any agent, one view.** Every agent is driven over ACP and shown in the same TUI.
 - **Ratchet never runs a model loop itself.** All model work goes through an existing agent.
 - **Plain files.** All state is in files you can read and diff. There's no database.
 
 The core model:
 
-- **Stages:** `plan -> spec -> build (research -> design -> implement) -> review -> merge`.
+- **Lifecycle:** the ordered stages every task goes through, after planning. Each stage has a kind: `spec`, `report`, `build`, `review` or `merge`. `spec` is first, `merge` is last and there's at least one `build`.
+- **Default lifecycle:** `spec -> research -> design -> build -> review -> merge`, with research and design only when set. It's the only one the code runs until ADR 0022's build tasks ship. Today the code treats research and design as steps inside build.
 - **Roles:** the orchestrator plans with the user. A spec agent writes each task's spec. A worker implements it. Reviewers judge it side by side.
 - **Owned paths:** each task's spec lists the paths its worker may edit. Ratchet blocks or reverts any other edit.
 - **Merge gate:** Ratchet's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
