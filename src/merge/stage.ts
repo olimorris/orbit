@@ -2,7 +2,7 @@
 import { $ } from "bun";
 import * as git from "../tasks/git.ts";
 import { log, logError } from "../log.ts";
-import { combine, trim, verdictText, type Verdict } from "../tasks/review.ts";
+import { combine, latestVerdicts, trim, verdictText, type Verdict } from "../tasks/review.ts";
 import type { Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
 import type { MergeFlow } from "../tasks/live.ts";
@@ -93,7 +93,7 @@ export class MergeStage {
 
   /** The one way in for a task: its committed work, or your approval of its held PR. */
   run(task: Task, why: MergeWhy = { why: "deliver" }): Promise<void> {
-    return why.why === "approved" ? this.approved(task) : this.deliver(task, why.verdicts ?? [], why.joined);
+    return why.why === "approved" ? this.approved(task) : this.deliver(task, why.verdicts, why.joined);
   }
 
   /**
@@ -190,13 +190,15 @@ export class MergeStage {
     return { branch, rebase: unmerged.length === 0 };
   }
 
-  private async deliver(task: Task, verdicts: Verdict[], joined?: Joined) {
+  /** given: the verdicts the caller has. Without them, every review stage's latest. */
+  private async deliver(task: Task, given?: Verdict[], joined?: Joined) {
     const { reload, work, moves, rebase } = this.d;
     const opened = reload.begin("opening", task.id);
     reload.atMerge(task.id);
     try {
       await this.guard(task, "open_pr", (m) => `Couldn't ${task.pr ? "update the" : "open a"} PR. ` + m, async () => {
         await moves.update(task, { stage: "merge", status: "working" });
+        const verdicts = given ?? (await latestVerdicts(this.d.store, task.id));
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
         const deps = await Promise.all((task.after ?? []).map((d) => this.d.store.load(d)));
         const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
@@ -365,7 +367,7 @@ export class MergeStage {
     const attempt = async (head?: string) => attemptMerge({
       repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.d.workflow.merge, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
       // A PR no reviewer gave a verdict on is held for you.
-      reviewed: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]").length > 0,
+      reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
       changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
       // While a main-fix task is open, only its own PR merges. Your approval merges anyway.
       ...(byUser ? {} : { waitFor: () => this.fixFirst(task) }),
@@ -469,9 +471,9 @@ export class MergeStage {
     }
   }
 
-  /** How a note about a finished build opens: the review the task actually got. Read from review.json, as callers may hold none. */
+  /** How a note about a finished build opens: the review the task actually got. Read from the task, as callers may hold none. */
   private async outcome(task: Task): Promise<string> {
-    const verdicts: Verdict[] = JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]");
+    const verdicts = await latestVerdicts(this.d.store, task.id);
     if (!verdicts.length) return `${task.id} had no review`;
     if (!combine(verdicts).pass) return `${task.id}'s reviewers wanted changes`;
     return task.overruled ? `${task.id}'s last changes had no review` : `${task.id} passed review`;

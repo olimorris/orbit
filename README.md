@@ -424,7 +424,7 @@ Commit the two `.ratchet/` files, so your team shares one setup.
 
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
 
-Set up the lifecycle with `stages:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, so a change to them reaches only new tasks. Recreate a task to give it the new ones. Reviewers and the merge policy are read as they are now. A `lifecycle:` key in `workflow.yaml` isn't supported yet, and stops Ratchet launching. `ratchet doctor` says what's wrong with it.
+Set up the lifecycle with `stages:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now. A `lifecycle:` key in `workflow.yaml` isn't supported yet, and stops Ratchet launching. `ratchet doctor` says what's wrong with it.
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
