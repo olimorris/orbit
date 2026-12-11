@@ -209,7 +209,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; retryWaits?: number[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; retryWaits?: number[] } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -217,6 +217,7 @@ export class Engine {
     /** Every unit of work in flight, for a reload. The runtime passes its own, so the orchestrator's turns count too. */
     readonly reload: Reload = new Reload(),
   ) {
+    git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS);
     this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t) });
     this.rebases = new Rebase({
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,

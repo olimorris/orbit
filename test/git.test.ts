@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { getPriority, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, slug, stopChecks } from "../src/tasks/git.ts";
+import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
@@ -160,14 +160,15 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 
 test("a check that runs past its time is stopped with all it started, and fails saying so", async () => {
   const dir = await repo();
-  const r = await runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.01);
+  // 3 seconds: the shell needs time to start and spawn its child on a busy machine, at a check's low priority.
+  const r = await runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.05);
   expect(r.ok).toBe(false);
   expect(r.output).toContain("started");
-  expect(r.output).toContain("Timed out after 0.01 minutes, so Ratchet stopped it.");
+  expect(r.output).toContain("Timed out after 0.05 minutes, so Ratchet stopped it.");
   const child = Number(await Bun.file(join(dir, "child")).text());
   await Bun.sleep(50);
   expect(alive(child)).toBe(false);
-});
+}, 20_000);
 
 test("a check runs in a session of its own, and a passing one leaves nothing running", async () => {
   const dir = await repo();
@@ -185,6 +186,79 @@ test("stopChecks stops a running check, and it fails", async () => {
   await Bun.sleep(100);
   stopChecks();
   expect((await running).ok).toBe(false);
+});
+
+/** Marks its start and end in a file, so a test can see which checks overlapped. */
+const marked = (name: string) => `echo "+${name}" >> order; sleep 0.2; echo "-${name}" >> order`;
+const order = async (dir: string) => (await Bun.file(join(dir, "order")).text()).trim().split("\n");
+const mostAtOnce = (lines: string[]) => lines.reduce((a, l) => { const now = a.now + (l[0] === "+" ? 1 : -1); return { now, most: Math.max(a.most, now) }; }, { now: 0, most: 0 }).most;
+
+test("with one check slot, checks from different tasks run one after the other, in the order they asked", async () => {
+  const dir = await repo();
+  setCheckSlots(1);
+  await Promise.all([runCheck(dir, marked("a"), "T1"), runCheck(dir, marked("b"), "T2"), runCheck(dir, marked("c"), "T3")]);
+  expect(await order(dir)).toEqual(["+a", "-a", "+b", "-b", "+c", "-c"]);
+});
+
+test("at most as many checks as there are slots run at once", async () => {
+  const dir = await repo();
+  setCheckSlots(2);
+  try {
+    await Promise.all(["a", "b", "c", "d", "e"].map((n) => runCheck(dir, marked(n))));
+    expect(mostAtOnce(await order(dir))).toBe(2);
+  } finally { setCheckSlots(1); }
+});
+
+test("a slot is freed after a pass, a fail, a timeout and a check that can't start", async () => {
+  const dir = await repo();
+  setCheckSlots(1);
+  expect((await runCheck(dir, "true")).ok).toBe(true);
+  expect((await runCheck(dir, "false")).ok).toBe(false);
+  expect((await runCheck(dir, "sleep 30", undefined, 0.005)).output).toContain("Timed out");
+  await expect(runCheck(join(dir, "gone"), "true")).rejects.toThrow();
+  expect((await runCheck(dir, "echo free")).output).toBe("free\n");
+});
+
+test("a check's time starts when it gets its slot, not while it waits", async () => {
+  const dir = await repo();
+  setCheckSlots(1);
+  // 0.05 minutes is 3 seconds. The second check waits longer than that, then runs well within it.
+  const first = runCheck(dir, "sleep 3.5");
+  const second = runCheck(dir, "sleep 0.2; echo done", undefined, 0.05);
+  expect((await first).ok).toBe(true);
+  expect(await second).toEqual({ ok: true, output: "done\n" });
+}, 20_000);
+
+test("only a check that waits for a slot logs that it waits", async () => {
+  const dir = await repo();
+  const file = join(dir, "log.jsonl");
+  setCheckSlots(1);
+  initLog(dir, {}, file);
+  try {
+    await Promise.all([runCheck(dir, "sleep 0.1", "T1"), runCheck(dir, "true", "T2")]);
+  } finally { stopLog(); }
+  const waits = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "check" && l.event === "wait");
+  expect(waits).toMatchObject([{ task: "T2", command: "true", cwd: dir }]);
+});
+
+test("a check runs at a lower priority than Ratchet", async () => {
+  const dir = await repo();
+  const r = await runCheck(dir, "ps -o nice= -p $$");
+  expect(Number(r.output)).toBe(Math.min(getPriority() + 10, platform() === "darwin" ? 20 : 19));
+});
+
+test("stopChecks kills every running check, and a waiting one never starts", async () => {
+  const dir = await repo();
+  setCheckSlots(2);
+  try {
+    const running = [runCheck(dir, "sleep 30"), runCheck(dir, "sleep 30")];
+    void runCheck(dir, "touch started");
+    await Bun.sleep(100);
+    stopChecks();
+    expect((await Promise.all(running)).map((r) => r.ok)).toEqual([false, false]);
+    expect((await runCheck(dir, "true")).ok).toBe(true);
+    expect(await Bun.file(join(dir, "started")).exists()).toBe(false);
+  } finally { setCheckSlots(1); }
 });
 
 test("removeWorktree leaves one with uncommitted changes, and removes a clean one", async () => {

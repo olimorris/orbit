@@ -138,8 +138,12 @@ One of the three parts of the **Build** stage: research, design, implement. ADR 
 _Avoid_: sub-stage
 
 **Check**:
-A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**.
+A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**. Ratchet runs each command at low CPU priority, in a **Check slot**.
 _Avoid_: gate, test (a test is one kind of check)
+
+**Check slot**:
+Room for one **Check** command to run. All **Tasks** share a fixed number, `checks.concurrency`, 1 by default. A check waits for a free one, and its time limit starts when it gets it.
+_Avoid_: lock, worker (a **Worker** is an agent)
 
 **Grant**:
 What a stage agent session may hand in, and the private MCP link it hands in through. It ties each call to one **Task** and role, and stops working when the session closes.

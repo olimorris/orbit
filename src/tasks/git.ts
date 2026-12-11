@@ -252,8 +252,47 @@ export async function diff(worktree: string, base: string): Promise<string> {
 /** The process groups of the checks running now, so a quit or a reload can stop them. */
 const runningChecks = new Set<number>();
 
-/** Stops every running check and all it started. Ratchet calls it when it quits or reloads. */
+/** The default number of check slots. `checks.concurrency` in config.json changes it. */
+export const CHECK_SLOTS = 1;
+
+/** Check slots: one pool for every task, so checks can't swamp the machine. Waiting checks start in the order they asked. */
+let slots = CHECK_SLOTS;
+let taken = 0;
+const waiting: (() => void)[] = [];
+
+export function setCheckSlots(n: number) {
+  slots = n;
+  fillSlots();
+}
+
+function fillSlots() {
+  while (taken < slots && waiting.length) {
+    taken++;
+    waiting.shift()!();
+  }
+}
+
+/** Resolves once the check has a slot. */
+function takeSlot(cwd: string, command: string, task?: string): Promise<void> {
+  if (taken < slots && !waiting.length) {
+    taken++;
+    return Promise.resolve();
+  }
+  log("check", "wait", { command, cwd, slots, ahead: waiting.length }, task);
+  return new Promise((resolve) => waiting.push(resolve));
+}
+
+function freeSlot() {
+  taken--;
+  fillSlots();
+}
+
+/**
+ * Stops every running check and all it started. Ratchet calls it when it quits or reloads. A check still waiting for a
+ * slot never starts, and its call never resolves, so nothing acts on a result it doesn't have.
+ */
 export function stopChecks() {
+  waiting.length = 0;
   for (const pid of runningChecks) stopGroup(pid);
 }
 
@@ -265,11 +304,21 @@ function stopGroup(pid: number) {
 export const CHECK_MINUTES = 15;
 
 /**
- * Runs a check. It runs in a session of its own, with no terminal, so nothing it starts can be paused by Ratchet's
- * terminal, and its process group can be stopped whole. Past `minutes` it's stopped and fails.
+ * Runs a check, once a slot is free (ADR 0023). It runs at low CPU priority, in a session of its own, with no terminal,
+ * so nothing it starts can be paused by Ratchet's terminal, and its process group can be stopped whole. `minutes` counts
+ * from when it gets its slot. Past that it's stopped and fails.
  */
 export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
-  const p = Bun.spawn(["sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  await takeSlot(cwd, command, task);
+  try {
+    return await spawnCheck(cwd, command, task, minutes);
+  } finally {
+    freeSlot();
+  }
+}
+
+async function spawnCheck(cwd: string, command: string, task: string | undefined, minutes: number): Promise<{ ok: boolean; output: string }> {
+  const p = Bun.spawn(["nice", "-n", "10", "sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   runningChecks.add(p.pid);
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stopGroup(p.pid); }, minutes * 60_000);

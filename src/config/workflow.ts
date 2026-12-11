@@ -69,8 +69,8 @@ export type Settings = {
   roadmap: string;
   /** The folder the repo keeps its ADRs in. The spec, design and review agents are told about it. */
   adr?: string;
-  /** The minutes a check gets before Ratchet stops it and it fails. */
-  checks: { minutes: number };
+  /** minutes: how long a check gets before Ratchet stops it and it fails. concurrency: how many checks run at once, across all tasks. */
+  checks: { minutes: number; concurrency: number };
   /** Whether Ratchet keeps the machine awake while a task is working. */
   keepAwake: boolean;
 };
@@ -90,7 +90,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: defaultLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -349,7 +349,10 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
     adr: [mine.adr, team.adr].find(filled),
-    checks: { minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes },
+    checks: {
+      minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes,
+      concurrency: [mine.checks?.concurrency, team.checks?.concurrency].find((n) => Number.isInteger(n) && n > 0) ?? defaultSettings.checks.concurrency,
+    },
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
   };
 }
