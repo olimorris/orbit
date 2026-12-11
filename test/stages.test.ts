@@ -47,8 +47,8 @@ test("each stage's tool hands in its work, and report_blocked says why it can't"
   const { open } = await server();
   const cases: [StageRole, string, object, object][] = [
     ["spec", "submit_spec", { markdown: specMarkdown(["src/a.ts"]) }, { markdown: specMarkdown(["src/a.ts"]).trim() }],
-    ["research", "submit_research", { notes: "src/a.ts:1 does x" }, { notes: "src/a.ts:1 does x" }],
-    ["design", "submit_design", { design: "Change a.ts, then test" }, { design: "Change a.ts, then test" }],
+    ["research", "submit_report", { report: "src/a.ts:1 does x" }, { report: "src/a.ts:1 does x" }],
+    ["design", "submit_report", { report: "Change a.ts, then test" }, { report: "Change a.ts, then test" }],
     ["implement", "submit_build", { summary: "Done" }, { summary: "Done" }],
     ["review", "submit_verdict", verdictArgs("changes"), verdictArgs("changes")],
   ];
@@ -71,6 +71,10 @@ test("each stage's tool hands in its work, and report_blocked says why it can't"
 
 test("a bad submission is refused with what to fix, and the retry counts", async () => {
   const { open } = await server();
+  const report = open("research");
+  const empty = await callTool({ mcp: [{ name: "ratchet", url: report.url }] }, "submit_report", { report: "  " });
+  expect(empty.isError).toBe(true);
+  expect(empty.text).toContain("report can't be empty");
   const verdict = open("review");
   const o = { mcp: [{ name: "ratchet", url: verdict.url }] };
   const refused = async (args: object) => { const r = await callTool(o, "submit_verdict", args); expect(r.isError).toBe(true); return r.text; };
@@ -119,8 +123,8 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   const tools = async (role: StageRole) => names(await rpc(open(role).url, "tools/list"));
   const knowledge = ["knowledge_search", "knowledge_read", "knowledge_add"];
   expect(await tools("spec")).toEqual(["submit_spec", "report_blocked", "report_progress", ...knowledge]);
-  expect(await tools("research")).toEqual(["submit_research", "report_blocked", "report_progress", ...knowledge]);
-  expect(await tools("design")).toEqual(["submit_design", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("research")).toEqual(["submit_report", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("design")).toEqual(["submit_report", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("review")).toEqual(["submit_verdict", "report_blocked", "report_progress", ...knowledge]);
   // Every tool carries alwaysLoad, so Claude Code doesn't defer its schema.
@@ -133,6 +137,16 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   expect(r.isError).toBe(true);
   expect(r.text).toBe("submit_build isn't a tool for this session. It's the review stage, so it finishes with submit_verdict.");
   expect(reviewer.take()).toBeUndefined();
+  // Every kind refuses every other kind's tool.
+  const own: [StageRole, string][] = [["spec", "submit_spec"], ["research", "submit_report"], ["design", "submit_report"], ["implement", "submit_build"], ["review", "submit_verdict"]];
+  for (const [role, tool] of own) {
+    for (const other of ["submit_spec", "submit_report", "submit_build", "submit_verdict"].filter((t) => t !== tool)) {
+      const grant = open(role);
+      const refused = await callTool({ mcp: [{ name: "ratchet", url: grant.url }] }, other, {});
+      expect(refused).toMatchObject({ isError: true, text: `${other} isn't a tool for this session. It's the ${role} stage, so it finishes with ${tool}.` });
+      expect(grant.take()).toBeUndefined();
+    }
+  }
   // Something that isn't a Ratchet tool at all is an unknown tool.
   expect((await callTool({ mcp: [{ name: "ratchet", url: reviewer.url }] }, "create_task", {})).text).toBe("unknown tool: create_task");
   // The orchestrator's URL has none of the stage tools.
@@ -277,7 +291,7 @@ test("research and design hand in through their tools, and a missing hand-in aft
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
       if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (o.instructions?.includes("researching")) await callTool(o, "submit_research", { notes: "NOTES" });
+      else if (o.instructions?.includes("researching")) await callTool(o, "submit_report", { report: "NOTES" });
       else if (o.instructions?.includes("designing")) o.onEvent({ kind: "text", text: "A fine design, in words only." });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
@@ -288,7 +302,7 @@ test("research and design hand in through their tools, and a missing hand-in aft
   await until(() => h.tasks.get("T1")?.status === "blocked");
   expect(await h.store.read("T1", "research.md")).toBe("NOTES");
   expect(await h.store.read("T1", "design.md")).toBeUndefined();
-  expect(h.tasks.get("T1")!.note).toContain("The design agent ended its turn without calling submit_design");
+  expect(h.tasks.get("T1")!.note).toContain("The design agent ended its turn without calling submit_report");
 });
 
 test("hand-ins and progress lines go in the thread, and come back after a restart", async () => {

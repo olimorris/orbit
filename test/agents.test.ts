@@ -56,8 +56,8 @@ function build(repo: string, workflow: Partial<Workflow>, behaviour: Behaviour =
       async prompt(text: string) {
         if (o.role === "spec") { await behaviour.spec?.(o); await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC") }); }
         else if (o.role === "review") { await behaviour.reviewer?.(o); await callTool(o, "submit_verdict", verdictArgs()); }
-        else if (o.role === "research") { await behaviour.research?.(o); await callTool(o, "submit_research", { notes: "NOTES" }); }
-        else if (o.role === "design") await callTool(o, "submit_design", { design: "PLAN" });
+        else if (o.role === "research") { await behaviour.research?.(o); await callTool(o, "submit_report", { report: "NOTES" }); }
+        else if (o.role === "design") await callTool(o, "submit_report", { report: "PLAN" });
         else {
           prompts.push(text);
           await (behaviour.worker ?? ((w) => write(w, ["src/a.ts"])))(o, turn++, text);

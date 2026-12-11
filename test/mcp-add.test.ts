@@ -202,8 +202,8 @@ test("with the setting on, only the orchestrator keeps the agent's own MCP serve
     started.push(o);
     return { ...idle, async prompt() {
       if (o.role === "spec") await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"], "SPEC") });
-      else if (o.role === "research") await callTool(o, "submit_research", { notes: "NOTES" });
-      else if (o.role === "design") await callTool(o, "submit_design", { design: "PLAN" });
+      else if (o.role === "research") await callTool(o, "submit_report", { report: "NOTES" });
+      else if (o.role === "design") await callTool(o, "submit_report", { report: "PLAN" });
       else if (o.role === "review") await callTool(o, "submit_verdict", verdictArgs());
       else { await $`echo x >> a.txt`.cwd(o.cwd); await callTool(o, "submit_build", { summary: "Done." }); }
       o.onEvent({ kind: "done", stopReason: "end_turn" });

@@ -129,8 +129,8 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
       if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
       prompts.push({ model: o.model, text });
       if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs());
-      else if (o.instructions?.includes("researching")) await callTool(o, "submit_research", { notes: "RESEARCH NOTES" });
-      else if (o.instructions?.includes("designing")) await callTool(o, "submit_design", { design: "DESIGN PLAN" });
+      else if (o.instructions?.includes("researching")) await callTool(o, "submit_report", { report: "RESEARCH NOTES" });
+      else if (o.instructions?.includes("designing")) await callTool(o, "submit_report", { report: "DESIGN PLAN" });
       else { await $`echo x >> a.txt`.cwd(o.cwd); await callTool(o, "submit_build", { summary: "Done." }); }
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },

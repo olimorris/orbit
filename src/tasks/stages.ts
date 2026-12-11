@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { log } from "../log.ts";
 import { checkSpec } from "./spec.ts";
+import type { StageKind } from "../config/lifecycle.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { NewThreadEvent } from "./thread.ts";
 import type { SessionMeta } from "../supervisor/wire.ts";
@@ -13,9 +14,12 @@ import type { SessionMeta } from "../supervisor/wire.ts";
 
 export type StageRole = "spec" | "research" | "design" | "implement" | "review";
 
-/** The tool that finishes each role's step. */
-export const ROLE_TOOL = { spec: "submit_spec", research: "submit_research", design: "submit_design", implement: "submit_build", review: "submit_verdict" } as const satisfies Record<StageRole, string>;
-export type SubmitTool = (typeof ROLE_TOOL)[StageRole];
+/** The stage kinds with an agent that hands in. merge has none. */
+export type HandInKind = Exclude<StageKind, "merge">;
+/** The tool that finishes each kind of stage (ADR 0022). */
+export const KIND_TOOL = { spec: "submit_spec", report: "submit_report", build: "submit_build", review: "submit_verdict" } as const satisfies Record<HandInKind, string>;
+export type SubmitTool = (typeof KIND_TOOL)[HandInKind];
+const ROLE_KIND: Record<StageRole, HandInKind> = { spec: "spec", research: "report", design: "report", implement: "build", review: "review" };
 export const BLOCKED_TOOL = "report_blocked";
 export const PROGRESS_TOOL = "report_progress";
 type StageTool = SubmitTool | typeof BLOCKED_TOOL | typeof PROGRESS_TOOL;
@@ -38,15 +42,10 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     properties: { markdown: { type: "string", description: "The whole spec in markdown, following the spec template's headings. No code fence around it." } },
     required: ["markdown"],
   },
-  submit_research: {
-    description: "Hand in your research notes. Call it once, when you've finished reading.",
-    properties: { notes: { type: "string", description: "The notes: the files that matter with paths and line ranges, how they work today, and anything that could trip the build." } },
-    required: ["notes"],
-  },
-  submit_design: {
-    description: "Hand in your design. Call it once, when it's done.",
-    properties: { design: { type: "string", description: "What changes in which files, in what order, and the tests to add." } },
-    required: ["design"],
+  submit_report: {
+    description: "Hand in your report. Call it once, when you've finished.",
+    properties: { report: { type: "string", description: "The whole report in markdown, covering what your instructions ask for." } },
+    required: ["report"],
   },
   submit_build: {
     description: "Say you've finished building. Call it when the work is in the worktree. Ratchet runs its checks and commits for you.",
@@ -78,8 +77,7 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
 const text = (name: string) => z.string({ error: `${name} must be a string` }).trim().min(1, `${name} can't be empty`);
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
-  submit_research: z.strictObject({ notes: text("notes") }),
-  submit_design: z.strictObject({ design: text("design") }),
+  submit_report: z.strictObject({ report: text("report") }),
   submit_build: z.strictObject({ summary: text("summary") }),
   submit_verdict: z.strictObject({
     verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
@@ -117,7 +115,7 @@ export class Grant {
   private got?: Handoff;
 
   constructor(readonly token: string, readonly task: string, readonly role: StageRole, /** Names the session in the log, such as the reviewer. */ readonly session: string, readonly context: GrantContext, private stages: Stages, private waiting = false) {
-    this.tool = ROLE_TOOL[role];
+    this.tool = KIND_TOOL[ROLE_KIND[role]];
   }
 
   /** The tools this session can call, besides the knowledge tools. */
@@ -130,7 +128,7 @@ export class Grant {
   result(value: Record<string, any>): StageEvent | undefined {
     if (this.role === "spec") return undefined;
     const at = { kind: "result" as const, ...this.from };
-    if (this.role !== "review") return { ...at, text: String(value.notes ?? value.design ?? value.summary) };
+    if (this.role !== "review") return { ...at, text: String(value.report ?? value.summary) };
     const findings = (value.findings as string[]).map((f) => "- " + f.replace(/\s+/g, " ")).join("\n");
     return { ...at, verdict: value.verdict, risk: value.risk, text: [value.summary, findings].filter(Boolean).join("\n\n") };
   }
