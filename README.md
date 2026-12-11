@@ -292,7 +292,7 @@ The run budget counts from the last `ratchet budget reset`. The baseline is kept
 | Command | What it does |
 | --- | --- |
 | `ratchet` | Open the TUI |
-| `ratchet init` | Write a starting `workflow.yaml` and `config.json` |
+| `ratchet init` | Write a starting `workflow.yaml` and `config.json`. `--lifecycle` writes the stages as a [`lifecycle:`](#your-own-lifecycle) list. `--force` overwrites |
 | `ratchet doctor` | Check your agents, adapter versions, logins, `gh` and config. Says which agents can be workers and which take pasted images |
 | `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued, and carry on when `--lift` undoes it |
 | `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. See below |
@@ -424,7 +424,7 @@ Commit the two `.ratchet/` files, so your team shares one setup.
 
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
 
-Set up the lifecycle with `stages:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now. A `lifecycle:` key in `workflow.yaml` isn't supported yet, and stops Ratchet launching. `ratchet doctor` says what's wrong with it.
+Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
@@ -483,6 +483,91 @@ Each time, the orchestrator and the task's thread hear the command, its failing 
 `done.docs` lists docs every task must keep in step. Ratchet adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
 
 `commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. A first word with another capital in it, like README or OpenTUI, keeps its case. `plain` uses the title as written. Any other value counts as `conventional`.
+
+#### Your own lifecycle
+
+`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `ratchet init --lifecycle` writes a starting one. Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
+
+Each stage has a kind, which fixes what it may do and how its agent hands in:
+
+| Kind | What it does | Access | Hands in with |
+| --- | --- | --- | --- |
+| `spec` | Writes the task's acceptance criteria and owned paths | read-only | `submit_spec` |
+| `report` | Writes notes for later stages, such as research or a design | read-only | `submit_report` |
+| `build` | Changes code in the task's worktree. Ratchet commits | owned paths | `submit_build` |
+| `review` | Reviewers judge the change side by side | read-only | `submit_verdict` |
+| `merge` | Opens the PR and runs the merge gate. No agent | none | nothing |
+
+```yaml
+done:
+  checks: [bun run test, bun run typecheck]
+
+lifecycle:
+  - kind: spec
+    advance: approve              # you approve each spec
+
+  - name: threat-model
+    kind: report
+    model: opus
+    instructions:
+      prompt: List what this change could expose.
+
+  - kind: build
+    model: sonnet
+    escalate: { model: opus }     # runs the fix rounds once checks or a review fail
+    checks: [bun run lint]        # on top of done.checks
+
+  - name: security
+    kind: review
+    maxReviews: 2
+    reviewers:
+      - agent: codex
+    instructions:
+      skills: [security-review]
+
+  - kind: review
+    reviewers:
+      - { agent: claude, model: opus }
+    fallback: { agent: codex }
+
+  - kind: merge
+    maxRisk: low
+    protect: [".github/**", ".ratchet/**"]
+    required: [ci]
+```
+
+The keys:
+
+| Stage | Takes |
+| --- | --- |
+| Every stage | `kind`, and `name`. The name defaults to the kind. It's unique, at most 20 lowercase letters, digits and dashes, starts with a letter and isn't `plan` |
+| Every stage but `merge` | `agent`, `model`, `effort`, `instructions` (`skills`, `rules`, `prompt`), `checks` and `advance` |
+| `spec` | Nothing more. `advance` defaults to `approve`, and to `auto` on every other kind |
+| `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Ratchet uses for its own files |
+| `build` | `escalate` |
+| `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
+| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `perRun`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
+
+`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, for the move out of the stage. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
+
+The order rules:
+
+1. Exactly one `spec` stage, first.
+2. At least one `build` stage.
+3. Exactly one `merge` stage, last.
+4. `review` stages are optional. If there's one, no `build` stage comes after the last.
+5. `report` stages go anywhere between `spec` and `merge`.
+6. At most 8 stages.
+
+A lifecycle that breaks a rule stops Ratchet launching, and `ratchet doctor` says which stage and rule. So does a file with `lifecycle:` and also `stages:` or a top-level `merge:`. Where this README names a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
+
+How it runs:
+
+- Each report reaches the stages after it.
+- Failed checks or review findings send the task back to the nearest `build` stage before them. After a review's fix, every `review` stage runs again, from the first.
+- Every review stage must pass, and the task's risk is the highest any reviewer gave.
+- With no `review` stage, there's no verdict, so you merge every PR.
+- A task keeps the stage list it started with, so a change reaches only new tasks. The merge policy is read as it is now.
 
 And a `config.json`:
 

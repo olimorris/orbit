@@ -15,6 +15,8 @@ export type Stage =
   | { kind: "merge"; name: string; policy: MergeConfig };
 
 export const MAX_STAGES = 8;
+/** A report is saved as <name>.md among the task's files, so it can't take one of theirs. */
+const TASK_FILES = ["brief", "spec", "build"];
 const everyStage = ["kind", "name"];
 const runs = [...everyStage, "agent", "model", "effort", "instructions", "checks", "advance"];
 const keysOf: Record<StageKind, string[]> = {
@@ -53,6 +55,8 @@ export function lifecycleProblems(raw: unknown): string[] {
       else seen.set(name, at);
     }
     if (!kind) continue;
+    if (kind === "report" && TASK_FILES.includes(name as string))
+      broke(label, `a report stage can't be named ${name}: Ratchet keeps its own ${name}.md for each task.`);
     const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
     if (keysOf[kind].includes("advance") && !unset(s.advance) && s.advance !== "auto" && s.advance !== "approve")

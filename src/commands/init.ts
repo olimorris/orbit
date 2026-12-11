@@ -19,10 +19,11 @@ async function detectChecks(repo: string): Promise<string[]> {
   return ["test", "typecheck", "lint"].filter((s) => scripts.includes(s)).map((s) => `${run} ${s}`);
 }
 
-export function workflowYaml(checks: string[]): string {
+/** The top of both workflow.yaml files: the header and the done block. */
+function head(checks: string[], order: string): string {
   const list = checks.length ? checks.map((c) => `    - ${c}`).join("\n") : "    # - npm test";
   return `# Ratchet's lifecycle for this repo. Commit it, so everyone shares one setup.
-# Stages run in order: plan -> spec -> build -> review -> merge.
+# ${order}
 
 # What "done" means for every task.
 done:
@@ -31,7 +32,11 @@ done:
 ${list}
   # Written criteria the reviewers judge, on top of each task's own spec.
   criteria: []
+`;
+}
 
+export function workflowYaml(checks: string[]): string {
+  return `${head(checks, "Stages run in order: plan -> spec -> build -> review -> merge.")}
 stages:
   spec:
     # approve: each spec waits for you on its card. auto: it goes straight to build.
@@ -71,16 +76,60 @@ stages:
 `;
 }
 
+/** workflow.yaml as a lifecycle: list, with the same settings as workflowYaml. */
+export function lifecycleYaml(checks: string[]): string {
+  return `${head(checks, "You plan with the orchestrator, then each task runs the stages below in list order.")}
+# Each stage has a kind: spec, report, build, review or merge. A name defaults to the kind.
+lifecycle:
+  - kind: spec
+    # approve: each spec waits for you on its card. auto: it goes straight to build.
+    advance: approve
+    # The spec agent drafts each spec from the orchestrator's brief. Defaults to defaultAgent (else claude) and its default model.
+    # agent: claude
+    # model: opus
+    # instructions:
+    #   skills: [grilling]
+    # checks: []
+    # The spec template is .ratchet/spec.md here, else ~/.config/ratchet/spec.md, else a built-in one.
+
+  - kind: build
+    agent: claude
+    model: sonnet
+    # instructions:
+    #   skills: [pull-request]
+    #   rules:
+    #     never: [Weaken a test to make it pass]
+
+  - kind: review
+    # A task passes when every reviewer approves. Different models give a second opinion.
+    reviewers:
+      - agent: claude
+        model: opus
+      - agent: claude
+        model: sonnet
+
+  - kind: merge
+    # When Ratchet's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+    # maxRisk: none        # none, low, medium or high: the highest reviewer risk Ratchet merges by itself
+    # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
+    # maxLines: 400
+    # maxFiles: 15
+    # perRun: 3            # most merges in one run
+    # cooldown: 0          # minutes to wait between merges
+    # required: [ci]       # checks that must pass. Unset, Ratchet reads GitHub's required checks
+`;
+}
+
 export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
 
-/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. Returns lines to print. */
-export async function init(repo: string, force = false): Promise<{ ok: boolean; lines: string[] }> {
+/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:. Returns lines to print. */
+export async function init(repo: string, force = false, lifecycle = false): Promise<{ ok: boolean; lines: string[] }> {
   const checks = await detectChecks(repo);
-  const files = { "workflow.yaml": workflowYaml(checks), "config.json": configJson };
+  const files = { "workflow.yaml": (lifecycle ? lifecycleYaml : workflowYaml)(checks), "config.json": configJson };
   const existing: string[] = [];
   for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".ratchet", name)).exists()) existing.push(".ratchet/" + name);
   if (existing.length && !force) {
-    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`ratchet init --force\` to overwrite.`] };
+    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`ratchet init${lifecycle ? " --lifecycle" : ""} --force\` to overwrite.`] };
   }
   await mkdir(join(repo, ".ratchet"), { recursive: true });
   for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".ratchet", name), text);

@@ -48,7 +48,7 @@ export type Workflow = {
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
   commits?: CommitFormat;
-  /** The stages in run order: the default built from the fields above, or the written lifecycle:. Nothing runs from it yet (ADR 0022). */
+  /** The stages in run order: the default built from the fields above, or the written lifecycle: (ADR 0022). */
   lifecycle: Stage[];
   /** The workflows: block, by name. Nothing runs one yet (ADR 0022). */
   workflows: Record<string, NamedWorkflow>;
@@ -161,6 +161,27 @@ function writtenLifecycle(raw: unknown, fallback: Agent): Stage[] {
   });
 }
 
+/**
+ * A written lifecycle, with the fields stages: would have set read from it. The merge gate reads merge, and doctor and
+ * the thread header read the roles. Each task runs from the stage list itself.
+ */
+function fromLifecycle(w: Omit<Workflow, "lifecycle">, lifecycle: Stage[]): Workflow {
+  const of = <K extends Stage["kind"]>(kind: K) => lifecycle.filter((s): s is Stage & { kind: K } => s.kind === kind);
+  const step = (name: string): Step | undefined => of("report").find((s) => s.name === name) as Step | undefined;
+  const [spec] = of("spec"), [build] = of("build"), reviews = of("review"), [merge] = of("merge");
+  return {
+    ...w, lifecycle,
+    spec: (spec as Workflow["spec"] | undefined) ?? w.spec,
+    research: step("research"),
+    design: step("design"),
+    implement: (build as Workflow["implement"] | undefined) ?? w.implement,
+    reviewers: reviews.flatMap((s) => s.reviewers),
+    reviewFallback: reviews.find((s) => s.fallback)?.fallback,
+    maxReviews: reviews[0]?.maxReviews ?? w.maxReviews,
+    merge: merge?.policy ?? defaultMerge,
+  };
+}
+
 const isMap = (raw: unknown): raw is Record<string, any> => !!raw && typeof raw === "object" && !Array.isArray(raw);
 
 /** The workflows: block, by name. What breaks a rule is left to workflowProblems to report. */
@@ -270,7 +291,8 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     commits: y.commits === "plain" ? "plain" : "conventional",
     workflows: namedWorkflows(y.workflows, fallback),
   };
-  return { ...workflow, lifecycle: y.lifecycle === undefined ? defaultLifecycle(workflow) : writtenLifecycle(y.lifecycle, fallback) };
+  if (y.lifecycle === undefined) return { ...workflow, lifecycle: defaultLifecycle(workflow) };
+  return fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback));
 }
 
 const personalConfig = (home: string) => join(home, ".config/ratchet/config.json");
@@ -377,7 +399,6 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   if (y.lifecycle !== undefined) {
     const broken = lifecycleProblems(y.lifecycle);
     for (const key of ["stages", "merge"]) if (y[key] !== undefined) broken.push(`has both lifecycle: and ${key}:. Keep only one.`);
-    if (!broken.length) broken.push("lifecycle: isn't supported yet. Remove it and use stages:.");
     found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   }
   found.lifecycle.push(...workflowProblems(y.workflows).map((m) => ({ file, message: `${file}: ${m}` })));
@@ -390,15 +411,22 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   named(file, "implement.escalate", build?.implement?.escalate?.agent);
   if (Array.isArray(reviewers)) reviewers.forEach((r, i) => named(file, `reviewer ${i + 1}`, r?.agent));
   named(file, "review.fallback", y.stages?.review?.fallback?.agent);
+  /** The agents a lifecycle stage or a named workflow's step names. */
+  const namedStage = (role: string, s: any) => {
+    named(file, role, s?.agent);
+    if (Array.isArray(s?.reviewers)) s.reviewers.forEach((r: any, n: number) => named(file, `${role} reviewer ${n + 1}`, r?.agent));
+    named(file, `${role} fallback`, s?.fallback?.agent);
+    named(file, `${role} escalate`, s?.escalate?.agent);
+  };
+  (Array.isArray(y.lifecycle) ? y.lifecycle : []).forEach((s: any, i: number) => {
+    const role = `lifecycle.${stepName(s) ?? i + 1}`;
+    namedStage(role, s);
+    if (s?.kind === "review" && s.maxReviews !== undefined && s.maxReviews !== null && !positive(s.maxReviews))
+      skip(file, `${role}.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
+  });
   for (const [name, w] of Object.entries(isMap(y.workflows) ? y.workflows : {})) {
     const steps = (w as any)?.steps;
-    if (!Array.isArray(steps)) continue;
-    steps.forEach((s: any, i: number) => {
-      const role = `workflows.${name}.${stepName(s) ?? i + 1}`;
-      named(file, role, s?.agent);
-      if (Array.isArray(s?.reviewers)) s.reviewers.forEach((r: any, n: number) => named(file, `${role} reviewer ${n + 1}`, r?.agent));
-      named(file, `${role} fallback`, s?.fallback?.agent);
-    });
+    if (Array.isArray(steps)) steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
   }
   for (const event of ["postMerge", "taskDone", "taskBlocked"]) {
     const raw = y.hooks?.[event];

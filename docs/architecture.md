@@ -13,7 +13,7 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
                     │                                          │ session and sends it a prompt
                     └──Wake-up: "[Ratchet updates]" turn───────┤
                                                                ▼
-                               Spec agent, Worker, Reviewers, research and design agents
+                               Spec agent, Worker, Reviewers, report agents
                                                                │
                     MCP /stage/<token> ◀────────────────────────┘
                     submit_spec, submit_report, submit_build, submit_verdict, report_blocked
@@ -41,7 +41,7 @@ The new child shows the saved chat only when it takes over that same session. It
 
 ## How work reaches an agent
 
-Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one per stage role: the spec agent, the worker, each reviewer, and the research and design agents. It sends them prompts through the supervisor.
+Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
 
 A prompt is plain text that the engine writes. It carries all the agent needs:
 
@@ -50,6 +50,23 @@ A prompt is plain text that the engine writes. It carries all the agent needs:
 - the failing output of a **Check**
 - the reviewers' findings, or the diff since a reviewer's last verdict
 - the files with conflict markers during a rebase
+
+### Walking the stage list
+
+A task saves its **Lifecycle** when it's created (`task.lifecycle`), and the engine runs from that list, not from `workflow.yaml`. `task.step` names the stage it's on. `task.stage` is the coarse one: `spec`, `build`, `review` or `merge`, with a report shown as `build`. The merge policy is the exception: it's read from the config as it is now.
+
+| Kind | What runs | Passes when | A failure goes |
+|---|---|---|---|
+| `spec` | The spec agent, which hands in with `submit_spec` | The spec fits the template and the stage's checks pass | Back to the spec agent |
+| `report` | A read-only agent, which hands in with `submit_report`. The result is saved as `<name>.md` and goes in later stages' prompts | The report isn't empty and the stage's checks pass | To the nearest build stage before it. With none, back to its own session |
+| `build` | That stage's worker, which hands in with `submit_build` | Only owned paths changed, and `done.checks` and the stage's checks pass | Back to its worker |
+| `review` | The stage's reviewers, each handing in with `submit_verdict` | Every reviewer approves | Findings go to the worker of the nearest build stage before it |
+| `merge` | No agent. Ratchet opens the PR and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it waits for you |
+
+- A stage with `advance: approve` waits for you once it passes.
+- After a review's fix, every review stage runs again, from the first. The same goes for a build stage that's redone. Build stages already passed are skipped on the way.
+- The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you.
+- A task's fix rounds are capped across all its stages.
 
 ### The rebase before a build
 
@@ -78,7 +95,7 @@ A stage agent finishes with a **Hand-in** (ADR 0013). Its submit tool comes from
 | Stage kind | Tool | Who |
 |---|---|---|
 | `spec` | `submit_spec` | Spec agent |
-| `report` | `submit_report` | Research and design agents |
+| `report` | `submit_report` | Report agents, research and design included |
 | `build` | `submit_build` | Worker |
 | `review` | `submit_verdict` | Reviewers |
 | `merge` | None | No agent |

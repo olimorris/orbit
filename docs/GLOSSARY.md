@@ -118,8 +118,15 @@ _Avoid_: exit criteria, DoD
 ## Lifecycle
 
 **Lifecycle**:
-The ordered list of **Stages** every **Task** goes through, defined by the **User** (ADR 0022). With none written, it's spec, research and design when set, build, review, merge. Planning happens before it, in the **Chat**. Only the default runs today.
+The ordered list of **Stages** every **Task** goes through, defined by the **User** (ADR 0022). A **Written lifecycle** replaces the **Default lifecycle**. A **Task** keeps the list it started with. Planning happens before it, in the **Chat**.
 _Avoid_: pipeline, workflow (that's a **Named workflow**)
+
+**Default lifecycle**:
+The **Lifecycle** with none written: spec, research and design when set, build, review, merge. It's built from `stages:` and the merge policy in `workflow.yaml`.
+
+**Written lifecycle**:
+The **Lifecycle** a **User** lists under `lifecycle:` in `workflow.yaml`.
+_Avoid_: custom lifecycle, custom pipeline
 
 **Stage**:
 One step of a **Lifecycle**, with a name and a **Stage kind**. It passes only on **Checks**.
@@ -130,11 +137,11 @@ What a **Stage** does: `spec`, `report`, `build`, `review` or `merge`. Ratchet's
 _Avoid_: stage type
 
 **Named workflow**:
-A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**. Designed in ADR 0022, not built yet.
+A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**.
 _Avoid_: lifecycle, pipeline
 
 **Build step**:
-One of the three parts of the **Build** stage: research, design, implement. ADR 0022 makes research and design `report` **Stages**.
+One of the three parts of the build in the **Default lifecycle**: research, design, implement. Research and design are `report` **Stages** (ADR 0022).
 _Avoid_: sub-stage
 
 **Check**:

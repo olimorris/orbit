@@ -74,7 +74,7 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
   const failed = (message: string) => [false, expect.stringContaining(message)];
   const valid = "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n";
   try {
-    expect(await lines(valid)).toEqual([failed("isn't supported yet")]);
+    expect(await lines(valid)).toEqual([[true, ".ratchet/workflow.yaml"]]);
     expect(await lines("lifecycle:\n  - kind: build\n")).toEqual([failed("no spec stage"), failed("no merge stage")]);
     expect(await lines(`${valid}stages:\n  spec: {}\n`)).toEqual([failed("both lifecycle: and stages:")]);
     expect(await lines("stages:\n  spec: {}\n")).toEqual([[true, ".ratchet/workflow.yaml"]]);
