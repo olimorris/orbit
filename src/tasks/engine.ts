@@ -1106,7 +1106,8 @@ export class Engine {
         if (owned) await this.moves.update(task, { owned });
         // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
         this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
-        if (spec.advance === "approve") {
+        // delegate waits for you too, until the orchestrator can approve a spec.
+        if (spec.advance !== "auto") {
           await this.moves.update(task, { status: "needs-you" });
           this.postSpec(task, text, revised);
         } else {
@@ -1471,7 +1472,7 @@ export class Engine {
     if ((await this.store.load(task.id))?.status === "dropped") return;
     const stages = this.stagesOf(task);
     const stage = stages[i] as ReadStage | BuildStage;
-    if (stage.advance === "approve") return this.awaitApproval(task, { stage: stage.name, result, note });
+    if (stage.advance !== "auto") return this.awaitApproval(task, { stage: stage.name, result, note });
     await this.advance(task, await this.onward(task, i), note);
   }
 

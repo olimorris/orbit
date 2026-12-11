@@ -5,7 +5,8 @@ import { parse } from "yaml";
 import type { McpServer } from "../acp/session.ts";
 import type { CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
-import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage } from "./lifecycle.ts";
+import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
+import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
 
@@ -29,7 +30,7 @@ export type Workflow = {
   /** checkRetries: reruns of a check that fails after a worker's build, before Ratchet tries it on the base commit. Unset means 1. */
   done: { checks: string[]; criteria: string[]; docs: string[]; checkRetries?: number };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
-  spec: AgentRef & { advance: "auto" | "approve"; instructions?: string; checks: string[] };
+  spec: AgentRef & { advance: Advance; instructions?: string; checks: string[] };
   /** Build steps not set in workflow.yaml are skipped. */
   research?: Step;
   design?: Step;
@@ -131,31 +132,31 @@ function loadStep(raw: any, fallback: Agent): Step | undefined {
 }
 
 /** Today's lifecycle, as a stage list. research and design are there only when set. */
-function builtInLifecycle(w: Omit<Workflow, "lifecycle">): Stage[] {
-  const report = (name: string, step?: Step): Stage[] => (step ? [{ kind: "report", name, ...step, advance: "auto" }] : []);
+function builtInLifecycle(w: Omit<Workflow, "lifecycle">, { advance }: Level = autonomyTable.balanced): Stage[] {
+  const report = (name: string, step?: Step): Stage[] => (step ? [{ kind: "report", name, ...step, advance: advance.report }] : []);
   return [
     { kind: "spec", name: "spec", ...w.spec },
     ...report("research", w.research),
     ...report("design", w.design),
-    { kind: "build", name: "build", ...w.implement, checks: [], advance: "auto" },
-    { kind: "review", name: "review", reviewers: w.reviewers, fallback: w.reviewFallback, maxReviews: w.maxReviews, checks: [], advance: "auto" },
+    { kind: "build", name: "build", ...w.implement, checks: [], advance: advance.build },
+    { kind: "review", name: "review", reviewers: w.reviewers, fallback: w.reviewFallback, maxReviews: w.maxReviews, checks: [], advance: advance.review },
     { kind: "merge", name: "merge", policy: w.merge },
   ];
 }
 
 /** A written lifecycle: as stages, in order. An entry with no known kind is left out: lifecycleProblems reports it. */
-function writtenLifecycle(raw: unknown, fallback: Agent): Stage[] {
+function writtenLifecycle(raw: unknown, fallback: Agent, level: Level = autonomyTable.balanced): Stage[] {
   return (Array.isArray(raw) ? raw : []).flatMap((s: any): Stage[] => {
     if (!isKind(s?.kind)) return [];
-    const kind = s.kind;
+    const kind: StageKind = s.kind;
     const name = String(s.name ?? kind);
     if (kind === "merge") {
       const { kind: _kind, name: _name, ...policy } = s;
-      return [{ kind, name, policy: parseMerge(policy) }];
+      return [{ kind, name, policy: parseMerge(policy, level.merge) }];
     }
     const runs = {
       name, instructions: instructionsText(s.instructions), checks: s.checks ?? [],
-      advance: s.advance ?? (kind === "spec" ? defaults.spec.advance : "auto"),
+      advance: s.advance ?? level.advance[kind],
     };
     if (kind === "review") return [{
       kind, ...runs, reviewers: reviewersOf(s.reviewers, fallback),
@@ -208,10 +209,10 @@ export function taskLifecycle(w: Workflow, name: string | undefined): TaskLifecy
 }
 
 /** The lifecycles: block, by name. What breaks a rule is left to namedLifecycleProblems to report. */
-function namedLifecycles(raw: unknown, fallback: Agent): Record<string, NamedLifecycle> {
+function namedLifecycles(raw: unknown, fallback: Agent, level: Level): Record<string, NamedLifecycle> {
   if (!isMap(raw)) return {};
   return Object.fromEntries(Object.entries(raw).map(([name, l]) =>
-    [name, { when: typeof l?.when === "string" ? l.when : "", stages: writtenLifecycle(l?.stages, fallback) }]));
+    [name, { when: typeof l?.when === "string" ? l.when : "", stages: writtenLifecycle(l?.stages, fallback, level) }]));
 }
 
 /** The workflows: block, by name. What breaks a rule is left to workflowProblems to report. */
@@ -293,14 +294,17 @@ const count = (v: unknown): v is number => v === 0 || positive(v);
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
   const text = await readIf(join(repo, ".ratchet/workflow.yaml"));
   const y = (text ? parse(text) : undefined) ?? {};
-  const fallback = defaultAgentOf(teamSettings(repo), mySettings(home));
+  const team = teamSettings(repo), mine = mySettings(home);
+  const fallback = defaultAgentOf(team, mine);
+  // Fills every switch the files leave unset.
+  const level = autonomyTable[autonomyOf(team, mine)];
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   const workflow: Omit<Workflow, "lifecycle"> = {
     done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docs: Array.isArray(y.done?.docs) ? textsOf(y.done.docs) : defaultWorkflow.done.docs, checkRetries: count(y.done?.checkRetries) ? y.done.checkRetries : defaultWorkflow.done.checkRetries },
     spec: {
       ...ref(y.stages?.spec),
-      advance: y.stages?.spec?.advance ?? defaultWorkflow.spec.advance,
+      advance: y.stages?.spec?.advance ?? level.advance.spec,
       instructions: instructionsText(y.stages?.spec?.instructions),
       checks: y.stages?.spec?.checks ?? [],
     },
@@ -314,18 +318,19 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     reviewFallback: optionalRef(y.stages?.review?.fallback, fallback),
     maxReviews: maxReviewsOf(y.stages?.review?.maxReviews),
     // merge: belongs under stages. A top-level merge: block is read too.
-    merge: parseMerge(y.stages?.merge ?? y.merge),
+    merge: parseMerge(y.stages?.merge ?? y.merge, level.merge),
     shared: Array.isArray(y.shared) ? textsOf(y.shared) : defaultWorkflow.shared,
-    owned: { autoWiden: Array.isArray(y.owned?.autoWiden) ? textsOf(y.owned.autoWiden) : [] },
+    // A written list replaces the level's, [] included. One that isn't a list is empty.
+    owned: { autoWiden: textsOf([y.owned?.autoWiden ?? level.autoWiden].find(Array.isArray) ?? []) },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: y.commits === "plain" ? "plain" : "conventional",
     workflows: namedWorkflows(y.workflows, fallback),
   };
   const one = () => y.lifecycle === undefined
-    ? { ...workflow, lifecycle: builtInLifecycle(workflow) }
-    : fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback));
+    ? { ...workflow, lifecycle: builtInLifecycle(workflow, level) }
+    : fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback, level));
   if (y.lifecycles === undefined) return one();
-  const lifecycles = namedLifecycles(y.lifecycles, fallback);
+  const lifecycles = namedLifecycles(y.lifecycles, fallback, level);
   const byDefault = typeof y.defaultLifecycle === "string" ? y.defaultLifecycle : undefined;
   // A default that names none is reported by checkConfig. Until it's fixed, the rest reads as without lifecycles:.
   const picked = byDefault !== undefined && Object.hasOwn(lifecycles, byDefault) ? fromLifecycle(workflow, lifecycles[byDefault]!.stages) : one();
@@ -396,12 +401,13 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const team = teamSettings(repo);
   const mine = mySettings(home);
   const servers = mergeServers(team, mine);
+  const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
     if (!layer || typeof layer !== "object") return acc;
     const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
-  }, { ...defaultSettings.orchestrator, agent: defaultAgentOf(team, mine) } as Record<string, any>);
+  }, { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
     orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
@@ -417,7 +423,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
 }
 
 export type ConfigProblem = { file: string; message: string };
-/** unknownAgents and lifecycle, which also holds the lifecycles: and workflows: problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
+/** unknownAgents and lifecycle, which also holds the lifecycles:, workflows: and autonomy problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
 export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; lifecycle: ConfigProblem[]; skipped: ConfigProblem[] };
 
 /** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
@@ -505,6 +511,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   for (const [shown, read] of configs) {
     let c: any = {};
     try { c = read(); } catch {}
+    if (c.autonomy !== undefined && c.autonomy !== null && !isAutonomy(c.autonomy))
+      found.lifecycle.push({ file: shown, message: `${shown}: autonomy is ${JSON.stringify(c.autonomy)}. It must be ${autonomyLevels.join(", ").replace(/, (?=[^,]*$)/, " or ")}.` });
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
     const own = c.orchestrator?.agentMcpServers;
@@ -521,5 +529,5 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   return found;
 }
 
-/** Ratchet won't launch with a role it can't run, or a lifecycle:, lifecycles: or workflows: block it can't follow. The message is one plain line. */
+/** Ratchet won't launch with a role it can't run, a lifecycle:, lifecycles: or workflows: block it can't follow, or a bad autonomy. The message is one plain line. */
 export class UnknownAgentError extends Error {}
