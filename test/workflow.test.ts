@@ -29,6 +29,17 @@ test("foundIssues defaults to roadmap, the personal config wins, and a bad value
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");
 });
 
+test("adr is unset by default, and your own config overrides the team's", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  expect((await loadSettings(repo, home)).adr).toBeUndefined();
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ adr: "docs/adr/" }));
+  expect((await loadSettings(repo, home)).adr).toBe("docs/adr/");
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ adr: "" }));
+  expect((await loadSettings(repo, home)).adr).toBe("docs/adr/");
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ adr: "decisions/" }));
+  expect((await loadSettings(repo, home)).adr).toBe("decisions/");
+});
+
 test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the team's", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).roadmap).toBe("docs/ROADMAP.md");

@@ -62,6 +62,15 @@ const STEP_PROMPTS = {
   design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_design with { design }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
 };
 
+/** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
+const ADR_RULES = {
+  spec: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, the spec says to write a new ADR in \`${dir}\`: put \`${dir}\` in the owned paths and add an acceptance criterion for the new ADR. You can't edit files, so the worker writes it.`,
+  design: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, your design includes the new ADR to write in \`${dir}\`.`,
+  reviewer: (dir: string) => `When the change goes against an ADR and adds no new one in \`${dir}\`, ask for changes.`,
+};
+const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
+  dir ? `This repo keeps its ADRs in \`${dir}\`. Read the ADRs that bear on the task before you go against one. ${ADR_RULES[role](dir)}` : undefined;
+
 /** A session Ratchet prompts for a stage. watch is set for a read-only one: Ratchet checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
 type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
@@ -153,7 +162,8 @@ export class Engine {
     private store: TaskStore,
     private startAgent: StartAgent,
     private on: Listener,
-    private prompts: { worker: string; reviewer: string; spec?: string },
+    /** adr: the folder the repo keeps its ADRs in, if the config names one. */
+    private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
     private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number } } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
@@ -654,7 +664,7 @@ export class Engine {
         const template = await loadSpecTemplate(this.repo);
         const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task, watch: { cwd: this.repo, checkout: true } };
         const opened = await this.openSession(task, "spec", "spec agent", {
-          cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, spec.instructions].filter(Boolean).join("\n\n"),
+          cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, adrRule("spec", this.prompts.adr), spec.instructions].filter(Boolean).join("\n\n"),
           headless: true,
           onEvent: this.specEvents(holder),
         }, { template });
@@ -1060,7 +1070,7 @@ export class Engine {
     if (!w) {
       const seat: Seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
       const opened = await this.openSession(task, name, `${name} agent`, {
-        cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], step.instructions].filter(Boolean).join("\n\n"),
+        cwd: task.worktree!, ...this.role(step, "read-only"), instructions: [STEP_PROMPTS[name], name === "design" ? adrRule("design", this.prompts.adr) : undefined, step.instructions].filter(Boolean).join("\n\n"),
         headless: true,
         onEvent: this.stepEvents(task, name, seat),
       });
@@ -1514,7 +1524,7 @@ export class Engine {
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
           const opened = await this.openSession(task, "review", name, {
-            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: this.prompts.reviewer, headless: true,
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr)].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
