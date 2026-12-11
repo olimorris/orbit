@@ -64,3 +64,21 @@ test("doctor says whether keep-awake is on, off or unsupported here", async () =
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor fails the Workflow line for each lifecycle problem, and passes none", async () => {
+  const dir = await tempRepo();
+  const lines = async (workflow: string) => {
+    await Bun.write(join(dir, ".ratchet/workflow.yaml"), workflow);
+    return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail]);
+  };
+  const failed = (message: string) => [false, expect.stringContaining(message)];
+  const valid = "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n";
+  try {
+    expect(await lines(valid)).toEqual([failed("isn't supported yet")]);
+    expect(await lines("lifecycle:\n  - kind: build\n")).toEqual([failed("no spec stage"), failed("no merge stage")]);
+    expect(await lines(`${valid}stages:\n  spec: {}\n`)).toEqual([failed("both lifecycle: and stages:")]);
+    expect(await lines("stages:\n  spec: {}\n")).toEqual([[true, ".ratchet/workflow.yaml"]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
