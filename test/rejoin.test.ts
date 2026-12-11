@@ -266,7 +266,7 @@ test("a read-only turn is checked against the snapshot taken before it", async (
   const research = sup.of("research agent");
   const next = await reload(repo, old, sup, workflow);
   await Bun.write(join(research.o.cwd, "sneaky.txt"), "x\n");
-  await callTool(research.o, "submit_research", { notes: "NOTES" });
+  await callTool(research.o, "submit_report", { report: "NOTES" });
   sup.end(research);
   await until(() => next.status("T1") === "blocked");
   expect((await next.store.load("T1"))!.note).toContain("sneaky.txt");

@@ -146,7 +146,7 @@ What a stage agent session may hand in, and the private MCP link it hands in thr
 _Avoid_: token (that's only its link's secret), permission
 
 **Hand-in**:
-How a stage agent gives Ratchet its result: it calls its stage's tool (`submit_spec`, `submit_research`, `submit_design`, `submit_build` or `submit_verdict`), and Ratchet checks it against a schema. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
+How a stage agent gives Ratchet its result: it calls the tool for its **Stage kind** (`spec`: `submit_spec`, `report`: `submit_report`, `build`: `submit_build`, `review`: `submit_verdict`), and Ratchet checks it against a schema. `merge` has no agent and no tool. Research and design are `report`s. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
 _Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
 
 **Dock**:

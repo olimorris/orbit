@@ -70,8 +70,8 @@ const specPrompt = (task: Task, brief: string, template: string) =>
   `# Task ${task.id}: ${task.title}\n\n## Brief\n${brief}\n\nRough owned paths: ${task.owned.join(", ")}\n\n## Spec template\n${template}\n\nWhen the spec is ready, call submit_spec with it. Reply with nothing else.`;
 
 const STEP_PROMPTS = {
-  research: "You are researching a task before anyone designs or builds it. You can't edit files. Read the repo and write notes: the files that matter, with paths and line ranges, how they work today, and anything that could trip the build. Search the knowledge_search tool first: earlier notes may already cover it. Finish by calling submit_research with { notes }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
-  design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_design with { design }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
+  research: "You are researching a task before anyone designs or builds it. You can't edit files. Read the repo and write notes: the files that matter, with paths and line ranges, how they work today, and anything that could trip the build. Search the knowledge_search tool first: earlier notes may already cover it. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
+  design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
 };
 
 /** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
@@ -1209,7 +1209,7 @@ export class Engine {
   }
 
   /**
-   * Runs a read-only build step in its own session and returns the result it hands in (submit_research or submit_design).
+   * Runs a read-only build step in its own session and returns the result it hands in with submit_report.
    * Its checks run in the worktree; on failure the same session gets MAX_ROUNDS to fix them.
    */
   private async runStep(task: Task, name: "research" | "design", step: Step, prompt: string): Promise<string> {
@@ -1232,7 +1232,7 @@ export class Engine {
         this.on.feed(task.id, { kind: "text", text: `\n[${name}]\n` });
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
-        const result = String(name === "research" ? v.notes : v.design).trim();
+        const result = String(v.report).trim();
         const problems: string[] = [];
         const ran: { cmd: string; ok: boolean; output: string }[] = [];
         for (const c of step.checks) {

@@ -16,7 +16,7 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
                                Spec agent, Worker, Reviewers, research and design agents
                                                                │
                     MCP /stage/<token> ◀────────────────────────┘
-                    submit_spec, submit_build, submit_verdict…, report_blocked
+                    submit_spec, submit_report, submit_build, submit_verdict, report_blocked
 ```
 
 ## Two processes
@@ -73,7 +73,17 @@ Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts
 
 ### The hand-in
 
-A stage agent finishes with a **Hand-in** (ADR 0013):
+A stage agent finishes with a **Hand-in** (ADR 0013). Its submit tool comes from its stage's kind (ADR 0022):
+
+| Stage kind | Tool | Who |
+|---|---|---|
+| `spec` | `submit_spec` | Spec agent |
+| `report` | `submit_report` | Research and design agents |
+| `build` | `submit_build` | Worker |
+| `review` | `submit_verdict` | Reviewers |
+| `merge` | None | No agent |
+
+The steps:
 
 1. The engine sends the prompt and marks the grant as waiting.
 2. The agent works. When it calls its submit tool, Ratchet checks the arguments against a schema. A bad one is refused, with the reason, so the agent can fix it and call again.
