@@ -1,5 +1,6 @@
-import { join } from "node:path";
-import { syncRoadmap } from "../roadmap.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { defaultSettings } from "../config/workflow.ts";
@@ -37,23 +38,46 @@ export class RpcError extends Error {
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
+const added = (id: string, path: string, section?: string) => `Added ${id} to ${path}${section ? ` under "${section}"` : ""}.`;
+
 function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
+  /**
+   * Rewrites the roadmap for a task that now exists. It reads and writes synchronously, so two calls in one turn
+   * can't lose each other's line. A failure says the task was created, so the orchestrator doesn't create it again.
+   */
+  const editRoadmap = (id: string, edit: (markdown: string | undefined) => { markdown: string; section?: string }) => {
+    const path = join(store.repo, roadmap);
+    try {
+      const { markdown, section } = edit(existsSync(path) ? readFileSync(path, "utf8") : undefined);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, markdown);
+      return added(id, roadmap, section);
+    } catch (e) {
+      throw new Error(`Created ${id}, but couldn't add its line to ${roadmap}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   return [
     {
       name: "create_task",
-      description: "Hand a task to Ratchet with a short brief. Ratchet's spec agent writes the spec, and the user approves it. Ratchet's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. It returns at once with the task's ID, and the task runs in the background. Ratchet tells you when it stops: done, dropped, blocked or waiting on the user.",
+      description: "Hand a task to Ratchet with a short brief. Ratchet's spec agent writes the spec, and the user approves it. Ratchet's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Ratchet adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Ratchet tells you when it stops: done, dropped, blocked or waiting on the user.",
       properties: {
         title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
         brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
         owned: { type: "array", description: "Rough paths the worker will edit, relative to the repo root, like 'src/status.ts' or 'docs/'. The spec agent firms these up." },
         after: { type: "array", description: "IDs of tasks this one builds on, like ['T1']. It starts once they're done, from their branches. Leave out for independent tasks, so they run in parallel." },
+        summary: { type: "string", description: "One line saying what the task does, for its roadmap line" },
+        section: { type: "string", description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'." },
       },
-      required: ["title", "brief", "owned"],
+      required: ["title", "brief", "owned", "summary"],
       async run(args) {
         const owned = args.owned as string[];
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
+        const summary = args.summary as string;
+        if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
         const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined });
-        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. Ratchet tells you when it stops.`;
+        const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
+        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Ratchet tells you when it stops.`;
       },
     },
     {
@@ -152,22 +176,34 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task.",
+      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Ratchet gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },
         title: { type: "string", description: "A new title for the copy. Leave out to keep the old one." },
         after: { type: "array", description: "IDs of tasks the copy builds on, like ['T1']. It starts once they're done, from their branches. It replaces the old list, and [] means none. Leave out to keep the old one." },
+        summary: { type: "string", description: "One line saying what the copy does, for its roadmap line. Leave out to keep the old line's text." },
+        section: { type: "string", description: "The roadmap's '##' heading for the copy's line, used only when the old task has no line in the plan" },
       },
       required: ["id", "reason"],
       async run(args) {
+        // Dropping the old task moves its item to Done, so note where it was first.
+        const path = join(store.repo, roadmap);
+        const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
         const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined });
-        return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + " Ratchet tells you when it stops.";
+        const dropped = await store.load(old.id);
+        const summary = args.summary as string | undefined;
+        const line = editRoadmap(copy.id, (md) => {
+          const next = (md === undefined ? undefined : replaceTaskItem(md, old.id, { id: copy.id, title: copy.title, retitled: copy.title !== old.title, summary }, before))
+            ?? addTaskLine(md, taskLine(copy.id, copy.title, summary), args.section as string | undefined);
+          return { ...next, markdown: syncRoadmap(next.markdown, dropped ? [dropped] : []) };
+        });
+        return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + ` ${line} Ratchet tells you when it stops.`;
       },
     },
     {
       name: "update_roadmap",
-      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Ratchet keeps task status: it moves done and dropped tasks to "## Done" with their PR, so send only the plan and start each task's item with its ID, like "- **T3 - Title.**". Don't move tasks to Done. It's the only way you change a file. Call it when the plan changes, after the user agrees.`,
+      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Ratchet keeps task status: it moves done and dropped tasks to "## Done" with their PR, so don't move tasks to Done. create_task and recreate_task add each new task's line themselves, so call this only to change the plan, after the user agrees. Send "## Done" as Ratchet left it, and keep the ID at the start of each task's item. It's the only way you change a file.`,
       properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
       required: ["markdown"],
       async run(args) {
