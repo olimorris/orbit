@@ -122,7 +122,7 @@ const gate = () => { let open!: () => void; const p = new Promise<void>((r) => (
 
 test("opening a PR past failed checks commits the worker's changes first", async () => {
   const repo = await repoWith();
-  const h = harness(repo, {}, { workflow: { done: { checks: ["false"], criteria: [], docs: [] } } });
+  const h = harness(repo, {}, { workflow: { done: { checks: ["! test -f T1.txt"], criteria: [], docs: [] } } });
   const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.cards.some((c) => c.id.includes("-review-")));
   const saved = (await h.store.load(t.id))!;

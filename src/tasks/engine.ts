@@ -13,7 +13,7 @@ import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPath
 import { Moves, MAX_ROUNDS, allows, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
-import { failureOf } from "./failure.ts";
+import { errorLines, failureOf } from "./failure.ts";
 import { spent, type Task, type TaskStore } from "./store.ts";
 import type { Actions, Choice } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -91,6 +91,9 @@ class NoSubmission extends Error {}
 /** Shortens a token count: 45k, 1.2M. */
 const short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
 
+/** Whether a check passed, and what it printed. */
+type CheckRun = { ok: boolean; output: string };
+
 /** A task or the run hit its token budget. */
 export class BudgetError extends Error {}
 
@@ -117,6 +120,8 @@ const TURN = "turn.json";
 const FALLBACKS = "fallback.json";
 /** The task's file that says its next build only runs the checks. It holds the title of the stop. */
 const RECHECK = "recheck";
+/** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
+const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 /** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
@@ -1223,8 +1228,17 @@ export class Engine {
     let reply = first;
     try {
       for (;;) {
-        const problems = await this.check(task);
-        if (problems.length === 0) { await this.commitRound(task); break; }
+        const broken: string[] = [];
+        const problems = await this.check(task, [], async (cmd, run) => {
+          const judged = await this.judgeFailure(task, cmd, run);
+          if (judged.onBase) broken.push(cmd);
+          return judged;
+        });
+        if (problems.length === 0) {
+          await this.store.write(task.id, BROKEN, JSON.stringify(broken));
+          await this.commitRound(task);
+          break;
+        }
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) {
           // Running the checks again can pass this round, and its reviewers read the summary.
@@ -1246,7 +1260,11 @@ export class Engine {
   private async recheck(task: Task, title: string) {
     const problems = await this.check(task);
     if ((await this.store.load(task.id))?.status === "dropped") return;
-    if (!problems.length) await this.commitRound(task);
+    if (!problems.length) {
+      // Every check passed this time, so the reviewers hear of none as excused.
+      await this.store.write(task.id, BROKEN, "[]");
+      await this.commitRound(task);
+    }
     await this.store.write(task.id, RECHECK, "");
     if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
     await this.review(task);
@@ -1500,8 +1518,75 @@ export class Engine {
     await this.moves.update(task, { failure });
   }
 
-  /** The diff check backstop and the done checks. Returns what failed. */
-  private async check(task: Task, extra: string[] = []): Promise<string[]> {
+  /**
+   * A done check failed after a worker's build. Before any fix round, Ratchet finds out whether that's the task's doing:
+   * it reruns the command, then tries it on a clean checkout of the task's base commit. One that fails there too goes to
+   * the main-fix task and counts as passed here (onBase). The orchestrator and the thread hear which it was.
+   */
+  private async judgeFailure(task: Task, cmd: string, first: CheckRun): Promise<CheckRun & { onBase?: boolean }> {
+    // A quit stops the running check, which says nothing about the code.
+    if (this.reload.closing) return first;
+    let last = first;
+    const retries = this.workflow.done.checkRetries ?? 1;
+    for (let n = 0; n < retries; n++) {
+      const run = await git.runCheck(task.worktree!, cmd, task.id, this.limits.checkMinutes);
+      if (this.reload.closing) return last;
+      if (run.ok) {
+        this.sayCheck(task, cmd, last.output, "It passed on a rerun, so it counts as passed. No fix round.");
+        return run;
+      }
+      last = run;
+    }
+    const next = (task.rounds ?? 0) >= MAX_ROUNDS ? "No fix rounds are left, so it comes to the user." : "Fix round.";
+    // A main-fix task's checks fail on the base by definition.
+    if (task.mainFix) {
+      this.sayCheck(task, cmd, last.output, `It fails on the task's branch, and this task is the one fixing the base. ${next}`);
+      return last;
+    }
+    const base = this.base.get(task.id)!;
+    const there = await this.checkOnBase(task, cmd, base);
+    if (this.reload.closing) return last;
+    if (!there || there.ok) {
+      this.sayCheck(task, cmd, last.output, there ? `It fails only on the task's branch: it passes on the base commit. ${next}`
+        : `Ratchet couldn't run it on the base commit, so it's taken as the task's. ${next}`);
+      return last;
+    }
+    const branch = await git.defaultBranch(this.repo).catch(() => "main");
+    const fix = await this.mergeStage.fixMain(task, branch, base, [cmd], true);
+    if (!fix) {
+      this.sayCheck(task, cmd, last.output, `It fails on the base commit too, but Ratchet couldn't create a task to fix it. ${next}`);
+      return last;
+    }
+    log("engine", "check_fails_on_base", { cmd, base, fix: fix.id }, task.id);
+    this.sayCheck(task, cmd, last.output, `It fails on the base commit too, so it isn't this task's. ${fix.id} fixes it. No fix round for it.`);
+    return { ...last, ok: true, onBase: true };
+  }
+
+  /** Runs a check on a clean checkout of the base commit, set up like any worktree. Undefined when it couldn't be run. */
+  private async checkOnBase(task: Task, cmd: string, base: string): Promise<CheckRun | undefined> {
+    const path = join(this.repo, ".ratchet/state/worktrees", `${task.id}-base`);
+    try {
+      return await git.withCheckout(this.repo, path, base, async () => {
+        const failures: string[] = [];
+        await runHooks(path, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], { task: task.id, title: task.title }, (text) => failures.push(text));
+        if (failures.length) throw new Error(failures.join("\n\n"));
+        return git.runCheck(path, cmd, task.id, this.limits.checkMinutes);
+      });
+    } catch (e) {
+      logError("engine", "check_on_base", e, task.id);
+      return undefined;
+    }
+  }
+
+  /** One update to the orchestrator and one thread line about a check that failed after a build. */
+  private sayCheck(task: Task, cmd: string, output: string, outcome: string) {
+    const text = [`\`${cmd}\` failed. ${outcome}`, ...errorLines(output)].join("\n");
+    this.threadLine(task, text);
+    this.on.update?.(`${task.id}: ${text}`, false, task.id);
+  }
+
+  /** The diff check backstop and the done checks. Returns what failed. judge has the last word on a command that failed. */
+  private async check(task: Task, extra: string[] = [], judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>): Promise<string[]> {
     const problems: string[] = [];
     // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
     const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
@@ -1510,7 +1595,8 @@ export class Engine {
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
     const ran: { cmd: string; ok: boolean; output: string }[] = [];
     for (const c of this.workflow.done.checks) {
-      const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
+      let r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
+      if (!r.ok && judge) r = await judge(c, r);
       ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
     }
@@ -1574,6 +1660,7 @@ export class Engine {
     await this.store.write(task.id, "build.md", fixed);
     const problems = await this.check(task);
     if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
+    await this.store.write(task.id, BROKEN, "[]");
     await this.commitRound(task);
     return true;
   }
@@ -1626,12 +1713,17 @@ export class Engine {
     this.reviewers.set(task.id, open);
     // A reviewer's session, verdict and overrule are keyed by its name, so two on the same agent and model are numbered.
     const names = this.workflow.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
+    // The reviewers mustn't hear that a check passed when it was only excused.
+    const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
+    const passed = this.workflow.done.checks.filter((c) => !broken.includes(c));
+    const excused = broken.length ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}` : "";
+    const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
     const runs = this.workflow.reviewers.map(async (r, i) => {
       const earlier = names.slice(0, i).filter((n) => n === names[i]).length;
       const name = earlier ? `${names[i]}#${earlier + 1}` : names[i]!;
       const judged = saved?.done[name];
       if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checksText(this.workflow.done.checks)}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = this.workflow.reviewFallback;
       const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);

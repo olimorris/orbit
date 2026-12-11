@@ -366,3 +366,14 @@ test("a broken lifecycle is reported and never swapped for the default list", as
   expect(messages.join(" ")).not.toContain("supported");
   await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(messages.join(" "));
 });
+
+test("done.checkRetries defaults to 1, keeps 0, and a bad value is skipped with a warning", async () => {
+  const load = async (done: string) => {
+    const { repo, home } = await setup({ workflow: `done:\n  checks: []\n${done}` });
+    return { retries: (await loadWorkflow(repo, home)).done.checkRetries, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
+  };
+  expect(await load("")).toEqual({ retries: 1, skipped: [] });
+  expect(await load("  checkRetries: 0\n")).toEqual({ retries: 0, skipped: [] });
+  expect(await load("  checkRetries: 3\n")).toEqual({ retries: 3, skipped: [] });
+  expect(await load("  checkRetries: -1\n")).toEqual({ retries: 1, skipped: [".ratchet/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1."] });
+});

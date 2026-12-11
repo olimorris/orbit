@@ -1,6 +1,6 @@
 import { $ } from "bun";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync,mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
@@ -297,6 +297,22 @@ export async function runCheck(cwd: string, command: string, task?: string, minu
 export async function removeWorktree(repo: string, path: string): Promise<boolean> {
   const r = await logged(repo, `git worktree remove ${path}`, oneAtATime(repo, () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow()));
   return r.exitCode === 0;
+}
+
+/** Runs in a throwaway checkout of a commit at path, with no branch. The checkout is removed afterwards, whatever happens. */
+export async function withCheckout<T>(repo: string, path: string, commit: string, run: () => Promise<T>): Promise<T> {
+  const remove = async () => {
+    await logged(repo, `git worktree remove --force ${path}`, oneAtATime(repo, () => $`git worktree remove --force ${path}`.cwd(repo).quiet().nothrow()));
+    // Git refuses some, such as one it only half made.
+    rmSync(path, { recursive: true, force: true });
+    await oneAtATime(repo, () => $`git worktree prune`.cwd(repo).quiet().nothrow());
+  };
+  // A Ratchet that closed part way leaves its checkout behind.
+  if (existsSync(path)) await remove();
+  try {
+    await logged(repo, `git worktree add --detach ${path} ${commit}`, oneAtATime(repo, () => $`git worktree add --detach ${path} ${commit}`.cwd(repo).quiet()));
+    return await run();
+  } finally { await remove(); }
 }
 
 export async function hasRemote(cwd: string) {

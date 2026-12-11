@@ -290,7 +290,7 @@ test("sessions no step can use are closed, and a parked task without one carries
 
 test("handing over waits for checks, not turns, and starts nothing", async () => {
   const repo = await tempRepo();
-  const workflow: Partial<Workflow> = { done: { checks: ["sleep 0.5; false"], criteria: [], docs: [] } };
+  const workflow: Partial<Workflow> = { done: { checks: ["sleep 0.5; ! test -f a.txt"], criteria: [], docs: [] } };
   const sup = supervisor(specsOnly);
   const old = engineOn(repo, sup.start, workflow);
   await old.engine.createTask(task);

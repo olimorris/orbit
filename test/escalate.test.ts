@@ -56,7 +56,8 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
   };
   const workflow: Workflow = {
     ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
-    done: { checks: ["test -f ok.txt"], criteria: [], docs: [] },
+    // Passes on the base commit, where there's no a.txt, so a failure is the task's own.
+    done: { checks: ["test -f ok.txt || ! test -f a.txt"], criteria: [], docs: [] },
     reviewers: opts.reviewers ?? [{ agent: "claude", model: "opus" }],
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };
@@ -89,7 +90,7 @@ test("failed checks move the next round to a new session on the escalate agent",
   expect(h.prompts[1]!.text).toContain("checks failed");
   expect(h.prompts[1]!.text).toContain("Add a");
   expect(h.prompts[1]!.text).toContain("You own: a.txt, ok.txt");
-  expect(h.threads).toEqual(["Escalated to claude/opus"]);
+  expect(h.threads).toEqual([expect.stringContaining("only on the task's branch"), "Escalated to claude/opus"]);
 });
 
 test("send-back rounds run on the escalate session, and later ones reuse it", async () => {
@@ -108,7 +109,8 @@ test("with escalate unset, no new session and no thread line", async () => {
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
   await until(() => h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 1);
   expect(h.started).toHaveLength(1);
-  expect(h.threads).toEqual([]);
+  // The one line is about the failed check: nothing says it escalated.
+  expect(h.threads).toEqual([expect.stringContaining("only on the task's branch")]);
 });
 
 test("a Codex escalate ref on a Claude base gets the Codex turn checks", async () => {
