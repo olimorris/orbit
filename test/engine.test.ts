@@ -123,8 +123,8 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   return { engine, store, cards, notices, tasks, updates, woke, briefs, reports, answered, specCard, reach };
 }
 
-function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>(), thread: string[] = []) {
-  const agents: StartAgent = async (o) => ({
+function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, prompts: { model?: string; text: string }[], tasks = new Map<string, Task>(), thread: string[] = [], adr?: string, instructions: string[] = []) {
+  const agents: StartAgent = async (o) => (instructions.push(o.instructions ?? ""), {
     async prompt(text: string) {
       if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
       prompts.push({ model: o.model, text });
@@ -138,7 +138,7 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
   });
   const store = new TaskStore(repo);
   const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent", adr }, undefined, offline);
   serve(engine, store);
   return { engine, store, tasks, reach: (id: string, status: TaskStatus) => engine.moves.next(id, (t) => t.status === status) };
 }
@@ -154,6 +154,39 @@ test("research and design run first, each with its own model, and hand their res
   expect(await h.store.read(t.id, "design.md")).toBe("DESIGN PLAN");
   expect(prompts[1]!.text).toContain("RESEARCH NOTES");
   expect(prompts[2]!.text).toContain("DESIGN PLAN");
+});
+
+/** The instructions every agent of one task started with, through its reviews. */
+async function instructionsWith(adr?: string) {
+  const instructions: string[] = [];
+  const h = stepHarness(await tempRepo(), { design: { agent: "claude", checks: [] } }, [], undefined, undefined, adr, instructions);
+  await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  const reviewers = () => instructions.filter((i) => i.startsWith("You are a reviewer"));
+  await until(() => reviewers().length === 2);
+  return {
+    spec: instructions.find((i) => i.startsWith("You are a spec agent"))!,
+    design: instructions.find((i) => i.includes("designing"))!,
+    reviewers: reviewers(),
+  };
+}
+
+test("with adr set, the spec, design and review agents are told where the ADRs are", async () => {
+  const got = await instructionsWith("docs/adr/");
+  for (const i of [got.spec, got.design, ...got.reviewers]) {
+    expect(i).toContain("keeps its ADRs in `docs/adr/`");
+    expect(i).toContain("Read the ADRs that bear on the task before you go against one.");
+  }
+  expect(got.spec).toContain("put `docs/adr/` in the owned paths and add an acceptance criterion");
+  expect(got.design).toContain("your design includes the new ADR");
+  for (const i of got.reviewers) expect(i).toContain("adds no new one in `docs/adr/`, ask for changes");
+});
+
+test("with adr unset, the spec, design and review prompts say nothing about ADRs", async () => {
+  const got = await instructionsWith();
+  expect(got.spec).toBe("You are a spec agent");
+  expect(got.design).toEndWith("call report_blocked with { reason } instead.");
+  expect(got.design).not.toContain("ADR");
+  expect(got.reviewers).toEqual(["You are a reviewer", "You are a reviewer"]);
 });
 
 test("the loader reads research and design, and leaves them off when absent", async () => {

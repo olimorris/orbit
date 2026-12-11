@@ -325,7 +325,7 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
-| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path and how long a check gets |
+| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path, the ADR folder and how long a check gets |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
@@ -393,6 +393,7 @@ And a `config.json`:
   "budget": { "task": 2000000, "run": 20000000 },
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
+  "adr": "docs/adr/",
   "checks": { "minutes": 15 }
 }
 ```
@@ -400,6 +401,8 @@ And a `config.json`:
 `checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
+
+`adr` is the folder your repo keeps its ADRs in, relative to the repo root. It's unset by default. With it set, the spec agent, the design step and the reviewers read the ADRs that bear on a task before they go against one. A task that goes against an ADR, or makes a decision that needs one, gets a new ADR in its spec and design, and the worker writes it. Reviewers ask for changes when a change goes against an ADR and adds no new one. Your personal file wins.
 
 `orchestrator.foundIssues` sets what the orchestrator does when an agent reports an issue outside its task. The default is `roadmap`. Any other value counts as `roadmap`. Your personal file wins.
 

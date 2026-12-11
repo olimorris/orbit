@@ -50,6 +50,8 @@ export type Settings = {
   budget: { task?: number; run?: number };
   /** Where update_roadmap writes the roadmap, relative to the repo root. */
   roadmap: string;
+  /** The folder the repo keeps its ADRs in. The spec, design and review agents are told about it. */
+  adr?: string;
   /** The minutes a check gets before Ratchet stops it and it fails. */
   checks: { minutes: number };
 };
@@ -240,6 +242,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
+    adr: [mine.adr, team.adr].find(filled),
     checks: { minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes },
   };
 }
