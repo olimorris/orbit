@@ -19,8 +19,8 @@ import { short } from "./summary.ts";
 
 /**
  * ratchet run <name> <PR>: a named workflow on one PR, in the foreground (ADR 0022). This command starts its own agent
- * sessions and MCP listener, with no engine or supervisor. It posts, pushes and edits nothing: it reads the PR, runs
- * each step read-only, and saves the result in .ratchet/state/runs/.
+ * sessions and MCP listener, with no engine or supervisor. It pushes and edits nothing: it reads the PR, runs each step
+ * read-only, and saves the result in .ratchet/state/runs/. With post: comment, this code then posts it as one comment.
  */
 
 const USAGE = "Usage: ratchet run <name> <PR number or URL>";
@@ -347,7 +347,6 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
   try {
     save();
     log("engine", "run_start", { workflow: name, pr: pr.number, sha: pr.sha, file: saved }, id);
-    if (workflow.post) err("post: comment isn't supported yet, so the result is only printed.");
     server = serveStages(stages);
     err(`Fetching PR #${pr.number} (${pr.sha.slice(0, 7)})...`);
     const diff = await fetchPr(repo, pr);
@@ -381,7 +380,22 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
   run.endedAt = new Date().toISOString();
   save();
   log("engine", "run_end", { outcome: run.outcome, exit: run.exitCode, error: run.error }, id);
-  out(report(run, saved));
+  const result = report(run, saved);
+  out(result);
   if (run.error) err(run.error);
+  // With no step started there's no result, and the PR may not even be in this repo.
+  if (workflow.post && run.steps.length) {
+    const failed = stop.signal.aborted || haltRefusal(repo)
+      ? "the run was stopped"
+      : forge.comment ? await forge.comment(repo, pr.url, result) : "this forge can't comment";
+    if (failed) {
+      const why = `Couldn't post the result on PR #${pr.number}: ${failed}`;
+      log("engine", "run_post_failed", { error: failed }, id);
+      err(why);
+      run.error ??= why;
+      run.exitCode = 1;
+      save();
+    } else err(`Posted the result on PR #${pr.number}.`);
+  }
   return run.exitCode!;
 }
