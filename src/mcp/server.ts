@@ -112,7 +112,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "ask_user",
-      description: "Put a question about a task to the user, in the task's thread. Works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
+      description: "Put a question about a task to the user, in the task's thread. Works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
@@ -122,7 +122,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       async run(args) {
         const options = Array.isArray(args.options) ? args.options.map(String) : [];
         const t = await engine.askUser(args.id as string, args.question as string, options);
-        return `Asked the user about ${t.id}.`;
+        return `Asked the user in ${t.id}'s thread. In the chat, say only that ${t.id} needs an answer there.`;
       },
     },
     {
