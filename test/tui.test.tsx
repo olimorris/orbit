@@ -999,6 +999,38 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · #148 *\n/);
 });
 
+test("clicking the PR number in the rail opens the PR, and the rest of the row opens the task", async () => {
+  const model = createModel();
+  const urls: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} />, { width: 130, height: 40 });
+  const pr = "https://github.com/o/r/pull/147";
+  model.setTasks([{ id: "T2", title: "Title T2", stage: "review", status: "working", owned: [], pr }]);
+  await settle(t);
+  const click = async (text: string, offset = 0) => {
+    const rows = t.captureCharFrame().split("\n");
+    const row = rows.findIndex((l) => l.includes(text));
+    await t.mockMouse.click(rows[row]!.indexOf(text) + offset, row);
+    await settle(t);
+  };
+  // Both ends of "#147".
+  await click("#147");
+  await click("#147", 3);
+  expect(urls).toEqual([pr, pr]);
+  expect(model.state.screen).toBe("chat");
+  expect(model.state.thread).not.toBe("T2");
+  expect(model.state.focus).not.toBe("rail");
+
+  await click("Title T2");
+  expect(model.state.thread).toBe("T2");
+  expect(model.state.screen).toBe("tasks");
+  // The rest of the second line is part of the row.
+  model.toggleScreen();
+  await settle(t);
+  await click("review · #147");
+  expect(model.state.screen).toBe("tasks");
+  expect(urls).toEqual([pr, pr]);
+});
+
 test("a notice takes the rule's place for a moment", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });

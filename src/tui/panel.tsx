@@ -1,8 +1,9 @@
 import { For, Show, createEffect, createMemo, on } from "solid-js";
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
+import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour, stages } from "./theme.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
 import { clip } from "./app.tsx";
+import { openInBrowser } from "./browser.ts";
 
 export const mark: Record<TaskStatus, string> = { queued: "◌", working: "▸", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
 export const markColour = (t: Task) =>
@@ -94,7 +95,7 @@ const idColour = (t: Task) =>
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
-  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void;
+  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void;
 }) {
   // Memos, worked out once per change: every row reads them.
   const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected));
@@ -125,6 +126,19 @@ export function Rail(props: {
       const room = props.width - 2;
       return clip(clip(s, room - Bun.stringWidth(suffix)) + suffix, room);
     };
+    // The line is one text, so the number's hit area is its columns: the "#N" the line ends in.
+    const openPr = (e: MouseEvent) => {
+      const url = p.t.pr;
+      const line = "  " + secondLine(second() ?? "");
+      const number = "#" + url?.match(/\d+$/)?.[0];
+      if (e.button !== 0 || !url || !e.target || !line.endsWith(" · " + number)) return;
+      const column = e.x - e.target.x;
+      const end = Bun.stringWidth(line);
+      if (column < end - number.length || column >= end) return;
+      // Neither the row nor the rail sees it: the task isn't opened or selected.
+      e.stopPropagation();
+      (props.onOpenUrl ?? openInBrowser)(url);
+    };
     const cells = () => [...track(p.t, markOf())];
     const cellColour = (i: number) => {
       const at = stages.indexOf(p.t.stage);
@@ -140,7 +154,7 @@ export function Rail(props: {
           <span style={{ bg: bg() }}>{" "}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none">{"  " + secondLine(s())}</text>}</Show>
+        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none" onMouseDown={openPr}>{"  " + secondLine(s())}</text>}</Show>
       </box>
     );
   };
