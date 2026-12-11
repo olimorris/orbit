@@ -9,7 +9,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
-import { addWaiver, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
+import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
 import { Moves, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
@@ -538,6 +538,8 @@ export class Engine {
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
+    // Reviewers judge against spec.md, so the paths and the reason go there.
+    if (added.length) await this.editSpec(id, (spec) => addAddedPaths(spec, added, reason));
     await this.moves.update(task, { owned: [...task.owned, ...added], status: task.status, question: undefined });
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
@@ -546,15 +548,25 @@ export class Engine {
     return task;
   }
 
-  /** Waivers are written one at a time, so two calls at once can't lose one. */
-  private waiving: Promise<unknown> = Promise.resolve();
+  private specEdits: Promise<unknown> = Promise.resolve();
+
+  /** The orchestrator's additions to a spec.md are made one at a time, so two calls at once can't lose one. */
+  private editingSpec<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.specEdits.then(run, run);
+    this.specEdits = next.catch(() => {});
+    return next;
+  }
+
+  private editSpec(id: string, edit: (spec: string) => string): Promise<void> {
+    return this.editingSpec(async () => { await this.store.write(id, "spec.md", edit((await this.store.read(id, "spec.md")) ?? "")); });
+  }
 
   /**
    * The orchestrator's move: let a task skip one of its spec's acceptance criteria, with a reason. It's recorded in
    * spec.md and nowhere else. The task's stage and status stay as they are.
    */
   waive(id: string, criterion: string, reason: string): Promise<Task> {
-    const run = async () => {
+    return this.editingSpec(async () => {
       const task = await this.store.load(id);
       if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
       if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is already ${task.status}.`);
@@ -566,10 +578,7 @@ export class Engine {
       // A plain line, not `answered`: a waiting message, such as a held PR, still needs its answer.
       this.threadLine(task, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
       return task;
-    };
-    const next = this.waiving.then(run, run);
-    this.waiving = next.catch(() => {});
-    return next;
+    });
   }
 
   /** A line in the task's thread, under the stage it's at. */
@@ -1581,6 +1590,8 @@ export class Engine {
     const summary = (await this.store.read(task.id, "build.md")) ?? "";
     const waivers = parseWaivers(spec);
     const waived = waivers.length ? `\n\n## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n${waiverList(waivers)}` : "";
+    const widened = parseAddedPaths(spec);
+    const addedPaths = widened.length ? `\n\n## Added owned paths\n${addedPathsNote}\n\n${addedPathList(widened)}` : "";
     const { criteria, docs } = this.workflow.done;
     const done = (criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria")
       + (docs.length ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.` : "");
@@ -1613,7 +1624,7 @@ export class Engine {
           seat.task = task;
           const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
           prompt = since === undefined ? full
-            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
           const holder = { task } as Reviewer;

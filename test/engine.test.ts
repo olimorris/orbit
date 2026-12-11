@@ -773,6 +773,48 @@ test("widened owned paths reach a new worker session, the old one closes, and an
   expect(await $`git show --name-only --format= ${branch}`.cwd(repo).text()).toContain("src/b.ts");
 });
 
+test("paths added after the spec reach the first review and the re-review, with their reasons", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  let blocked = false;
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => {
+    const reviewer = o.instructions?.includes("You are a reviewer");
+    if (!reviewer && !o.instructions?.includes("You are a worker")) return inner(o);
+    const session = await inner(o);
+    return {
+      ...session,
+      async prompt(text: string) {
+        if (reviewer) {
+          prompts.push(text);
+          await callTool(o, "submit_verdict", verdictArgs(prompts.length === 1 ? "changes" : "approve"));
+        } else if (!blocked) {
+          blocked = true;
+          await callTool(o, "report_blocked", { reason: "I need more files" });
+        } else return session.prompt(text);
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+    };
+  };
+  // One reviewer, so the second prompt is its re-review.
+  const h = harness(repo, agents, 3, undefined, {}, offline, [], { reviewers: [{ agent: "claude" }] });
+  await h.engine.createTask({ title: "a", brief: "a", owned: ["src/a.ts"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "blocked");
+  await h.engine.addOwnedPaths("T1", ["a.ts"], "R");
+  await h.engine.addOwnedPaths("T1", ["b.ts"], "S");
+  const spec = await h.store.read("T1", "spec.md");
+  expect(spec).toContain("## Added owned paths\n");
+  expect(spec).toContain("- `a.ts`\n  Reason: R\n- `b.ts`\n  Reason: S");
+  await h.engine.addOwnedPaths("T1", ["a.ts", "src/a.ts"], "Again");
+  expect(await h.store.read("T1", "spec.md")).toBe(spec!);
+  await h.engine.sendBack("T1", "Carry on");
+  await until(() => prompts.length === 2);
+  expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+  for (const prompt of prompts) expect(prompt).toContain("## Added owned paths\nThe orchestrator added these to the task's owned paths. Don't count edits there as outside the spec.\n\n- `a.ts`\n  Reason: R\n- `b.ts`\n  Reason: S");
+  await until(() => done(h, "T1"));
+});
+
 test("drop_task stops a task for good, even mid-build", async () => {
   const repo = await tempRepo();
   const ended = { n: 0 }, started = { n: 0 };
