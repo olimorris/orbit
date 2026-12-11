@@ -298,9 +298,7 @@ lifecycle:
     protect: [".github/**", ".ratchet/**"]
     required: [ci]
 `;
-const notYet = ".ratchet/workflow.yaml: lifecycle: isn't supported yet. Remove it and use stages:.";
-
-test("a written lifecycle is read in order, passes the rules and is refused as not supported yet", async () => {
+test("a written lifecycle is read in order and passes the rules", async () => {
   const { repo, home } = await setup({ workflow: example });
   expect(await kinds(repo, home)).toEqual([["spec", "spec"], ["report", "threat-model"], ["build", "build"], ["review", "security"], ["review", "review"], ["merge", "merge"]]);
   const { lifecycle } = await loadWorkflow(repo, home);
@@ -308,17 +306,34 @@ test("a written lifecycle is read in order, passes the rules and is refused as n
   expect(lifecycle[2]).toMatchObject({ model: "sonnet", checks: ["bun run lint"], escalate: { model: "opus" }, advance: "auto" });
   expect(lifecycle[4]).toMatchObject({ maxReviews: 3, fallback: { agent: "codex" } });
   expect(lifecycle[5]).toMatchObject({ policy: { maxRisk: "low", required: ["ci"] } });
-  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([notYet]);
-  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(notYet);
+  expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  (await startRuntime({ cwd: repo, demo: false, home })).stop();
 });
 
-test("ratchet and ratchet serve exit 1 with one plain line for a lifecycle", async () => {
+test("a written lifecycle sets the merge policy and the roles read outside the stage list", async () => {
   const { repo, home } = await setup({ workflow: example });
+  const w = await loadWorkflow(repo, home);
+  expect(w.merge).toMatchObject({ maxRisk: "low", required: ["ci"], protect: [".github/**", ".ratchet/**"] });
+  expect(w.implement).toMatchObject({ model: "sonnet", escalate: { model: "opus" } });
+  expect(w.reviewers.map((r) => r.agent)).toEqual(["codex", "claude"]);
+  expect(w.reviewFallback).toMatchObject({ agent: "codex" });
+});
+
+test("an unknown agent in a written lifecycle stops launch, and a bad maxReviews is skipped with a warning", async () => {
+  const { repo, home } = await setup({ workflow: "lifecycle:\n  - { kind: spec, agent: gemini }\n  - { kind: build, escalate: { agent: gpt } }\n  - { kind: review, maxReviews: 0, reviewers: [{ agent: grok }] }\n  - kind: merge\n" });
+  const found = await checkConfig(repo, home);
+  expect(found.unknownAgents.map((p) => p.agent)).toEqual(["gemini", "gpt", "grok"]);
+  expect(found.skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: lifecycle.review.maxReviews isn't a whole number above 0, so it's 3."]);
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`lifecycle.spec names the agent "gemini"`);
+});
+
+test("ratchet and ratchet serve exit 1 with one plain line for a broken lifecycle", async () => {
+  const { repo, home } = await setup({ workflow: "lifecycle:\n  - kind: spec\n  - kind: merge\n" });
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
     const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString().trim()).toBe(notYet);
+    expect(r.stderr.toString().trim()).toBe(".ratchet/workflow.yaml: lifecycle has no build stage: there must be at least one.");
   }
 });
 
@@ -349,6 +364,7 @@ const broken: [string, unknown, string[]][] = [
   ["reviewers off review", [spec, { ...build, reviewers: [], maxReviews: 1 }, merge], [`stage "build": a build stage doesn't take reviewers, maxReviews.`]],
   ["agent on merge", [spec, build, { ...merge, agent: "claude", advance: "auto" }], [`stage "merge": a merge stage doesn't take agent, advance.`]],
   ["merge key elsewhere", [spec, { ...build, maxRisk: "low" }, merge], [`stage "build": a build stage doesn't take maxRisk.`]],
+  ["report named after a task file", [spec, report("brief"), build, merge], [`stage "brief": a report stage can't be named brief`]],
   ["advance", [spec, { ...build, advance: "never" }, merge], [`stage "build": advance must be auto or approve.`]],
   ["no spec", [build, merge], [`no spec stage: ${specRule}`]],
   ["two specs", [spec, { ...spec, name: "again" }, build, merge], [`stage "again": ${specRule}`]],
@@ -379,7 +395,6 @@ test("a broken lifecycle is reported and never swapped for the default list", as
   expect(await kinds(repo, home)).toEqual([["build", "build"]]);
   const messages = (await checkConfig(repo, home)).lifecycle.map((p) => p.message);
   expect(messages).toHaveLength(2);
-  expect(messages.join(" ")).not.toContain("supported");
   await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(messages.join(" "));
 });
 

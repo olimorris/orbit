@@ -1,4 +1,4 @@
-// The engine walking a task's stage list (ADR 0022). A written lifecycle: is still refused at load, so each test sets its own list.
+// The engine walking a task's stage list (ADR 0022). Most tests set their own list. One loads a written lifecycle: from workflow.yaml.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
@@ -7,11 +7,11 @@ import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { defaultWorkflow, type Stage } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, loadWorkflow, type Stage, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
-import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { skipOriginCheck } from "./fixtures/origin.ts";
+import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -44,8 +44,12 @@ type Script = {
   stuck?: (p: Prompt) => boolean;
   verdict?: () => "approve" | "changes";
 };
+/** What a written lifecycle's test sets: the loaded workflow, a forge, and each reviewer's risk. */
+type Loaded = { workflow?: Workflow; forge?: Forge; risk?: (who: string) => "low" | "medium" };
 
-function harness(repo: string, lifecycle: Stage[], script: Script = {}) {
+function harness(repo: string, lifecycle: Stage[], script: Script = {}, loaded: Loaded = {}) {
+  /** Each hand-in: the session, and the submit tools it was given. */
+  const tools: string[] = [];
   const prompts: Prompt[] = [];
   const cards: Card[] = [];
   const closed: string[] = [];
@@ -55,10 +59,12 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}) {
     return {
       async prompt(text: string) {
         const p = { who, model: o.model, instructions: o.instructions ?? "", access: o.access, text };
+        const listed = await rpc(o.mcp!.find((s) => s.name === "ratchet")!.url!, "tools/list");
+        tools.push(`${who}: ${listed.result.tools.map((t: { name: string }) => t.name).filter((n: string) => n.startsWith("submit_")).join()}`);
         if (who === "spec agent") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
         else {
           prompts.push(p);
-          if (o.role === "review") await callTool(o, "submit_verdict", verdictArgs(script.verdict?.()));
+          if (o.role === "review") await callTool(o, "submit_verdict", verdictArgs(script.verdict?.(), loaded.risk ? { risk: loaded.risk(who) } : {}));
           else if (o.role === "implement") {
             if (script.work) await script.work(p, o.cwd);
             else await Bun.write(join(o.cwd, `${o.model}.txt`), "x\n");
@@ -73,9 +79,9 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}) {
     };
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, lifecycle }, store, agents,
+  const engine = new Engine(repo, loaded.workflow ?? { ...defaultWorkflow, lifecycle }, store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, forge);
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, loaded.forge ?? forge);
   servers.push(serveMcp(engine, store));
   const create = () => engine.createTask({ title: "Add a", brief: "Make a", owned: ["*.txt"] });
   const said = () => prompts.map((p) => (p.who === "worker" ? `worker ${p.model}` : p.who));
@@ -86,7 +92,7 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}) {
   const retry = () => engine.decide(cards.findLast((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
   const saved = async () => (await store.load("T1"))!;
   const committed = async () => (await $`git ls-tree -r --name-only ${(await saved()).branch!}`.cwd(repo).text()).split("\n");
-  return { engine, store, prompts, cards, closed, tasks, create, said, reviewed, stageCard, status, retry, saved, committed };
+  return { engine, store, tools, prompts, cards, closed, tasks, create, said, reviewed, stageCard, status, retry, saved, committed };
 }
 
 /** A worker that only passes a stage's `test -f fixed.txt` once it's told the checks failed. */
@@ -256,4 +262,71 @@ test("a restart carries on at the stage the task was on", async () => {
   await next.reviewed();
   expect(next.said()).toEqual(["worker haiku", "claude/judge"]);
   expect(next.prompts[0]!.text).toContain("## Scope\nNOTES FROM scope");
+});
+
+const written = `lifecycle:
+  - kind: spec
+    advance: auto
+  - name: threat-model
+    kind: report
+  - kind: build
+    model: sonnet
+  - name: security
+    kind: review
+    reviewers: [{ agent: claude, model: guard }]
+  - kind: review
+    reviewers: [{ agent: claude, model: judge }]
+  - kind: merge
+    maxRisk: low
+    required: [ci]
+`;
+
+test("a written lifecycle: runs one task from spec to the merge gate", async () => {
+  const repo = await tempRepo();
+  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  await $`git init -q --bare -b main`.cwd(origin).quiet();
+  await githubOrigin(repo, origin);
+  await $`git push -q origin main`.cwd(repo).quiet();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), written);
+  await $`git add .ratchet && git ${"commit"} -qm workflow && git push -q origin main`.cwd(repo).quiet();
+  const home = join(repo, "home");
+  expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
+  const workflow = await loadWorkflow(repo, home);
+
+  /** The prompts the agents had had when the PR opened. */
+  let openedAfter: number | undefined;
+  let merges = 0;
+  let reviews = 0;
+  const h: ReturnType<typeof harness> = harness(repo, workflow.lifecycle, {
+    // The second review stage wants changes the first time round.
+    verdict: () => (++reviews === 2 ? "changes" : "approve"),
+  }, {
+    workflow,
+    // The first review stage gives the higher risk.
+    risk: (who) => (who.startsWith("security:") ? "medium" : "low"),
+    forge: {
+      ...forge,
+      open: async () => { openedAfter = h.prompts.length; return "https://example.test/pr/1"; },
+      view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
+      merge: async () => { merges++; return undefined; },
+    },
+  });
+  await h.create();
+  await h.status("needs-you");
+
+  const security = "security:claude/guard", judge = "review:claude/judge";
+  expect(h.tools).toEqual([
+    "spec agent: submit_spec", "threat-model agent: submit_report", "worker: submit_build",
+    `${security}: submit_verdict`, `${judge}: submit_verdict`, "worker: submit_build",
+    `${security}: submit_verdict`, `${judge}: submit_verdict`,
+  ]);
+  expect(h.prompts[1]!.text).toContain("## Threat-model\nNOTES FROM threat-model");
+  expect(h.prompts[4]!.text).toContain("The reviewers asked for changes.");
+  // Nothing opened until both review stages had approved the fix.
+  expect(openedAfter).toBe(h.prompts.length);
+  // The gate got the higher risk, over the written policy's maxRisk: low.
+  expect(await h.saved()).toMatchObject({ stage: "merge", risk: "medium" });
+  expect((await h.saved()).gate).toBeDefined();
+  expect(JSON.stringify((await h.saved()).gate)).toContain("max-risk");
+  expect(merges).toBe(0);
 });

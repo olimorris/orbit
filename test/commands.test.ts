@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
 import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
-import { loadWorkflow } from "../src/config/workflow.ts";
+import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 
 // Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
@@ -38,6 +38,38 @@ test("init won't overwrite without --force", async () => {
   expect(again.ok).toBe(false);
   expect(again.lines[0]).toContain("--force");
   expect((await init(dir, true)).ok).toBe(true);
+});
+
+test("init --lifecycle writes a lifecycle: with the same settings, and no stages: or merge:", async () => {
+  const dir = await repo();
+  const plain = await repo();
+  expect((await init(dir, false, true)).ok).toBe(true);
+  await init(plain);
+  const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const y = parse(text);
+  expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
+  expect(y.lifecycle.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
+  expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
+  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required"]) expect(text).toContain(`    # ${key}:`);
+  const home = join(dir, "home");
+  expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  const [wf, old] = [await loadWorkflow(dir, home), await loadWorkflow(plain, home)];
+  expect(wf.lifecycle).toEqual(old.lifecycle);
+  expect(parse(await Bun.file(join(plain, ".ratchet/workflow.yaml")).text()).stages).toBeDefined();
+});
+
+test("ratchet init --lifecycle won't overwrite without --force", async () => {
+  const dir = await repo();
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  const run = (...args: string[]) => $`${process.execPath} ${cli} init ${args}`.cwd(dir).quiet().nothrow();
+  const yaml = () => Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  expect((await run()).exitCode).toBe(0);
+  const again = await run("--lifecycle");
+  expect(again.exitCode).toBe(1);
+  expect(again.stdout.toString()).toContain("ratchet init --lifecycle --force");
+  expect(await yaml()).toContain("\nstages:");
+  expect((await run("--lifecycle", "--force")).exitCode).toBe(0);
+  expect(await yaml()).toContain("\nlifecycle:");
 });
 
 test("doctor flags a repo with no commits and a workflow with an unsupported agent", async () => {

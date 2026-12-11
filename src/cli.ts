@@ -24,7 +24,8 @@ Usage:
                      The worst case: 32 tasks, long titles, full threads, tokens in the millions
   ratchet --demo halted|spent|reloading|outdated
                      The header in a state that stops work. Add heavy for the worst case
-  ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites)
+  ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites).
+                     --lifecycle writes the stages as a lifecycle: list, to add or reorder them
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
   ratchet budget reset
@@ -56,7 +57,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
 
 if (cmd === "init") {
   const { init } = await import("./commands/init.ts");
-  const r = await init(process.cwd(), rest.includes("--force"));
+  const r = await init(process.cwd(), rest.includes("--force"), rest.includes("--lifecycle"));
   console.log(r.lines.join("\n"));
   process.exit(r.ok ? 0 : 1);
 }
