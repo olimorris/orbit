@@ -729,7 +729,7 @@ test("the rule ends with how full the context is, and drops it after working and
 
 test("line 1 of the thread's header is the ID and title, then the position and counted tokens; it drops the position, then the tokens", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
-  const tokens = { implement: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 }, review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 } };
+  const tokens = { build: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 }, review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 } };
   const task: Task = { id: "T2", title: "Add login to the app", stage: "build", status: "working", owned: [], tokens };
   const right = (width: number) => threadHeader(task, width, "2/12").right;
   expect(right(100)).toBe("2/12 · 120k tokens");
@@ -741,13 +741,13 @@ test("line 1 of the thread's header is the ID and title, then the position and c
 
 test("an open thread's header follows the task's tokens as the engine adds to them", async () => {
   const model = createModel();
-  const task: Task = { id: "T1", title: "Add login", stage: "build", status: "working", owned: [], tokens: { implement: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  const task: Task = { id: "T1", title: "Add login", stage: "build", status: "working", owned: [], tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
   model.upsertTask({ ...task });
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
   await t.renderOnce();
   expect(t.captureCharFrame()).toMatch(/T1 Add login {2,}1k tokens/);
-  task.tokens!.implement!.input = 120_000;
+  task.tokens!.build!.input = 120_000;
   model.upsertTask({ ...task });
   await t.renderOnce();
   expect(t.captureCharFrame()).toMatch(/T1 Add login {2,}120k tokens/);
@@ -756,7 +756,7 @@ test("an open thread's header follows the task's tokens as the engine adds to th
 
 test("line 1 never wraps: it cuts the title with …, then drops the position, then the tokens", async () => {
   const { threadHeader } = await import("../src/tui/thread.tsx");
-  const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [], tokens: { implement: { input: 5000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  const task: Task = { id: "T12", title: "Rework the authentication middleware so session tokens rotate", stage: "review", status: "working", owned: [], tokens: { build: { input: 5000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
   const line = (width: number) => { const h = threadHeader(task, width, "2/12"); return "T12 " + h.title + h.gap + h.right; };
   for (const width of [10, 12, 20, 30, 50, 80, 120]) expect(line(width).length).toBeLessThanOrEqual(width);
   expect(line(120)).toMatch(/…? {2,}2\/12 · 5k tokens$/);
@@ -842,7 +842,7 @@ test("the header's first line has no band, the ID and title bold in the foregrou
   const { colour, stageColour, useMode } = await import("../src/tui/theme.ts");
   useMode("dark");
   const model = createModel();
-  model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { implement: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+  model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
   await t.renderOnce();
@@ -1703,7 +1703,7 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   expect(thread).not.toContain("cache reads");
   t.mockInput.pressKey("c");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/implement +120k +1\.4M  claude\/sonnet, claude\/opus/);
+  expect(t.captureCharFrame()).toMatch(/build +120k +1\.4M  claude\/sonnet, claude\/opus/);
   expect(t.captureCharFrame()).toMatch(/total +176k +1\.6M/);
   t.mockInput.pressKey("c");
   await settle(t);
@@ -1741,14 +1741,15 @@ test("the breakdown has a row per step that used tokens, in lifecycle order, and
   const { spent } = await import("../src/tasks/store.ts");
   const x = (input: number, cacheRead: number) => ({ input, output: 100, cacheRead, cacheWrite: 900 });
   // Saved out of order, and spec and design ran before models were recorded.
-  const task = { tokens: { review: x(2000, 30_000), design: x(1000, 0), spec: x(3000, 5000) }, models: { review: ["claude/opus", "codex"] } };
+  const task = { tokens: { review: x(2000, 30_000), design: x(1000, 0), build: x(4000, 0), spec: x(3000, 5000) }, models: { build: ["claude/sonnet"], review: ["claude/opus", "codex"] } };
   expect(breakdownRows(task)).toEqual([
     { step: "spec", stage: "spec", tokens: "4k", cache: "5k", models: "-" },
     { step: "design", stage: "build", tokens: "2k", cache: "0", models: "-" },
+    { step: "build", stage: "build", tokens: "5k", cache: "0", models: "claude/sonnet" },
     { step: "review", stage: "review", tokens: "3k", cache: "30k", models: "claude/opus, codex" },
-    { step: "total", tokens: "9k", cache: "35k", models: "" },
+    { step: "total", tokens: "14k", cache: "35k", models: "" },
   ]);
-  expect(spent(task)).toBe(9000);
+  expect(spent(task)).toBe(14_000);
   expect(breakdownRows({})).toEqual([]);
 });
 
@@ -2350,8 +2351,9 @@ test("an answered or missing message has no dock", () => {
 });
 
 test("the live line has the stage, step, round, time on the step and the file", () => {
-  const task = { ...base, stage: "build" as const, status: "working" as const, step: "implement" as const, rounds: 1, stepAt: 1000 };
-  expect(liveParts(task, 1000 + 192_000, "src/a.ts")).toEqual(["build", "implement", "round 2", "3m12s", "src/a.ts"]);
+  const task = { ...base, stage: "build" as const, status: "working" as const, step: "research", rounds: 1, stepAt: 1000 };
+  expect(liveParts(task, 1000 + 192_000, "src/a.ts")).toEqual(["build", "research", "round 2", "3m12s", "src/a.ts"]);
+  expect(liveParts({ ...task, step: "build" }, 1000 + 192_000)).toEqual(["build", "round 2", "3m12s"]);
   expect(liveParts({ ...task, step: undefined, rounds: undefined, stepAt: undefined }, 5)).toEqual(["build", "round 1"]);
   expect([onStep(8000), onStep(192_000), onStep(3_900_000)]).toEqual(["8s", "3m12s", "1h05m"]);
   const t = (id: string, toolKind: string, path?: string) => ({ kind: "tool" as const, id, title: "x" + id, toolKind, ...(path ? { locations: [{ path, line: 3 }, { path: "other.ts" }] } : {}) });
@@ -2385,7 +2387,7 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
   t.model.openThread("T4");
   await until(t, "editing src/tui/panel.tsx");
   const g = t.captureCharFrame();
-  expect(g).toMatch(/▸ build · implement · round 2 · 3m\d\ds/);
+  expect(g).toMatch(/▸ build · round 2 · 3m\d\ds/);
   expect(g).not.toContain("┃");
 });
 

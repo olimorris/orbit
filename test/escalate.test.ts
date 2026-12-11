@@ -134,7 +134,7 @@ test("the task records each step's agents and models, with no repeats, and keeps
   // A new TaskStore, as after a restart.
   const saved = await new TaskStore(repo).load(t.id);
   expect(saved?.models?.spec).toEqual([spec.model ? `${spec.agent}/${spec.model}` : spec.agent]);
-  expect(saved?.models?.implement).toEqual(["claude/sonnet", "claude/opus"]);
+  expect(saved?.models?.build).toEqual(["claude/sonnet", "claude/opus"]);
   expect(saved?.models?.review?.toSorted()).toEqual(["claude", "claude/opus"]);
 });
 

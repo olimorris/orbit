@@ -5,9 +5,10 @@ import type { Stage } from "../tui/theme.ts";
 import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
+import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
-/** Tokens a stage or build step used. Cache reads are kept apart and don't count against budgets. */
+/** Tokens a stage used. Cache reads are kept apart and don't count against budgets. */
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite?: number };
 /** What the merge gate saw when it held a PR. The dock shows it. Cleared when the PR is updated or merged. */
 export type GateEvidence = {
@@ -45,8 +46,10 @@ export type Task = {
   worktree?: string;
   pr?: string;
   note?: string;
-  /** The build step or stage the task is in, so a retry after a block resumes there and keeps the earlier steps' results. */
-  step?: "research" | "design" | "implement" | "review";
+  /** The stages the task started with. Missing on a task saved before they were kept: read it through lifecycleOf. */
+  lifecycle?: LifecycleStage[];
+  /** The name of the stage the task is in, so a retry after a block resumes there and keeps the earlier stages' results. */
+  step?: LifecycleStage["name"];
   /** The highest risk any reviewer gave, once review passed. The merge gate reads it. */
   risk?: "low" | "medium" | "high";
   /** Why a reviewer was overruled, or that you opened the PR past one. Holds the PR for you. */
@@ -85,11 +88,35 @@ export type Task = {
   gate?: GateEvidence;
   /** The check that failed last. */
   failure?: CheckFailure;
-  /** Tokens used, by stage or build step: research, design, implement, review. Saved with the task, so they survive a restart. */
+  /** Tokens used, by stage name. Saved with the task, so they survive a restart. */
   tokens?: Record<string, Tokens>;
-  /** What ran each stage or build step, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
+  /** What ran each stage, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
   models?: Record<string, string[]>;
 };
+
+/** The task's stages: the ones it started with, else the workflow's for a task that saved none. */
+export function lifecycleOf(task: Pick<Task, "lifecycle">, workflow: { lifecycle: LifecycleStage[] }): LifecycleStage[] {
+  return task.lifecycle ?? workflow.lifecycle;
+}
+
+/** Reads a task saved when the build stage was called implement. No count is lost. */
+function renamed(t: Task): Task {
+  if (t.step === "implement") t.step = "build";
+  const old = t.tokens?.implement;
+  if (old) {
+    const had = t.tokens!.build;
+    t.tokens!.build = had
+      ? { input: had.input + old.input, output: had.output + old.output, cacheRead: had.cacheRead + old.cacheRead, cacheWrite: (had.cacheWrite ?? 0) + (old.cacheWrite ?? 0) }
+      : old;
+    delete t.tokens!.implement;
+  }
+  const labels = t.models?.implement;
+  if (labels) {
+    t.models!.build = [...new Set([...labels, ...(t.models!.build ?? [])])];
+    delete t.models!.implement;
+  }
+  return t;
+}
 
 /** What counts toward a budget: input, cache writes and output (thought tokens included). Never cache reads. */
 export function counted(x: Tokens): number {
@@ -120,7 +147,7 @@ export class TaskStore {
     // One read of the whole file. Bun.file can read a length it found before a save replaced the file, and cut the JSON short.
     const text = await readFile(join(this.dir(id), "task.json"), "utf8").catch((e) => { if (e?.code === "ENOENT") return undefined; throw e; });
     if (text === undefined) return undefined;
-    const t: Task = JSON.parse(text);
+    const t = renamed(JSON.parse(text));
     // Before "dropped" existed, a dropped task was saved as done with a note saying so.
     if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
     return t;
@@ -236,7 +263,7 @@ export class TaskStore {
   /** Saves a task's token counts at once, leaving the rest of what's saved alone. */
   keepTokens(task: Task) {
     let saved: Task;
-    try { saved = JSON.parse(readFileSync(join(this.dir(task.id), "task.json"), "utf8")); } catch { return; }
+    try { saved = renamed(JSON.parse(readFileSync(join(this.dir(task.id), "task.json"), "utf8"))); } catch { return; }
     for (const [step, t] of Object.entries(task.tokens ?? {})) {
       const had = ((saved.tokens ??= {})[step] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
       had.input = Math.max(had.input, t.input);

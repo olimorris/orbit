@@ -63,7 +63,8 @@ const cases: [TaskStatus, Partial<Task>, string][] = [
   ["queued", {}, "queued"],
   ["queued", { after: ["T2", "T3"] }, "queued after T2, T3"],
   ["working", {}, "working in build"],
-  ["working", { step: "implement" }, "working in build (implement)"],
+  ["working", { step: "build" }, "working in build"],
+  ["working", { step: "research" }, "working in build (research)"],
   ["needs-you", {}, "waiting on you"],
   ["blocked", {}, "blocked"],
   ["blocked", { note: "checks failed" }, "blocked: checks failed"],
@@ -112,7 +113,7 @@ test("a build stage heading names the steps that handed in, and the latest line 
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 6),
     ev({ kind: "result", stage: "build", role: "implement", text: "i" }, 7),
   ];
-  const tokens = { research: tok(1000), design: tok(2000), implement: tok(30_000) };
+  const tokens = { research: tok(1000), design: tok(2000), build: tok(30_000) };
   expect(stageParts(events, tokens)).toEqual([
     ["build", ["research, design, implement"]],
     ["review", []],
@@ -154,7 +155,7 @@ test("an engine note sent as a move is its own line, and never a round or the la
     ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 5),
     ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
   ];
-  const items = threadItems(events, [], [], undefined, true, { implement: tok(4000) });
+  const items = threadItems(events, [], [], undefined, true, { build: tok(4000) });
   expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "outcome"]);
   expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
   // The build line keeps its tokens and has no round, and the note doesn't take the review's results.

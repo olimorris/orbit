@@ -91,7 +91,7 @@ function standing(task: Task): string {
   const note = task.note?.trim();
   switch (task.status) {
     case "queued": return task.after?.length ? "queued after " + task.after.join(", ") : "queued";
-    case "working": return "working in " + task.stage + (task.step ? ` (${task.step})` : "");
+    case "working": return "working in " + task.stage + (task.step && task.step !== task.stage ? ` (${task.step})` : "");
     case "needs-you": return "waiting on you";
     case "blocked": return note ? "blocked: " + note : "blocked";
     case "done": return task.pr ? "done PR " + task.pr : "done";

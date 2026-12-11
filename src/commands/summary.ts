@@ -1,11 +1,12 @@
 import { $ } from "bun";
 import { combine, type Verdict } from "../tasks/review.ts";
 import { allMerges, type MergeRecord } from "../merge/record.ts";
-import { counted, spent, TaskStore, type Task, type Tokens } from "../tasks/store.ts";
+import { defaultWorkflow, loadWorkflow, type Workflow } from "../config/workflow.ts";
+import { counted, lifecycleOf, spent, TaskStore, type Task, type Tokens } from "../tasks/store.ts";
 
 /** One PR (or finished branch) waiting for you to review. */
 export type Ready = { task: Task; risk?: Verdict["risk"]; /** Lines added plus removed. */ size?: number; stackedOn?: string };
-export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens };
+export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens; /** Orders the stages of a task that saved none of its own. */ workflow?: Pick<Workflow, "lifecycle"> };
 
 const RISK = { low: 0, medium: 1, high: 2 } as const;
 
@@ -55,7 +56,9 @@ export async function gather(repo: string, store = new TaskStore(repo)): Promise
     else if (t.status === "needs-you") waiting.push(t);
     else if (t.status !== "done") running.push(t);
   }
-  return { ready, blocked, waiting, running, tasks, merged, orchestrator: await store.orchestratorTokens() };
+  // A workflow.yaml that won't read mustn't cost you the summary.
+  const workflow = await loadWorkflow(repo).catch(() => defaultWorkflow);
+  return { ready, blocked, waiting, running, tasks, merged, orchestrator: await store.orchestratorTokens(), workflow };
 }
 
 export const short = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, "") + "k" : (n / 1e6).toFixed(1) + "M");
@@ -93,8 +96,11 @@ export function renderSummary(s: SummaryInput, opts: { colour?: boolean } = {}):
   out.push("", bold("Tokens"));
   const rows = s.tasks.filter((t) => t.tokens && Object.keys(t.tokens).length);
   for (const t of rows) {
-    const steps = Object.entries(t.tokens!).map(([k, x]) => `${k} ${short(counted(x))}`).join(", ");
-    out.push(`  ${t.id} ${short(spent(t))}${cacheOf(t) ? dim(` (+${short(cacheOf(t))} cache reads)`) : ""}  ${dim(steps)}`);
+    const names = lifecycleOf(t, s.workflow ?? defaultWorkflow).map((stage) => stage.name);
+    // A count under a name the list doesn't have, such as research since removed, goes last.
+    const at = (name: string) => (names.includes(name) ? names.indexOf(name) : names.length);
+    const stages = Object.entries(t.tokens!).sort(([a], [b]) => at(a) - at(b)).map(([k, x]) => `${k} ${short(counted(x))}`).join(", ");
+    out.push(`  ${t.id} ${short(spent(t))}${cacheOf(t) ? dim(` (+${short(cacheOf(t))} cache reads)`) : ""}  ${dim(stages)}`);
   }
   if (orch) out.push(`  Orchestrator ${short(counted(orch))}${orch.cacheRead ? dim(` (+${short(orch.cacheRead)} cache reads)`) : ""}`);
   if (!rows.length && !orch) out.push("  None recorded.");

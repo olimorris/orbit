@@ -189,7 +189,7 @@ test("a worker mid first build: replayed events aren't counted twice, and the pu
   await until(() => sup.held.some((h) => h.meta.role === "review"));
   const saved = (await next.store.load("T1"))!;
   expect(saved.parked).toBeUndefined();
-  expect(saved.tokens!.implement).toMatchObject({ input: 101, output: 20 });
+  expect(saved.tokens!.build).toMatchObject({ input: 101, output: 20 });
   expect(await $`git show ${saved.branch}:a.txt`.cwd(repo).text()).toBe("2\n");
 });
 
