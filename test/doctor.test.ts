@@ -59,7 +59,7 @@ test("doctor says whether keep-awake is on, off or unsupported here", async () =
     expect(await line(true)).toEqual([expect.objectContaining({ ok: true, group: "Config", detail: expect.stringMatching(/^on /) })]);
     expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Ratchet can't keep this machine awake" })]);
     await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
-    for (const able of [true, false]) expect(await line(able)).toEqual([expect.objectContaining({ ok: true, detail: expect.stringMatching(/^off /) })]);
+    for (const able of [true, false]) expect(await line(able)).toEqual([expect.objectContaining({ ok: true, detail: "off · the machine may sleep while a task works" })]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

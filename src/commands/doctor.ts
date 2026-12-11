@@ -141,7 +141,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   group = "Config";
   if (keepAwake !== undefined) {
     const unable = keepAwake && !awake;
-    add(unable ? "warn" : true, "Keep awake", `${keepAwake ? "on" : "off"} · ${unable ? "Ratchet can't keep this machine awake" : "keeping the Mac awake while a task works"}`,
+    add(unable ? "warn" : true, "Keep awake", !keepAwake ? "off · the machine may sleep while a task works" : unable ? "on · Ratchet can't keep this machine awake" : "on · keeping the Mac awake while a task works",
       unable ? "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep." : undefined);
   }
   const problems = await checkConfig(repo, home);
