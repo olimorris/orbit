@@ -3,7 +3,7 @@ import { $ } from "bun";
 import * as git from "../tasks/git.ts";
 import { log, logError } from "../log.ts";
 import { combine, latestVerdicts, trim, verdictText, type Verdict } from "../tasks/review.ts";
-import type { Workflow } from "../config/workflow.ts";
+import { taskLifecycle, type Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
 import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
@@ -50,7 +50,7 @@ export type MergeDeps = {
   store: TaskStore;
   moves: Moves;
   forge: Forge;
-  workflow: Pick<Workflow, "merge" | "commits">;
+  workflow: Workflow;
   on: Pick<Listener, "notice" | "thread" | "answered">;
   /** How long to wait for checks and for GitHub's mergeable answer, and how often to look. */
   checkWait?: { total: number; every: number };
@@ -365,7 +365,7 @@ export class MergeStage {
   private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
     let changed: Change[] | undefined;
     const attempt = async (head?: string) => attemptMerge({
-      repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.d.workflow.merge, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
+      repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.policy(task), lifecycle: task.lifecycleName, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
       // A PR no reviewer gave a verdict on is held for you.
       reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
       changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
@@ -407,9 +407,14 @@ export class MergeStage {
     return fix && fix.id !== task.id ? { task: fix.id, why: `Waiting for ${fix.id}, which fixes the broken main` } : undefined;
   }
 
+  /** The merge policy of the task's own lifecycle. Undefined when no lifecycle has its name. */
+  private policy(task: Task) {
+    return taskLifecycle(this.d.workflow, task.lifecycleName)?.merge;
+  }
+
   /** Reruns the PR's failed required checks, up to merge.checkRetries for its head. spent: the reruns ran out. */
   private async rerun(task: Task, result: Attempt, attempt: (head?: string) => Promise<Attempt>): Promise<{ result: Attempt; spent: boolean }> {
-    const retries = this.d.workflow.merge.checkRetries;
+    const retries = this.policy(task)?.checkRetries ?? 0;
     for (;;) {
       const failed = failedChecks(result);
       if (!failed) return { result, spent: false };

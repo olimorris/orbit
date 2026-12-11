@@ -3,12 +3,12 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultWorkflow } from "../src/config/workflow.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { Card, Listener } from "../src/tasks/engine.ts";
 import { Moves, cardKind } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
-import type { MergeConfig } from "../src/merge/gate.ts";
+import { reasonText, tryText, type MergeConfig } from "../src/merge/gate.ts";
 import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
@@ -36,6 +36,9 @@ async function repoAtMerge() {
 
 type Setup = {
   merge?: Partial<MergeConfig>;
+  /** Named lifecycles, each by its merge policy over the one above, and the one T1 saved. */
+  lifecycles?: Record<string, Partial<MergeConfig>>;
+  lifecycleName?: string;
   /** ci's state on the PR, given the reruns so far. */
   ci?: (reruns: number) => "pass" | "fail";
   /** ci's state on main. Unset, the forge can't read main's checks. */
@@ -43,6 +46,16 @@ type Setup = {
   view?: (pr: string) => Partial<PrView>;
   unconflict?: (task: Task) => Promise<string | undefined>;
 };
+
+/** Built by hand: loading lifecycles: is still refused. */
+function workflowFor(o: Setup): Workflow {
+  const merge: MergeConfig = { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge };
+  if (!o.lifecycles) return { ...defaultWorkflow, merge };
+  const stages = (policy: MergeConfig) => defaultWorkflow.lifecycle.map((s) => (s.kind === "merge" ? { ...s, policy } : s));
+  const lifecycles = Object.fromEntries(Object.entries(o.lifecycles).map(([name, own]) => [name, { when: name, stages: stages({ ...merge, ...own }) }]));
+  // The repo-wide policy lets everything through, so a test fails if the gate reads it.
+  return { ...defaultWorkflow, merge, lifecycles, defaultLifecycle: Object.keys(lifecycles)[0] };
+}
 
 async function setup(o: Setup = {}) {
   const { repo, base } = await repoAtMerge();
@@ -103,10 +116,10 @@ async function setup(o: Setup = {}) {
   reload.atMerge = (id) => { registered.atMerge.push(id); atMerge(id); };
   const stage = new MergeStage({
     repo, store, moves, forge, on, rebase, work, checkWait: { total: 0, every: 1 },
-    workflow: { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge } },
+    workflow: workflowFor(o),
     reload,
   });
-  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low" };
+  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low", ...(o.lifecycleName ? { lifecycleName: o.lifecycleName } : {}) };
   await store.save(task);
   // The reviewers passed it: a PR with no verdict is held.
   await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
@@ -272,4 +285,59 @@ test("a failure blocks the task at merge, and leaves no reload waiting", async (
   expect(await h.load()).toMatchObject({ stage: "merge", status: "blocked" });
   expect((await h.load()).note).toStartWith("Couldn't update the PR.");
   expect(h.reload.count()).toBe(0);
+});
+
+const two = { bugfix: { maxRisk: "low" }, feature: { maxRisk: "none" } } as const;
+
+test("each task is gated on its own lifecycle's merge policy", async () => {
+  const bugfix = await setup({ lifecycles: two, lifecycleName: "bugfix" });
+  await bugfix.stage.run(bugfix.task);
+  expect(bugfix.calls.merged).toEqual([PR]);
+
+  const feature = await setup({ lifecycles: two, lifecycleName: "feature" });
+  await feature.stage.run(feature.task);
+  expect(feature.calls.merged).toEqual([]);
+  expect((await feature.load()).gate?.reasons).toEqual([{ why: "user-merges" }]);
+});
+
+for (const [what, o, name] of [
+  ["a name no lifecycle has", { lifecycles: two, lifecycleName: "chore" }, "chore"],
+  ["a name in a repo without lifecycles:", { lifecycleName: "bugfix" }, "bugfix"],
+  ["no name in a repo with lifecycles:", { lifecycles: two }, undefined],
+] as const) {
+  test(`${what} holds the PR, and your approval still merges it`, async () => {
+    const h = await setup({ ...o, ci: () => "fail" });
+    await h.stage.run(h.task);
+    expect(h.calls).toMatchObject({ merged: [], reruns: 0 });
+    const reason = { why: "no-lifecycle" as const, ...(name ? { name } : {}) };
+    expect(await h.load()).toMatchObject({ status: "needs-you", gate: { reasons: [reason] } });
+    expect(reasonText(reason)).toContain(name ? `"${name}"` : "names no lifecycle");
+    expect(tryText(reason)).toStartWith("Merge it yourself, or put ");
+    const message = mergeCards(h.cards).at(-1)!.summary;
+    expect(message).toContain("- " + reasonText(reason));
+    expect(message).toContain("- " + tryText(reason));
+
+    await h.stage.run(await h.load(), { why: "approved" });
+    expect(h.calls.merged).toEqual([PR]);
+    expect((await h.load()).status).toBe("done");
+  });
+}
+
+test("failed checks are rerun as often as the task's lifecycle says", async () => {
+  const h = await setup({ lifecycles: { bugfix: { checkRetries: 0 }, feature: { checkRetries: 2 } }, lifecycleName: "feature", ci: () => "fail" });
+  await h.stage.run(h.task);
+  expect(h.calls.reruns).toBe(2);
+});
+
+test("perRun counts the gate's merges from every lifecycle together", async () => {
+  const h = await setup({ lifecycles: { bugfix: { perRun: 1 }, feature: { perRun: 1 } }, lifecycleName: "bugfix" });
+  await h.stage.run(h.task);
+  expect(h.calls.merged).toEqual([PR]);
+
+  const other: Task = { ...h.task, id: "T2", stage: "merge", status: "working", pr: "https://example.test/pr/2", lifecycleName: "feature" };
+  await h.store.save(other);
+  await h.store.write("T2", "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
+  await h.stage.run(other);
+  expect(h.calls.merged).toEqual([PR]);
+  expect((await h.load("T2")).gate?.reasons).toEqual([{ why: "quota-reached", merged: 1, max: 1 }]);
 });

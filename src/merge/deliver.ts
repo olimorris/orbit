@@ -15,7 +15,10 @@ export type AttemptInput = {
   pr: string;
   /** The branch the PR targets, when GitHub's answer doesn't say. */
   base?: string;
-  merge: MergeConfig;
+  /** The policy of the task's lifecycle. Undefined when no lifecycle has its name, which holds the PR. */
+  merge: MergeConfig | undefined;
+  /** The lifecycle name the task saved, for the hold's message. */
+  lifecycle?: string;
   forge: Forge;
   risk?: Risk;
   overruled?: string;
@@ -66,7 +69,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (o.byUser) {
     // A new head's required checks start again, and GitHub refuses the merge until they finish.
     if (o.head) {
-      const required = o.merge.required ?? (await o.forge.required(o.repo, await baseOf(o, view))) ?? [];
+      const required = o.merge?.required ?? (await o.forge.required(o.repo, await baseOf(o, view))) ?? [];
       for (let waited = 0; waited < wait.total; waited += wait.every) {
         const unsettled = required.filter((n) => (view!.checks.find((c) => c.name === n)?.state ?? "pending") === "pending");
         if (!unsettled.length) break;
@@ -79,13 +82,20 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     const approved = view;
     return inTurn(() => finish(o, approved, "user"));
   }
+  const merge = o.merge;
+  // With no policy to follow, the PR is yours. What else you should know before merging it is named too.
+  if (!merge) return hold(o, [
+    { why: "no-lifecycle", name: o.lifecycle },
+    ...(o.overruled ? [{ why: "overruled" as const, note: o.overruled }] : []),
+    ...(o.reviewed ? [] : [{ why: "no-review" as const }]),
+  ]);
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
-  if (o.merge.maxRisk === "none" || o.merge.problem) {
-    const g = mergeGate({ merge: o.merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, checks: [], now: now() });
+  if (merge.maxRisk === "none" || merge.problem) {
+    const g = mergeGate({ merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, checks: [], now: now() });
     return hold(o, g.verdict === "hold" ? g.reasons : []);
   }
   const base = await baseOf(o, view);
-  const required = o.merge.required ?? (await o.forge.required(o.repo, base));
+  const required = merge.required ?? (await o.forge.required(o.repo, base));
   // Checks that haven't started or finished get time, so a PR isn't held only because CI is slow.
   for (let waited = 0; ; waited += wait.every) {
     const unsettled = [...new Set([
@@ -102,7 +112,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const settled = view;
   return inTurn(async () => {
     const gate = mergeGate({
-      merge: o.merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, changes: await o.changes(),
+      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
     if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);

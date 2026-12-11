@@ -167,8 +167,8 @@ function writtenLifecycle(raw: unknown, fallback: Agent): Stage[] {
 }
 
 /**
- * A written lifecycle, with the fields stages: would have set read from it. The merge gate reads merge, and doctor and
- * the thread header read the roles. Each task runs from the stage list itself.
+ * A written lifecycle, with the fields stages: would have set read from it. The merge gate and the thread header read these
+ * through taskLifecycle, and doctor reads the roles. Each task runs from the stage list itself.
  */
 function fromLifecycle(w: Omit<Workflow, "lifecycle">, lifecycle: Stage[]): Workflow {
   const of = <K extends Stage["kind"]>(kind: K) => lifecycle.filter((s): s is Stage & { kind: K } => s.kind === kind);
@@ -185,6 +185,26 @@ function fromLifecycle(w: Omit<Workflow, "lifecycle">, lifecycle: Stage[]): Work
     maxReviews: reviews[0]?.maxReviews ?? w.maxReviews,
     merge: merge?.policy ?? defaultMerge,
   };
+}
+
+/** What a task's lifecycle gives the code that runs after planning: its stages, merge policy and roles. */
+export type TaskLifecycle = Pick<Workflow, "spec" | "implement" | "reviewers" | "merge"> & { stages: Stage[] };
+
+/**
+ * The lifecycle a task saved the name of, as the config is now (ADR 0025). A task in a repo without lifecycles: has no
+ * name. Nothing when no lifecycle matches: another one's rules never stand in.
+ */
+export function taskLifecycle(w: Workflow, name: string | undefined): TaskLifecycle | undefined {
+  let found: Workflow;
+  if (!w.lifecycles) {
+    if (name !== undefined) return undefined;
+    found = w;
+  } else {
+    if (name === undefined || !Object.hasOwn(w.lifecycles, name)) return undefined;
+    found = fromLifecycle(w, w.lifecycles[name]!.stages);
+  }
+  const { lifecycle: stages, spec, implement, reviewers, merge } = found;
+  return { stages, spec, implement, reviewers, merge };
 }
 
 /** The lifecycles: block, by name. What breaks a rule is left to namedLifecycleProblems to report. */
