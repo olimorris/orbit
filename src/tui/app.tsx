@@ -351,7 +351,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
         )}
       </Match>
       <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
-        {(it) => <Md text={it().text} width={props.width} marginTop={gap()} streaming={props.entry.at === s.items.length - 1 && s.busy} />}
+        {(it) => <Md text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => <text fg={colour.needsYou} marginTop={gap()}>{"⚠ " + it().text}</text>}

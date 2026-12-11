@@ -2722,6 +2722,7 @@ test("a reply's tokens show once, on the last section of its turn", async () => 
   t.model.setBusy(true);
   t.model.stream("First.");
   t.model.notice("T1 started");
+  t.model.tool("a", "Read a.ts", "completed");
   t.model.stream("Second.");
   t.model.replyTokens(41_800);
   t.model.setBusy(false);
@@ -2730,6 +2731,55 @@ test("a reply's tokens show once, on the last section of its turn", async () => 
   expect(heads).toHaveLength(2);
   expect(heads[0]).not.toContain("tokens");
   expect(heads[1]).toContain("42k tokens");
+});
+
+test("a record, notice or warning that lands mid-reply goes below the reply, which keeps every line under its heading", async () => {
+  const t = await chat();
+  const para = (i: number) => `Paragraph ${i}: pressing a letter sends it as your reply.`;
+  const text = Array.from({ length: 40 }, (_, i) => para(i)).join("\n\n");
+  // Cut mid-word, as a streamed chunk can be.
+  const cut = text.indexOf(para(30)) + "Paragraph 30: press".length;
+  t.model.say("go");
+  t.model.setBusy(true);
+  t.model.stream(text.slice(0, cut));
+  await settle(t);
+  t.model.record("yes", "You approved T1's spec");
+  t.model.notice("T1 started");
+  t.model.warn("a warning");
+  const before = Date.now();
+  await Bun.sleep(2);
+  t.model.stream(text.slice(cut));
+  // Headless reads get the reply again, since it grew.
+  expect(t.model.chatSince(before).map((x) => x.kind)).toEqual(["orchestrator"]);
+  t.model.setBusy(false);
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain(para(0));
+  const lines = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trim());
+  for (let i = 0; i < 100; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  for (let i = 0; i < 100 && !lines().some((l) => l.startsWith("ORCHESTRATOR")); i++) await t.mockMouse.scroll(20, 5, "down");
+  const head = lines().findIndex((l) => l.startsWith("ORCHESTRATOR"));
+  expect(lines()[head + 1]).toBe(para(0));
+  const seen: string[] = [];
+  for (let i = 0; i < 100; i++) {
+    for (const l of lines()) if (l && !seen.includes(l)) seen.push(l);
+    await t.mockMouse.scroll(20, 5, "down");
+    await settle(t);
+  }
+  expect(seen.filter((l) => l.startsWith("Paragraph"))).toEqual(Array.from({ length: 40 }, (_, i) => para(i)));
+  // Scrolled to the bottom: what landed mid-reply is below its last line.
+  expect(lines().join("\n")).toMatch(/Paragraph 39.*\n\nRATCHET.*\n.*You approved T1's spec\n.*T1 started\n.*a warning/);
+});
+
+test("a new turn's reply doesn't join the last one across a notice", async () => {
+  const t = await chat();
+  t.model.setBusy(true);
+  t.model.stream("First.");
+  t.model.setBusy(false);
+  t.model.notice("T1 started");
+  t.model.setBusy(true);
+  t.model.stream("Second.");
+  expect(t.model.state.items.map((x) => x.kind)).toEqual(["orchestrator", "notice", "orchestrator"]);
 });
 
 test("the chat records your answers in plain words, naming the task", async () => {

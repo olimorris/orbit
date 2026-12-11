@@ -276,9 +276,9 @@ test("the chat comes back after a reload during a turn, with nothing shown twice
   const second = supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed);
   second.client.welcome.changed = ["src/log.ts"];
   const b = await start(dir, second);
-  // The start's own notice follows the restored chat, and only the text that's new is added.
-  expect(items(b).slice(0, before.length)).toEqual(before);
-  expect(items(b).slice(before.length)).toMatchObject([{ kind: "notice", tone: "bad" }, { kind: "orchestrator", text: "Found it." }]);
+  // The start's own notice follows the restored chat. Only the text that's new is added, to the reply still in hand.
+  expect(items(b).slice(0, before.length)).toEqual([...before.slice(0, -1), { ...before.at(-1), text: "Nearly. Found it." }]);
+  expect(items(b).slice(before.length)).toMatchObject([{ kind: "notice", tone: "bad" }]);
   // The turn in hand keeps its number, and the next one gets its own.
   second.event({ kind: "tool", id: "b", title: "Grep", status: "completed" });
   second.turnEnd("t1");
