@@ -2602,10 +2602,10 @@ test("a plan question is saved in a file, refused twice, and shows on a fresh en
 
   const next = harness(repo, fakeAgents({ write: [] }));
   const shown: string[] = [];
-  const planned = (next.engine as unknown as { on: { plan?: (m: { taskId: string; summary: string }) => void } }).on;
-  planned.plan = (m) => shown.push(`${m.taskId}: ${m.summary.split("\n")[0]}`);
+  const planned = (next.engine as unknown as { on: { plan?: (q: { text: string }) => void } }).on;
+  planned.plan = (q) => shown.push(q.text.split("\n")[0]!);
   await next.engine.resume();
-  expect(shown).toEqual(["Plan: Ship it as one feature?"]);
+  expect(shown).toEqual(["Ship it as one feature?"]);
   expect(() => next.engine.askPlan("Another?", ["x", "y"])).toThrow("Ship it as one feature?");
   expect(next.engine.planAnswered()?.text).toContain("b) two");
   expect(await Bun.file(file).exists()).toBe(false);

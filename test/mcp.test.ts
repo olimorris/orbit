@@ -321,7 +321,8 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   const ask = async (extra: object) => (await rpc("tools/call", { name: "ask_user", arguments: { question: "One PR or two?", options: ["one", "two"], ...extra } })).result;
   const schema = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "ask_user");
   expect(schema.inputSchema.required).toEqual(["question", "options"]);
-  expect(schema.description).toContain("Needs you");
+  expect(schema.description).not.toContain("Needs you");
+  expect(schema.description).toContain("shows the question, options and recommendation in the chat");
 
   const missing = await ask({ id: "T9" });
   expect(missing.isError).toBe(true);
@@ -330,8 +331,8 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
 
   const asked = await ask({});
   expect(asked.isError).toBeUndefined();
-  expect(asked.content[0].text).toContain("Needs you");
-  expect(asked.content[0].text).toContain("one line");
+  expect(asked.content[0].text).not.toContain("Needs you");
+  expect(asked.content[0].text).toContain("show in the chat, so don't repeat them");
   expect(store.planQuestion()!.text).toBe("One PR or two?\na) one\nb) two");
 
   const again = await ask({ question: "And the name?" });

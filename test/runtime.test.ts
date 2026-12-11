@@ -420,18 +420,22 @@ test("/new is refused while the orchestrator is busy, while reloading and in the
   expect(a.isClosed()).toBe(false);
 });
 
-test("a plan question survives a restart, and its answer goes to the orchestrator as one turn", async () => {
+const questions = (r: Runtime) => r.model.state.items.filter((i) => i.kind === "question");
+
+test("a plan question survives a restart, and your next chat message answers it as one turn", async () => {
   const dir = await repo();
   const first = await start(dir, undefined, async () => agent().session);
   first.engine.askPlan("One PR or two?", ["one", "two"]);
-  expect(first.model.state.plan?.summary).toBe("One PR or two?\na) one\nb) two");
+  expect(first.model.state.plan?.text).toBe("One PR or two?\na) one\nb) two");
+  expect(questions(first)).toHaveLength(1);
   first.stop();
 
   const a = agent();
   let event: (e: ClientEvent) => void = () => {};
   const r = await start(dir, undefined, async (o) => { event = o.onEvent; return a.session; });
   await until(() => r.model.state.plan);
-  const sent = r.userReply("Plan", "b, but keep the old flag");
+  expect(questions(r)).toHaveLength(1);
+  const said = r.say("b, but keep the old flag");
   expect(r.model.state.plan).toBeUndefined();
   expect(new TaskStore(dir).planQuestion()).toBeUndefined();
   await until(() => a.prompts.length === 1);
@@ -439,10 +443,64 @@ test("a plan question survives a restart, and its answer goes to the orchestrato
   expect(a.prompts[0]).toContain("One PR or two?\na) one\nb) two");
   event({ kind: "text", text: "Two it is." });
   a.end();
-  expect(await sent).toEqual({ to: "orchestrator", sent: true, text: "Two it is." });
+  expect(await said).toBe("Two it is.");
   expect(chat(r)).toEqual(["Two it is."]);
-  expect(r.model.state.items.some((i) => i.kind === "you" && i.text === 'Re "One PR or two?": b, but keep the old flag')).toBe(true);
+  expect(r.model.state.items.some((i) => i.kind === "you" && i.text === "b, but keep the old flag")).toBe(true);
   expect(existsSync(join(dir, ".ratchet/state/tasks"))).toBe(false);
-  expect((await r.userReply("Plan", "a")).sent).toBe(false);
-  expect(a.prompts.length).toBe(1);
+
+  // With none open, a message is an ordinary one.
+  void r.say("a");
+  await until(() => a.prompts.length === 2);
+  expect(a.prompts[1]).toBe("a");
+  a.end();
+});
+
+test("an agent's slash command runs as usual while a plan question is open", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  r.model.setCommands([{ name: "compact", desc: "" }]);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  void r.say("/compact");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toBe("/compact");
+  expect(r.model.state.plan).toBeDefined();
+  expect(new TaskStore(dir).planQuestion()).toBeDefined();
+  a.end();
+});
+
+test("after a reload the restored chat shows the plan question once, and the next message answers it", async () => {
+  const dir = await repo();
+  const first = await start(dir, supervisor([orchestratorSession]));
+  first.engine.askPlan("One PR or two?", ["one", "two"]);
+  await first.reload();
+  first.stop();
+
+  const next = supervisor([orchestratorSession]);
+  const r = await start(dir, next);
+  await until(() => r.model.state.plan);
+  expect(questions(r)).toHaveLength(1);
+  void r.say("b");
+  expect(r.model.state.plan).toBeUndefined();
+  await until(() => next.prompts.length === 1);
+  expect(next.prompts[0]).toContain("[The user answered your plan question]\nb\n\n");
+});
+
+test("a plan question stays in the chat when the saved chat is dropped with its session", async () => {
+  const dir = await repo();
+  const first = await start(dir, supervisor([orchestratorSession]));
+  first.engine.askPlan("One PR or two?", ["one", "two"]);
+  await first.reload();
+  first.stop();
+
+  const sup = supervisor([orchestratorSession]);
+  let fail = () => {};
+  sup.client.setMeta = () => new Promise<void>((_, reject) => { fail = () => reject(new Error("gone")); });
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup.client });
+  running.push(r);
+  // The question is back before the session turns out to be gone.
+  await until(() => r.model.state.plan);
+  fail();
+  await r.ready;
+  expect(questions(r)).toHaveLength(1);
 });

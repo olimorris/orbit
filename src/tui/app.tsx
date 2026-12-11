@@ -9,15 +9,15 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, planEntry, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
-import { PLAN, isQuestion, type Choice } from "../tasks/thread.ts";
+import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, PlanView, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -310,7 +310,7 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
 
 /** Who says a chat item: you (your messages and ! commands), the orchestrator (its words and tool calls) or Ratchet (its notices, warnings and the records of your answers). */
 export type Speaker = "you" | "orchestrator" | "ratchet";
-const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "tool" ? "orchestrator" : "ratchet");
+const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "question" || kind === "tool" ? "orchestrator" : "ratchet");
 const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", ratchet: "RATCHET" };
 const speakerColour = (who: Speaker) => (who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim);
 
@@ -328,6 +328,16 @@ export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: Cha
 
 /** A line of its own in a section, with no gap between it and the one before when that's one too. */
 const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "warning";
+
+/** The orchestrator's question about the plan, on a rail. While it waits on you the rail and the ◆ are the Needs you colour. */
+function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number }) {
+  return (
+    <box flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
+      <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? "◆ Plan question" : "Plan question"}</text>
+      <Md text={props.text} width={props.width - 2} />
+    </box>
+  );
+}
 
 /** One thing said in a chat section. */
 function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number }) {
@@ -354,6 +364,9 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
       </Match>
       <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
         {(it) => <Md text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} />}
+      </Match>
+      <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
+        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => <text fg={colour.needsYou} marginTop={gap()}>{"⚠ " + it().text}</text>}
@@ -806,16 +819,13 @@ export function App(props: AppProps) {
   const asks = () => {
     const out: Record<string, string> = {};
     for (const x of m.waiting()) { const t = s.tasks.find((t) => t.id === x.taskId); if (t && !(t.id in out)) out[t.id] = askOf(t, x); }
-    if (s.plan) out[PLAN] = "question for you";
     return out;
   };
   /** The rail's selection: the open thread's task in Tasks, the one you moved to on the chat while the rail has focus. */
   const railSelected = () => (s.screen === "tasks" ? s.thread : railFocused() ? current() : undefined);
   /** A click on a task opens it. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
-  const openedTask = () => (listing() || s.thread === PLAN ? undefined : s.tasks.find((t) => t.id === s.thread));
-  /** The plan question, while it's what the Tasks tab has open. */
-  const openedPlan = () => (!listing() && s.thread === PLAN ? s.plan : undefined);
+  const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
   // A folded task has no row in the list, so it has no position.
   const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
@@ -876,8 +886,7 @@ export function App(props: AppProps) {
   const sendReply = (id: string, text: string, images?: Image[]) => {
     props.onReply?.(id, text, images);
     m.setReplying(false);
-    // Answering the plan question closes its view, and its scrollbox with it.
-    if (!threadScroll?.isDestroyed) threadScroll?.scrollTo(Infinity);
+    threadScroll?.scrollTo(Infinity);
   };
   /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
@@ -999,8 +1008,8 @@ export function App(props: AppProps) {
   const [spin, setSpin] = createSignal(0);
   const spinTimer = setInterval(() => { if (counts().worked || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
-  // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
-  const replyLabel = () => (s.screen !== "tasks" ? "" : openedPlan() ? " reply to the orchestrator " : openedTask() ? ` reply to ${openedTask()!.id} ` : "");
+  // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
+  const replyLabel = () => (s.screen === "chat" ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ` reply to ${openedTask()!.id} ` : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
@@ -1043,7 +1052,6 @@ export function App(props: AppProps) {
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
-                <Show when={!openedPlan()} fallback={<PlanView message={openedPlan()!} width={chatWidth()} ref={(el) => (threadScroll = el)} />}>
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
                     <>
@@ -1053,7 +1061,6 @@ export function App(props: AppProps) {
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                     </>
                   )}
-                </Show>
                 </Show>
               </box>
               <Show when={openedTask()}>
@@ -1067,7 +1074,7 @@ export function App(props: AppProps) {
                   </Show>
                 )}
               </Show>
-              <AnswerKeys message={m.current()} task={openedPlan() ? planEntry(openedPlan()!) : openedTask()} width={chatWidth()} />
+              <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} />
             </Show>
           }>
             <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
@@ -1106,7 +1113,7 @@ export function App(props: AppProps) {
             {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
             <box flexDirection="row" height={1} flexShrink={0}>
               <Show when={replyLabel()}>
-                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying ? colour.needsYou : colour.dim} />
+                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || s.screen === "chat" ? colour.needsYou : colour.dim} />
               </Show>
               <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
             </box>

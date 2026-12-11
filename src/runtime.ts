@@ -17,7 +17,7 @@ import type { AgentRef, FoundIssues, ReviewNits } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
-import { PLAN, isQuestion, type Choice } from "./tasks/thread.ts";
+import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
@@ -544,8 +544,23 @@ export async function startRuntime(opts: {
       : undefined;
   };
 
+  /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
+  const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
+    // Refused before it's recorded, so the question stays open.
+    if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (images?.length && orchestrator && !orchestrator.images) { noImages(); return ""; }
+    const about = model.answerPlan(text)!;
+    log("tui", "plan_answer", { message: about.id });
+    if (!opts.demo) engine.planAnswered();
+    setBusy(true);
+    return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
+  };
+
   /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
   const say = (text: string, images?: Image[]) => {
+    const command = !!agentCommand(text, model.state.commands);
+    // While a plan question is open, your message answers it. An agent command runs as usual.
+    if (model.state.plan && !command) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
     if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
@@ -553,23 +568,8 @@ export async function startRuntime(opts: {
     model.say(text);
     setBusy(true);
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
-    if (agentCommand(text, model.state.commands)) return turn(text, undefined, images, true);
+    if (command) return turn(text, undefined, images, true);
     return turn(model.withShell(text), undefined, images);
-  };
-
-  /** Sends your answer to the plan question to the orchestrator, which answers in the chat. */
-  const answerPlan = async (text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
-    const refused: Routed = { to: "orchestrator", sent: false, text: "" };
-    // Refused before it's recorded, so the question stays open.
-    if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return refused; }
-    if (images?.length && orchestrator && !orchestrator.images) { noImages(); return refused; }
-    const about = record();
-    if (!about) { model.notice("There's no open plan question, so the orchestrator didn't get that."); return refused; }
-    log("tui", "plan_answer", { message: about.id });
-    if (!opts.demo) engine.planAnswered();
-    setBusy(true);
-    const said = await turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.summary}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
-    return { to: "orchestrator", sent: true, text: said };
   };
 
   /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
@@ -711,8 +711,7 @@ export async function startRuntime(opts: {
      * on to the spec agent or the orchestrator. A waiting message stays waiting. The recording happens before the first await.
      */
     async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
-      const record = () => recordReply(model, taskId, text);
-      return taskId === PLAN ? answerPlan(text, record, images) : reply(taskId, text, record, images);
+      return reply(taskId, text, () => recordReply(model, taskId, text), images);
     },
     /**
      * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Ratchet

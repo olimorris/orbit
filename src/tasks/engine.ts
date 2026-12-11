@@ -18,7 +18,7 @@ import { errorLines, failureOf } from "./failure.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import { lifecycleOf, spent, type Task, type TaskStore } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
-import { planMessage, type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
+import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
@@ -51,8 +51,8 @@ export type Listener = {
   /** A stage agent's hand-in or progress line, for its task's thread. */
   report?(taskId: string, event: StageEvent): void;
   feed(taskId: string, item: FeedItem): void;
-  /** The orchestrator's question about the plan, with no task: it waits on you until you answer it. */
-  plan?(message: Message): void;
+  /** The orchestrator's question about the plan, with no task: it waits in the chat until you answer it. */
+  plan?(question: PlanQuestion): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
@@ -841,7 +841,7 @@ export class Engine {
     const q = { id: `plan-question-${Date.now().toString(36)}`, text: questionText(question, options), at: Date.now() };
     this.store.savePlanQuestion(q);
     log("engine", "choice", { move: "ask_user", text: question });
-    this.on.plan?.(planMessage(q));
+    this.on.plan?.(q);
   }
 
   /** The user answered the plan question: it's closed. Returns it, or undefined when none was open. */
@@ -1711,7 +1711,7 @@ export class Engine {
    */
   async resume(live: LiveSession[] = []) {
     const planned = this.store.planQuestion();
-    if (planned) this.on.plan?.(planMessage(planned));
+    if (planned) this.on.plan?.(planned);
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });

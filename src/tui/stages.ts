@@ -14,7 +14,7 @@ export const setFallbackLifecycle = (stages: LifecycleStage[]) => void setFallba
 export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] => lifecycleOf(task, { lifecycle: fallback() });
 
 /**
- * Where the task is in its list, or -1 for the plan question. `task.step` names the stage when it's one the task's
+ * Where the task is in its list, or -1. `task.step` names the stage when it's one the task's
  * `stage` covers: build covers the report and build stages.
  */
 export function stageAt(task: Pick<Task, "lifecycle" | "stage" | "step">): number {
