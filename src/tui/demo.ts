@@ -1,5 +1,6 @@
 import type { Model, Task } from "./model.ts";
 import { stages } from "./theme.ts";
+import { planMessage } from "../tasks/thread.ts";
 
 export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
@@ -162,6 +163,8 @@ export function loadHeavyDemo(m: Model) {
   // A run budget, so the header shows tokens against it. The 32 tasks fill the strip and overflow it.
   m.setRun(1_234_567, 5_000_000);
   m.setTasks(heavyTasks.map(began));
+  // A plan question with a first line and options longer than any row.
+  m.setPlan(planMessage({ id: "plan-question-demo", at: Date.now(), text: `Should ${long}, or wait until the queue is rebuilt?\nI recommend a: it ships sooner.\na) ${long}\nb) wait for the queue` }));
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
   m.setBusy(true);
   m.stream("Here's the split. Three things to know first:\n\n- T12 and T13 both own src/engine/queue.ts, so T13 waits on T12. The task list says \"waits on T12\" under it.\n- Shared docs stay out of the overlap check.\n- The log shows the fight started at 14:02:\n\n```\n14:02:11 queue_wait T13 paths=[src/engine/queue.ts,docs/GLOSSARY.md,docs/ROADMAP.md,src/engine/locks.ts,src/engine/queue/nested/part-3.ts] holder=T12\n14:02:11 queue_wait T12 paths=[docs/GLOSSARY.md] holder=T13\n```");

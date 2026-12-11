@@ -113,15 +113,19 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "ask_user",
-      description: "Put a question about a task to the user, in the task's thread. Works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
+      description: "Put a question to the user. With no id it's a plan question, about no task: it shows in Needs you in their Tasks tab, and your chat reply is one line pointing to it, like \"There's a question for you in Needs you\". Don't repeat the question, options or recommendation in the chat. One plan question is open at a time, and the answer comes to you as a turn that quotes it. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
-        id: { type: "string", description: "The task's ID, like 'T3'" },
+        id: { type: "string", description: "The task's ID, like 'T3'. Leave it out for a plan question, about no task" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
         options: { type: "array", items: { type: "string" }, description: "The choices, at least two. Ratchet letters them a), b), c), so leave the letters off" },
       },
-      required: ["id", "question", "options"],
+      required: ["question", "options"],
       async run(args) {
         const options = Array.isArray(args.options) ? args.options.map(String) : [];
+        if (args.id === undefined) {
+          engine.askPlan(args.question as string, options);
+          return "Asked the user. The plan question shows in Needs you in their Tasks tab. Your chat reply is one line pointing to it.";
+        }
         const t = await engine.askUser(args.id as string, args.question as string, options);
         return `Asked the user in ${t.id}'s thread. In the chat, say only that ${t.id} needs an answer there.`;
       },

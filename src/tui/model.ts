@@ -4,7 +4,7 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
+import { PLAN, choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -80,6 +80,8 @@ export type State = {
   /** The tokens each orchestrator turn counted, by turn. Its reply's heading shows them. Not saved. */
   replies: Record<number, number>;
   messages: Message[];
+  /** The orchestrator's open question about the plan. It's kept apart from messages: it has no task and no thread. */
+  plan?: Message;
   screen: Screen;
   /** The task whose thread is open in the Tasks tab, by ID. */
   thread: string | null;
@@ -106,6 +108,9 @@ export type State = {
   /** Where "new" starts in the thread you have open: what `seen` was when you opened it. Unset when there's nothing new to mark. */
   since: Record<string, number>;
 };
+
+/** The plan question's entry in Needs you. It stands where a task would, so it's listed, counted and opened like one. */
+export const planEntry = (q: Message): Task => ({ id: PLAN, title: q.summary.split("\n")[0]!, stage: "plan", status: "needs-you", owned: [] });
 
 /** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
 export const past: Record<string, string> = { approve: "approved", reject: "rejected", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
@@ -168,7 +173,7 @@ export function createModel(init: Partial<State> = {}) {
   /** The tasks waiting on you: the count in the header. */
   const waitingTasks = () => [...new Set(waiting().map((x) => x.taskId))];
   /**
-   * The Tasks tab's list: tasks waiting on you first (the one waiting longest on top), then running ones, queued
+   * The Tasks tab's list: the plan question, then tasks waiting on you first (the one waiting longest on top), then running ones, queued
    * ones, and done or dropped ones. Each task shows once, however often it's retried.
    */
   const taskGroups = () => {
@@ -178,7 +183,7 @@ export function createModel(init: Partial<State> = {}) {
     const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !paused(t) && !asks.includes(t.id)).map((t) => t.id)];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
     return {
-      waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
+      waiting: [...(state.plan ? [planEntry(state.plan)] : []), ...ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t)],
       running: state.tasks.filter((t) => !ids.includes(t.id) && !finished(t) && t.status !== "queued" && !paused(t)),
       // A task the halt stopped waits in line with the rest: it carries on when the halt is lifted.
       queued: state.tasks.filter((t) => !ids.includes(t.id) && (t.status === "queued" || paused(t))),
@@ -191,7 +196,7 @@ export function createModel(init: Partial<State> = {}) {
   let persistSeen: ((taskId: string, at: number) => void) | undefined;
   /** The thread you have open now, if the Tasks tab is up. */
   const opened = () => (state.screen === "tasks" ? state.thread : null);
-  const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
+  const markSeen = (id: string) => { if (id === PLAN) return; const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
   const leave = () => { set("breakdown", false); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
@@ -338,7 +343,25 @@ export function createModel(init: Partial<State> = {}) {
       addThread(msg.taskId, { kind: "message", at: full.at, message: full });
     },
     /** The message you can answer: the latest one waiting in the open thread. */
-    current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
+    current(): Message | undefined { return state.thread === PLAN ? state.plan : state.thread ? latest(state.thread) : undefined; },
+    /** Puts the plan question at the top of Needs you. */
+    setPlan(question: Message) { set("plan", question); },
+    /**
+     * Answers the plan question, which leaves Needs you. The chat shows your answer, and if you had the question open
+     * you go back there, where the orchestrator replies. Returns the question, or undefined when none is open.
+     */
+    answerPlan(text: string): Message | undefined {
+      const q = state.plan;
+      if (!q) return;
+      set("plan", undefined);
+      this.say(`Re "${q.summary.split("\n")[0]}": ${text}`);
+      if (state.thread === PLAN) {
+        set("thread", null);
+        set("replying", false);
+        if (state.screen === "tasks") this.toggleScreen();
+      }
+      return { ...q, answer: { kind: "reply", text } };
+    },
     /** Opens a task's thread in the Tasks tab, reading. */
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
@@ -404,7 +427,7 @@ export function createModel(init: Partial<State> = {}) {
      * you, stays on the answered task.
      */
     advance(taskId: string, before: string[]) {
-      const left = waitingTasks();
+      const left = [...(state.plan ? [PLAN] : []), ...waitingTasks()];
       if (!left.length) return;
       const at = before.indexOf(taskId);
       const after = before.slice(at + 1).find((id) => left.includes(id));
@@ -551,6 +574,7 @@ export function questionOptions(msg: Pick<Message, "id" | "summary" | "answer"> 
  * message keeps its choices. Returns the waiting message the reply was about.
  */
 export function recordReply(m: Model, taskId: string, text: string): Message | undefined {
+  if (taskId === PLAN) { log("tui", "reply", { message: m.state.plan?.id, text }); return m.answerPlan(text); }
   const msg = m.waiting().filter((x) => x.taskId === taskId).at(-1);
   log("tui", "reply", { message: msg?.id, text }, taskId);
   if (msg && isQuestion(msg)) { m.answer("reply", text, msg.id); return msg; }

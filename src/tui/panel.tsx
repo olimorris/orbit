@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, on } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour, stages } from "./theme.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
+import { PLAN } from "../tasks/thread.ts";
 import { clip } from "./app.tsx";
 import { openInBrowser } from "./browser.ts";
 
@@ -110,7 +111,8 @@ export function Rail(props: {
     // Only the header spins. A working row is a still mark in its stage's colour.
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
-    const titleWidth = () => Math.max(1, props.width - 9 - idWidth());
+    // The plan question has no stages, so no track: its title has that room too.
+    const titleWidth = () => Math.max(1, props.width - (p.t.id === PLAN ? 3 : 9) - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
       if (!props.wide) return undefined;
@@ -139,7 +141,7 @@ export function Rail(props: {
       e.stopPropagation();
       (props.onOpenUrl ?? openInBrowser)(url);
     };
-    const cells = () => [...track(p.t, markOf())];
+    const cells = () => (p.t.id === PLAN ? [] : [...track(p.t, markOf())]);
     const cellColour = (i: number) => {
       const at = stages.indexOf(p.t.stage);
       return i < at ? stageColour[stages[i]!] : i === at ? markFg() : colour.faint;
@@ -151,7 +153,7 @@ export function Rail(props: {
           <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
           <span style={{ bg: bg() }}>{" "}</span>
           <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, titleWidth()), titleWidth())}</span>
-          <span style={{ bg: bg() }}>{" "}</span>
+          <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
         <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none" onMouseDown={openPr}>{"  " + secondLine(s())}</text>}</Show>

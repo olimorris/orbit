@@ -30,6 +30,15 @@ export type Message = {
 /** A question from the orchestrator: no a and r, answered by a written reply. */
 export const isQuestion = (m: Pick<Message, "id">): boolean => m.id.split("-")[1] === "question";
 
+/** What a plan question goes by where a task's ID would: in Needs you, and as the thread you open. No task has it. */
+export const PLAN = "Plan";
+
+/** The orchestrator's open question about the plan, saved to .ratchet/state/plan-question.json until you answer it. */
+export type PlanQuestion = { id: string; text: string; at: number };
+
+/** A plan question as the message that waits on you. */
+export const planMessage = (q: PlanQuestion): Message => ({ id: q.id, taskId: PLAN, stage: "plan", from: "Orchestrator", title: "Plan question", summary: q.text, at: q.at });
+
 /**
  * One line of a task's record, saved to .ratchet/state/tasks/<id>/thread.jsonl. A message is saved when it arrives
  * and its answer when you give it, so the file reads in order and replays into the same thread.

@@ -5,7 +5,7 @@ import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { RGBA, TextAttributes } from "@opentui/core";
 import { afterEach, expect, test } from "bun:test";
-import type { ThreadEvent } from "../src/tasks/thread.ts";
+import { planMessage, type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
 
@@ -2213,7 +2213,7 @@ test("the header drops tokens, then queued, then the words beside the counts, an
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
   await t.renderOnce();
   const head = headerOf(t.captureCharFrame());
-  expect(head).toMatch(/Chat {2}Tasks ◆ 8 .*running.*\? keys $/);
+  expect(head).toMatch(/Chat {2}Tasks ◆ 9 .*running.*\? keys $/);
   expect(head).not.toContain("tokens");
 });
 
@@ -2223,15 +2223,15 @@ test("under 90 columns a strip under the header lists every task, Needs you firs
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   const strip = () => t.captureCharFrame().split("\n")[1]!;
-  expect(strip()).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ◆Plan ◆T6 .* │ .* \+\d+ *$/);
   expect(strip().indexOf("◆T7")).toBeLessThan(strip().indexOf("│"));
   t.mockInput.pressTab();
   await settle(t);
-  expect(strip()).toMatch(/^ ◆T6 .* \+\d+ *$/);
+  expect(strip()).toMatch(/^ ◆Plan ◆T6 .* \+\d+ *$/);
   // From 90 columns the rail takes over and there is no strip.
   const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height: 30 });
   await wide.renderOnce();
-  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/◆T6 ◆T2/);
+  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/◆Plan ◆T6/);
 });
 
 test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes back to the list, then the chat", async () => {
@@ -2660,7 +2660,7 @@ test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   // T6 is working with a review ask open.
-  expect(t.captureCharFrame().split("\n")[1]).toMatch(/^ ◆T6 ◆T2 ◆T7 ■T8/);
+  expect(t.captureCharFrame().split("\n")[1]).toMatch(/^ ◆Plan ◆T6 ◆T2 ◆T7 ■T8/);
   const { neededLine } = await import("../src/tui/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
   expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80).text).toBe("◆ Needs you - approve the spec");
@@ -3092,4 +3092,73 @@ test("a checks stop has a third key, e, which answers it and does nothing on oth
   expect(JSON.stringify(model.chatSince())).toContain("You ran T1's checks again");
   expect(t.captureCharFrame()).toContain("You ran the checks again");
   t.renderer.destroy();
+});
+
+const planText = "Ship export as one feature?\nI recommend a.\na) one feature\nb) two features";
+
+/** A plan question open beside one task that needs you, and the replies sent. */
+async function withPlan(width = 130) {
+  const model = createModel();
+  model.upsertTask({ ...base, status: "needs-you" });
+  model.setPlan(planMessage({ id: "plan-question-a", text: planText, at: Date.now() }));
+  const replies: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />, { width, height: 30 });
+  await settle(t);
+  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  return { model, replies, press, ...t };
+}
+
+test("a plan question is the first entry in Needs you, in the rail and the strip, and counts on the tab", async () => {
+  const wide = await withPlan();
+  const frame = wide.captureCharFrame();
+  expect(frame).toContain("Tasks ◆ 2");
+  expect(frame).toContain("◆ Needs you  2");
+  expect(frame).toMatch(/◆ Plan Ship export as one[^\n]*…[^\n]*\n[^\n]*question for you/);
+  expect(frame.indexOf("◆ Plan")).toBeLessThan(frame.indexOf("◆ T1"));
+  expect(frame.split("Ship export").length).toBe(2);
+
+  const narrow = await withPlan(70);
+  expect(narrow.captureCharFrame()).toContain("◆Plan ◆T1");
+  expect(narrow.captureCharFrame()).toContain("Tasks ◆ 2");
+  await toTasks(narrow);
+  expect(narrow.captureCharFrame()).toMatch(/◆ Plan Ship export[^\n]*\n(.*\n)*.*◆ T1/);
+  narrow.mockInput.pressEnter();
+  await settle(narrow);
+  expect(narrow.captureCharFrame()).toContain("b) two features");
+});
+
+test("opening a plan question shows its options, and a letter answers it", async () => {
+  const t = await withPlan();
+  await toTasks(t);
+  const frame = t.captureCharFrame();
+  expect(frame).toContain("Plan question");
+  for (const line of planText.split("\n")) expect(frame).toContain(line);
+  expect(frame).toContain("a one feature   b two features   i reply to the orchestrator");
+  // Neither a letter past the options nor c, which opens a task's costs, does anything here.
+  await t.press("r");
+  await t.press("c");
+  expect(t.model.state.breakdown).toBe(false);
+  expect(t.replies).toEqual([]);
+  await t.press("b");
+  expect(t.replies).toEqual(["Plan: b"]);
+  expect(t.model.state.plan).toBeUndefined();
+  expect(t.model.state.screen).toBe("chat");
+  const after = t.captureCharFrame();
+  expect(after).toContain('Re "Ship export as one feature?": b');
+  expect(after).toContain("Tasks ◆ 1");
+  expect(after).not.toContain("◆ Plan");
+  // The letter was the answer, not typing.
+  expect(after).toContain("Message the orchestrator");
+});
+
+test("a written reply answers a plan question", async () => {
+  const t = await withPlan();
+  await toTasks(t);
+  await t.press("i");
+  expect(t.captureCharFrame()).toContain("reply to the orchestrator");
+  await t.mockInput.typeText("b, but keep the old flag");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["Plan: b, but keep the old flag"]);
+  expect(t.model.state.plan).toBeUndefined();
 });
