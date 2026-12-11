@@ -9,7 +9,7 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
@@ -666,13 +666,10 @@ export function App(props: AppProps) {
       return;
     }
     if (s.screen === "tasks") {
-      // A reply goes to the spec agent or the orchestrator. It answers nothing, so the view stays on the thread.
-      // onReply records it in the thread before it returns, so scrolling to the end shows it.
+      // A reply goes to the spec agent or the orchestrator. The view stays on the thread.
       const id = s.thread;
       if (!id) return;
-      props.onReply?.(id, text, images.length ? images : undefined);
-      m.setReplying(false);
-      threadScroll?.scrollTo(Infinity);
+      sendReply(id, text, images.length ? images : undefined);
     } else { log("tui", "send", { text, ...(images.length ? { images: images.length } : {}) }); props.onSubmit(text, images.length ? images : undefined); }
     clearInput();
     setInputLines(1);
@@ -867,6 +864,18 @@ export function App(props: AppProps) {
     m.advance(msg.taskId, before);
   };
   const reply = () => { if (!s.thread || listing()) return false; m.setReplying(true); };
+  /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
+  const sendReply = (id: string, text: string, images?: Image[]) => {
+    props.onReply?.(id, text, images);
+    m.setReplying(false);
+    threadScroll?.scrollTo(Infinity);
+  };
+  /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
+  const answerQuestion = (letter: string) => {
+    const msg = m.current();
+    if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
+    sendReply(msg.taskId, letter);
+  };
   const openCurrent = () => { const id = current(); if (id) openTask(id); };
   const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
   /** Moves the rail's selection down or up the list. */
@@ -940,6 +949,8 @@ export function App(props: AppProps) {
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
     ] },
+    // On a question its option letters answer it. This layer is after the reading one, so it gets those keys first.
+    { enabled: reading, bindings: [..."abcdefghijklmnopqrstuvwxyz"].filter((k) => !NEVER_ANSWER.includes(k)).map((key) => ({ key, cmd: () => answerQuestion(key) })) },
     // The narrow Tasks tab is the list at full width: the rail's keys, with esc back to the chat.
     { enabled: listing, bindings: [
       { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Tasks" },
@@ -956,7 +967,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setReplying(false) },
     ] },
   ];
-  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Rail: [["click", "go in, or open a task"]] });
+  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.

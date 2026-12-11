@@ -84,7 +84,7 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 - Answer a message with `a` or `r`.
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
-- The orchestrator can ask you a question in a stopped task's thread, with lettered options. It has no `a` or `r`: reply with a letter or words, like `b` or `b, but keep the old flag`. The chat shows only a one-line pointer to the thread, like "T3 needs an answer in its thread". A task holds one open question at a time. When you answer, the message it replaced shows again.
+- The orchestrator can ask you a question in a stopped task's thread, with lettered options. Press an option's letter to answer with it. While the question is open, those letters don't do their usual jobs, such as `c` or `d`. It has no approve or reject. To answer in words, like `b, but keep the old flag`, press `i`. The letters `i`, `j`, `k` and `q` never answer, so type those. The chat shows only a one-line pointer to the thread, like "T3 needs an answer in its thread". A task holds one open question at a time. When you answer, the message it replaced shows again.
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Ratchet reloads during the turn.
 
@@ -190,6 +190,7 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | `?` | Show every key, when the input is empty or keys don't type |
 | `a` | Approve, in Tasks |
 | `r` | Reject, in Tasks |
+| `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `i` / `enter` | Start a reply in Tasks |
 | `esc` | Stop a reply, or close what's open |
 | `j/k` | Move between tasks |

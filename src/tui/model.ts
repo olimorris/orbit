@@ -522,6 +522,25 @@ export function recordDecision(m: Model, id: string, choice: "approve" | "reject
   return msg;
 }
 
+/** Keys that keep their job on a question: reply, move between tasks and quit. A question with that many options is answered by typing. */
+export const NEVER_ANSWER = ["i", "j", "k", "q"];
+
+/**
+ * The letters that answer a question, each with its option's text, read from the `a) ...` lines that end its summary.
+ * Empty for any other message, and for no message.
+ */
+export function questionOptions(msg: Pick<Message, "id" | "summary" | "answer"> | undefined): [string, string][] {
+  if (!msg || msg.answer || !isQuestion(msg)) return [];
+  const lines = msg.summary.split("\n");
+  const options: [string, string][] = [];
+  // From the last "a) ", so a list in the question itself isn't read as the options.
+  for (const line of lines.slice(Math.max(0, lines.findLastIndex((l) => l.startsWith("a) "))))) {
+    const letter = String.fromCharCode(97 + options.length);
+    if (line.startsWith(letter + ") ")) options.push([letter, line.slice(3).trim()]);
+  }
+  return options.filter(([k]) => !NEVER_ANSWER.includes(k));
+}
+
 /**
  * Records your reply in a task's thread, as typing in it and `ratchet reply` both make it. A reply answers an
  * orchestrator's question, with its text. Otherwise it's your words in the thread and answers nothing: a waiting
