@@ -100,9 +100,16 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
+| A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
+
+### Outside errors and restarts
+
+Every block goes through `Engine.blocked`, the merge stage's included. `src/tasks/outside.ts` reads the error's text and says whether it came from the network, the agent or GitHub. If so, the engine runs the stage again after a wait instead of blocking. What the failed turn was asked, such as a send-back's note or a fix round's findings, goes out again. The count and the timer are in memory.
+
+At start, `Engine.resume` carries on each task still saved as working, the same way it does one parked by a reload. So a restart during a wait starts the stage again, with a new count.
 
 ## Where to look
 

@@ -14,6 +14,7 @@ import { Moves, MAX_ROUNDS, allows, cardId, parseCardId } from "./moves.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
+import { outsideError, type Outside } from "./outside.ts";
 import { spent, type Task, type TaskStore } from "./store.ts";
 import { planMessage, type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -109,6 +110,12 @@ export class BudgetError extends Error {}
 
 export { MAX_ROUNDS };
 
+/** The wait before each retry of an outside error. Once they're used up, the task blocks. */
+const RETRY_WAITS = [30_000, 60_000, 120_000];
+
+/** What a failed turn was asked to do, which a retry would otherwise lose: your reply to a spec, a send-back's note, or a fix round. */
+type Unfinished = { reply: string; images?: Image[] } | { note: string } | { fix: string; then: "build" | "review" };
+
 /**
  * Moves tasks through the lifecycle. This is code, not a model: the orchestrator proposes tasks,
  * and the engine decides what runs next and what comes to you.
@@ -168,6 +175,9 @@ export class Engine {
   private pumping: Promise<void> = Promise.resolve();
   /** What the orchestrator said when it sent a task back, for the worker's next turn. */
   private feedback = new Map<string, string>();
+  /** The retries of outside errors a task's stage has had. timer is set while one waits. In memory, so a restart starts again. */
+  private retries = new Map<string, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
+  private unfinished = new Map<string, Unfinished>();
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
@@ -189,7 +199,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; retryWaits?: number[] } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -228,6 +238,20 @@ export class Engine {
   halt() {
     log("engine", "halt_stop_agents", { sessions: this.live.size });
     for (const s of [...this.live]) s.close();
+    // A task waiting to retry has no session to close, so it's stopped here.
+    for (const [id, r] of this.retries) {
+      if (!r.timer) continue;
+      clearTimeout(r.timer);
+      void this.store.load(id).then((t) => (t?.status === "working" ? this.blocked(t, "Stopped while waiting to retry.") : undefined))
+        .catch((e) => logError("engine", "halt_retry", e, id));
+    }
+  }
+
+  /** Ends a task's retries: its stage got through, it stopped, or someone else moved it. */
+  private forgetRetries(id: string) {
+    clearTimeout(this.retries.get(id)?.timer);
+    this.retries.delete(id);
+    this.unfinished.delete(id);
   }
 
   /**
@@ -328,6 +352,7 @@ export class Engine {
     const { taskId, kind } = card;
     const task = await this.store.load(taskId);
     if (!task) return;
+    this.forgetRetries(taskId);
     // Every decision says at once what happens next.
     if (choice === "again") {
       // Only a checks stop offers it, and a stale card must not rerun a task that has moved on.
@@ -472,6 +497,7 @@ export class Engine {
     await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     this.on.answered?.(id, "sent back: " + note);
+    this.forgetRetries(id);
     this.feedback.set(id, note);
     this.store.patchState(id, (s) => { s.note = note; });
     await this.oweRebase(task);
@@ -541,6 +567,7 @@ export class Engine {
     log("engine", "check_send_back", { pr: task.pr, checks }, task.id);
     this.threadLine(task, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
     await this.choice(task, "send_back", note, { by: "ratchet", checks });
+    this.forgetRetries(task.id);
     this.feedback.set(task.id, note);
     this.store.patchState(task.id, (s) => { s.note = note; });
     await this.queue(task, `Ratchet sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
@@ -831,6 +858,7 @@ export class Engine {
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
       }
+      this.forgetRetries(task.id);
       // The user can also decide while the checks run.
       if (await this.pastSpec(task.id)) return;
       const text = (await this.store.read(task.id, "spec.md")) ?? "";
@@ -850,6 +878,7 @@ export class Engine {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
       logError("engine", "spec_failed", e, task.id);
       if (await this.pastSpec(task.id)) return;
+      if (reply !== undefined) this.unfinished.set(task.id, { reply, images });
       await this.blocked(task, String(e instanceof Error ? e.message : e));
     } finally { checked?.(true); end(); }
   }
@@ -1097,6 +1126,7 @@ export class Engine {
         if (!note) return await this.recheck(task, stopped);
         await this.store.write(task.id, RECHECK, "");
       }
+      if (note) this.unfinished.set(task.id, { note });
       // Blocked in review: the build is done and committed, so review resumes with nothing re-run.
       const resume = task.step === "review" && !note;
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
@@ -1108,12 +1138,15 @@ export class Engine {
       }
       await this.rebaseDue(task, note, rebase);
       this.base.set(task.id, task.base!);
+      const owed = this.unfinished.get(task.id);
+      if (owed && "fix" in owed) return await this.redoFix(task, owed);
       if (resume) {
         log("engine", "resume_at_review", {}, task.id);
         return await this.review(task);
       }
       if (carry) {
         const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Ratchet commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
+        this.unfinished.delete(task.id);
         return await this.afterBuild(task, reply);
       }
       const spec = (await this.store.read(task.id, "spec.md")) ?? "";
@@ -1140,10 +1173,26 @@ export class Engine {
       // One that resolved the rebase's conflicts carries on.
       if (!this.workers.has(task.id)) await this.startWorker(task);
       const reply = await this.turn(task, `# Task ${task.id}: ${task.title}\n\n${spec}${handed}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+      this.unfinished.delete(task.id);
       await this.afterBuild(task, reply);
     } catch (e) {
       await this.failed(task, e);
     } finally { end(); }
+  }
+
+  /** A retry of a fix round whose turn failed: a new worker gets the same findings, and no new round is counted. */
+  private async redoFix(task: Task, owed: Extract<Unfinished, { fix: string }>) {
+    this.reload.stopIfHandingOver();
+    this.workers.get(task.id)?.session.close();
+    this.workers.delete(task.id);
+    const prompt = (await this.escalate(task, true)) + owed.fix;
+    if (owed.then === "review") {
+      if (await this.fixRound(task, prompt, { then: "review" })) await this.review(task);
+      return;
+    }
+    const reply = await this.turn(task, prompt, { then: "build" });
+    this.unfinished.delete(task.id);
+    await this.afterBuild(task, reply);
   }
 
   /**
@@ -1274,9 +1323,13 @@ export class Engine {
           return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
         }
         await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1 });
+        const fix = "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
+        this.unfinished.set(task.id, { fix, then: "build" });
         const intro = await this.escalate(task);
-        reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), { then: "build" });
+        reply = await this.turn(task, intro + fix, { then: "build" });
+        this.unfinished.delete(task.id);
       }
+      this.forgetRetries(task.id);
       await this.store.write(task.id, "build.md", reply);
       await this.review(task);
     } catch (e) {
@@ -1307,7 +1360,7 @@ export class Engine {
   }
 
   /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
-  private async blocked(task: Task, note: string, wake = true) {
+  private async blocked(task: Task, note: string) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     const rebasing = this.rebasingBuild.delete(task.id);
     if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Ratchet is closing"))) return;
@@ -1316,15 +1369,64 @@ export class Engine {
     // A halt is your call, not a problem: the task waits without a card and carries on when the halt is lifted.
     if (halted) {
       log("engine", "halted_task", { stage: task.stage }, task.id);
+      this.forgetRetries(task.id);
       this.release(task.id);
       this.forgetStep(task.id);
       await this.moves.update(task, { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` });
       return;
     }
+    const outside = outsideError(note);
+    if (outside) {
+      const waits = this.limits.retryWaits ?? RETRY_WAITS;
+      const tries = this.retries.get(task.id)?.tries ?? 0;
+      if (tries < waits.length) return this.retryLater(task, outside, note, tries + 1, waits);
+      note += `\n\nRatchet tried again ${tries} times before blocking.`;
+    }
+    this.forgetRetries(task.id);
     this.release(task.id);
     this.forgetStep(task.id);
     // While closing there's nobody to tell. The next Ratchet puts the card back.
-    if (await this.moves.block(task, note, { wake, quiet: this.reload.closing })) void this.hook("taskBlocked", task);
+    if (await this.moves.block(task, note, { quiet: this.reload.closing })) void this.hook("taskBlocked", task);
+  }
+
+  /**
+   * An outside error: the task stays working, with its slot, and its stage runs again after a wait. It counts no
+   * send-back or round. A reload or a restart during the wait carries the task on instead.
+   */
+  private retryLater(task: Task, outside: Outside, message: string, n: number, waits: number[]) {
+    const wait = waits[n - 1]!;
+    const { id, stage } = task;
+    this.forgetStep(id);
+    const owed = this.unfinished.get(id);
+    // Saved, so a reload during the wait keeps the send-back's note.
+    if (owed && "note" in owed) this.store.patchState(id, (s) => { s.note = owed.note; });
+    log("engine", "outside_retry", { stage, try: n, of: waits.length, wait, message }, id);
+    this.threadLine(task, `${outside} error, trying again in ${wait / 1000}s (${n} of ${waits.length}): ${message}`);
+    const timer = this.reload.closing ? undefined : setTimeout(() => void this.retry(id, stage).catch((e) => logError("engine", "outside_retry_failed", e, id)), wait);
+    this.retries.set(id, { tries: n, timer });
+  }
+
+  /** The wait is over: runs the task's stage again, as your retry of a blocked task does. */
+  private async retry(id: string, stage: Stage) {
+    const waiting = this.retries.get(id);
+    if (!waiting || this.reload.closing || this.reload.draining) return;
+    const task = await this.store.load(id);
+    // Dropped, halted or moved on while it waited.
+    if (this.retries.get(id) !== waiting || !task || task.status !== "working" || task.stage !== stage) return;
+    waiting.timer = undefined;
+    if (haltRefusal(this.repo)) return this.blocked(task, "Stopped while waiting to retry.");
+    const owed = this.unfinished.get(id);
+    if (stage === "spec") {
+      const said = owed && "reply" in owed ? owed : undefined;
+      return void this.draftSpec(task, said?.reply, said?.images);
+    }
+    if (stage === "merge") return void this.mergeStage.run(task, { why: "deliver", verdicts: await this.verdictsOf(id) });
+    if (owed && "note" in owed) this.feedback.set(id, owed.note);
+    // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
+    await this.oweRebase(task);
+    // It still holds its slot and paths, so it starts at once.
+    if (this.active.has(id)) void this.build(task);
+    else await this.queue(task, false);
   }
 
   /** The halt is lifted: every task it stopped carries on from where it was, and the queue starts again. */
@@ -1343,7 +1445,7 @@ export class Engine {
 
   /**
    * Picks up where the last run left off. Cards aren't saved, so anything waiting on you gets its card back.
-   * A task that was running when Ratchet closed has no worker now, so it comes to you to retry or drop.
+   * A task that was running when Ratchet closed has no worker now, so its stage starts again.
    * live: the stage sessions that outlived a reload. They're taken over, and the step each one was on carries on from
    * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
    */
@@ -1354,6 +1456,8 @@ export class Engine {
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
     const carried: Task[] = [];
+    /** Working when Ratchet closed, with no reload to park them. */
+    const restarted: Task[] = [];
     const heldBehind = new Set<string>();
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
@@ -1366,8 +1470,10 @@ export class Engine {
         if (task.question) await this.moves.restore(task);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
+      } else if (task.status === "working" && haltRefusal(this.repo)) {
+        await this.blocked(task, `Ratchet closed while this was at ${task.stage}.`);
       } else if (task.status === "working") {
-        await this.blocked(task, `Ratchet closed while this was at ${task.stage}. Retry to pick it up again.`, false);
+        restarted.push(task);
       } else if (task.status === "blocked" && task.halted) {
         // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
         if (task.question) await this.moves.restore(task);
@@ -1389,7 +1495,8 @@ export class Engine {
     }
     if (!haltRefusal(this.repo) && (await this.store.list()).some((t) => t.status === "blocked" && t.halted)) await this.lifted();
     const open = (await this.store.list()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
-    if (open.length) this.on.update?.(`Picked up from the last run: ${open.map((t) => `${t.id} is ${t.status} at ${t.stage}`).join("; ")}.`);
+    const left = [...restarted.map((t) => `${t.id} carried on at ${t.stage}`), ...open.map((t) => `${t.id} is ${t.status} at ${t.stage}`)];
+    if (left.length) this.on.update?.(`Picked up from the last run: ${left.join("; ")}.`);
     await this.sweep();
     // The copies their steps carry on with, so the next save doesn't mark one parked again.
     const joined = [...rejoining.values()].map((r) => r.task);
@@ -1400,8 +1507,9 @@ export class Engine {
       log("engine", "rejoined", { stage: task.stage, step: task.step }, task.id);
     }
     for (const r of rejoining.values()) r.start();
-    // Tasks a reload stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
-    for (const task of carried) {
+    // Tasks a reload or a restart stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
+    for (const task of [...carried, ...restarted]) {
+      if (restarted.includes(task)) this.threadLine(task, `Ratchet closed while this was at ${task.stage}. It carried on from there.`);
       await this.moves.update(task, { parked: undefined });
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
@@ -1665,6 +1773,7 @@ export class Engine {
       await this.store.write(task.id, "review.json", JSON.stringify(verdicts, null, 2));
       // Saved with the verdicts, before the round that holds it is forgotten. The held-PR message lists what came after it.
       await this.moves.update(task, { reviewedHead: this.store.state(task.id).review?.head });
+      this.forgetRetries(task.id);
       this.store.patchState(task.id, (s) => { delete s.review; });
       // Counted after the round is forgotten, so a restart in between can't count it twice.
       await this.moves.update(task, { reviews: (task.reviews ?? 0) + 1 });
@@ -1679,9 +1788,10 @@ export class Engine {
       // The cap holds for the task's life: a send-back or a failed check doesn't start it again.
       if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
       await this.moves.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
+      const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
+      this.unfinished.set(task.id, { fix, then: "review" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
-      const intro = await this.escalate(task, true);
-      const prompt = intro + "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
+      const prompt = (await this.escalate(task, true)) + fix;
       if (!(await this.fixRound(task, prompt, { then: "review" }))) return;
     }
   }
@@ -1689,6 +1799,7 @@ export class Engine {
   /** The worker's turn after a failed review, then the checks. False when the task stopped there. */
   private async fixRound(task: Task, prompt: string, flow: WorkerFlow): Promise<boolean> {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
+    this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
     const problems = await this.check(task);
     if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
@@ -1854,7 +1965,8 @@ export class Engine {
     return {
       sendBack: (task, checks, output) => this.sendBackForChecks(task, checks, output),
       block: (task, note) => this.blocked(task, note),
-      release: (id) => this.release(id),
+      // The merge got through: its PR is held for you or for a fix task.
+      release: (id) => { this.forgetRetries(id); this.release(id); },
       createTask: (input, mark) => this.createTask(input, mark),
       done: async (task) => {
         this.taskDone(task);
@@ -2008,6 +2120,7 @@ export class Engine {
   /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
   private async cleanUp(task: Task, quiet = false) {
     this.finish(task.id);
+    this.forgetRetries(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);
     void this.pump();
@@ -2159,7 +2272,7 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.unwatch(); this.reload.close(); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+  closeAll() { this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Where Ratchet's own updates of your base branch left HEAD. In a file, so a reload keeps it. */
