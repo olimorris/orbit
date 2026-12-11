@@ -61,6 +61,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     // The arguments aren't logged: a server's URL or args can hold secrets.
     log("tui", "slash", { name });
     if (name === "mcp") return rt.mcpCommand(args);
+    if (name === "new") return rt.newCommand();
     if (name === "reload") return reload();
     if (name === "quit") return quit();
     if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));

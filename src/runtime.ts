@@ -20,7 +20,7 @@ import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
-import { createRouter, serveMcp } from "./mcp/server.ts";
+import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
 import { watchBehind } from "./behind.ts";
 import { createAwake } from "./awake.ts";
@@ -90,6 +90,24 @@ function writeState(file: string, value: unknown) {
   writeFileSync(file + ".tmp", JSON.stringify(value));
   renameSync(file + ".tmp", file);
 }
+
+/** The supervisor session of the orchestrator, and the fingerprint of the prompt and tools it started with. */
+const fingerprintFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-fingerprint.json");
+
+/** A hash of the orchestrator's prompt and its Ratchet tools, as tools/list returns them. */
+export const fingerprint = (instructions: string, tools: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify([instructions, tools])).digest("hex");
+
+/** The fingerprint this session started with. Nothing when none was saved for it. */
+function readFingerprint(repo: string, session: string): string | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(fingerprintFile(repo), "utf8"));
+    return saved.session === session ? saved.fingerprint : undefined;
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_fingerprint", e);
+  }
+}
+
+const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
 const restartNotice = (files: string[]) =>
@@ -384,6 +402,10 @@ export async function startRuntime(opts: {
   let servers: McpServer[] = settings.orchestrator.mcpServers ?? [];
   // Whether it keeps the agent's own MCP servers too. Only the orchestrator's session ever gets this.
   let agentMcp = settings.orchestrator.agentMcpServers ?? false;
+  const orchestratorInstructions = [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n");
+  // What a session started now would get. Only a session the supervisor keeps can fall behind it.
+  const current = supervisor && createServer(engine, store, "all", settings.roadmap).respond({ id: 0, method: "tools/list" })
+    .then((r) => fingerprint(orchestratorInstructions, (r as { result: { tools: unknown } }).result.tools));
   const onEvent = (e: ClientEvent) => {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
     const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
@@ -421,7 +443,7 @@ export async function startRuntime(opts: {
     model: settings.orchestrator.model,
     effort: settings.orchestrator.effort,
     role: "orchestrator",
-    instructions: [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n"),
+    instructions: orchestratorInstructions,
     // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
     access: "read-only",
     settings: guardSettings([], "orchestrator"),
@@ -430,11 +452,16 @@ export async function startRuntime(opts: {
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
     agentMcp,
     onEvent,
-  }).then((s) => {
+  }).then(async (s) => {
     if (stopped) return s.close();
     orchestrator = s;
+    if (!supervisor) return;
     // Replaces the last session's saved chat.
-    if (supervisor) { chatSession = (s as Partial<ClientSession>).id; saveChat(); }
+    const id = (s as Partial<ClientSession>).id;
+    chatSession = id;
+    saveChat();
+    try { writeState(fingerprintFile(opts.cwd), { session: id, fingerprint: await current }); }
+    catch (e) { logError("engine", "save_fingerprint", e); }
   }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
@@ -448,6 +475,8 @@ export async function startRuntime(opts: {
       chatSession = session;
       saveChat();
       if (live === undefined) rejoined.resolve();
+      const started = readFingerprint(opts.cwd, session);
+      if (started && started !== (await current)) model.notice(CHANGED);
     } catch (e) {
       logError("acp", "rejoin_orchestrator", e);
       orchestrator?.close();
@@ -549,6 +578,17 @@ export async function startRuntime(opts: {
     });
   };
 
+  /** /new: a fresh orchestrator session, with the prompt and tools of the code now running. */
+  const newCommand = () => {
+    const refuse = (why: string) => model.notice(why, "bad");
+    if (opts.demo) return refuse("The demo can't start a new conversation.");
+    if (reloading) return refuse("Ratchet is reloading. Run /new once it's back.");
+    if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
+    log("engine", "orchestrator_new");
+    model.notice("The orchestrator starts a fresh conversation.");
+    restartOrchestrator();
+  };
+
   /** /mcp agent on|off. Like adding a server, it saves to your config and starts a fresh orchestrator session. */
   const agentMcpCommand = (value?: string, extra?: string) => {
     const refuse = (why: string) => model.notice(why, "bad");
@@ -603,6 +643,7 @@ export async function startRuntime(opts: {
   return {
     model,
     mcpCommand,
+    newCommand,
     engine,
     orchestratorName,
     agentFor,

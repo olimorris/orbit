@@ -232,6 +232,7 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 | Command | What it does |
 | --- | --- |
 | `/reload` | Start Ratchet again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
+| `/new` | Start a fresh orchestrator conversation. Refused while the orchestrator is busy, Ratchet is reloading or in the demo |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
 | `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
@@ -257,6 +258,8 @@ Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clip
 `/reload` and `ratchet reload` replace only that child, so a reload takes seconds. It doesn't wait for agent turns. Agents keep running with their context, and the new Ratchet picks up their turns. It does wait for Ratchet's own work in hand: git commands, checks, opening a PR and hooks. `ratchet serve`'s commands fail for the moment it's down.
 
 The chat stays across a reload. A full restart, such as quitting and starting Ratchet again, starts with an empty chat.
+
+The orchestrator's session keeps the prompt and Ratchet tools it started with. When a reload changes either, the chat says so and points to `/new`, which starts a fresh conversation. Ratchet never starts one for this by itself.
 
 If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
 

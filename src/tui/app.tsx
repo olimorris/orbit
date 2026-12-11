@@ -44,7 +44,7 @@ export type AppProps = {
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
   onOpenUrl?: (url: string) => void;
-  /** A slash command typed in the chat, by name: reload, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
+  /** A slash command typed in the chat, by name: reload, new, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
   prompts?: Prompts;
