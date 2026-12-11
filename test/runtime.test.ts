@@ -419,3 +419,30 @@ test("/new is refused while the orchestrator is busy, while reloading and in the
   expect(started).toBe(1);
   expect(a.isClosed()).toBe(false);
 });
+
+test("a plan question survives a restart, and its answer goes to the orchestrator as one turn", async () => {
+  const dir = await repo();
+  const first = await start(dir, undefined, async () => agent().session);
+  first.engine.askPlan("One PR or two?", ["one", "two"]);
+  expect(first.model.state.plan?.summary).toBe("One PR or two?\na) one\nb) two");
+  first.stop();
+
+  const a = agent();
+  let event: (e: ClientEvent) => void = () => {};
+  const r = await start(dir, undefined, async (o) => { event = o.onEvent; return a.session; });
+  await until(() => r.model.state.plan);
+  const sent = r.userReply("Plan", "b, but keep the old flag");
+  expect(r.model.state.plan).toBeUndefined();
+  expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toStartWith("[The user answered your plan question]\nb, but keep the old flag\n\n");
+  expect(a.prompts[0]).toContain("One PR or two?\na) one\nb) two");
+  event({ kind: "text", text: "Two it is." });
+  a.end();
+  expect(await sent).toEqual({ to: "orchestrator", sent: true, text: "Two it is." });
+  expect(chat(r)).toEqual(["Two it is."]);
+  expect(r.model.state.items.some((i) => i.kind === "you" && i.text === 'Re "One PR or two?": b, but keep the old flag')).toBe(true);
+  expect(existsSync(join(dir, ".ratchet/state/tasks"))).toBe(false);
+  expect((await r.userReply("Plan", "a")).sent).toBe(false);
+  expect(a.prompts.length).toBe(1);
+});

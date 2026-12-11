@@ -389,6 +389,18 @@ function MessageCard(props: { message?: Message; width: number; bare?: boolean }
   );
 }
 
+/** The plan question, opened from Needs you: its heading, then the whole question with its lettered options. */
+export function PlanView(props: { message: Message; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  return (
+    <>
+      <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none" flexShrink={0}>{clip("Plan question", props.width)}</text>
+      <scrollbox ref={(el: ScrollBoxRenderable) => props.ref?.(el)} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
+        <MessageCard message={props.message} width={props.width} />
+      </scrollbox>
+    </>
+  );
+}
+
 /** The mark in a spec's gutter, and its colour: `+` added, `-` removed. A glyph always says it, never colour alone. */
 const GUTTER = 2;
 type Gutter = { text: string; fg: string };

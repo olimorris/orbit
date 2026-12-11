@@ -1,8 +1,8 @@
 import { mkdir, readdir, appendFile, readFile, rename, stat } from "node:fs/promises";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
-import type { ThreadEvent } from "./thread.ts";
+import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 
@@ -152,6 +152,20 @@ export class TaskStore {
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
     renameSync(tmp, file);
     return next;
+  }
+  /** The open plan question. Missing or unreadable counts as none. Synchronous, so two ask_user calls at once can't both save one. */
+  planQuestion(): PlanQuestion | undefined {
+    try { return JSON.parse(readFileSync(join(this.repo, ".ratchet/state/plan-question.json"), "utf8")); }
+    catch { return undefined; }
+  }
+  /** Saves the open plan question, or with none, clears it. */
+  savePlanQuestion(q: PlanQuestion | undefined) {
+    const file = join(this.repo, ".ratchet/state/plan-question.json");
+    if (!q) return rmSync(file, { force: true });
+    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(q, null, 2) + "\n");
+    renameSync(tmp, file);
   }
   /** Every counted token on record: all tasks' plus the orchestrator's saved total. A budget reset doesn't change it. */
   async lifetimeTokens(all?: Task[]): Promise<number> {

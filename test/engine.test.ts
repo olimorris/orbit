@@ -2247,3 +2247,27 @@ test("run checks again fails: the same stop comes back with the new output", asy
   expect(h.tasks.get("T1")!.sentBack).toBeUndefined();
   expect(prompts.length).toBe(before.prompts);
 });
+
+test("a plan question is saved in a file, refused twice, and shows on a fresh engine until it's answered", async () => {
+  const repo = await tempRepo();
+  const file = join(repo, ".ratchet/state/plan-question.json");
+  const first = harness(repo, fakeAgents({ write: [] }));
+  expect(() => first.engine.askPlan("  ", ["x", "y"])).toThrow("needs some text");
+  expect(() => first.engine.askPlan("q?", ["only", " "])).toThrow("at least two");
+  expect(await Bun.file(file).exists()).toBe(false);
+  first.engine.askPlan("Ship it as one feature?\nI recommend a.", ["one", "two"]);
+  expect((await Bun.file(file).json()).text).toBe("Ship it as one feature?\nI recommend a.\na) one\nb) two");
+  expect(() => first.engine.askPlan("Another?", ["x", "y"])).toThrow('"Ship it as one feature?"');
+
+  const next = harness(repo, fakeAgents({ write: [] }));
+  const shown: string[] = [];
+  const planned = (next.engine as unknown as { on: { plan?: (m: { taskId: string; summary: string }) => void } }).on;
+  planned.plan = (m) => shown.push(`${m.taskId}: ${m.summary.split("\n")[0]}`);
+  await next.engine.resume();
+  expect(shown).toEqual(["Plan: Ship it as one feature?"]);
+  expect(() => next.engine.askPlan("Another?", ["x", "y"])).toThrow("Ship it as one feature?");
+  expect(next.engine.planAnswered()?.text).toContain("b) two");
+  expect(await Bun.file(file).exists()).toBe(false);
+  expect(next.engine.planAnswered()).toBeUndefined();
+  next.engine.askPlan("Another?", ["x", "y"]);
+});

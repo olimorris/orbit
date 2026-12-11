@@ -17,7 +17,7 @@ import type { AgentRef, FoundIssues, ReviewNits } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
-import { isQuestion, type Choice } from "./tasks/thread.ts";
+import { PLAN, isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
@@ -30,7 +30,7 @@ import pkg from "../package.json";
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
 
 const foundIssuesRule: Record<FoundIssues, string> = {
-  ask: "Tell the user about the issue in the chat and ask whether to add it to the roadmap or make it a task. Do neither until they answer.",
+  ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task, and say what the issue is in the question. Do neither until they answer.",
   roadmap: "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
   task: "Create a fix task for it with `create_task` and tell the user in a line.",
 };
@@ -344,6 +344,7 @@ export async function startRuntime(opts: {
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
     card: (c) => model.message(c),
+    plan: (q) => model.setPlan(q),
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
     report: (id, event) => model.addThread(id, event),
@@ -554,6 +555,21 @@ export async function startRuntime(opts: {
     return turn(model.withShell(text), undefined, images);
   };
 
+  /** Sends your answer to the plan question to the orchestrator, which answers in the chat. */
+  const answerPlan = async (text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
+    const refused: Routed = { to: "orchestrator", sent: false, text: "" };
+    // Refused before it's recorded, so the question stays open.
+    if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return refused; }
+    if (images?.length && orchestrator && !orchestrator.images) { noImages(); return refused; }
+    const about = record();
+    if (!about) { model.notice("There's no open plan question, so the orchestrator didn't get that."); return refused; }
+    log("tui", "plan_answer", { message: about.id });
+    if (!opts.demo) engine.planAnswered();
+    setBusy(true);
+    const said = await turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.summary}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
+    return { to: "orchestrator", sent: true, text: said };
+  };
+
   /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
   const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
@@ -691,7 +707,8 @@ export async function startRuntime(opts: {
      * on to the spec agent or the orchestrator. A waiting message stays waiting. The recording happens before the first await.
      */
     async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
-      return reply(taskId, text, () => recordReply(model, taskId, text), images);
+      const record = () => recordReply(model, taskId, text);
+      return taskId === PLAN ? answerPlan(text, record, images) : reply(taskId, text, record, images);
     },
     /**
      * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Ratchet

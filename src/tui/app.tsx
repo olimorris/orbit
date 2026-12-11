@@ -9,15 +9,15 @@ import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, planEntry, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
 import { shortTokens } from "./dock.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
-import { isQuestion, type Choice } from "../tasks/thread.ts";
+import { PLAN, isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, PlanView, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -802,13 +802,16 @@ export function App(props: AppProps) {
   const asks = () => {
     const out: Record<string, string> = {};
     for (const x of m.waiting()) { const t = s.tasks.find((t) => t.id === x.taskId); if (t && !(t.id in out)) out[t.id] = askOf(t, x); }
+    if (s.plan) out[PLAN] = "question for you";
     return out;
   };
   /** The rail's selection: the open thread's task in Tasks, the one you moved to on the chat while the rail has focus. */
   const railSelected = () => (s.screen === "tasks" ? s.thread : railFocused() ? current() : undefined);
   /** A click on a task opens it. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
-  const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
+  const openedTask = () => (listing() || s.thread === PLAN ? undefined : s.tasks.find((t) => t.id === s.thread));
+  /** The plan question, while it's what the Tasks tab has open. */
+  const openedPlan = () => (!listing() && s.thread === PLAN ? s.plan : undefined);
   // A folded task has no row in the list, so it has no position.
   const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
@@ -869,7 +872,8 @@ export function App(props: AppProps) {
   const sendReply = (id: string, text: string, images?: Image[]) => {
     props.onReply?.(id, text, images);
     m.setReplying(false);
-    threadScroll?.scrollTo(Infinity);
+    // Answering the plan question closes its view, and its scrollbox with it.
+    if (!threadScroll?.isDestroyed) threadScroll?.scrollTo(Infinity);
   };
   /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
@@ -992,7 +996,7 @@ export function App(props: AppProps) {
   const spinTimer = setInterval(() => { if (counts().worked || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // On the Tasks tab the rule's left end says where a reply goes. The status shrinks to leave it room.
-  const replyLabel = () => (s.screen === "tasks" && openedTask() ? ` reply to ${openedTask()!.id} ` : "");
+  const replyLabel = () => (s.screen !== "tasks" ? "" : openedPlan() ? " reply to the orchestrator " : openedTask() ? ` reply to ${openedTask()!.id} ` : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
@@ -1035,6 +1039,7 @@ export function App(props: AppProps) {
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
+                <Show when={!openedPlan()} fallback={<PlanView message={openedPlan()!} width={chatWidth()} ref={(el) => (threadScroll = el)} />}>
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
                     <>
@@ -1044,6 +1049,7 @@ export function App(props: AppProps) {
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                     </>
                   )}
+                </Show>
                 </Show>
               </box>
               <Show when={openedTask()}>
@@ -1057,7 +1063,7 @@ export function App(props: AppProps) {
                   </Show>
                 )}
               </Show>
-              <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} />
+              <AnswerKeys message={m.current()} task={openedPlan() ? planEntry(openedPlan()!) : openedTask()} width={chatWidth()} />
             </Show>
           }>
             <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>

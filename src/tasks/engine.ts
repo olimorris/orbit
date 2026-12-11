@@ -15,7 +15,7 @@ import { combine, trim, verdictText, checksText, type Verdict } from "./review.t
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
 import { spent, type Task, type TaskStore } from "./store.ts";
-import type { Actions, Choice } from "./thread.ts";
+import { planMessage, type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
@@ -30,6 +30,14 @@ export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
 export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
+/** An ask_user call's question with its options lettered a), b), c) under it. Throws on one with too little to ask. */
+function questionText(question: string, options: string[]): string {
+  if (!question.trim()) throw new Error("A question needs some text. Say what you need decided.");
+  const choices = options.map((o) => o.trim()).filter(Boolean);
+  if (choices.length < 2) throw new Error("options needs at least two choices. Send each as its own string.");
+  return `${question.trim()}\n${choices.map((o, i) => `${String.fromCharCode(97 + i)}) ${o}`).join("\n")}`;
+}
+
 export type Listener = {
   task(t: Task): void;
   card(c: Card): void;
@@ -40,6 +48,8 @@ export type Listener = {
   /** A stage agent's hand-in or progress line, for its task's thread. */
   report?(taskId: string, event: StageEvent): void;
   feed(taskId: string, item: FeedItem): void;
+  /** The orchestrator's question about the plan, with no task: it waits on you until you answer it. */
+  plan?(message: Message): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
@@ -649,17 +659,35 @@ export class Engine {
       if (task.status === "queued" || task.status === "working") throw new Error(`${id} is at ${task.stage}, ${task.status}. Wait until it stops (blocked, needs-you, done or dropped), then ask.`);
       throw new Error(`${id} already has an open question for the user${task.question ? `: "${task.question.text.split("\n")[0]}"` : ""}. Wait for their reply, or make another move on the task.`);
     }
-    if (!question.trim()) throw new Error("A question needs some text. Say what you need decided.");
-    const choices = options.map((o) => o.trim()).filter(Boolean);
-    if (choices.length < 2) throw new Error("options needs at least two choices. Send each as its own string.");
+    const text = questionText(question, options);
     this.asking.add(id);
     try {
       await this.choice(task, "ask_user", question);
-      await this.moves.ask(task, `${question.trim()}\n${choices.map((o, i) => `${String.fromCharCode(97 + i)}) ${o}`).join("\n")}`);
+      await this.moves.ask(task, text);
     } finally {
       this.asking.delete(id);
     }
     return task;
+  }
+
+  /**
+   * The orchestrator's move: put a question about the plan, with no task, to the user. One is open at a time, saved so a
+   * reload or restart shows it again. It runs without a pause, so two calls at once can't both post.
+   */
+  askPlan(question: string, options: string[]): void {
+    const open = this.store.planQuestion();
+    if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer.`);
+    const q = { id: `plan-question-${Date.now().toString(36)}`, text: questionText(question, options), at: Date.now() };
+    this.store.savePlanQuestion(q);
+    log("engine", "choice", { move: "ask_user", text: question });
+    this.on.plan?.(planMessage(q));
+  }
+
+  /** The user answered the plan question: it's closed. Returns it, or undefined when none was open. */
+  planAnswered(): PlanQuestion | undefined {
+    const q = this.store.planQuestion();
+    if (q) this.store.savePlanQuestion(undefined);
+    return q;
   }
 
   /** The user replied in the thread: the open question is answered, and the message it replaced shows again. */
@@ -1285,6 +1313,8 @@ export class Engine {
    * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
    */
   async resume(live: LiveSession[] = []) {
+    const planned = this.store.planQuestion();
+    if (planned) this.on.plan?.(planMessage(planned));
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });

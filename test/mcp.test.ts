@@ -313,3 +313,31 @@ test("update_roadmap keeps Ratchet's status lines for done and dropped tasks", a
   const text = await Bun.file(join(store.repo, "docs/ROADMAP.md")).text();
   expect(text).toBe("# Roadmap\n\n## Plan\n\n- **T3 - Three.** Later.\n\n## Done\n\n- **T1 - One.** PR #7.\n- **T2 - Two.** Dropped: Not needed.\n");
 });
+
+test("ask_user with no id opens one plan question, and with an id asks about that task", async () => {
+  const { rpc, store } = await setup();
+  const ask = async (extra: object) => (await rpc("tools/call", { name: "ask_user", arguments: { question: "One PR or two?", options: ["one", "two"], ...extra } })).result;
+  const schema = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "ask_user");
+  expect(schema.inputSchema.required).toEqual(["question", "options"]);
+  expect(schema.description).toContain("Needs you");
+
+  const missing = await ask({ id: "T9" });
+  expect(missing.isError).toBe(true);
+  expect(missing.content[0].text).toContain("There's no task T9");
+  expect(store.planQuestion()).toBeUndefined();
+
+  const asked = await ask({});
+  expect(asked.isError).toBeUndefined();
+  expect(asked.content[0].text).toContain("Needs you");
+  expect(asked.content[0].text).toContain("one line");
+  expect(store.planQuestion()!.text).toBe("One PR or two?\na) one\nb) two");
+
+  const again = await ask({ question: "And the name?" });
+  expect(again.isError).toBe(true);
+  expect(again.content[0].text).toContain("One PR or two?");
+
+  // A task's own question isn't held up by the plan's.
+  await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"] });
+  expect((await ask({ id: "T1" })).content[0].text).toBe("Asked the user in T1's thread. In the chat, say only that T1 needs an answer there.");
+  expect((await store.load("T1"))!.question?.text).toBe("One PR or two?\na) one\nb) two");
+});
