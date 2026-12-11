@@ -103,11 +103,34 @@ test("a bad submission is refused with what to fix, and the retry counts", async
   expect(spec.take()).toMatchObject({ kind: "submitted", tool: "submit_spec" });
 });
 
+test("only a worker can call run_checks, which isn't a hand-in", async () => {
+  const { open, engine } = await server();
+  const asked: string[] = [];
+  engine.stages.onChecks = async (task) => { asked.push(task); return "`true` passed:\n"; };
+  for (const role of ["spec", "research", "design", "review"] as const) {
+    const r = await callTool({ mcp: [{ name: "ratchet", url: open(role).url }] }, "run_checks", {});
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("run_checks isn't a tool for this session");
+  }
+  expect(asked).toEqual([]);
+  const worker = open("implement");
+  const o = { mcp: [{ name: "ratchet", url: worker.url }] };
+  expect(await callTool(o, "run_checks", {})).toEqual({ isError: false, text: "`true` passed:\n" });
+  expect(asked).toEqual(["T1"]);
+  const listed = (await rpc(worker.url, "tools/list")).result.tools.find((t: any) => t.name === "run_checks");
+  expect(listed.inputSchema).toEqual({ type: "object", properties: {}, required: [] });
+  expect(listed.description).toContain("instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to");
+  expect(listed.description).toContain("one test file");
+  expect((await callTool(o, "run_checks", { command: "ls" })).text).toContain("unknown argument: command");
+  // Nothing was handed in.
+  expect(worker.take()).toBeUndefined();
+});
+
 test("a link works for one session only: wrong, closed or made-up tokens are refused", async () => {
   const { open, mcp, engine } = await server();
   const grant = open("implement");
   const ok = await rpc(grant.url, "tools/list");
-  expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "run_checks", "knowledge_search", "knowledge_read", "knowledge_add"]);
   const wrong = await fetch(mcp.url.replace(/\/mcp$/, "/stage/not-a-token"), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
   expect(wrong.status).toBe(404);
   expect(((await wrong.json()) as any).error.message).toContain("isn't open");
@@ -126,7 +149,7 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   expect(await tools("spec")).toEqual(["submit_spec", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("research")).toEqual(["submit_report", "report_blocked", "report_progress", ...knowledge]);
   expect(await tools("design")).toEqual(["submit_report", "report_blocked", "report_progress", ...knowledge]);
-  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", ...knowledge]);
+  expect(await tools("implement")).toEqual(["submit_build", "report_blocked", "report_progress", "run_checks", ...knowledge]);
   expect(await tools("review")).toEqual(["submit_verdict", "report_blocked", "report_progress", ...knowledge]);
   // Every tool carries alwaysLoad, so Claude Code doesn't defer its schema.
   const first = (await rpc(open("review").url, "tools/list")).result.tools[0];

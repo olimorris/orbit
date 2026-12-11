@@ -1,7 +1,7 @@
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2610,4 +2610,124 @@ test("a plan question is saved in a file, refused twice, and shows on a fresh en
   expect(await Bun.file(file).exists()).toBe(false);
   expect(next.engine.planAnswered()).toBeUndefined();
   next.engine.askPlan("Another?", ["x", "y"]);
+});
+
+/**
+ * A task whose one done check records each run in a file outside the worktree, and passes unless the worktree has
+ * fail.txt. The worker writes src/a.ts, then does what `turn` says before it hands in. Ignores *.log.
+ */
+async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void>, o: { check?: string; wait?: number } = {}) {
+  const repo = await tempRepo();
+  await $`echo '*.log' > .gitignore && mkdir src && echo t > src/tracked.ts && git add . && git commit -qm ignore`.cwd(repo);
+  const file = await runsFile();
+  const gate = file + "-go";
+  const runs = () => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0);
+  const release = () => Bun.write(gate, "");
+  const check = o.check ?? `echo run >> ${file}; echo CHECKED; test ! -f src/fail.txt`;
+  let turns = 0;
+  const agents: StartAgent = async (s) => ({
+    async prompt() {
+      if (s.instructions?.includes("You are a reviewer")) await callTool(s, "submit_verdict", verdictArgs());
+      else {
+        await $`mkdir -p src && echo x >> src/a.ts`.cwd(s.cwd);
+        if (!turns++) await turn(s as StageSessionOptions, { runs, release });
+        else await $`rm -f src/fail.txt`.cwd(s.cwd);
+        await callTool(s, "submit_build", { summary: "Done." });
+      }
+      s.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { ...defaultWorkflow.done, checks: [check.replaceAll("$GATE", gate).replaceAll("$RUNS", file)], checkRetries: 0 } }), store,
+    async (s) => (s.instructions?.includes("You are a spec agent") ? fakeAgents({ write: [] })(s) : agents(s)),
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1, runChecksWait: o.wait }, offline);
+  serve(engine, store);
+  const log = join(await mkdtemp(join(tmpdir(), "ratchet-log-")), "log.jsonl");
+  initLog(repo, {}, log);
+  onTestFinished(() => stopLog());
+  /** Runs the task until its build is committed, and returns the log's check lines. */
+  const built = async () => {
+    const t = await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await engine.moves.next(t.id, (x) => x.stage !== "spec" && x.stage !== "build");
+    stopLog();
+    return (await Bun.file(log).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "check");
+  };
+  return { built, runs };
+}
+const reused = (lines: { event: string }[]) => lines.filter((l) => l.event === "reused").length;
+
+test("run_checks runs the done checks in the worktree, and a hand-in with no change since reuses a passing run", async () => {
+  let said: { text: string; isError: boolean } | undefined;
+  const h = await ownChecking(async (o) => { said = await callTool(o, "run_checks", {}); }, { check: "echo run >> $RUNS; echo CHECKED; test -f src/a.ts" });
+  const lines = await h.built();
+  expect(said!.isError).toBe(false);
+  expect(said!.text).toStartWith("`echo run >> ");
+  expect(said!.text).toContain("` passed:\nCHECKED");
+  expect(h.runs()).toBe(1);
+  expect(reused(lines)).toBe(1);
+  expect(lines.find((l) => l.event === "reused")).toMatchObject({ task: "T1", commands: [expect.stringContaining("CHECKED")] });
+  expect(lines.filter((l) => l.event === "run_checks")).toMatchObject([{ result: "passed" }]);
+});
+
+for (const [change, command, runs] of [
+  ["editing a tracked file", "echo y >> src/tracked.ts", 2],
+  ["adding an untracked file", "echo y > src/new.ts", 2],
+  ["adding an ignored file", "echo y > src/new.log", 1],
+] as const) {
+  test(`after a passing run_checks, ${change} ${runs === 2 ? "runs the checks again" : "doesn't run them again"} at hand-in`, async () => {
+    const h = await ownChecking(async (o) => {
+      await callTool(o, "run_checks", {});
+      await $`sh -c ${command}`.cwd(o.cwd);
+    });
+    const lines = await h.built();
+    expect(h.runs()).toBe(runs);
+    expect(reused(lines)).toBe(2 - runs);
+  });
+}
+
+test("a failed run_checks is never reused", async () => {
+  let said = "";
+  const h = await ownChecking(async (o) => {
+    await $`touch src/fail.txt`.cwd(o.cwd);
+    said = (await callTool(o, "run_checks", {})).text;
+  });
+  const lines = await h.built();
+  expect(said).toContain("` failed:\nCHECKED");
+  // The worker's run, the hand-in's, the one on the base commit, then the fix round's.
+  expect(h.runs()).toBe(4);
+  expect(reused(lines)).toBe(0);
+});
+
+test("run_checks says a slow run is still going, and the next call waits on the same run", async () => {
+  const said: string[] = [];
+  const h = await ownChecking(async (o, { release }) => {
+    said.push((await callTool(o, "run_checks", {})).text);
+    said.push((await callTool(o, "run_checks", {})).text);
+    await release();
+    while (!said.at(-1)!.includes("passed")) said.push((await callTool(o, "run_checks", {})).text);
+  }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 100 });
+  await h.built();
+  expect(said[0]).toBe("The checks are still running. Call run_checks again to wait for them.");
+  expect(said[1]).toBe(said[0]!);
+  expect(h.runs()).toBe(1);
+});
+
+test("a hand-in waits for a run_checks still going, and reuses it", async () => {
+  const h = await ownChecking(async (o, { release }) => {
+    await callTool(o, "run_checks", {});
+    setTimeout(release, 300);
+  }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 50 });
+  const lines = await h.built();
+  expect(h.runs()).toBe(1);
+  expect(reused(lines)).toBe(1);
+});
+
+test("a run_checks after one finished runs the checks afresh", async () => {
+  const h = await ownChecking(async (o) => {
+    await callTool(o, "run_checks", {});
+    await callTool(o, "run_checks", {});
+  });
+  await h.built();
+  expect(h.runs()).toBe(2);
 });

@@ -11,6 +11,7 @@ import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
 import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval } from "./moves.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
@@ -115,6 +116,9 @@ const short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? 
 /** Whether a check passed, and what it printed. */
 type CheckRun = { ok: boolean; output: string };
 
+/** How a worker reads a check's result, from run_checks or after a hand-in. */
+const checkText = (r: CheckResult) => `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}`;
+
 /** A task or the run hit its token budget. */
 export class BudgetError extends Error {}
 
@@ -196,6 +200,8 @@ export class Engine {
   private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Reviewers that hit a usage limit and were handed to the fallback agent, as "<task> <reviewer>". */
   private fallen = new Set<string>();
+  /** Each task's latest run_checks, which a hand-in with no change since reuses. */
+  private readonly checkRuns: CheckRuns;
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
@@ -209,7 +215,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; retryWaits?: number[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; retryWaits?: number[] } = { workers: 3 },
     /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
@@ -230,6 +236,8 @@ export class Engine {
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
     this.unwatch = this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
+    this.checkRuns = new CheckRuns(limits.checkMinutes);
+    this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
     // Every session is tracked, so ratchet halt can stop them all.
@@ -1406,12 +1414,27 @@ export class Engine {
     if (also.length) this.store.patchState(task.id, (s) => { const seat = s.seats?.worker; if (seat) seat.extra = also; });
   }
 
+  /** A worker's run_checks: the done checks in its worktree. It answers within the wait limit, finished or not. */
+  private async runChecks(id: string): Promise<string> {
+    const commands = this.workflow.done.checks;
+    const worktree = (await this.store.load(id))?.worktree;
+    if (!worktree) throw new Error(`${id} has no worktree to run checks in.`);
+    if (!commands.length) {
+      log("check", "run_checks", { commands, result: "none" }, id);
+      return "There are no checks to run: the definition of done lists none.";
+    }
+    const ran = await this.checkRuns.run(id, worktree, commands, this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS);
+    log("check", "run_checks", { commands, result: !ran ? "running" : ran.every((r) => r.ok) ? "passed" : "failed" }, id);
+    if (!ran) return "The checks are still running. Call run_checks again to wait for them.";
+    return ran.map(checkText).join("\n\n");
+  }
+
   /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
   private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
     const ran: { cmd: string; ok: boolean; output: string }[] = [];
     for (const c of commands) ran.push({ cmd: c, ...(await git.runCheck(cwd, c, task.id, this.limits.checkMinutes)) });
     await this.saveFailure(task, ran);
-    return ran.filter((r) => !r.ok).map((r) => `\`${r.cmd}\` failed:\n${r.output}`);
+    return ran.filter((r) => !r.ok).map(checkText);
   }
 
   /**
@@ -1494,6 +1517,8 @@ export class Engine {
   private async recheck(task: Task, title: string) {
     this.base.set(task.id, task.base!);
     const stage = this.buildStageOf(task);
+    // You asked for the checks to run again, so an earlier run_checks doesn't count.
+    this.checkRuns.forget(task.id);
     const problems = await this.check(task, [], undefined, stage.checks);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     if (!problems.length) {
@@ -1897,17 +1922,27 @@ export class Engine {
     const allowed = [...extra, ...(await this.rebases.unchecked(task)), ...(await this.rebases.resolvedOutside(task))];
     const outside = changed.filter((f) => !isOwned(task.worktree!, f, task.owned) && !allowed.includes(f));
     if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
-    const ran: { cmd: string; ok: boolean; output: string }[] = [];
-    for (const c of this.workflow.done.checks) {
-      let r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
-      if (!r.ok && judge) r = await judge(c, r);
-      ran.push({ cmd: c, ...r });
-      if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
+    const ran: CheckResult[] = [];
+    const done = this.workflow.done.checks;
+    // The worker's passing run_checks stands for the done checks while no file has changed since.
+    const reused = done.length ? await this.checkRuns.passed(task.id, task.worktree!) : undefined;
+    if (reused) {
+      log("check", "reused", { commands: done, tree: reused.tree }, task.id);
+      ran.push(...reused.ran);
+    } else {
+      // This run says more than an earlier run_checks.
+      this.checkRuns.forget(task.id);
+      for (const c of done) {
+        let r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
+        if (!r.ok && judge) r = await judge(c, r);
+        ran.push({ cmd: c, ...r });
+        if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
+      }
     }
     for (const c of own) {
       const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
       ran.push({ cmd: c, ...r });
-      if (!r.ok) problems.push(`\`${c}\` failed:\n${r.output}`);
+      if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
     }
     await this.saveFailure(task, ran, outside.length ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}` : undefined);
     return problems;
@@ -2296,6 +2331,7 @@ export class Engine {
   /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
   private async cleanUp(task: Task, quiet = false) {
     this.finish(task.id);
+    this.checkRuns.forget(task.id);
     this.forgetRetries(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);

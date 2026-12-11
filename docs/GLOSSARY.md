@@ -138,7 +138,7 @@ One of the three parts of the **Build** stage: research, design, implement. ADR 
 _Avoid_: sub-stage
 
 **Check**:
-A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**. Ratchet runs each command at low CPU priority, in a **Check slot**.
+A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**. Ratchet runs each command at low CPU priority, in a **Check slot**. A **Worker** runs the done checks with `run_checks`, and a passing run is reused at its **Hand-in** if no file has changed since.
 _Avoid_: gate, test (a test is one kind of check)
 
 **Check slot**:
