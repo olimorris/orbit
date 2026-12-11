@@ -3,7 +3,6 @@ import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@open
 import { colour, stageColour } from "./theme.ts";
 import { currentKind, stageAt, stagesOf } from "./stages.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
-import { PLAN } from "../tasks/thread.ts";
 import { clip } from "./app.tsx";
 import { openInBrowser } from "./browser.ts";
 
@@ -112,8 +111,7 @@ export function Rail(props: {
     // Only the header spins. A working row is a still mark in its stage's colour.
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
-    // The plan question has no stages, so no track: its title has that room too.
-    const titleWidth = () => Math.max(1, props.width - 3 - (p.t.id === PLAN ? 0 : 1 + stagesOf(p.t).length) - idWidth());
+    const titleWidth = () => Math.max(1, props.width - 4 - stagesOf(p.t).length - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
       if (!props.wide) return undefined;
@@ -142,7 +140,7 @@ export function Rail(props: {
       e.stopPropagation();
       (props.onOpenUrl ?? openInBrowser)(url);
     };
-    const cells = () => (p.t.id === PLAN ? [] : [...track(p.t, markOf())]);
+    const cells = () => [...track(p.t, markOf())];
     const cellColour = (i: number) => {
       const at = stageAt(p.t);
       return i < at ? stageColour[stagesOf(p.t)[i]!.kind] : i === at ? markFg() : colour.faint;

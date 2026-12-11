@@ -99,8 +99,6 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
 
-**The plan question** is the orchestrator's question about the plan, with no task. While it's open it's the first entry in Needs you: `◆`, `Plan` where an ID goes, and the question's first line. It has no track, as it has no stages, so the title takes that room. At 36 columns its second line is `question for you`. The strip shows `◆Plan`, and `Tasks ◆ N` counts it. Opening it shows a `Plan question` heading, the whole question with its lettered options on a Needs you rail, and the question's key row. The rule says `reply to the orchestrator`. Answering it, by letter or reply, removes the entry and returns to the chat, which shows your answer as your message: `Re "<first line>": b`.
-
 ### Strip
 
 The rail under 90 columns: one line under the header, on both tabs. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.
@@ -135,6 +133,8 @@ The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colo
 
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.
+
+**The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the whole question with its lettered options and recommendation. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `answer the plan question`. Your next message answers it, and shows under it as your message. The rail turns faint and the `◆` goes. The Tasks tab, the strip and `Tasks ◆ N` leave it out.
 
 ### Spec
 

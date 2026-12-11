@@ -54,7 +54,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   // The heavy demo's plan question, whose first line and options are longer than the pane.
-  plan: { setup: (m) => m.openThread("Plan") },
+  // Asked again, so it ends the chat and shows.
+  plan: { setup: (m) => m.setPlan({ ...m.state.plan!, id: "plan-question-layout" }) },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
   thread: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 54 },
@@ -244,7 +245,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         const f = t.captureCharFrame();
         expect(f).toContain("Plan question");
         expect(f).toContain("b) wait for the queue");
-        expect(f).toMatch(/─ reply to the orchestrator ─/);
+        expect(f).toMatch(/─ answer the plan question ─/);
       }
       if (name === "written") {
         const f = t.captureCharFrame();
@@ -337,7 +338,7 @@ for (const width of [100, 130, 170]) {
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     const f = t.captureCharFrame();
     const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
-    expect(rail).toMatch(/◆ Needs you {2}9/);
+    expect(rail).toMatch(/◆ Needs you {2}8/);
     // Each running row has its stage under it.
     expect(rail).toMatch(width >= 120 ? /Running {2}7.*\n(.*\n){12}.*\+ 1 more T30/ : /Running {2}7.*\n(.*\n){6}.*\+ 1 more T30/);
     expect(rail).toMatch(/Queued {2}4.*\n(.*\n){2,4}.*\+ 2 more T31 T32/);
@@ -362,15 +363,15 @@ for (const width of [60, 89]) {
       const lines = t.captureCharFrame().split("\n");
       // The strip: one line, Needs you first, groups split by │, ending in +N, within the width.
       const strip = lines[1]!;
-      expect(strip).toMatch(/^ ◆Plan ◆T6 .* │ .* \+\d+ *$/);
+      expect(strip).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
       expect(strip.indexOf("◆T7")).toBeLessThan(strip.indexOf("│"));
       expect(Bun.stringWidth(strip.trimEnd())).toBeLessThanOrEqual(width);
       // The header: tabs and ? keys, on the one line.
-      expect(lines[0]).toMatch(/^ {2}Chat {2}Tasks ◆ 9 .*\? keys $/);
+      expect(lines[0]).toMatch(/^ {2}Chat {2}Tasks ◆ 8 .*\? keys $/);
       if (tab === "tasks") {
         const f = lines.join("\n");
         // The list at full width: every group, the caps, and titles cut with …. No thread.
-        expect(f).toMatch(/◆ Needs you {2}9/);
+        expect(f).toMatch(/◆ Needs you {2}8/);
         expect(f).toMatch(/Running {2}7/);
         expect(f).toMatch(/\+ 1 more T30/);
         expect(f).toMatch(/Rework the[^\n]*… [━·◆▸■◌✓✗]{4}/);

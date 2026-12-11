@@ -95,7 +95,7 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
 - The orchestrator can ask you a question in a stopped task's thread, with lettered options. Press an option's letter to answer with it. While the question is open, those letters don't do their usual jobs, such as `c` or `d`. It has no approve or reject. To answer in words, like `b, but keep the old flag`, press `i`. The letters `i`, `j`, `k` and `q` never answer, so type those. The chat shows only a one-line pointer to the thread, like "T3 needs an answer in its thread". A task holds one open question at a time. When you answer, the message it replaced shows again.
-- The orchestrator can also ask about the plan, with no task. This plan question is the first entry under Needs you, as `Plan`, and counts in `Tasks ◆`. Open it to read the question and its lettered options. Press an option's letter, or press `i` and write a reply like `b, but keep the old flag`. It then leaves Needs you and you're back in the chat, where the orchestrator answers. It stays open until you answer, through `/reload` and restarts. One is open at a time. The headless commands don't show it yet.
+- The orchestrator can also ask about the plan, with no task. This plan question shows in the chat under `◆ Plan question`, with its lettered options and the orchestrator's recommendation. It isn't in the Tasks tab. While it's open, the input says `answer the plan question` and your next message answers it: a letter like `b`, or words like `b, but keep the old flag`. Send the letter with `enter`. Slash commands and `!` lines run as usual and don't answer it. It stays open until you answer, through `/reload` and restarts. One is open at a time. Headless, `ratchet chat` prints it and `ratchet say` answers it.
 
 | Waiting message | `a` | `r` | `e` |
 | --- | --- | --- | --- |
@@ -736,7 +736,7 @@ Workers run the checks with Ratchet's `run_checks` tool, so those runs use the s
 
 `orchestrator.foundIssues` sets what the orchestrator does when an agent reports an issue outside its task. The default is `roadmap`. Any other value counts as `roadmap`. Your personal file wins.
 
-- `ask`: it asks you in a plan question, in Needs you, whether to add the issue to the roadmap or make it a task. It does neither until you answer.
+- `ask`: it asks you in a plan question, in the chat, whether to add the issue to the roadmap or make it a task. It does neither until you answer.
 - `roadmap`: it adds the issue to the roadmap with `update_roadmap` and tells you in a line. It creates no task.
 - `task`: it creates a fix task with `create_task` and tells you in a line.
 
