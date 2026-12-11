@@ -379,7 +379,8 @@ export async function startRuntime(opts: {
   const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap);
   const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
-  if (!opts.demo && takeReloaded(opts.cwd)) log("engine", "reloaded");
+  const reloaded = !opts.demo && takeReloaded(opts.cwd);
+  if (reloaded) log("engine", "reloaded");
   if (!opts.demo && !host) void engine.resume();
   // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
@@ -677,6 +678,8 @@ export async function startRuntime(opts: {
     engine,
     orchestratorName,
     agentFor,
+    /** True when this start follows a reload. */
+    reloaded,
     /** The notice to restart in full, while the supervisor runs files that have since changed. */
     restartNotice: restart,
     /** What the latest check found: the running Ratchet or local main behind origin. */

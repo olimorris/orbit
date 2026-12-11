@@ -109,6 +109,7 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 
 - OpenTUI emits `theme_mode` (`CliRenderEvents.THEME_MODE`) when the terminal reports a light or dark switch (mode 2031 reports), and clears its own palette cache first. The event carries only the mode, not colours, so Ratchet queries `getPalette` again. It still calls `clearPaletteCache()` before, which is harmless. Terminals that don't send the report never switch live. Not checked in a live terminal.
 - Colours were already Solid stores, so a re-read repaints everything. Only the Markdown `SyntaxStyle` is native and needed rebuilding. The old one is destroyed a frame later, because markdown still points at it during the update.
+- The terminal's palette reply can miss the 300 ms timeout on a reload, while the new process is busy rejoining. `getPalette` then resolves with nulls or only some colours. Ratchet keeps the last reply in `.ratchet/state/palette.json` and a reload fills the gaps from it.
 
 ## Owned paths
 

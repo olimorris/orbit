@@ -8,7 +8,7 @@ import { log } from "../log.ts";
 import type { Image } from "../acp/session.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
-import { colour, rainbow, stageColour, useMode, usePalette } from "./theme.ts";
+import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, planEntry, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
@@ -48,6 +48,8 @@ export type AppProps = {
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
   prompts?: Prompts;
+  /** The terminal's colours from before a reload, for when it's slow to say them again. */
+  colours?: ColourStore;
 };
 
 /** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
@@ -724,16 +726,18 @@ export function App(props: AppProps) {
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
+    // The reply can be late or missing, so the last colours the terminal gave stand in.
+    let last = props.colours?.load();
     const read = (reason: string, mode?: "light" | "dark" | null) => {
-      const fallback = () => { const m = mode ?? renderer.themeMode; if (m) useMode(m); log("tui", "theme", { reason, mode: m, palette: false, band: colour.band }); };
+      const apply = (reply?: TerminalColours) => {
+        const m = mode ?? renderer.themeMode;
+        const { source, keep } = applyColours(reply, last, m);
+        if (keep && keep !== last) props.colours?.save((last = keep));
+        log("tui", "theme", { reason, mode: m, palette: source, background: colour.background, foreground: colour.text, band: colour.band });
+      };
       renderer.clearPaletteCache();
       renderer.getPalette({ timeout: 300 })
-        .then((p) => {
-          usePalette(p.palette, p.defaultForeground, p.defaultBackground);
-          if (!p.defaultBackground) fallback();
-          else log("tui", "theme", { reason, mode: mode ?? renderer.themeMode, palette: true, background: p.defaultBackground, foreground: p.defaultForeground, band: colour.band });
-        })
-        .catch(fallback);
+        .then((p) => apply({ palette: p.palette, foreground: p.defaultForeground, background: p.defaultBackground }), () => apply());
     };
     read("launch");
     const onMode = (mode: "light" | "dark") => read("theme_mode", mode);

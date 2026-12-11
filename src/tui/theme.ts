@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createStore } from "solid-js/store";
 
 /** Built-in colours, used until the terminal reports its own palette. */
@@ -73,4 +75,55 @@ export function usePalette(palette: (string | null)[], foreground?: string | nul
   setRainbow(rainbow.map((c, i) => at(rainbowIndexes[i]!) ?? c));
   setStageColour(pick(stageColour, { plan: 5, spec: 4, build: 6, review: 13, merge: 2 }));
   setColour({ needsYou: at(3) ?? colour.needsYou, blocked: at(1) ?? colour.blocked, dim: at(8) ?? colour.dim, faint: at(8) ?? colour.faint });
+}
+
+/** What a terminal said its colours are. */
+export type TerminalColours = { palette: (string | null)[]; foreground?: string | null; background?: string | null };
+
+const modeOf = (bg: string) => (luminanceOf(bg) < 0.5 ? "dark" : "light");
+
+/**
+ * Colours the screen from the terminal's reply. What the reply leaves out, such as all of it when it's late, comes from
+ * `last`, the colours the terminal gave before, unless it has since switched light or dark. With no background from
+ * either, the light or dark mode stands in. Returns where the background came from, and the colours to keep for next time.
+ */
+export function applyColours(reply: TerminalColours | undefined, last: TerminalColours | undefined, mode?: "light" | "dark" | null) {
+  const now = reply?.background ? modeOf(reply.background) : mode;
+  const old = last && (!now || !last.background || modeOf(last.background) === now) ? last : undefined;
+  const merged: TerminalColours = {
+    palette: Array.from({ length: 16 }, (_, i) => reply?.palette[i] ?? old?.palette[i] ?? null),
+    foreground: reply?.foreground ?? old?.foreground,
+    background: reply?.background ?? old?.background,
+  };
+  usePalette(merged.palette, merged.foreground, merged.background);
+  if (!merged.background && mode) useMode(mode);
+  const source: "terminal" | "saved" | "fallback" = reply?.background ? "terminal" : old?.background ? "saved" : "fallback";
+  const said = merged.background || merged.foreground || merged.palette.some(Boolean);
+  return { source, keep: said ? merged : last };
+}
+
+/** Where the terminal's colours are kept, so a reload can use them when the terminal is slow to answer. */
+export type ColourStore = { load(): TerminalColours | undefined; save(colours: TerminalColours): void };
+
+/**
+ * Keeps them in .ratchet/state/palette.json. Only a reload reads what the run before saved: any other start may be in
+ * another terminal, so it drops the file. A file that can't be read or written only costs the saved colours.
+ */
+export function fileColours(repo: string, reloaded: boolean): ColourStore {
+  const file = join(repo, ".ratchet/state/palette.json");
+  if (!reloaded) try { rmSync(file, { force: true }); } catch {}
+  return {
+    load() {
+      try {
+        const saved = JSON.parse(readFileSync(file, "utf8")) as TerminalColours;
+        return Array.isArray(saved?.palette) ? saved : undefined;
+      } catch { return undefined; }
+    },
+    save(colours) {
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, JSON.stringify(colours) + "\n");
+      } catch {}
+    },
+  };
 }
