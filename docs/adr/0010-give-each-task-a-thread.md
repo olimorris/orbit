@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-05. Supersedes [0006](0006-decide-only-in-the-inbox.md).
 
+[0024](0024-set-how-involved-you-are-with-one-autonomy-level.md) changes two points: you can message a worker at hands-on, and the orchestrator sees a spec before it's approved when it may approve it.
+
 ## Context
 
 0006 put every decision in an Inbox, with replies going to the orchestrator and its answers landing in the chat. The first live test showed the cost. Everything about T1 (its spec, revisions, your replies, the orchestrator's answers) was spread across the chat, and the Inbox lost the history once a message was answered. The chat would grow without end, and a task's audit trail was gone.

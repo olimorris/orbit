@@ -6,6 +6,8 @@ How Ratchet's parts talk to each other: who starts each **Agent**, how work reac
 
 Ratchet's code starts every agent and gives it work as prompt text. An agent answers only by calling Ratchet's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Ratchet to create a **Task**, and Ratchet runs the task. Nothing runs as a background job or an agent's own subagent.
 
+[ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) is accepted but not built, so this page leaves it out. It adds a route for your reply to reach a **Worker** at **Hands-on**, and orchestrator tools to approve and revise specs.
+
 ```text
  User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Ratchet (engine)
                     ▲          create_task, send_back,         │

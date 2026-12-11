@@ -4,7 +4,9 @@ Ratchet runs coding agents through a lifecycle the user defines, over ACP, shown
 
 ## What Ratchet is
 
-You're the CEO: you set the vision and say what the output should look like. The orchestrator is your chief of staff. It plans, starts workers and gets the work delivered. It comes to you only for a major decision or to show you the output. You never talk to a worker. Check every feature and fix against this.
+Ratchet is a factory. You're the owner: you set the vision and say what the output should look like. The orchestrator is your floor manager, who knows every task. It plans, starts workers and gets the work delivered.
+
+Autonomy is a sliding scale: `hands-on`, `balanced` or `hands-off` (ADR 0024, not built yet). It sets how often the orchestrator comes to you and what it may decide for you. You never talk to a worker, except at `hands-on`. Check every feature and fix against this.
 
 Principles:
 

@@ -5,8 +5,8 @@ Ratchet runs coding agents through a development lifecycle the user defines. Age
 ## People and agents
 
 **User**:
-The person running Ratchet. They set the vision, approve what the config reserves for them, and talk only to the **Orchestrator**.
-_Avoid_: CEO (in docs, only as a metaphor), operator
+The person running Ratchet. They set the vision and approve what the config reserves for them. They talk to the **Orchestrator** and to a task's **Spec agent**, and at **Hands-on** to a **Worker**.
+_Avoid_: owner (only in the factory metaphor), CEO, operator
 
 **Agent**:
 An existing coding agent, such as Claude Code, Codex or OpenCode, that Ratchet drives over ACP. Every **Orchestrator**, **Worker** and **Reviewer** is an agent session.
@@ -14,10 +14,10 @@ _Avoid_: model, bot, LLM
 
 **Orchestrator**:
 The long-running **Agent** session the **User** plans with. It conducts: it turns the plan into **Tasks**, gives each a **Brief**, hands every **Stage** to that stage's agent and decides each next **Move**. It never does a stage's work itself.
-_Avoid_: chief of staff (outside the vision), coordinator, manager
+_Avoid_: floor manager (only in the factory metaphor), chief of staff, coordinator, manager
 
 **Worker**:
-An **Agent** session that builds one **Task**, editing only its **Owned paths**. The **User** never talks to a worker.
+An **Agent** session that builds one **Task**, editing only its **Owned paths**. The **User** never talks to a worker, except at **Hands-on**.
 _Avoid_: builder, implementer, sub-agent
 
 **Spec agent**:
@@ -30,6 +30,45 @@ _Avoid_: checker, judge
 
 **Adapter**:
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
+
+## Autonomy
+
+Settled by ADR 0024. Not built yet.
+
+**Autonomy**:
+How involved the **User** is, as one setting on a sliding scale: **Hands-on**, **Balanced** or **Hands-off**. It fills every switch the **User** left unset, such as each stage's approval and the **Merge policy**.
+_Avoid_: mode, autonomy mode, permission level
+
+**Level**:
+One point on the **Autonomy** scale.
+_Avoid_: mode, preset, profile
+
+**Hands-on**:
+The **Level** where the **User** approves specs, reports and builds, merges every PR and can talk to a **Worker** in its task's **Thread**.
+_Avoid_: manual, supervised
+
+**Balanced**:
+The default **Level**. The **User** approves each **Spec** and merges every PR.
+_Avoid_: normal, default mode
+
+**Hands-off**:
+The **Level** where the **Orchestrator** makes **Delegated decisions** and the **Merge policy** merges low-risk PRs. A held PR still waits for the **User**.
+_Avoid_: autopilot, auto mode, full auto
+
+**Delegated decision**:
+A decision the **Orchestrator** makes through a tool where Ratchet would otherwise have waited for the **User**, such as approving a **Spec**. It shows as `Decided for you`. A merge is never one. `advance: delegate` lets the orchestrator approve a spec.
+_Avoid_: auto-approval (that's `advance: auto`, where nobody decides)
+
+**Routine**:
+A **Spec** or **Task question** the **Orchestrator** may decide for the **User**: inside what was asked and possible to undo before merge.
+_Avoid_: trivial, safe
+
+**Task question**:
+Anything that stops a **Task** past its spec and needs a decision, such as a block or reviewers who still want changes. A plan question isn't one.
+
+**Interrupt**:
+Putting something in front of the **User** now: it joins **Needs you** and signals them. What doesn't interrupt waits until the **User** looks.
+_Avoid_: notify, alert
 
 ## Work
 
@@ -50,7 +89,7 @@ The short description of a **Task** the **Orchestrator** hands the **Spec agent*
 _Avoid_: prompt, ticket
 
 **Spec**:
-A **Task**'s acceptance criteria and **Owned paths**, approved by the **User** before **Build**.
+A **Task**'s acceptance criteria and **Owned paths**, approved before **Build** by the **User**, or by the **Orchestrator** as a **Delegated decision**. A stage with `advance: auto` needs no approval.
 _Avoid_: brief, requirements
 
 **Spec template**:
