@@ -42,6 +42,8 @@ export type AppProps = {
   agent?: string;
   /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
+  /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
+  onOpenUrl?: (url: string) => void;
   /** A slash command typed in the chat, by name: reload, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
@@ -1017,7 +1019,7 @@ export function App(props: AppProps) {
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "chat"} fallback={
             <Show when={!listing()} fallback={
-              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} />
+              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
@@ -1105,7 +1107,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} />
+            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
           </box>
         </Show>
       </box>
