@@ -298,8 +298,9 @@ test("recreate_task names the copy and the tasks now waiting on it", async () =>
   const text = (await call(rpc, "recreate_task", { id: "T1", reason: "fresh start" })).result.content[0].text;
   expect(text).toStartWith("Recreated T1 as T3. T2 now waits on T3.");
   expect((await store.load("T1"))!.status).toBe("dropped");
-  const done = (await call(rpc, "recreate_task", { id: "T3", reason: "x" })).result;
+  const done = (await call(rpc, "recreate_task", { id: "T3", reason: "x", title: "New", after: [] })).result;
   expect(done.isError).toBeUndefined();
+  expect((await store.load("T4"))!.title).toBe("New");
 });
 
 test("update_roadmap keeps Ratchet's status lines for done and dropped tasks", async () => {
