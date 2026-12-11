@@ -1,11 +1,12 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
-import { startRuntime, type Runtime } from "../src/runtime.ts";
+import { fingerprint, startRuntime, type Runtime } from "../src/runtime.ts";
+import { createServer } from "../src/mcp/server.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
@@ -314,4 +315,94 @@ test("a saved chat isn't shown when the kept session can't be adopted", async ()
   const r = await start(dir, sup);
   expect(sup.starts.length).toBe(1);
   expect(r.model.state.items).toEqual([]);
+});
+
+const printFile = (dir: string) => join(dir, ".ratchet/state/orchestrator-fingerprint.json");
+const print = (dir: string) => JSON.parse(readFileSync(printFile(dir), "utf8"));
+const offered = (r: Runtime) => r.model.state.items.filter((i) => i.kind === "notice" && i.text.includes("/new"));
+const kept: SessionInfo = { ...orchestratorSession, session: "new" };
+
+/** Starts a session, then reloads onto it, with what was saved changed by edit. */
+async function adopted(edit: (dir: string) => unknown = () => {}) {
+  const dir = await repo();
+  const a = await start(dir, supervisor());
+  await a.reload();
+  a.stop();
+  running.splice(0);
+  await edit(dir);
+  const sup = supervisor([kept]);
+  return { dir, sup, r: await start(dir, sup) };
+}
+const outdated = (dir: string) => Bun.write(printFile(dir), JSON.stringify({ session: "new", fingerprint: "old" }));
+
+test("a kept session whose prompt or tools changed gets one notice that points to /new", async () => {
+  const { r, sup } = await adopted(outdated);
+  expect(offered(r)).toMatchObject([{ text: "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation." }]);
+  expect(sup.starts).toEqual([]);
+});
+
+test("a changed prompt is noticed after a reload", async () => {
+  const { r } = await adopted((dir) => Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ orchestrator: { instructions: "Be brief." } })));
+  expect(offered(r)).toHaveLength(1);
+});
+
+test("a kept session that's current, or has no fingerprint of its own, gets no notice", async () => {
+  expect(offered((await adopted()).r)).toEqual([]);
+  expect(offered((await adopted((dir) => rm(printFile(dir)))).r)).toEqual([]);
+  expect(offered((await adopted((dir) => Bun.write(printFile(dir), JSON.stringify({ session: "other", fingerprint: "old" })))).r)).toEqual([]);
+});
+
+test("the fingerprint changes with a tool's name, description or schema alone", async () => {
+  const dir = await repo();
+  const server = createServer({} as never, new TaskStore(dir));
+  const { result } = (await server.respond({ id: 1, method: "tools/list" })) as { result: { tools: { name: string; description: string; inputSchema: { required: string[] } }[] } };
+  const [first, ...rest] = result.tools;
+  const same = fingerprint("prompt", result.tools);
+  expect(fingerprint("prompt", structuredClone(result.tools))).toBe(same);
+  for (const changed of [{ name: "other" }, { description: "other" }, { inputSchema: { ...first!.inputSchema, required: [] } }])
+    expect(fingerprint("prompt", [{ ...first!, ...changed }, ...rest])).not.toBe(same);
+});
+
+test("/new closes the kept session, starts a fresh one and saves its fingerprint", async () => {
+  const { dir, r, sup } = await adopted(outdated);
+  r.newCommand();
+  await r.ready;
+  expect(sup.isClosed()).toBe(true);
+  expect(sup.starts.map((o) => o.role)).toEqual(["orchestrator"]);
+  expect(print(dir)).toMatchObject({ session: "new" });
+  expect(print(dir).fingerprint).not.toBe("old");
+  await r.reload();
+  r.stop();
+  running.splice(0);
+  // The restored chat still has the first notice, and gets no other.
+  expect(offered(await start(dir, supervisor([kept])))).toHaveLength(1);
+});
+
+test("/new is refused while the orchestrator is busy, while reloading and in the demo", async () => {
+  const dir = await repo();
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  const last = () => r.model.state.items.at(-1);
+  void r.say("hello");
+  await until(() => sup.prompts.length === 1);
+  r.newCommand();
+  expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("busy") });
+  sup.end();
+  await r.idle();
+  await r.reload();
+  r.newCommand();
+  expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("reloading") });
+  await r.ready;
+  expect(sup.starts).toHaveLength(1);
+  expect(sup.isClosed()).toBe(false);
+
+  const a = agent();
+  let started = 0;
+  const demo = await startRuntime({ cwd: await repo(), demo: true, home: dir, agents: { orchestrator: async () => (started++, a.session) } });
+  running.push(demo);
+  demo.newCommand();
+  await demo.ready;
+  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't start a new conversation." });
+  expect(started).toBe(1);
+  expect(a.isClosed()).toBe(false);
 });
