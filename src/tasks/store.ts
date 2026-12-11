@@ -198,9 +198,30 @@ export class TaskStore {
     writeFileSync(tmp, JSON.stringify(q, null, 2) + "\n");
     renameSync(tmp, file);
   }
-  /** Every counted token on record: all tasks' plus the orchestrator's saved total. A budget reset doesn't change it. */
+  /** Every counted token on record: all tasks' and `ratchet run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */
   async lifetimeTokens(all?: Task[]): Promise<number> {
-    return (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) + counted(await this.orchestratorTokens());
+    return (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) + await this.namedRunTokens() + counted(await this.orchestratorTokens());
+  }
+  /** Each saved run's tokens, by the file they were read from, as spentCache does for tasks. */
+  private runCache = new Map<string, { key: string; spent: number }>();
+  /** The tokens of every `ratchet run`, from its file in .ratchet/state/runs/. A file that can't be read counts as zero. */
+  private async namedRunTokens(): Promise<number> {
+    const dir = join(this.repo, ".ratchet/state/runs");
+    const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
+    const each = await Promise.all(names.map(async (name) => {
+      const s = await stat(join(dir, name)).catch(() => undefined);
+      if (!s) return 0;
+      const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
+      const hit = this.runCache.get(name);
+      if (hit?.key === key) return hit.spent;
+      try {
+        const run = JSON.parse(await readFile(join(dir, name), "utf8")) as { steps?: { tokens?: Tokens }[] };
+        const n = (run.steps ?? []).reduce((sum, step) => sum + (step.tokens ? counted(step.tokens) : 0), 0);
+        this.runCache.set(name, { key, spent: n });
+        return n;
+      } catch { return 0; }
+    }));
+    return each.reduce((a, b) => a + b, 0);
   }
   /** Each task's spent tokens, by the task.json it was read from. A save renames a new file over it, so a file that's the same is the same task. */
   private spentCache = new Map<string, { key: string; spent: number }>();

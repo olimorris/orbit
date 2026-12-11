@@ -283,7 +283,7 @@ Old running code can look like a new bug, so Ratchet checks at start and every 5
 
 The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
-Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
+Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens and every [`ratchet run`](#named-workflows)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
 
 The run budget counts from the last `ratchet budget reset`. The baseline is kept in `.ratchet/state/budget.json`. Token history and task budgets stay as they were.
 
@@ -298,11 +298,67 @@ The run budget counts from the last `ratchet budget reset`. The baseline is kept
 | `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. See below |
 | `ratchet budget reset` | Count the run budget from now. See below |
 | `ratchet summary` | Print the morning summary |
+| `ratchet run <name> <PR>` | Run a named workflow on one PR. See [Named workflows](#named-workflows) |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk |
 
 `ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, the roadmap, the config and everything on the remote. It refuses while Ratchet runs in the repo.
 
 `ratchet budget reset` asks nothing. It prints the counted total before and after. It works while Ratchet runs: a running Ratchet picks up the new baseline within 2 seconds and starts the tasks that were waiting on the budget.
+
+### Named workflows
+
+A **named workflow** is a short list of read-only steps you run on demand, such as a review of someone else's PR. Write it under `workflows:` in `.ratchet/workflow.yaml`:
+
+```yaml
+workflows:
+  pr:
+    on: pr
+    steps:
+      - name: context
+        kind: report
+        instructions:
+          skills: [code-map]
+      - name: security
+        kind: review
+        reviewers:
+          - { agent: codex }
+        instructions:
+          skills: [security-review]
+        checks: [bun test]
+```
+
+Then run it with a PR number or URL:
+
+```
+$ ratchet run pr 123
+Fetching PR #123 (abc1234)...
+Running context (report)...
+Running security (review)...
+context  report done
+security review changes (medium risk)
+
+...each step's result and findings...
+
+Saved to .ratchet/state/runs/<id>.json
+```
+
+It runs in the foreground, with no TUI or `ratchet serve`. The result goes to stdout and the status lines to stderr, so `ratchet run pr 123 > out.txt` keeps only the result.
+
+- **What it runs on.** A PR in this repo, read with `gh`. Ratchet fetches its head into a throwaway worktree outside your checkout, and removes it when the run ends. Your branch and files stay as they are.
+- **Steps.** They run one at a time, in order. Each is its own session and gets the PR, its diff and the earlier results. A review step's reviewers run side by side. A `changes` verdict doesn't stop the later steps.
+- **Read-only, in your checkout.** Agents run in your checkout, so the PR can't change the config or skills that review it. If a file or HEAD in your checkout changes while a step runs, even by you, the run stops.
+- **Checks.** A step's `checks` run in the PR's worktree after the step hands in. A failing one stops the run. The worktree is fresh, with nothing installed, and `worktreeSetup` doesn't run in it, so a check installs what it needs.
+- **Forks.** Checks run the PR's code. For a PR from a fork, Ratchet refuses a workflow with any checks before an agent starts.
+- **Saved file.** Each run writes its own JSON file in `.ratchet/state/runs/`: the PR, each step's result, checks and tokens, and the exit code. A run that stops early saves the steps that ran.
+- **Budget and halt.** A run spends from `budget.run`. It won't start when the budget is spent or Ratchet is halted, and stops when either happens part way.
+
+Nothing is posted to GitHub. `post: comment` isn't supported yet, so such a workflow only prints. A review step's `fallback` and `maxReviews` aren't used by a run.
+
+| Exit code | When |
+| --- | --- |
+| 0 | Every step finished, every check passed and every reviewer approved |
+| 3 | Every step finished, and a reviewer wants changes |
+| 1 | The run couldn't finish, or didn't start |
 
 ### Headless
 
@@ -341,7 +397,7 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 
 | File | Holds |
 | --- | --- |
-| `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
+| `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](#named-workflows) |
 | `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path, the ADR folder, how long a check gets and whether the Mac stays awake while tasks work |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 

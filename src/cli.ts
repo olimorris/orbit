@@ -30,6 +30,8 @@ Usage:
   ratchet budget reset
                      Count the run budget (budget.run) from now. Keeps the token history
   ratchet summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
+  ratchet run <name> <PR number or URL>
+                     Run a named workflow from workflow.yaml on one PR. Exit 0 approved, 3 changes wanted, 1 not finished
   ratchet reset      Remove task worktrees, ratchet/t* branches and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Ratchet runs here
 
@@ -103,6 +105,20 @@ if (cmd === "summary") {
   const { summary } = await import("./commands/summary.ts");
   console.log(await summary(process.cwd(), { colour: !!process.stdout.isTTY && !process.env.NO_COLOR }));
   process.exit(0);
+}
+
+if (cmd === "run") {
+  const { runCommand } = await import("./commands/run.ts");
+  const stop = new AbortController();
+  // The agent sessions' own handlers exit at once, which would leave the PR's worktree behind.
+  for (const sig of ["SIGINT", "SIGHUP", "SIGTERM"] as const) {
+    process.removeAllListeners(sig);
+    process.on(sig, () => stop.abort("Interrupted."));
+  }
+  const code = await runCommand(process.cwd(), rest, { signal: stop.signal });
+  // A long result piped on is written out before the exit.
+  await new Promise<void>((done) => process.stdout.write("", () => done()));
+  process.exit(code);
 }
 
 // ratchet and ratchet serve run twice: as the supervisor, which holds the agents, and as its child, the reloadable part
