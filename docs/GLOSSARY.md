@@ -118,15 +118,23 @@ _Avoid_: exit criteria, DoD
 ## Lifecycle
 
 **Lifecycle**:
-The fixed sequence of **Stages** every **Task** goes through: plan, spec, build, review, merge.
-_Avoid_: workflow, pipeline
+The ordered list of **Stages** every **Task** goes through, defined by the **User** (ADR 0022). With none written, it's spec, research and design when set, build, review, merge. Planning happens before it, in the **Chat**. Only the default runs today.
+_Avoid_: pipeline, workflow (that's a **Named workflow**)
 
 **Stage**:
-One fixed step of the **Lifecycle**. What runs inside it is configurable, but it can't be removed.
+One step of a **Lifecycle**, with a name and a **Stage kind**. It passes only on **Checks**.
 _Avoid_: phase
 
+**Stage kind**:
+What a **Stage** does: `spec`, `report`, `build`, `review` or `merge`. Ratchet's code fixes each kind's access, **Hand-in** and built-in **Check**.
+_Avoid_: stage type
+
+**Named workflow**:
+A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**. Designed in ADR 0022, not built yet.
+_Avoid_: lifecycle, pipeline
+
 **Build step**:
-One of the three parts of the **Build** stage: research, design, implement.
+One of the three parts of the **Build** stage: research, design, implement. ADR 0022 makes research and design `report` **Stages**.
 _Avoid_: sub-stage
 
 **Check**:
@@ -150,7 +158,7 @@ The **Dock**'s place while a **Task** is being worked and nothing waits on the *
 _Avoid_: status bar, spinner line
 
 **Move**:
-A **Task** going from one **Stage** to the next. A move is `auto` or `approve`.
+A **Task** going from one **Stage** of its **Lifecycle** to the next, or back to a build after failed **Checks** or review findings. Each stage but merge sets whether the move out of it is `auto` or `approve`.
 _Avoid_: transition, promotion
 
 **Send back**:

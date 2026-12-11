@@ -31,7 +31,7 @@
 
 Hand a coding agent a long job and it decides for itself when the work is done. You find out how it went when you read the diff.
 
-Ratchet takes that call away from the model. You plan a roadmap with an orchestrator agent and approve each task's spec. Then Ratchet runs each task through a lifecycle you configure. Agents do the work inside each stage. Code decides whether a task moves on.
+Ratchet takes that call away from the model. You plan a roadmap with an orchestrator agent and approve each task's spec. Then Ratchet runs each task through a lifecycle you configure. Agents do the work inside each stage. Code decides whether a task moves on. No setting changes that: agents hand in through a tool, workers edit only the paths they own and only Ratchet's code merges.
 
 Every agent is driven over the [Agent Client Protocol](https://agentclientprotocol.com), so you can build with Claude and review with Codex in the same run.
 
