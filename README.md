@@ -269,6 +269,12 @@ If the new code fails to start, say on a syntax error, your agents stay alive an
 
 A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
+### Restarts and outside errors
+
+Quit Ratchet, or lose it to a crash, and the next start carries on every task that was running, from the stage it was at. A spec is drafted again, a build or review is queued again, with a new worker in the same worktree, and a merge runs again. The task's thread says it carried on.
+
+A network, agent or GitHub error doesn't block a task at once. Ratchet runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Ratchet tried. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict, a spent budget or a usage limit, aren't retried.
+
 ### Behind origin
 
 Old running code can look like a new bug, so Ratchet checks at start and every 5 minutes, in the background, against origin's default branch. When the running Ratchet is behind, it says so with the commit count: `Running Ratchet is 3 commits behind origin/main. /reload to run the new code.` When your local default branch is behind `origin/<default>`, it says `Local main is 2 commits behind origin/main. Pull it.` The chat gets a notice when a check first finds it behind, not on every check. `ratchet status` always shows the latest result, and `ratchet status --json` has `ratchetBehind` and `mainBehind` with `count` and `branch`. When both are up to date, or a check can't run (no origin, can't be reached, Ratchet not a git checkout), nothing is shown. Ratchet only reports: it never pulls or reloads for you.
