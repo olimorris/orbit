@@ -1,18 +1,22 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createStore } from "solid-js/store";
+import type { StageKind } from "../config/lifecycle.ts";
 
 /** Built-in colours, used until the terminal reports its own palette. */
 const builtInStages = {
   plan: "#8b5cf6",
   spec: "#3b82f6",
+  report: "#6366f1",
   build: "#14b8a6",
   review: "#d946ef",
   merge: "#22c55e",
 };
-export type Stage = keyof typeof builtInStages;
-export const stages = Object.keys(builtInStages) as Stage[];
-export const [stageColour, setStageColour] = createStore<Record<Stage, string>>({ ...builtInStages });
+/** What has a colour: each kind of stage, and plan for your chat with the orchestrator. */
+export type Kind = StageKind | "plan";
+/** A stage's name, as tasks, messages and moves hold it. A written lifecycle names its own. */
+export type Stage = Kind | (string & {});
+export const [stageColour, setStageColour] = createStore<Record<Kind, string>>({ ...builtInStages });
 
 /** The logo's colours, left to right: the terminal's ANSI red, yellow, green, cyan, blue and magenta. Built-in until the palette arrives. */
 export const [rainbow, setRainbow] = createStore<string[]>(["#ef4444", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#d946ef"]);
@@ -60,7 +64,7 @@ export function useMode(mode: "light" | "dark") {
 
 /**
  * Takes Ratchet's colours from the terminal's 16 ANSI colours, so it matches your terminal theme.
- * Plan magenta, spec blue, build cyan, review bright magenta, merge green, needs you yellow, blocked red.
+ * Plan magenta, spec blue, report bright blue, build cyan, review bright magenta, merge green, needs you yellow, blocked red.
  */
 export function usePalette(palette: (string | null)[], foreground?: string | null, background?: string | null) {
   // Text uses the terminal's own foreground, which is softer than the white OpenTUI draws by default.
@@ -73,7 +77,7 @@ export function usePalette(palette: (string | null)[], foreground?: string | nul
   const pick = <T extends Record<string, string>>(cur: T, map: Record<keyof T, number>) =>
     Object.fromEntries(Object.entries(map).map(([k, i]) => [k, at(i) ?? cur[k]])) as T;
   setRainbow(rainbow.map((c, i) => at(rainbowIndexes[i]!) ?? c));
-  setStageColour(pick(stageColour, { plan: 5, spec: 4, build: 6, review: 13, merge: 2 }));
+  setStageColour(pick(stageColour, { plan: 5, spec: 4, report: 12, build: 6, review: 13, merge: 2 }));
   setColour({ needsYou: at(3) ?? colour.needsYou, blocked: at(1) ?? colour.blocked, dim: at(8) ?? colour.dim, faint: at(8) ?? colour.faint });
 }
 

@@ -4,9 +4,9 @@ import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./a
 import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
-import { colour, stageColour, stages } from "./theme.ts";
+import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
+import { kindOf, stageAt, stagesOf } from "./stages.ts";
 import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
-import type { Stage } from "./theme.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
@@ -65,9 +65,9 @@ export type SpecItem = {
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false): ThreadItem[] {
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: Pick<Task, "lifecycle">): ThreadItem[] {
   const out: ThreadItem[] = [];
-  const lines = stageLines(events, tokens);
+  const lines = stageLines(events, tokens, task);
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
   const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
@@ -138,27 +138,28 @@ export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Move
 
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];
-/** The token steps each stage's line adds up. */
-const STAGE_TOKENS: Partial<Record<Stage, string[]>> = { spec: ["spec"], build: ["research", "design", "build"], review: ["review"] };
 
 /**
  * What each `move` event's stage heading says, besides the stage and time: the build steps that handed in, each reviewer's
  * verdict, "round N" when the stage was entered before, and on the stage's latest line its tokens. A part with nothing to say is left out.
  */
-export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<ThreadEvent, string[]> {
+export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"], task?: Pick<Task, "lifecycle">): Map<ThreadEvent, string[]> {
   const moves = events.map((e, i) => [e, i] as const).filter(([e]) => e.kind === "move" && !isNote(e)) as [Extract<ThreadEvent, { kind: "move" }>, number][];
   const out = new Map<ThreadEvent, string[]>();
-  const entered: Partial<Record<Stage, number>> = {};
+  const entered: Record<string, number> = {};
+  // The build stage's line counts research and design too, unless they have headings of their own.
+  const counts = (stage: Stage) => (stage === "build" ? ["research", "design", "build"].filter((k) => k === stage || !moves.some(([m]) => m.stage === k)) : [stage]);
   moves.forEach(([e, i], n) => {
     // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row is the same round.
     if (moves[n - 1]?.[0].stage !== e.stage) entered[e.stage] = (entered[e.stage] ?? 0) + 1;
     const round = entered[e.stage]!;
     const stretch = events.slice(i + 1, moves[n + 1]?.[1] ?? events.length).filter((x): x is Extract<ThreadEvent, { kind: "result" }> => x.kind === "result" && x.stage === e.stage);
     const parts: string[] = [];
-    if (e.stage === "build") {
+    const kind = kindOf(task, e.stage);
+    if (kind === "build") {
       const steps = BUILD_STEPS.filter((s) => stretch.some((r) => r.role === s));
       if (steps.length) parts.push(steps.join(", "));
-    } else if (e.stage === "review") {
+    } else if (kind === "review") {
       // Each review leads with its own verdict, so the heading only counts them.
       const n = stretch.filter((r) => r.role === "review").length;
       if (n) parts.push(n + (n === 1 ? " reviewer" : " reviewers"));
@@ -166,7 +167,7 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"]): Map<
     if (round > 1) parts.push("round " + round);
     // The stage's last round. A Done or Dropped move stays in the round, so it doesn't count as a later one.
     const latest = !moves.slice(n + 1).some(([x], k) => x.stage === e.stage && moves[n + k]![0].stage !== e.stage);
-    const used = latest ? (STAGE_TOKENS[e.stage] ?? []).reduce((sum, k) => sum + (tokens?.[k] ? counted(tokens[k]!) : 0), 0) : 0;
+    const used = latest ? counts(e.stage).reduce((sum, k) => sum + (tokens?.[k] ? counted(tokens[k]!) : 0), 0) : 0;
     if (used) parts.push(shortTokens(used) + " tokens");
     out.set(e, parts);
   });
@@ -197,8 +198,8 @@ export function SectionLine(props: { name: string; fg: string; at?: number; part
 }
 
 /** A stage section's heading line. */
-export function StageLine(props: { stage: Stage; at: number; parts: string[]; width: number; id?: string; first?: boolean }) {
-  return <SectionLine name={props.stage.toUpperCase()} fg={stageColour[props.stage]} at={props.at} parts={props.parts} width={props.width} id={props.id} first={props.first} />;
+export function StageLine(props: { stage: Stage; kind: Kind; at: number; parts: string[]; width: number; id?: string; first?: boolean }) {
+  return <SectionLine name={props.stage.toUpperCase()} fg={stageColour[props.kind]} at={props.at} parts={props.parts} width={props.width} id={props.id} first={props.first} />;
 }
 
 export type HeaderParts = { title: string; gap: string; right: string };
@@ -227,11 +228,12 @@ export type Run = { text: string; fg?: string };
  * names, then the joiners lose their spaces, then the current stage's name is cut. Every glyph stays.
  */
 export function ladder(task: Task, agent: string | undefined, width: number): Run[] {
-  const at = task.status === "done" ? stages.length : stages.indexOf(task.stage);
+  const stages = stagesOf(task);
+  const at = task.status === "done" ? stages.length : stageAt(task);
   const cell = (i: number): { glyph: Run; name: Run } => {
-    const name = stages[i]!;
+    const { name, kind } = stages[i]!;
     if (i < at) return { glyph: { text: mark.done, fg: stageColour.merge }, name: { text: name, fg: colour.text } };
-    if (i === at) return { glyph: { text: mark[task.status], fg: markColour(task) }, name: { text: name, fg: stageColour[name] } };
+    if (i === at) return { glyph: { text: mark[task.status], fg: markColour(task) }, name: { text: name, fg: stageColour[kind] } };
     return { glyph: { text: "·", fg: colour.dim }, name: { text: name, fg: colour.dim } };
   };
   const build = (names: "all" | "current", joiner: string, cut?: number): Run[] => {
@@ -263,7 +265,7 @@ export function ladder(task: Task, agent: string | undefined, width: number): Ru
 }
 
 /** What a working task is doing, by its stage. */
-const doing: Record<Stage, string> = { plan: "Planning", spec: "Writing the spec", build: "Building", review: "Reviewing", merge: "Merging" };
+const doing: Record<Kind, string> = { plan: "Planning", spec: "Writing the spec", report: "Writing a report", build: "Building", review: "Reviewing", merge: "Merging" };
 const standing: Record<Exclude<Task["status"], "working">, string> = { queued: "Queued", "needs-you": "Needs you", blocked: "Blocked", done: "Done", dropped: "Dropped" };
 
 /** The header's second line: the message waiting on you, or else where the task stands. */
@@ -272,7 +274,7 @@ export function neededLine(task: Task, message: Message | undefined, width: numb
     return { text: clip(`${mark["needs-you"]} Needs you - ${askText(task, message)}`, width), colour: colour.needsYou };
   }
   if (task.halted && task.status === "blocked") return { text: clip(`${mark.queued} Stopped by the halt. It carries on when the halt is lifted.`, width), colour: colour.dim };
-  const state = task.status === "working" ? doing[task.stage] : standing[task.status];
+  const state = task.status === "working" ? doing[kindOf(task, task.stage)] : standing[task.status];
   return { text: clip(`${mark[task.status]} ${state}${outcomeOf(task)}`, width), colour: markColour(task) };
 }
 
@@ -314,44 +316,53 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
   );
 }
 
-/** The steps a task spends tokens in, in lifecycle order, each with its stage's colour. */
-const STEPS: [string, Stage][] = [["spec", "spec"], ["research", "build"], ["design", "build"], ["build", "build"], ["review", "review"]];
+export type BreakdownRow = { step: string; kind?: Kind; tokens: string; cache: string; models: string };
 
-export type BreakdownRow = { step: string; stage?: Stage; tokens: string; cache: string; models: string };
+/** Keys a task's tokens may still be under when its list names no such stage. */
+const OLD_KEYS = ["research", "design", "implement"];
 
-/** A task's cost: a row per step that used tokens, then the total. Empty when it has used none. */
-export function breakdownRows(task: Pick<Task, "tokens" | "models">): BreakdownRow[] {
+/** A task's cost: a row per stage that used tokens, in its list's order, then the total. Empty when it has used none. */
+export function breakdownRows(task: Pick<Task, "tokens" | "models" | "lifecycle">): BreakdownRow[] {
+  const names = stagesOf(task).map((s) => s.name);
+  // Tokens under a key the list lacks still get a row: old build steps before the build, anything else last.
+  const extra = Object.keys(task.tokens ?? {}).filter((k) => !names.includes(k));
+  const old = OLD_KEYS.filter((k) => extra.includes(k));
+  const build = stagesOf(task).findIndex((s) => s.kind === "build");
+  names.splice(build < 0 ? names.length : build, 0, ...old);
+  names.push(...extra.filter((k) => !old.includes(k)));
   const rows: BreakdownRow[] = [];
   let cache = 0;
-  for (const [step, stage] of STEPS) {
+  for (const step of names) {
     const x = task.tokens?.[step];
     if (!x) continue;
     cache += x.cacheRead;
-    rows.push({ step, stage, tokens: shortTokens(counted(x)), cache: shortTokens(x.cacheRead), models: task.models?.[step]?.join(", ") || "-" });
+    rows.push({ step, kind: kindOf(task, step), tokens: shortTokens(counted(x)), cache: shortTokens(x.cacheRead), models: task.models?.[step]?.join(", ") || "-" });
   }
   if (rows.length) rows.push({ step: "total", tokens: shortTokens(spent(task)), cache: shortTokens(cache), models: "" });
   return rows;
 }
 
-/** The step, tokens and cache reads columns. The models take what's left. */
-const columns = (step: string, tokens: string, cache: string) => step.padEnd(10) + tokens.padStart(7) + cache.padStart(13) + "  ";
+/** The stage, tokens and cache reads columns. The models take what's left. */
+const columns = (name: number, step: string, tokens: string, cache: string) => step.padEnd(name) + tokens.padStart(7) + cache.padStart(13) + "  ";
 
 /** The open task's tokens and models by stage. Every row is one line: the models are cut first. */
 export function Breakdown(props: { task: Task; width: number }) {
   const rows = () => breakdownRows(props.task);
-  const head = columns("stage", "tokens", "cache reads");
-  const room = () => props.width - head.length;
+  // Wide enough for the longest stage name.
+  const name = () => Math.max(10, ...rows().map((r) => r.step.length + 1));
+  const head = () => columns(name(), "stage", "tokens", "cache reads");
+  const room = () => props.width - head().length;
   return (
     <box flexDirection="column" marginTop={1}>
       <Show when={rows().length} fallback={<text fg={colour.dim} wrapMode="none">{clip("No tokens have been used yet.", props.width)}</text>}>
-        <text fg={colour.dim} wrapMode="none">{head + clip("models", room())}</text>
+        <text fg={colour.dim} wrapMode="none">{head() + clip("models", room())}</text>
         <Index each={rows()}>
           {(r) => {
-            const line = () => columns(r().step, r().tokens, r().cache);
+            const line = () => columns(name(), r().step, r().tokens, r().cache);
             return (
-              <text fg={colour.text} wrapMode="none" marginTop={r().stage ? 0 : 1} attributes={r().stage ? 0 : TextAttributes.BOLD}>
-                <span style={{ fg: r().stage ? stageColour[r().stage!] : colour.text }}>{line().slice(0, 10)}</span>
-                {line().slice(10)}
+              <text fg={colour.text} wrapMode="none" marginTop={r().kind ? 0 : 1} attributes={r().kind ? 0 : TextAttributes.BOLD}>
+                <span style={{ fg: r().kind ? stageColour[r().kind!] : colour.text }}>{line().slice(0, name())}</span>
+                {line().slice(name())}
                 <span style={{ fg: colour.dim }}>{clip(r().models, room())}</span>
               </text>
             );
@@ -366,7 +377,7 @@ export function Breakdown(props: { task: Task; width: number }) {
  * The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. A failed check
  * folds to its label line, since the pinned ask below shows the command, errors and cause.
  */
-function MessageCard(props: { message?: Message; width: number; bare?: boolean }) {
+function MessageCard(props: { message?: Message; task?: Task; width: number; bare?: boolean }) {
   return (
     <Show when={props.message}>
       {(m) => {
@@ -378,7 +389,7 @@ function MessageCard(props: { message?: Message; width: number; bare?: boolean }
             <text fg={colour.dim} wrapMode="none">
               <span style={{ fg: colour.needsYou, attributes: TextAttributes.BOLD }}>{label}</span>
               {clip(" · From " + m().from + " · " + clock(m().at), props.width - 2 - label.length - stage().length)}
-              <span style={{ fg: stageColour[m().stage] }}>{stage()}</span>
+              <span style={{ fg: stageColour[kindOf(props.task, m().stage)] }}>{stage()}</span>
             </text>
             {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
             <Show when={!folded() && !(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
@@ -501,7 +512,8 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
   );
 }
 
-function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: number; index: number; spec: boolean }) {
+function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean }) {
+  const task = () => props.model.state.tasks.find((t) => t.id === props.taskId);
   const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
   return (
@@ -515,7 +527,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
         )}
       </Match>
       <Match when={props.item.kind === "stage" && props.item}>
-        {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} width={props.width} first={props.index === 0} />}
+        {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} kind={kindOf(task(), (it() as { stage: Stage }).stage)} width={props.width} first={props.index === 0} />}
       </Match>
       <Match when={props.item.kind === "outcome" && props.item}>
         {(it) => {
@@ -575,7 +587,7 @@ function Entry(props: { item: ThreadItem; model: Model; last: boolean; width: nu
       {/* No line of its own: the lines after it carry a bar in the margin, and the first of them is what a thread scrolls to. */}
       <Match when={props.item.kind === "new" && props.item}>{null}</Match>
       <Match when={props.item.kind === "message" && props.item}>
-        {(it) => <MessageCard message={message((it() as { id: string }).id)} width={props.width} bare={props.spec} />}
+        {(it) => <MessageCard message={message((it() as { id: string }).id)} task={task()} width={props.width} bare={props.spec} />}
       </Match>
     </Switch>
   );
@@ -600,7 +612,8 @@ export function sectionLabel(item: ThreadItem): string | undefined {
 /** A task's thread as items: what the thread draws, and what its scroll lines read. */
 export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
   const s = model.state;
-  return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, s.tasks.find((t) => t.id === taskId)?.tokens, s.quiet);
+  const task = s.tasks.find((t) => t.id === taskId);
+  return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, task?.tokens, s.quiet, task);
 }
 
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
@@ -616,7 +629,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
         {(g) => (
           <Gutter at={g().items[0]!} items={items()} width={props.width}>
             {(width) => (
-              <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
+              <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
                 </box>

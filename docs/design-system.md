@@ -23,14 +23,17 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 
 | Meaning | ANSI | Used for |
 | --- | --- | --- |
-| plan | 5 | Stage name and mark |
+| plan | 5 | The chat, the spinner, spec headings and the header. Not a stage |
 | spec | 4 | Stage name and mark |
+| report | 12 | Stage name and mark |
 | build | 6 | Stage name and mark |
 | review | 13 | Stage name and mark |
 | merge, done, pass | 2 | ✓, additions, passing checks |
 | needs you | 3 | ◆, the ask, its keys |
 | blocked, failed, dropped | 1 | ■, ✗, removals, failing checks |
 | dim | 8 | Everything that supports |
+
+A stage's colour is its **kind**'s, whatever it's named: a `threat-model` stage of kind `report` is the `report` colour. That holds everywhere a stage is coloured: the rail row and its second line, the ladder, stage headings, the cost view and the Needs you card. Built in, `report` is `#6366f1`.
 
 Under `NO_COLOR` every glyph still says its state.
 
@@ -90,7 +93,7 @@ One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`).
 Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
 
 - A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
-- The track is five cells, one per stage. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━━◆·` reads "in review, needs you".
+- The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━◆·` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
 - At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · #147`). A long line is cut before the number, which is the last thing to go. A click on the number opens the PR in the browser, and doesn't open or select the task.
 - Needs you always shows in full. Running shows up to 6, then `+ N more` and the IDs that fit. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past a cap.
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
@@ -107,14 +110,14 @@ The rail under 90 columns: one line under the header, on both tabs. Every task a
 Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes.
 
 - Line 1: ID and title, both bold in the foreground, with no band: the active tab sits on the band right above it. Then then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
-- Line 2, the **ladder**: all five stages in order, each with its glyph, joined by a dim ` ── `: `✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
+- Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
 - Line 3 says where the task stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`. A working task's step is the live line's. The history is the thread's sections, so there's no status line.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
-- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─✓─▸ review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
+- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
 
-- Each stage move opens a **stage section**: a section heading with the stage name, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
+- Each stage move opens a **stage section**: a section heading with the stage name upper-cased in its kind's colour, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
 - A review leads with its verdict: `✓` or `✗`, the reviewer in bold, `· pass · low risk` dim, then the reviewer's words indented under it.
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
@@ -189,6 +192,10 @@ A halt is your own call, so it never asks you anything: a task it stops waits un
 - Spec: its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
 - Lists stop at 3, then `+ N more · l for the full log`. The `l` key isn't built yet, so the hint stands for a log viewer to come.
 - The dock is hidden while the cost breakdown shows.
+
+### Cost view
+
+`c` shows the open task's tokens and models in place of its thread: a row for each stage that used tokens, in the task's order, named by stage and coloured by kind, then the total. Tokens under an old key (`research`, `design`, `implement`) still get a row. The name column is as wide as the longest name. The models are cut with `…` first.
 
 ### Live line
 

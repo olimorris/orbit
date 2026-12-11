@@ -9,7 +9,8 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
-import { UnknownAgentError, tuiThreads } from "../config/workflow.ts";
+import { UnknownAgentError, loadWorkflow, tuiThreads } from "../config/workflow.ts";
+import { setFallbackLifecycle } from "./stages.ts";
 import { RELOAD_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { DemoState } from "./demo.ts";
@@ -25,6 +26,9 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   const { model } = rt;
   // The personal config says whether threads open quiet or full. A file that doesn't parse leaves them quiet.
   if (!opts.demo) model.setQuiet(await tuiThreads().catch(() => "quiet" as const) !== "full");
+
+  // A task saved with no stage list of its own is drawn with the repo's.
+  if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle), () => {});
 
   // Ratchet owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
   const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });

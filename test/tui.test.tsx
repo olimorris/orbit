@@ -118,7 +118,7 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(t.model.typing()).toBe(false);
   // The header: ID and title on line 1, then the ladder, with no stage or agent on line 1.
   expect(f).toContain("T3 ACP session wrapper");
-  expect(f).toContain("✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge");
+  expect(f).toContain("✓ spec ── ✓ build ── ◆ review ── · merge");
   // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
   expect(f).toContain("Brief from the orchestrator");
   expect(f).toContain("› Also cover the case where initialize fails.");
@@ -776,11 +776,11 @@ test("line 2 is the ladder: every stage with its glyph, the task's own in its st
   const text = (task: Task, agent: string | undefined, width: number) => ladder(task, agent, width).map((r) => r.text).join("");
   const base: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
   // Working: the working mark on the stage, passed stages ✓, later ones ·.
-  expect(text(base, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ▸ review ── · merge");
-  expect(text({ ...base, status: "needs-you" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ◆ review ── · merge");
-  expect(text({ ...base, status: "blocked", stage: "build" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ■ build ── · review ── · merge");
-  expect(text({ ...base, status: "dropped", stage: "spec" }, undefined, 100)).toBe("✓ plan ── ✗ spec ── · build ── · review ── · merge");
-  expect(text({ ...base, status: "done", stage: "merge" }, undefined, 100)).toBe("✓ plan ── ✓ spec ── ✓ build ── ✓ review ── ✓ merge");
+  expect(text(base, undefined, 100)).toBe("✓ spec ── ✓ build ── ▸ review ── · merge");
+  expect(text({ ...base, status: "needs-you" }, undefined, 100)).toBe("✓ spec ── ✓ build ── ◆ review ── · merge");
+  expect(text({ ...base, status: "blocked", stage: "build" }, undefined, 100)).toBe("✓ spec ── ■ build ── · review ── · merge");
+  expect(text({ ...base, status: "dropped", stage: "spec" }, undefined, 100)).toBe("✗ spec ── · build ── · review ── · merge");
+  expect(text({ ...base, status: "done", stage: "merge" }, undefined, 100)).toBe("✓ spec ── ✓ build ── ✓ review ── ✓ merge");
   expect(mark.working).toBe("▸");
   // Colours: the stage's mark in its status colour and its name in the stage colour. Later stages and joiners are dim.
   const runs = ladder({ ...base, status: "needs-you" }, undefined, 100);
@@ -795,7 +795,7 @@ test("the ladder puts the agent at the right end, cuts it with …, then drops i
   const { colour } = await import("../src/tui/theme.ts");
   const task: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
   const line = (width: number, agent: string | null = "claude (opus), codex (gpt-6.2)") => ladder(task, agent ?? undefined, width).map((r) => r.text).join("");
-  const full = "✓ plan ── ✓ spec ── ✓ build ── ▸ review ── · merge";
+  const full = "✓ spec ── ✓ build ── ▸ review ── · merge";
   const A = "claude (opus), codex (gpt-6.2)";
   // Right-aligned, at least two spaces from the ladder, dim.
   expect(line(100)).toBe(full + " ".repeat(100 - full.length - A.length) + A);
@@ -809,17 +809,17 @@ test("the ladder puts the agent at the right end, cuts it with …, then drops i
   // No agent: nothing at the right.
   expect(line(100, null)).toBe(full);
   // Then the other stages lose their names, then the joiners lose their spaces, then the current name is cut.
-  expect(line(full.length - 1)).toBe("✓ ── ✓ ── ✓ ── ▸ review ── ·");
-  expect(line(28)).toBe("✓ ── ✓ ── ✓ ── ▸ review ── ·");
-  expect(line(27)).toBe("✓─✓─✓─▸ review─·");
-  expect(line(16)).toBe("✓─✓─✓─▸ review─·");
-  expect(line(15)).toBe("✓─✓─✓─▸ revi…─·");
-  expect(line(11)).toBe("✓─✓─✓─▸ …─·");
+  expect(line(full.length - 1)).toBe("✓ ── ✓ ── ▸ review ── ·");
+  expect(line(23)).toBe("✓ ── ✓ ── ▸ review ── ·");
+  expect(line(22)).toBe("✓─✓─▸ review─·");
+  expect(line(14)).toBe("✓─✓─▸ review─·");
+  expect(line(13)).toBe("✓─✓─▸ revi…─·");
+  expect(line(9)).toBe("✓─✓─▸ …─·");
   for (let w = 1; w <= 120; w++) {
     const text = line(w);
     expect(Bun.stringWidth(text)).toBeLessThanOrEqual(w);
     // Anything below the glyphs' own width is cut with …, and above it every glyph stays.
-    if (w >= 11) for (const g of ["✓", "▸", "·"]) expect(text).toContain(g);
+    if (w >= 9) for (const g of ["✓", "▸", "·"]) expect(text).toContain(g);
   }
   expect(line(5)).toEndWith("…");
 });
@@ -967,7 +967,7 @@ test("a reload with no palette reply keeps the colours the terminal gave before"
   expect(colour.background).toBe("#1e1e1e");
 });
 
-test("the rail groups tasks, each with a five-cell track", async () => {
+test("the rail groups tasks, each with a cell per stage", async () => {
   const t = await setup(130, 40);
   const f = t.captureCharFrame();
   const rail = f.split("\n").map((l) => l.slice(96)).join("\n");
@@ -977,11 +977,11 @@ test("the rail groups tasks, each with a five-cell track", async () => {
   expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
   expect(rail).not.toContain("Queued");
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
-  expect(rail).toMatch(/◆ T3 +ACP session wrapper +━━━◆·/);
-  expect(rail).toMatch(/■ T6 +Key bar and modes +━━■··/);
+  expect(rail).toMatch(/◆ T3 +ACP session wrapper +━━◆·/);
+  expect(rail).toMatch(/■ T6 +Key bar and modes +━■··/);
   // A working task in its spec stage shows the plain mark, not the spinner.
   // Only the header spins: a working row is a still ▸, with its stage under it.
-  expect(rail).toMatch(/▸ T7 +Task drawer +━▸··· *\n  spec/);
+  expect(rail).toMatch(/▸ T7 +Task drawer +▸··· *\n  spec/);
   // A task that needs you says what it wants on a second dim line.
   expect(rail).toMatch(/T3 .*\n +review ready/);
   expect(rail).toMatch(/T6 .*\n +blocked/);
@@ -996,7 +996,7 @@ test("d shows the Done rows in the rail, with a track that ends in ✓", async (
   await settle(t);
   const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
   expect(rail).toContain("Done  1 · d to hide");
-  expect(rail).toMatch(/✓ T1 +Parse workflow.yaml +━━━━✓/);
+  expect(rail).toMatch(/✓ T1 +Parse workflow.yaml +━━━✓/);
   t.mockInput.pressKey("d");
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("Parse workflow.yaml");
@@ -1017,7 +1017,7 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
   expect(rail).toMatch(/\+ 2 more T27 T28/);
   expect(rail).toContain("Queued  3");
   // T20 isn't a task here, so only T21 holds T31 back.
-  expect(rail).toMatch(/T31 +Title T31 +━━◌·· *\n +waits on T21/);
+  expect(rail).toMatch(/T31 +Title T31 +━◌·· *\n +waits on T21/);
   expect(rail).not.toContain("Title T33");
   expect(rail).toMatch(/\+ 1 more T33/);
 });
@@ -1785,10 +1785,10 @@ test("the breakdown has a row per step that used tokens, in lifecycle order, and
   // Saved out of order, and spec and design ran before models were recorded.
   const task = { tokens: { review: x(2000, 30_000), design: x(1000, 0), build: x(4000, 0), spec: x(3000, 5000) }, models: { build: ["claude/sonnet"], review: ["claude/opus", "codex"] } };
   expect(breakdownRows(task)).toEqual([
-    { step: "spec", stage: "spec", tokens: "4k", cache: "5k", models: "-" },
-    { step: "design", stage: "build", tokens: "2k", cache: "0", models: "-" },
-    { step: "build", stage: "build", tokens: "5k", cache: "0", models: "claude/sonnet" },
-    { step: "review", stage: "review", tokens: "3k", cache: "30k", models: "claude/opus, codex" },
+    { step: "spec", kind: "spec", tokens: "4k", cache: "5k", models: "-" },
+    { step: "design", kind: "report", tokens: "2k", cache: "0", models: "-" },
+    { step: "build", kind: "build", tokens: "5k", cache: "0", models: "claude/sonnet" },
+    { step: "review", kind: "review", tokens: "3k", cache: "30k", models: "claude/opus, codex" },
     { step: "total", tokens: "14k", cache: "35k", models: "" },
   ]);
   expect(spent(task)).toBe(14_000);
@@ -3205,4 +3205,73 @@ test("a written reply answers a plan question", async () => {
   await settle(t);
   expect(t.replies).toEqual(["Plan: b, but keep the old flag"]);
   expect(t.model.state.plan).toBeUndefined();
+});
+
+/** A written lifecycle at its longest: 8 stages, with reports and two reviews. */
+const written = ([["spec", "spec"], ["research", "report"], ["threat-model", "report"], ["build", "build"], ["notes", "report"], ["security", "review"], ["review", "review"], ["merge", "merge"]] as const)
+  .map(([name, kind]) => ({ name, kind })) as NonNullable<Task["lifecycle"]>;
+const eight: Task = { id: "T1", title: "Add login", stage: "review", step: "security", status: "needs-you", owned: [], lifecycle: written };
+
+test("the track and ladder draw the task's own stages, up to 8, with no plan cell", async () => {
+  const { track } = await import("../src/tui/panel.tsx");
+  const { ladder } = await import("../src/tui/thread.tsx");
+  const { stageColour } = await import("../src/tui/theme.ts");
+  const text = (task: Task, width: number) => ladder(task, undefined, width).map((r) => r.text).join("");
+  expect(track(eight, "◆")).toBe("━━━━━◆··");
+  // The step says which report is running while the task's stage is build.
+  expect(track({ ...eight, stage: "build", step: "threat-model" }, "▸")).toBe("━━▸·····");
+  // Queued for its build with no step yet: the first stage after spec. Back for a fix after a review: the build.
+  expect(track({ ...eight, stage: "build", step: undefined }, "◌")).toBe("━◌······");
+  expect(track({ ...eight, stage: "build", step: "review" }, "▸")).toBe("━━━▸····");
+  expect(text(eight, 200)).toBe("✓ spec ── ✓ research ── ✓ threat-model ── ✓ build ── ✓ notes ── ◆ security ── · review ── · merge");
+  for (let w = 38; w <= 80; w++) {
+    expect(Bun.stringWidth(text(eight, w))).toBeLessThanOrEqual(w);
+    expect(text(eight, w)).toContain("◆ security");
+  }
+  const colourOf = (task: Task, name: string) => ladder(task, undefined, 200).find((r) => r.text === name)!.fg;
+  expect(colourOf(eight, "security")).toBe(stageColour.review);
+  expect(colourOf({ ...eight, stage: "build", step: "threat-model" }, "threat-model")).toBe(stageColour.report);
+});
+
+test("a task saved with no stage list draws the default one, or the repo's once it's read", async () => {
+  const { track } = await import("../src/tui/panel.tsx");
+  const { setFallbackLifecycle } = await import("../src/tui/stages.ts");
+  const { defaultWorkflow } = await import("../src/config/workflow.ts");
+  const old: Task = { id: "T1", title: "a", stage: "review", status: "working", owned: [] };
+  expect(track(old, "▸")).toBe("━━▸·");
+  try {
+    setFallbackLifecycle(written);
+    expect(track(old, "▸")).toBe("━━━━━━▸·");
+  } finally { setFallbackLifecycle(defaultWorkflow.lifecycle); }
+});
+
+test("a written stage's heading is its name in its kind's colour, and counts its own tokens", async () => {
+  const { stageColour } = await import("../src/tui/theme.ts");
+  const model = createModel({ planning: false, quiet: false });
+  const x = { input: 2000, output: 0, cacheRead: 0, cacheWrite: 0 };
+  model.setTasks([{ ...eight, status: "working", tokens: { research: x, build: x, security: x } }]);
+  for (const stage of ["research", "threat-model", "build", "security"]) model.addThread("T1", { kind: "move", stage, text: "Moved to " + stage });
+  model.addThread("T1", { kind: "result", stage: "security", role: "review", reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  await t.renderOnce();
+  await Bun.sleep(50);
+  await t.renderOnce();
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/THREAT-MODEL  \d\d:\d\d/);
+  // Research has its own heading, so the build's doesn't count its tokens again.
+  expect(f).toMatch(/BUILD  \d\d:\d\d · 2k tokens/);
+  expect(f).toMatch(/SECURITY  \d\d:\d\d · 1 reviewer · 2k tokens/);
+  const spans = t.captureSpans().lines.flatMap((l) => l.spans);
+  for (const [name, kind] of [["THREAT-MODEL", "report"], ["BUILD", "build"], ["SECURITY", "review"]] as const)
+    expect(spans.find((s) => s.text.trim() === name)!.fg.toInts()).toEqual(RGBA.fromHex(stageColour[kind]).toInts());
+});
+
+test("the breakdown names an 8-stage task's rows by stage, and keeps tokens under old keys", async () => {
+  const { breakdownRows } = await import("../src/tui/thread.tsx");
+  const x = { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const rows = breakdownRows({ lifecycle: written, tokens: { security: x, "threat-model": x, spec: x, notes: x } });
+  expect(rows.map((r) => [r.step, r.kind])).toEqual([["spec", "spec"], ["threat-model", "report"], ["notes", "report"], ["security", "review"], ["total", undefined]]);
+  expect(breakdownRows({ tokens: { implement: x, design: x, research: x, spec: x } }).map((r) => [r.step, r.kind]))
+    .toEqual([["spec", "spec"], ["research", "report"], ["design", "report"], ["implement", "build"], ["total", undefined]]);
 });

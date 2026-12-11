@@ -1,6 +1,11 @@
 import type { Model, Task } from "./model.ts";
-import { stages } from "./theme.ts";
 import { planMessage } from "../tasks/thread.ts";
+import { defaultWorkflow } from "../config/workflow.ts";
+import type { Stage as LifecycleStage, StageKind } from "../config/lifecycle.ts";
+
+/** A stage list for a demo task. The demo runs nothing, so only each stage's name and kind matter. */
+const lifecycle = (...list: (StageKind | [name: string, kind: StageKind])[]): LifecycleStage[] =>
+  list.map((s) => (typeof s === "string" ? { name: s, kind: s } : { name: s[0], kind: s[1] }) as LifecycleStage);
 
 export const demoTasks: Task[] = [
   { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
@@ -9,7 +14,9 @@ export const demoTasks: Task[] = [
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
   { id: "T4", title: "Rail rows", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
-  { id: "T5", title: "Lifecycle track", stage: "build", status: "working", owned: [] },
+  { id: "T5", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
+    tokens: { spec: { input: 8_000, output: 2_000, cacheRead: 15_000 }, research: { input: 21_000, output: 4_000, cacheRead: 130_000 } },
+    models: { spec: ["claude/opus"], research: ["claude/sonnet"] } },
   { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
     failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
   { id: "T7", title: "Task drawer", stage: "spec", status: "working", owned: [] },
@@ -101,7 +108,7 @@ export function loadDemo(m: Model) {
   move("T4", "build", 25);
   m.feed("T4", { kind: "tool", id: "h0", title: "Run cat <<EOF > notes.md\nsome heredoc body that goes on\n\n   and on EOF", status: "completed" });
   for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress", ...(title.startsWith("Edit ") ? { toolKind: "edit", locations: [{ path: title.slice(5) }] } : {}) });
-  m.addThread("T5", { kind: "brief", at: at(30), text: "Show where a task is in its lifecycle as five cells, with the status you can read at a glance." });
+  m.addThread("T5", { kind: "brief", at: at(30), text: "Show where a task is in its lifecycle as a cell per stage, with the status you can read at a glance." });
   move("T5", "build", 24);
   m.addThread("T7", { kind: "brief", at: at(1), text: "Remove the task drawer. Opening a task shows its thread in the Tasks tab." });
 
@@ -123,6 +130,9 @@ const waitsOn: Record<number, string[]> = { 17: ["T16"], 30: ["T27", "T28"], 31:
  * The dock's worst cases, by task number: T2's PR held by the gate with crowded checks and reasons, T8 blocked on a long
  * command with 47 errors and 21 owned paths, and T24 working, for the live line, with a deep path being edited.
  */
+/** A written lifecycle at its longest: 8 stages, with reports, two reviews and a long name. */
+const writtenLifecycle = lifecycle("spec", ["research", "report"], ["threat-model", "report"], "build", ["accessibility-notes", "report"], ["security", "review"], "review", "merge");
+const writtenStages = writtenLifecycle.slice(0, 6).map((s) => s.name);
 const crowdedPaths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`);
 const crowdedErrors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`);
 const dockEvidence: Record<number, Partial<Task>> = {
@@ -142,11 +152,17 @@ const dockEvidence: Record<number, Partial<Task>> = {
   },
   7: { owned: crowdedPaths },
   8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
+  // T16 is on the written lifecycle, at its second-last review.
+  16: {
+    lifecycle: writtenLifecycle, stage: "review", step: "security", risk: "medium",
+    tokens: Object.fromEntries(writtenStages.map((name, i) => [name, { input: 40_000 * (i + 1), output: 5_000, cacheRead: 900_000 * i, cacheWrite: 0 }])),
+    models: Object.fromEntries(writtenStages.map((name) => [name, name === "security" ? ["codex/gpt-6.2-codex-max", "claude/claude-opus-5-5"] : ["claude/claude-sonnet-5-5"]])),
+  },
   24: { stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
 };
 export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
-  stage: stages[i % stages.length]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
+  stage: (["spec", "spec", "build", "review", "merge"] as const)[i % 5]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
   ...dockEvidence[i + 1],
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
@@ -185,8 +201,8 @@ export function loadHeavyDemo(m: Model) {
   // Threads with a brief, moves and answers, and T2's agent at work with a long tool call.
   for (const t of heavyTasks) {
     m.addThread(t.id, { kind: "brief", text: long });
-    // T2's own rounds are below.
-    if (t.id !== "T2") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+    // T2's and T16's own rounds are below.
+    if (t.id !== "T2" && t.id !== "T16") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
   }
   m.answer("yes", "approved", "T1-m");
   m.answer("no", "rejected", "T2-m");
@@ -213,6 +229,9 @@ export function loadHeavyDemo(m: Model) {
   m.message({ id: "T2-review-2", taskId: "T2", stage: "review", from: "Reviewers and the orchestrator", title: "T2 " + long + " - review ready", actions: ["approve and open the PR", "reject"], summary: "Both reviewers pass." });
   m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", text: long });
   m.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
+  // T16 through its written stages, with a review ask open at the second-last.
+  writtenStages.forEach((stage, i) => m.addThread("T16", { kind: "move", stage, text: "Moved to " + stage, at: now + i }));
+  m.addThread("T16", { kind: "result", stage: "security", role: "review", reviewer: "codex/gpt-6.2-codex-max", verdict: "changes", risk: "medium", at: now + 10, text: long });
   m.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress", toolKind: "edit", locations: [{ path: "src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts" }] });
   m.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
@@ -220,6 +239,8 @@ export function loadHeavyDemo(m: Model) {
   // The rest is the worst case beyond widths: long messages, a huge spec, a long failure and a tool-call storm.
   // The layout test's assertions are about T1 and T2, so these stay off them.
   heavyExtras(m);
+  // Last, so it waits behind the others in Needs you.
+  m.message({ id: "T16-review-a", taskId: "T16", stage: "security", from: "Reviewers", title: "T16 " + heavyTitle + " - review ready", actions: ["approve and open the PR", "reject"], summary: "The security review wants changes." });
 }
 
 function heavyExtras(m: Model) {
