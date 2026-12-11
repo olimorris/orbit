@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem } from "../tasks/git.ts";
 import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Workflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -24,10 +24,31 @@ export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
 type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write" };
 
+/** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
+function stageRoles(lifecycle: string, stages: Stage[]): Role[] {
+  return stages.flatMap((s): Role[] => {
+    if (s.kind === "merge") return [];
+    const role = (label: string, ref: AgentRef, access: Role["access"] = "read-only"): Role =>
+      ({ label: `${lifecycle}: ${label}${s.kind === "report" || s.name === s.kind ? "" : ` (${s.name})`}`, ref, access });
+    if (s.kind === "build") return [
+      role("Implement", s, "workspace-write"),
+      ...(s.escalate ? [role("Escalate", s.escalate, "workspace-write")] : []),
+    ];
+    if (s.kind === "review") return [
+      ...s.reviewers.map((ref, i) => role(`Reviewer ${i + 1}`, ref)),
+      ...(s.fallback ? [role("Review fallback", s.fallback)] : []),
+    ];
+    return [role(s.kind === "spec" ? "Spec agent" : s.name.charAt(0).toUpperCase() + s.name.slice(1), s)];
+  });
+}
+
 /** Every role a run starts an agent for, with what it may do to the files. */
 function rolesOf(w: Workflow, s: Settings): Role[] {
+  const orchestrator: Role = { label: "Orchestrator", ref: s.orchestrator, access: "read-only" };
+  const named = Object.entries(w.lifecycles ?? {}).flatMap(([name, l]) => stageRoles(name, l.stages));
+  if (named.length) return [orchestrator, ...named];
   return [
-    { label: "Orchestrator", ref: s.orchestrator, access: "read-only" },
+    orchestrator,
     { label: "Spec agent", ref: w.spec, access: "read-only" },
     ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const }] : []),
     ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const }] : []),

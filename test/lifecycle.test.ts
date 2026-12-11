@@ -330,3 +330,43 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
   expect(JSON.stringify((await h.saved()).gate)).toContain("max-risk");
   expect(merges).toBe(0);
 });
+
+test("lifecycles: loads each name's when and stages, and the default one fills the workflow", async () => {
+  const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), `defaultLifecycle: bugfix
+lifecycles:
+  feature:
+    when: New behaviour.
+    stages:
+      - kind: spec
+      - { name: design, kind: report, model: opus }
+      - kind: build
+      - kind: merge
+  bugfix:
+    when: A fix.
+    stages:
+      - { kind: spec, advance: auto }
+      - { kind: build, model: sonnet }
+      - { kind: review, reviewers: [{ agent: codex }] }
+      - { kind: merge, maxRisk: low }
+`);
+  const w = await loadWorkflow(repo, home);
+  expect(w.defaultLifecycle).toBe("bugfix");
+  expect(Object.entries(w.lifecycles!).map(([name, l]) => [name, l.when, l.stages.map((s) => s.name)])).toEqual([
+    ["feature", "New behaviour.", ["spec", "design", "build", "merge"]],
+    ["bugfix", "A fix.", ["spec", "build", "review", "merge"]],
+  ]);
+  expect(w.lifecycle).toEqual(w.lifecycles!.bugfix!.stages);
+  expect(w.spec.advance).toBe("auto");
+  expect(w.design).toBeUndefined();
+  expect(w.implement.model).toBe("sonnet");
+  expect(w.reviewers).toEqual([{ agent: "codex", model: undefined, effort: undefined }]);
+  expect(w.merge.maxRisk).toBe("low");
+
+  // Without lifecycles:, neither field is there.
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "defaultLifecycle: bugfix\n");
+  const plain = await loadWorkflow(repo, home);
+  expect("lifecycles" in plain || "defaultLifecycle" in plain).toBe(false);
+  expect(plain.lifecycle).toEqual(defaultWorkflow.lifecycle);
+});
