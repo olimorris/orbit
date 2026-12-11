@@ -200,7 +200,7 @@ One line above the input. Only the keys that work right now. Keys that answer th
 
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut.
 - What you type grows to 6 lines, then scrolls inside itself. Once there's more than one line, the rule shows the line count first (`3 lines · 1.2M tokens`).
-- A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted N lines]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
+- A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
 
 ## Overflow
 
