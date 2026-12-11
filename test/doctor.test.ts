@@ -82,3 +82,24 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor fails the Workflow line for each named workflow problem, and passes none", async () => {
+  const dir = await tempRepo();
+  const lines = async (workflow: string) => {
+    await Bun.write(join(dir, ".ratchet/workflow.yaml"), workflow);
+    return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.group, c.detail]);
+  };
+  const failed = (message: string) => [false, "Config", `.ratchet/workflow.yaml: ${message}`];
+  try {
+    expect(await lines("workflows:\n  pr:\n    on: push\n    steps:\n      - kind: build\n")).toEqual([
+      failed(`workflow "pr": on must be pr.`),
+      failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
+    ]);
+    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: gemini }\n")).toEqual([
+      failed(`workflows.pr.report names the agent "gemini". Ratchet runs claude or codex.`),
+    ]);
+    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".ratchet/workflow.yaml"]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

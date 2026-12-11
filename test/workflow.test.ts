@@ -377,3 +377,106 @@ test("done.checkRetries defaults to 1, keeps 0, and a bad value is skipped with 
   expect(await load("  checkRetries: 3\n")).toEqual({ retries: 3, skipped: [] });
   expect(await load("  checkRetries: -1\n")).toEqual({ retries: 1, skipped: [".ratchet/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1."] });
 });
+
+// ADR 0022's named workflow.
+const named = `workflows:
+  pr:
+    on: pr
+    post: comment
+    steps:
+      - name: context
+        kind: report
+        instructions:
+          skills: [code-map]
+      - kind: report
+        model: opus
+        effort: high
+        checks: [bun run lint]
+      - name: security
+        kind: review
+        maxReviews: 1
+        reviewers:
+          - { agent: codex }
+        fallback: { agent: claude }
+        instructions:
+          skills: [security-review]
+  quiet:
+    on: pr
+    steps:
+      - kind: review
+`;
+
+test("a valid workflows: block loads each workflow with its steps in order, and launches", async () => {
+  const { repo, home } = await setup({ workflow: named });
+  const { workflows } = await loadWorkflow(repo, home);
+  expect(Object.keys(workflows)).toEqual(["pr", "quiet"]);
+  expect(workflows.pr).toEqual({
+    on: "pr", post: "comment", steps: [
+      { kind: "report", name: "context", agent: "claude", instructions: "Use these skills: code-map.", checks: [] },
+      { kind: "report", name: "report", agent: "claude", model: "opus", effort: "high", checks: ["bun run lint"] },
+      { kind: "review", name: "security", reviewers: [{ agent: "codex" }], fallback: { agent: "claude" }, maxReviews: 1, instructions: "Use these skills: security-review.", checks: [] },
+    ],
+  });
+  expect(workflows.quiet!.post).toBeUndefined();
+  expect(workflows.quiet!.steps).toMatchObject([{ kind: "review", name: "review", reviewers: defaultWorkflow.reviewers, maxReviews: defaultWorkflow.maxReviews }]);
+  expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  const rt = await startRuntime({ cwd: repo, demo: false, home, agents: { orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
+  try { await rt.ready; } finally { rt.stop(); }
+});
+
+test("with no workflows: block there are no workflows", async () => {
+  expect(defaultWorkflow.workflows).toEqual({});
+  for (const files of [{}, { workflow: "done:\n  checks: []\n" }]) {
+    const { repo, home } = await setup(files);
+    expect((await loadWorkflow(repo, home)).workflows).toEqual({});
+    expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
+  }
+});
+
+const onlyRead = "a named workflow edits and merges nothing, so only report and review steps are allowed.";
+const oneStep = "steps must be a list with at least one step.";
+const steps = (list: string) => `workflows:\n  pr:\n    on: pr\n    steps: ${list}\n`;
+const badWorkflows: [string, string, string][] = [
+  ["build step", steps("[{ kind: build, name: fix }]"), `workflow "pr" step "fix": ${onlyRead}`],
+  ["merge step", steps("[{ kind: merge }]"), `workflow "pr" step "merge": ${onlyRead}`],
+  ["not a map", "workflows: [pr]\n", "workflows: must be a map of name to workflow."],
+  ["no on", "workflows:\n  pr:\n    steps: [{ kind: report }]\n", `workflow "pr": on must be pr.`],
+  ["bad on", "workflows:\n  pr:\n    on: push\n    steps: [{ kind: report }]\n", `workflow "pr": on must be pr.`],
+  ["bad post", steps("[{ kind: report }]") + "    post: approve\n", `workflow "pr": post must be comment, or unset.`],
+  ["no steps", "workflows:\n  pr:\n    on: pr\n", `workflow "pr": ${oneStep}`],
+  ["empty steps", steps("[]"), `workflow "pr": ${oneStep}`],
+  ["unknown kind", steps("[{ kind: spec }]"), `workflow "pr" step "spec": kind must be report or review.`],
+  ["no kind or name", steps("[{}]"), `workflow "pr" step 1: kind must be report or review.`],
+  ["duplicate name", steps("[{ kind: report }, { kind: review, name: report }]"), `workflow "pr" step "report": step names must be unique within a workflow.`],
+];
+for (const [name, workflow, message] of badWorkflows) {
+  test(`a workflow rule stops the launch: ${name}`, async () => {
+    const { repo, home } = await setup({ workflow });
+    const line = `.ratchet/workflow.yaml: ${message}`;
+    expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([line]);
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(line);
+  });
+}
+
+test("ratchet and ratchet serve exit 1 with one plain line for a build or merge step", async () => {
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  for (const kind of ["build", "merge"]) {
+    const { repo, home } = await setup({ workflow: steps(`[{ kind: ${kind} }]`) });
+    for (const args of [[], ["serve"]]) {
+      const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr.toString().trim()).toBe(`.ratchet/workflow.yaml: workflow "pr" step "${kind}": ${onlyRead}`);
+    }
+  }
+});
+
+test("an unknown agent in a workflow stops the launch, naming the workflow and step", async () => {
+  for (const [list, role] of [
+    ["[{ name: context, kind: report, agent: gemini }]", "workflows.pr.context"],
+    ["[{ name: security, kind: review, reviewers: [{ agent: gemini }] }]", "workflows.pr.security reviewer 1"],
+    ["[{ kind: review, fallback: { agent: gemini } }]", "workflows.pr.review fallback"],
+  ] as const) {
+    const { repo, home } = await setup({ workflow: steps(list) });
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.ratchet/workflow.yaml: ${role} names the agent "gemini"`);
+  }
+});
