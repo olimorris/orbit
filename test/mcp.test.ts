@@ -10,6 +10,7 @@ import { createRouter, createServer, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { parseWaivers } from "../src/tasks/spec.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
@@ -28,7 +29,7 @@ async function setup() {
   const lines: string[] = [];
   const specCard = async (id: string) => { for (let i = 0; i < 200 && !cards.some((c) => c.startsWith(id + "-spec-")); i++) await Bun.sleep(25); return cards.findLast((c) => c.startsWith(id + "-spec-"))!; };
   const noAgents: StartAgent = async (o) => ({ async prompt(_t: string) { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
-  const engine = new Engine(repo, defaultWorkflow, store, noAgents,
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, noAgents,
     { task: () => {}, card: (c) => cards.push(c.id), feed: () => {}, notice: () => {}, update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`),
       answered: (id, t) => answered.push(id + " " + t), thread: (id, t, stage) => lines.push(`${id} ${stage}: ${t}`) },
     { worker: "", reviewer: "" });

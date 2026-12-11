@@ -14,6 +14,7 @@ import { startRuntime } from "../src/runtime.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
@@ -70,7 +71,7 @@ function build(repo: string, workflow: Partial<Workflow>, behaviour: Behaviour =
   };
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }), store, agents,
     { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {} }, { worker: "w", reviewer: "r", spec: "s" });
   servers.push(serveMcp(engine, store));
   const run = async (owned = ["src"]) => { await engine.createTask({ title: "Add a", brief: "Make a", owned }); return () => tasks.get("T1")!; };

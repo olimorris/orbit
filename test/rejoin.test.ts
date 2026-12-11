@@ -12,6 +12,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 setDefaultTimeout(30_000);
 
@@ -89,7 +90,7 @@ function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> =
   const tasks = new Map<string, Task>();
   const feed: string[] = [];
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, start,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }), store, start,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: (_, i) => feed.push(i.kind === "text" ? i.text : i.title), notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, prs);
   servers.push(serveMcp(engine, store));
@@ -351,3 +352,43 @@ test("a worker resolving a rebase conflict: the merge picks up where the rebase 
   expect(await $`git show ${saved.branch}:a.txt`.cwd(repo).text()).toBe("both\n");
   expect(await $`git log --format=%s ${saved.branch}`.cwd(repo).text()).toContain("theirs");
 });
+
+/** Two build stages with their own names, so a seat has a stage to belong to. */
+const twoBuilds = (): Partial<Workflow> => {
+  const runs = { agent: "claude" as const, checks: [], advance: "auto" as const };
+  return { lifecycle: [
+    { kind: "spec", name: "spec", ...runs },
+    { kind: "build", name: "api", ...runs, model: "sonnet" },
+    { kind: "build", name: "ui", ...runs, model: "haiku" },
+    ...defaultWorkflow.lifecycle.slice(-2),
+  ] };
+};
+
+for (const theirs of [true, false]) {
+  test(`a worker mid turn in a named build stage is ${theirs ? "taken over at that stage" : "closed when its seat is another stage's"}`, async () => {
+    const repo = await tempRepo();
+    const workflow = twoBuilds();
+    const sup = supervisor(specsOnly);
+    const old = engineOn(repo, sup.start, workflow);
+    await old.engine.createTask(task);
+    await until(() => !!sup.of("worker")?.running);
+    const api = sup.of("worker");
+    await build(api);
+    sup.end(api);
+    await until(() => sup.of("worker") !== api && !!sup.of("worker")?.running);
+    const ui = sup.of("worker");
+    await old.engine.handOver();
+    await old.engine.park();
+    if (!theirs) old.store.patchState("T1", (s) => { s.seats!.worker!.stage = "api"; });
+    const next = engineOn(repo, sup.start, workflow);
+    await next.engine.resume(sup.live(next.engine));
+    expect((await next.store.load("T1"))!.step).toBe("ui");
+    expect(ui.closed).toBe(!theirs);
+    if (!theirs) return;
+    await build(ui);
+    sup.end(ui);
+    await until(() => sup.held.some((h) => h.meta.role === "review"));
+    expect(ui.prompts).toHaveLength(1);
+    expect(sup.held.filter((h) => h.meta.role === "implement")).toHaveLength(2);
+  });
+}

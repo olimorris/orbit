@@ -64,13 +64,14 @@ export type TurnRecord = {
   ended?: { error?: string };
 };
 
-export type SeatRecord = { agent?: AgentKind; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
+export type SeatRecord = { agent?: AgentKind; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
 
 /** A task's step.json: what the engine otherwise holds only in memory. Read only when taking live sessions over. */
 export type StepState = {
   /** The orchestrator's note for the worker's next turn. */
   note?: string;
-  escalated?: boolean;
+  /** The build stages that have escalated. true from an older Ratchet. */
+  escalated?: boolean | string[];
   /** The draft on the newest spec card. */
   draft?: string;
   /** The review round in progress: the commit it judges, and the verdicts in so far. */

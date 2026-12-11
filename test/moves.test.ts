@@ -8,6 +8,7 @@ import { MAX_ROUNDS, Moves, allowedMoves, cardId, cardKind, movesText, parseCard
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 /** A Moves on a fresh repo, with everything it reports kept. */
 async function setup(forge: Partial<Forge> = {}) {
@@ -256,7 +257,7 @@ test("send-backs left count down to none, and then send_back goes", () => {
 
 test("the engine refuses a move exactly when allowedMoves leaves it out", async () => {
   const { repo, store } = await setup();
-  const engine = new Engine(repo, defaultWorkflow, store, async () => { throw new Error("no agents"); },
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("no agents"); },
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   // Each call stops just past its guard, so an allowed move changes nothing that matters and starts nothing.
   const past = "past the guard";

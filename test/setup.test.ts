@@ -12,6 +12,7 @@ import * as git from "../src/tasks/git.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -52,7 +53,7 @@ async function start(workflow: Partial<Workflow>, work: (cwd: string, turn: numb
       close() {},
     };
   };
-  const engine = new Engine(repo, { ...defaultWorkflow, ...workflow }, store, agents,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, ...workflow }), store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, thread: () => {}, notice: () => {}, update: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1 }, offline);
   servers.push(serveMcp(engine, store));

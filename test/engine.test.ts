@@ -19,6 +19,7 @@ import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
 
 // A task's life runs many git commands, which can be slow on a busy machine. Tests wait on conditions, not fixed sleeps.
 setDefaultTimeout(30_000);
@@ -108,7 +109,7 @@ function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?
   const reports: { taskId: string; event: StageEvent }[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec }, ...workflow }, store, agents,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...spec }, ...workflow }), store, agents,
     { report: (taskId, event) => reports.push({ taskId, event }), task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: (id, text) => briefs.push(id + ": " + text), feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: (n) => notices.push(n), answered: (id, t) => answered.push(id + " " + t), update: (u, wake, task) => { updates.push((wake ? "[wake] " : "") + u); if (wake) woke.push({ task, text: u }); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers, budget, retryWaits }, forge);
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */
@@ -137,7 +138,7 @@ function stepHarness(repo: string, workflow: Partial<typeof defaultWorkflow>, pr
     async cancel() {}, close() {},
   });
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }, store, agents,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }), store, agents,
     { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: (id, text) => thread.push(id + ": " + text), notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent", adr }, undefined, offline);
   serve(engine, store);
   return { engine, store, tasks, reach: (id: string, status: TaskStatus) => engine.moves.next(id, (t) => t.status === status) };
@@ -1181,7 +1182,7 @@ test("the spec agent gets the brief and the template, its model and instructions
     async cancel() {}, close() {},
   });
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, spec: { agent: "claude", model: "haiku", advance: "approve", instructions: "Be brief.", checks: [] } }, store, agents,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { agent: "claude", model: "haiku", advance: "approve", instructions: "Be brief.", checks: [] } }), store, agents,
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "", spec: "You are a spec agent" });
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "Because b", owned: ["src/a.ts"] });
@@ -1932,7 +1933,7 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }, store, fakeAgents({ write: ["src/a.ts"] }),
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
   serve(engine, store);
@@ -2021,7 +2022,7 @@ test("the gate's evidence is cleared when a held PR is updated, so a gate that c
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }, store, fakeAgents({ write: ["src/a.ts"] }),
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
   serve(engine, store);
@@ -2115,7 +2116,7 @@ async function failedCheckRun(o: { retries: number; fails: (reruns: number) => b
   const prompts: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: o.retries } }, store,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: o.retries } }), store,
     fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {}, thread: (_id, t) => thread.push(t) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
@@ -2265,7 +2266,7 @@ async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   /** Each task's owned paths as it was created, before its spec agent could fill them in. */
   const createdOwned = new Map<string, string[]>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, { ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }, store,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }), store,
     fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
     { task: (t) => { if (!createdOwned.has(t.id)) createdOwned.set(t.id, [...t.owned]); tasks.set(t.id, t); }, card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (t) => notices.push(t), thread: (id, t) => thread.push([id, t]) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
