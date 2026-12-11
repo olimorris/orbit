@@ -136,8 +136,9 @@ export async function startRuntime(opts: {
   const home = opts.home ?? homedir();
   const supervisor = opts.demo ? undefined : opts.supervisor;
   // The demo runs no agent from your config, so it checks nothing. A throw here comes before anything has started.
-  const problems = opts.demo ? { unknownAgents: [], skipped: [] } : await checkConfig(opts.cwd, home);
-  if (problems.unknownAgents.length) throw new UnknownAgentError(problems.unknownAgents.map((p) => p.message).join(" "));
+  const problems = opts.demo ? { unknownAgents: [], lifecycle: [], skipped: [] } : await checkConfig(opts.cwd, home);
+  const stops = [...problems.unknownAgents, ...problems.lifecycle];
+  if (stops.length) throw new UnknownAgentError(stops.map((p) => p.message).join(" "));
   const model = createModel();
   if (opts.demo) (opts.heavy ? loadHeavyDemo : loadDemo)(model);
   // The orchestrator session the supervisor kept, and what the last runtime left on disk.

@@ -163,7 +163,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   const labelOf = (file: string) => (file.endsWith(".yaml") ? "Workflow" : "Settings");
   if (!(await wf.exists())) add("warn", "workflow", "No .ratchet/workflow.yaml, so Ratchet uses its defaults. Run `ratchet init` to write one.");
   else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
-  else if (!problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".ratchet/workflow.yaml");
+  else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".ratchet/workflow.yaml");
+  for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Ratchet won't launch until this is fixed.");
   for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `Claude and Codex can do any job. Not ${p.agent}.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
   const cfg = Bun.file(join(repo, ".ratchet/config.json"));

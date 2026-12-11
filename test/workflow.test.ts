@@ -3,6 +3,7 @@ import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads, neverClash } from "../src/config/workflow.ts";
+import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
 
 setDefaultTimeout(30_000);
@@ -201,4 +202,167 @@ test("done.docs is empty by default, keeps only text entries and adds to the pat
   expect(w.done.docs).toEqual(["README.md"]);
   expect(neverClash(w)).toEqual([...defaultWorkflow.shared, "README.md"]);
   expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: done.docs holds entries that aren't text, so they're skipped."]);
+});
+
+const kinds = async (repo: string, home: string) => (await loadWorkflow(repo, home)).lifecycle.map((s) => [s.kind, s.name]);
+const plain = [["spec", "spec"], ["build", "build"], ["review", "review"], ["merge", "merge"]];
+
+test("with no workflow file, or none of research and design, the default list is spec, build, review, merge", async () => {
+  const none = await setup();
+  expect(await kinds(none.repo, none.home)).toEqual(plain);
+  expect(await loadWorkflow(none.repo, none.home)).toMatchObject(JSON.parse(JSON.stringify(defaultWorkflow)));
+  expect(defaultWorkflow.lifecycle.map((s) => [s.kind, s.name])).toEqual(plain);
+  const some = await setup({ workflow: "stages:\n  review:\n    maxReviews: 2\nmerge:\n  maxRisk: low\n" });
+  expect(await kinds(some.repo, some.home)).toEqual(plain);
+  const w = await loadWorkflow(some.repo, some.home);
+  expect(w).toMatchObject({ maxReviews: 2, merge: { maxRisk: "low" } });
+  expect(w.lifecycle[2]).toMatchObject({ maxReviews: 2, reviewers: w.reviewers, advance: "auto", checks: [] });
+  expect(w.lifecycle[3]).toMatchObject({ policy: { maxRisk: "low" } });
+});
+
+test("the default list carries what stages: sets, with research and design as report stages", async () => {
+  const { repo, home } = await setup({ workflow: `stages:
+  spec: { advance: auto, checks: [a], instructions: Write it. }
+  build:
+    research: { model: opus, checks: [b] }
+    design: { agent: codex }
+    implement: { model: sonnet, instructions: Build it., escalate: { model: opus } }
+  review: { reviewers: [{ agent: codex }], fallback: { agent: claude }, maxReviews: 2 }
+  merge: { maxRisk: high }
+` });
+  const w = await loadWorkflow(repo, home);
+  expect(w.lifecycle).toEqual([
+    { kind: "spec", name: "spec", ...w.spec },
+    { kind: "report", name: "research", ...w.research!, advance: "auto" },
+    { kind: "report", name: "design", ...w.design!, advance: "auto" },
+    { kind: "build", name: "build", ...w.implement, checks: [], advance: "auto" },
+    { kind: "review", name: "review", reviewers: w.reviewers, fallback: w.reviewFallback, maxReviews: 2, checks: [], advance: "auto" },
+    { kind: "merge", name: "merge", policy: w.merge },
+  ]);
+  expect(w.lifecycle[0]).toMatchObject({ advance: "auto", checks: ["a"], instructions: "Write it." });
+  expect(w.lifecycle[3]).toMatchObject({ model: "sonnet", escalate: { agent: "claude", model: "opus" } });
+});
+
+// ADR 0022's example.
+const example = `done:
+  checks: [bun run test, bun run typecheck]
+
+lifecycle:
+  - kind: spec
+    advance: approve
+  - name: threat-model
+    kind: report
+    agent: claude
+    model: opus
+    instructions:
+      skills: [threat-modeling]
+      prompt: List what this change could expose.
+  - kind: build
+    agent: claude
+    model: sonnet
+    escalate: { agent: claude, model: opus }
+    instructions:
+      rules:
+        never: [Weaken or delete a test to make it pass]
+    checks: [bun run lint]
+  - name: security
+    kind: review
+    maxReviews: 2
+    reviewers:
+      - { agent: codex }
+    instructions:
+      skills: [security-review]
+  - kind: review
+    maxReviews: 3
+    reviewers:
+      - { agent: claude, model: opus }
+    fallback: { agent: codex }
+  - kind: merge
+    maxRisk: low
+    protect: [".github/**", ".ratchet/**"]
+    required: [ci]
+`;
+const notYet = ".ratchet/workflow.yaml: lifecycle: isn't supported yet. Remove it and use stages:.";
+
+test("a written lifecycle is read in order, passes the rules and is refused as not supported yet", async () => {
+  const { repo, home } = await setup({ workflow: example });
+  expect(await kinds(repo, home)).toEqual([["spec", "spec"], ["report", "threat-model"], ["build", "build"], ["review", "security"], ["review", "review"], ["merge", "merge"]]);
+  const { lifecycle } = await loadWorkflow(repo, home);
+  expect(lifecycle[0]).toMatchObject({ advance: "approve", agent: "claude" });
+  expect(lifecycle[2]).toMatchObject({ model: "sonnet", checks: ["bun run lint"], escalate: { model: "opus" }, advance: "auto" });
+  expect(lifecycle[4]).toMatchObject({ maxReviews: 3, fallback: { agent: "codex" } });
+  expect(lifecycle[5]).toMatchObject({ policy: { maxRisk: "low", required: ["ci"] } });
+  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([notYet]);
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(notYet);
+});
+
+test("ratchet and ratchet serve exit 1 with one plain line for a lifecycle", async () => {
+  const { repo, home } = await setup({ workflow: example });
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  for (const args of [[], ["serve"]]) {
+    const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString().trim()).toBe(notYet);
+  }
+});
+
+test("lifecycle: with stages: or a top-level merge: names both keys", async () => {
+  for (const [key, block] of [["stages", "stages:\n  spec: {}\n"], ["merge", "merge:\n  maxRisk: low\n"]] as const) {
+    const { repo, home } = await setup({ workflow: example + block });
+    expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([`.ratchet/workflow.yaml: has both lifecycle: and ${key}:. Keep only one.`]);
+  }
+});
+
+const spec = { kind: "spec" }, build = { kind: "build" }, review = { kind: "review" }, merge = { kind: "merge" };
+const report = (name: string) => ({ kind: "report", name });
+const nameRule = "name must be a short lowercase word";
+const specRule = "there must be exactly one spec stage, and it comes first.";
+const mergeRule = "there must be exactly one merge stage, and it comes last.";
+const broken: [string, unknown, string[]][] = [
+  ["not a list", "spec", ["lifecycle: must be a list of stages."]],
+  ["empty value", null, ["lifecycle: must be a list of stages."]],
+  ["unknown kind", [spec, { kind: "deploy", name: "ship" }, build, merge], [`stage "ship": kind must be`]],
+  ["no kind or name", [spec, {}, build, merge], ["stage 2: kind must be"]],
+  ["duplicate name", [spec, build, build, merge], [`stage "build": name must be unique, and stages 2 and 3`]],
+  ["plan", [spec, report("plan"), build, merge], [`stage "plan": name can't be plan.`]],
+  ["capitals", [spec, report("Notes"), build, merge], [`stage "Notes": ${nameRule}`]],
+  ["leading digit", [spec, report("1st"), build, merge], [`stage "1st": ${nameRule}`]],
+  ["too long", [spec, report("a".repeat(21)), build, merge], [nameRule]],
+  ["name not text", [spec, { kind: "report", name: 3 }, build, merge], [`stage 2: ${nameRule}`]],
+  ["escalate off build", [{ ...spec, escalate: {} }, build, merge], [`stage "spec": a spec stage doesn't take escalate.`]],
+  ["reviewers off review", [spec, { ...build, reviewers: [], maxReviews: 1 }, merge], [`stage "build": a build stage doesn't take reviewers, maxReviews.`]],
+  ["agent on merge", [spec, build, { ...merge, agent: "claude", advance: "auto" }], [`stage "merge": a merge stage doesn't take agent, advance.`]],
+  ["merge key elsewhere", [spec, { ...build, maxRisk: "low" }, merge], [`stage "build": a build stage doesn't take maxRisk.`]],
+  ["advance", [spec, { ...build, advance: "never" }, merge], [`stage "build": advance must be auto or approve.`]],
+  ["no spec", [build, merge], [`no spec stage: ${specRule}`]],
+  ["two specs", [spec, { ...spec, name: "again" }, build, merge], [`stage "again": ${specRule}`]],
+  ["spec not first", [build, spec, merge], [`stage "spec": ${specRule}`]],
+  ["no build", [spec, merge], ["no build stage"]],
+  ["no merge", [spec, build], [`no merge stage: ${mergeRule}`]],
+  ["two merges", [spec, build, merge, { ...merge, name: "again" }], [`stage "again": ${mergeRule}`]],
+  ["merge not last", [spec, build, merge, report("notes")], [`stage "merge": ${mergeRule}`]],
+  ["build after the last review", [spec, build, review, { ...build, name: "more" }, merge], [`stage "more": no build stage may come after the last review stage.`]],
+  ["nine stages", [spec, build, ...["a", "b", "c", "d", "e", "f"].map(report), merge], [`stage "merge": there can be at most 8 stages.`]],
+];
+for (const [name, list, wanted] of broken) {
+  test(`a lifecycle rule: ${name}`, () => {
+    const got = lifecycleProblems(list);
+    expect(got).toHaveLength(wanted.length);
+    wanted.forEach((w, i) => expect(got[i]).toContain(w));
+  });
+}
+
+test("a lifecycle may have 8 stages, no review, and agent settings on a review stage", () => {
+  expect(lifecycleProblems([spec, build, ...["a", "b", "c", "d", "e"].map(report), merge])).toEqual([]);
+  expect(lifecycleProblems([spec, build, merge])).toEqual([]);
+  expect(lifecycleProblems([spec, build, { ...review, agent: "codex", model: "x", effort: "low" }, merge])).toEqual([]);
+});
+
+test("a broken lifecycle is reported and never swapped for the default list", async () => {
+  const { repo, home } = await setup({ workflow: "lifecycle:\n  - kind: build\n" });
+  expect(await kinds(repo, home)).toEqual([["build", "build"]]);
+  const messages = (await checkConfig(repo, home)).lifecycle.map((p) => p.message);
+  expect(messages).toHaveLength(2);
+  expect(messages.join(" ")).not.toContain("supported");
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(messages.join(" "));
 });

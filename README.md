@@ -343,6 +343,8 @@ Commit the two `.ratchet/` files, so your team shares one setup.
 
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
 
+Set up the lifecycle with `stages:`. A `lifecycle:` key in `workflow.yaml` isn't supported yet, and stops Ratchet launching. `ratchet doctor` says what's wrong with it.
+
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
 Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch.

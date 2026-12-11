@@ -1,0 +1,77 @@
+import type { MergeConfig } from "../merge/gate.ts";
+import type { AgentRef } from "./workflow.ts";
+
+/** The lifecycle as an ordered stage list, and the rules a written one must follow (ADR 0022). */
+export const stageKinds = ["spec", "report", "build", "review", "merge"] as const;
+export type StageKind = (typeof stageKinds)[number];
+
+/** What every stage but merge takes. */
+type Runs = { name: string; instructions?: string; checks: string[]; advance: "auto" | "approve" };
+export type Stage =
+  | (Runs & AgentRef & { kind: "spec" | "report" })
+  /** escalate: the agent that runs the fix rounds once checks or a review have failed. */
+  | (Runs & AgentRef & { kind: "build"; escalate?: AgentRef })
+  | (Runs & { kind: "review"; reviewers: AgentRef[]; fallback?: AgentRef; maxReviews: number })
+  | { kind: "merge"; name: string; policy: MergeConfig };
+
+export const MAX_STAGES = 8;
+const everyStage = ["kind", "name"];
+const runs = [...everyStage, "agent", "model", "effort", "instructions", "checks", "advance"];
+const keysOf: Record<StageKind, string[]> = {
+  spec: runs,
+  report: runs,
+  build: [...runs, "escalate"],
+  review: [...runs, "reviewers", "fallback", "maxReviews"],
+  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required", "checkRetries", "withoutChecks"],
+};
+
+export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
+const unset = (raw: unknown) => raw === undefined || raw === null;
+
+/** Every rule a written lifecycle breaks, one message each, naming the stage. Empty means it passes them all. */
+export function lifecycleProblems(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return ["lifecycle: must be a list of stages."];
+  const problems: string[] = [];
+  const stages = raw.map((entry, i) => {
+    const s: Record<string, unknown> = entry && typeof entry === "object" && !Array.isArray(entry) ? entry : {};
+    const kind = isKind(s.kind) ? s.kind : undefined;
+    const name = unset(s.name) ? kind : s.name;
+    const label = typeof name === "string" && name ? `stage "${name}"` : `stage ${i + 1}`;
+    return { s, kind, name, label, at: i + 1 };
+  });
+  const broke = (label: string, rule: string) => problems.push(`lifecycle ${label}: ${rule}`);
+
+  const seen = new Map<unknown, number>();
+  for (const { s, kind, name, label, at } of stages) {
+    if (!kind) broke(label, "kind must be spec, report, build, review or merge.");
+    if (name !== undefined) {
+      if (typeof name !== "string" || !/^[a-z][a-z0-9-]{0,19}$/.test(name))
+        broke(label, "name must be a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters.");
+      else if (name === "plan") broke(label, "name can't be plan.");
+      const first = seen.get(name);
+      if (first !== undefined) broke(label, `name must be unique, and stages ${first} and ${at} share it.`);
+      else seen.set(name, at);
+    }
+    if (!kind) continue;
+    const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
+    if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
+    if (keysOf[kind].includes("advance") && !unset(s.advance) && s.advance !== "auto" && s.advance !== "approve")
+      broke(label, "advance must be auto or approve.");
+  }
+
+  const of = (kind: StageKind) => stages.filter((s) => s.kind === kind);
+  for (const [kind, where, at] of [["spec", "first", 1], ["merge", "last", stages.length]] as const) {
+    const [one, two] = of(kind);
+    const rule = `there must be exactly one ${kind} stage, and it comes ${where}.`;
+    if (!one) problems.push(`lifecycle has no ${kind} stage: ${rule}`);
+    else if (two) broke(two.label, rule);
+    else if (one.at !== at) broke(one.label, rule);
+  }
+  if (!of("build").length) problems.push("lifecycle has no build stage: there must be at least one.");
+  const review = of("review").at(-1);
+  const late = review && of("build").find((s) => s.at > review.at);
+  if (late) broke(late.label, "no build stage may come after the last review stage.");
+  const over = stages[MAX_STAGES];
+  if (over) broke(over.label, `there can be at most ${MAX_STAGES} stages.`);
+  return problems;
+}
