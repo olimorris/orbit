@@ -325,7 +325,7 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy |
-| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path, the ADR folder and how long a check gets |
+| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path, the ADR folder, how long a check gets and whether the Mac stays awake while tasks work |
 | `~/.config/ratchet/config.json` | Your personal overrides |
 
 Commit the two `.ratchet/` files, so your team shares one setup.
@@ -394,11 +394,14 @@ And a `config.json`:
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
   "adr": "docs/adr/",
-  "checks": { "minutes": 15 }
+  "checks": { "minutes": 15 },
+  "keepAwake": true
 }
 ```
 
 `checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
+
+`keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` says so. Your personal file wins.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
 

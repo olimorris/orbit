@@ -60,6 +60,17 @@ test("checks get 15 minutes by default, your own config overrides the team's, an
   expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
 });
 
+test("keepAwake is on by default, your own config overrides the team's, and a bad value is ignored", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  expect((await loadSettings(repo, home)).keepAwake).toBe(true);
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ keepAwake: "no" }));
+  expect((await loadSettings(repo, home)).keepAwake).toBe(true);
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
+  expect((await loadSettings(repo, home)).keepAwake).toBe(false);
+  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ keepAwake: true }));
+  expect((await loadSettings(repo, home)).keepAwake).toBe(true);
+});
+
 const refs = async (repo: string, home: string) => {
   const w = await loadWorkflow(repo, home);
   const all = [(await loadSettings(repo, home)).orchestrator, w.spec, w.research, w.design, w.implement, w.implement.escalate, ...w.reviewers];

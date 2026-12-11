@@ -54,6 +54,8 @@ export type Settings = {
   adr?: string;
   /** The minutes a check gets before Ratchet stops it and it fails. */
   checks: { minutes: number };
+  /** Whether Ratchet keeps the machine awake while a task is working. */
+  keepAwake: boolean;
 };
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
@@ -69,7 +71,7 @@ export const defaultWorkflow: Workflow = {
   hooks: {},
   commits: "conventional",
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 } };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -244,6 +246,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
     adr: [mine.adr, team.adr].find(filled),
     checks: { minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes },
+    keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
   };
 }
 

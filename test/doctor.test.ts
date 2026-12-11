@@ -51,3 +51,16 @@ test("doctor says whether the orchestrator keeps its agent's own MCP servers", a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor says whether keep-awake is on, off or unsupported here", async () => {
+  const dir = await tempRepo();
+  const line = async (able: boolean) => (await doctor(dir, undefined, probe, undefined, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
+  try {
+    expect(await line(true)).toEqual([expect.objectContaining({ ok: true, group: "Config", detail: expect.stringMatching(/^on /) })]);
+    expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Ratchet can't keep this machine awake" })]);
+    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
+    for (const able of [true, false]) expect(await line(able)).toEqual([expect.objectContaining({ ok: true, detail: expect.stringMatching(/^off /) })]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
