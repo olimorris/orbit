@@ -1,4 +1,5 @@
 import { $ } from "bun";
+import { canKeepAwake } from "../awake.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -38,7 +39,7 @@ function rolesOf(w: Workflow, s: Settings): Role[] {
 }
 
 /** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir()): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake()): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
@@ -56,9 +57,11 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
   let orchestrator: Settings["orchestrator"] | undefined;
+  let keepAwake: boolean | undefined;
   try {
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
+    keepAwake = settings.keepAwake;
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
   const claude = await exec(["claude", "auth", "status"], repo);
@@ -136,6 +139,11 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   }
 
   group = "Config";
+  if (keepAwake !== undefined) {
+    const unable = keepAwake && !awake;
+    add(unable ? "warn" : true, "Keep awake", !keepAwake ? "off · the machine may sleep while a task works" : unable ? "on · Ratchet can't keep this machine awake" : "on · keeping the Mac awake while a task works",
+      unable ? "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep." : undefined);
+  }
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
   let y: any = {};

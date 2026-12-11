@@ -23,6 +23,7 @@ import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, serveMcp } from "./mcp/server.ts";
 import { flushLog, initLog, log, logError } from "./log.ts";
 import { watchBehind } from "./behind.ts";
+import { createAwake } from "./awake.ts";
 import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
@@ -301,8 +302,10 @@ export async function startRuntime(opts: {
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
+  // The demo runs nothing, so it never holds the machine awake.
+  const awake = createAwake({ on: !opts.demo && settings.keepAwake });
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
-    task: (t) => model.upsertTask(t),
+    task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
     card: (c) => model.message(c),
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
@@ -313,6 +316,8 @@ export async function startRuntime(opts: {
     reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
   }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes }, undefined, undefined, inFlight);
+  // A task can already be working, as after a reload.
+  awake.update(model.state.tasks);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
   // MCP calls the supervisor delivered and Ratchet hasn't answered yet.
@@ -673,6 +678,7 @@ export async function startRuntime(opts: {
       clearTimeout(chatTimer);
       clearInterval(watcher);
       behind?.stop();
+      awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); orchestrator?.close(); }
