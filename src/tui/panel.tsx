@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, on } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
-import { colour, stageColour, stages } from "./theme.ts";
+import { colour, stageColour } from "./theme.ts";
+import { currentKind, stageAt, stagesOf } from "./stages.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
 import { PLAN } from "../tasks/thread.ts";
 import { clip } from "./app.tsx";
@@ -13,7 +14,7 @@ export const markColour = (t: Task) =>
   : t.status === "blocked" || t.status === "dropped" ? colour.blocked
   : t.status === "done" ? stageColour.merge
   : t.status === "queued" ? colour.dim
-  : stageColour[t.stage];
+  : stageColour[currentKind(t)];
 
 /** A task's mark: its status, except a task the halt stopped, which waits like a queued one. */
 export const statusMark = (t: Task) => (t.halted && t.status === "blocked" ? mark.queued : mark[t.status]);
@@ -65,10 +66,10 @@ export function railLayout(groups: Groups, showDone: boolean, selected?: string 
   };
 }
 
-/** Five cells, one per stage: ━ for the stages passed, the task's mark at its stage, · for the stages to come. */
+/** A cell per stage of the task's: ━ for the stages passed, the task's mark at its stage, · for the stages to come. */
 export function track(t: Task, markOf: string): string {
-  const at = stages.indexOf(t.stage);
-  return stages.map((_, i) => (i < at ? "━" : i === at ? markOf : "·")).join("");
+  const at = stageAt(t);
+  return stagesOf(t).map((_, i) => (i < at ? "━" : i === at ? markOf : "·")).join("");
 }
 
 /** What a message wants, short: its title without the "ID title - " in front. */
@@ -91,7 +92,7 @@ const idColour = (t: Task) =>
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
- * folded to its header until shown. Each row is the mark, the ID, the title and a five-cell track. Wide rails give a
+ * folded to its header until shown. Each row is the mark, the ID, the title and the track. Wide rails give a
  * task that needs you a second line saying what it wants, and a queued task one saying why it waits.
  * `width` is the text width inside the rail.
  */
@@ -112,7 +113,7 @@ export function Rail(props: {
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     // The plan question has no stages, so no track: its title has that room too.
-    const titleWidth = () => Math.max(1, props.width - (p.t.id === PLAN ? 3 : 9) - idWidth());
+    const titleWidth = () => Math.max(1, props.width - 3 - (p.t.id === PLAN ? 0 : 1 + stagesOf(p.t).length) - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     const second = () => {
       if (!props.wide) return undefined;
@@ -143,8 +144,8 @@ export function Rail(props: {
     };
     const cells = () => (p.t.id === PLAN ? [] : [...track(p.t, markOf())]);
     const cellColour = (i: number) => {
-      const at = stages.indexOf(p.t.stage);
-      return i < at ? stageColour[stages[i]!] : i === at ? markFg() : colour.faint;
+      const at = stageAt(p.t);
+      return i < at ? stageColour[stagesOf(p.t)[i]!.kind] : i === at ? markFg() : colour.faint;
     };
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
@@ -156,7 +157,7 @@ export function Rail(props: {
           <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[p.t.stage] : colour.dim} wrapMode="none" onMouseDown={openPr}>{"  " + secondLine(s())}</text>}</Show>
+        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} wrapMode="none" onMouseDown={openPr}>{"  " + secondLine(s())}</text>}</Show>
       </box>
     );
   };

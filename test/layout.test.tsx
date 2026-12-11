@@ -75,6 +75,9 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "full thread": { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 52 },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
   finished: { setup: (m) => m.openThread("T1") },
+  // T16 is on a written lifecycle of 8 stages: its ladder, headings, ask and cost rows.
+  written: { setup: (m) => { m.setQuiet(false); m.openThread("T16"); }, height: 54 },
+  "written cost": { setup: (m) => m.openThread("T16"), press: "c" },
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
@@ -129,13 +132,13 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "thread") {
         const lines = t.captureCharFrame().split("\n");
         expect(lines[1 + strip]).not.toMatch(/review|claude/);
-        expect(lines[2 + strip]).toMatch(/^ ✓ plan/);
+        expect(lines[2 + strip]).toMatch(/^ ✓ spec/);
         expect(lines[2 + strip]).toMatch(/[▸◆] review/);
         // The rail, from 90 columns, takes the right end of the frame.
         const main = lines[2 + strip]!.split("│")[0]!.trimEnd();
         expect(main).toMatch(/· merge/);
         // The agent is whole where it fits, and cut with … where it doesn't.
-        if (width >= 130 || width === 89) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
+        if (width !== 60 && width !== 100) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
         else expect(main).toMatch(/merge {1,}c.*…$/);
         // Each stage round is a section: its heading in capitals, with what it handed in.
         const f = lines.join("\n");
@@ -150,7 +153,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
       // With an ask open, the dock says it: the header doesn't.
       if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Needs you - /);
-      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ▸ Planning/);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ▸ Writing the spec/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name === "breakdown") {
         const f = t.captureCharFrame();
@@ -172,8 +175,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
           expect(f).toMatch(/Running {2}\d+/);
           // Running caps at 6, with a "+ N more" line.
           expect(f).toMatch(/\+ \d+ more/);
-          // Every title is cut with … and the track keeps its five cells.
-          expect(f).toMatch(/Rework the[^│\n]*… .{5}/);
+          // Every title is cut with … and the track keeps every cell: 4 by default, 8 for T16's written lifecycle.
+          expect(f).toMatch(/Rework the[^│\n]*… [━·◆▸■◌✓✗]{4}/);
+          expect(f).toMatch(/T16 [^\n]*… ━━━━━◆··/);
           if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
           else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
         }
@@ -241,6 +245,19 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(f).toContain("Plan question");
         expect(f).toContain("b) wait for the queue");
         expect(f).toMatch(/─ reply to the orchestrator ─/);
+      }
+      if (name === "written") {
+        const f = t.captureCharFrame();
+        const ladder = f.split("\n")[2 + strip]!.split("│")[0]!;
+        expect(ladder.match(/[✓◆·]/g)!.length).toBeGreaterThanOrEqual(8);
+        expect(ladder).toContain("◆ security");
+        expect(f).toMatch(/ACCESSIBILITY-NOTES  \d\d:\d\d/);
+        expect(f).toMatch(/SECURITY  \d\d:\d\d · 1 reviewer/);
+      }
+      if (name === "written cost") {
+        const f = t.captureCharFrame();
+        for (const stage of ["spec", "research", "threat-model", "build", "accessibility-notes", "security"]) expect(f).toMatch(new RegExp(`${stage} +\\d+k +\\S+  claude|${stage} +\\d+k +\\S+  codex`));
+        expect(f).toMatch(/total +870k/);
       }
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
@@ -356,7 +373,8 @@ for (const width of [60, 89]) {
         expect(f).toMatch(/◆ Needs you {2}9/);
         expect(f).toMatch(/Running {2}7/);
         expect(f).toMatch(/\+ 1 more T30/);
-        expect(f).toMatch(/Rework the[^\n]*… .{5}/);
+        expect(f).toMatch(/Rework the[^\n]*… [━·◆▸■◌✓✗]{4}/);
+        expect(f).toMatch(/T16 [^\n]*… ━━━━━◆··/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
         expect(f).not.toContain("Brief from the orchestrator");
       }
