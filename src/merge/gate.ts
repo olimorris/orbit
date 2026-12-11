@@ -74,6 +74,8 @@ export type Change = { file: string; lines?: number };
 export type Reason =
   | { why: "halted"; since: string }
   | { why: "bad-config"; problem: string }
+  /** No lifecycle has the task's name. name is missing for a task saved before the repo had lifecycles:. */
+  | { why: "no-lifecycle"; name?: string }
   | { why: "user-merges" }
   | { why: "overruled"; note: string }
   | { why: "no-review" }
@@ -186,6 +188,9 @@ export function reasonText(r: Reason): string {
   switch (r.why) {
     case "halted": return `ratchet halt turned merging off (${r.since}), and only ratchet halt --lift turns it back on`;
     case "bad-config": return `${r.problem}, so merging is off until it's fixed`;
+    case "no-lifecycle": return r.name === undefined
+      ? "the task names no lifecycle and the repo now has lifecycles:, so there's no merge policy for it"
+      : `its lifecycle "${r.name}" isn't in .ratchet/workflow.yaml, so there's no merge policy for it`;
     case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
     // The note says why itself: an overrule, the review cap or you opening it.
     case "overruled": return r.note;
@@ -212,6 +217,9 @@ export function tryText(r: Reason): string {
   switch (r.why) {
     case "halted": return "Run `ratchet halt --lift`, then merge it. Nothing merges while halted.";
     case "bad-config": return "Fix the `merge:` block in .ratchet/workflow.yaml. Read this PR and merge it yourself.";
+    case "no-lifecycle": return r.name === undefined
+      ? "Merge it yourself, or put `lifecycle:` back in place of `lifecycles:` in .ratchet/workflow.yaml."
+      : `Merge it yourself, or put the lifecycle "${r.name}" back under \`lifecycles:\` in .ratchet/workflow.yaml.`;
     case "user-merges": return "Read the PR, then merge it.";
     case "overruled": return "Read the PR and anything under Not re-reviewed before you merge it.";
     case "no-review": return "Review the PR yourself before you merge it.";

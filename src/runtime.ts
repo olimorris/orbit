@@ -2,7 +2,7 @@ import { createModel, recordDecision, recordReply, agentCommand, type SavedChat 
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
-import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -47,6 +47,19 @@ async function fitRepo(text: string, cwd: string, shared: string[]) {
   const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "ratchet", () => false);
   const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Ratchet sorts out their merge conflicts.` : "";
   return text.replace("{{shared}}", () => docs).replace(/^\{\{ratchet-repo\}\}(.*\n)/m, own ? "$1" : "");
+}
+
+const agentName = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
+
+/** The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. */
+export function taskAgent(t: Pick<Task, "stage" | "lifecycleName">, workflow: Workflow, settings: Settings): string | undefined {
+  if (t.stage === "plan") return agentName(settings.orchestrator);
+  const own = taskLifecycle(workflow, t.lifecycleName);
+  if (!own) return undefined;
+  return t.stage === "spec" ? agentName(own.spec)
+    : t.stage === "build" ? agentName(own.implement)
+    : t.stage === "review" ? own.reviewers.map(agentName).join(", ")
+    : undefined;
 }
 
 /** The orchestrator's list of the repo's lifecycles to pick from. Empty in a repo without lifecycles:. */
@@ -550,16 +563,8 @@ export async function startRuntime(opts: {
     host.ready();
   }
 
-  /** The agent and model on a task now, for its thread's header. */
-  const name = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
-  const orchestratorName = name(settings.orchestrator);
-  const agentFor = (t: Task) => {
-    return t.stage === "plan" ? name(settings.orchestrator)
-      : t.stage === "spec" ? name(workflow.spec)
-      : t.stage === "build" ? name(workflow.implement)
-      : t.stage === "review" ? workflow.reviewers.map(name).join(", ")
-      : undefined;
-  };
+  const orchestratorName = agentName(settings.orchestrator);
+  const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
   /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
   const answerPlan = async (text: string, images?: Image[]): Promise<string> => {

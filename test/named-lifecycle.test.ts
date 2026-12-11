@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatStatus } from "../src/commands/remote.ts";
 import { status } from "../src/commands/serve.ts";
-import { defaultSettings, defaultWorkflow, type Stage, type Workflow } from "../src/config/workflow.ts";
+import { defaultSettings, defaultWorkflow, taskLifecycle, type Stage, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
-import { fillOrchestratorPrompt, type Runtime } from "../src/runtime.ts";
+import { fillOrchestratorPrompt, taskAgent, type Runtime } from "../src/runtime.ts";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { createModel } from "../src/tui/model.ts";
@@ -138,4 +138,48 @@ test("the orchestrator's prompt lists the lifecycles only in a repo that has the
   const without = await fillOrchestratorPrompt(text, repo, defaultWorkflow, defaultSettings);
   expect(without).not.toMatch(/lifecycle|\{\{/i);
   expect(without).toContain("then bullets.\n\n\n## What's known");
+});
+
+// Two lifecycles whose agents and merge policies differ.
+const roles = (agent: "claude" | "codex", model: string, maxRisk: "none" | "low") => feature.map((s): Stage =>
+  s.kind === "merge" ? { ...s, policy: { ...s.policy, maxRisk } }
+  : s.kind === "review" ? { ...s, reviewers: [{ agent, model: model + "-review" }] }
+  : { ...s, agent, model: `${model}-${s.kind}` });
+const differ: Workflow = {
+  ...named,
+  lifecycles: {
+    feature: { when: "New behaviour.", stages: roles("claude", "big", "none") },
+    bugfix: { when: "A fix.", stages: roles("codex", "small", "low") },
+  },
+};
+
+test("taskLifecycle gives the named lifecycle's stages, merge policy and roles", () => {
+  expect(taskLifecycle(differ, "bugfix")).toMatchObject({
+    stages: differ.lifecycles!.bugfix!.stages,
+    merge: { maxRisk: "low" },
+    spec: { agent: "codex", model: "small-spec" },
+    implement: { agent: "codex", model: "small-build" },
+    reviewers: [{ agent: "codex", model: "small-review" }],
+  });
+  expect(taskLifecycle(differ, "feature")).toMatchObject({ merge: { maxRisk: "none" }, implement: { model: "big-build" } });
+});
+
+test("taskLifecycle gives a repo without lifecycles: its one lifecycle, to a task with no name", () => {
+  const { spec, implement, reviewers, merge, lifecycle: stages } = defaultWorkflow;
+  expect(taskLifecycle(defaultWorkflow, undefined)).toEqual({ stages, spec, implement, reviewers, merge });
+});
+
+test("taskLifecycle gives nothing when no lifecycle matches", () => {
+  for (const name of ["chore", "constructor", ""]) expect(taskLifecycle(differ, name)).toBeUndefined();
+  expect(taskLifecycle(differ, undefined)).toBeUndefined();
+  expect(taskLifecycle(defaultWorkflow, "feature")).toBeUndefined();
+});
+
+test("the thread header names the agents of the task's lifecycle, and none once it has gone", () => {
+  const header = (lifecycleName: string | undefined) =>
+    (["spec", "build", "review"] as const).map((stage) => taskAgent({ stage, lifecycleName }, differ, defaultSettings));
+  expect(header("feature")).toEqual(["claude (big-spec)", "claude (big-build)", "claude (big-review)"]);
+  expect(header("bugfix")).toEqual(["codex (small-spec)", "codex (small-build)", "codex (small-review)"]);
+  expect(header("chore")).toEqual([undefined, undefined, undefined]);
+  expect(header(undefined)).toEqual([undefined, undefined, undefined]);
 });
