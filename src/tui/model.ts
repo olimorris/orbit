@@ -225,6 +225,8 @@ export function createModel(init: Partial<State> = {}) {
   /**
    * The index of the reply the orchestrator's next words join, or -1 when they start a new one. It's the last item, or,
    * mid-turn, the last one above the notices, records and warnings that have landed since.
+   * Those are Ratchet's lines, not part of the reply. Anything else ends it: the orchestrator's tool calls come in
+   * order with its words, and so do your messages and ! commands.
    */
   const openReply = () => {
     let i = state.items.length - 1;
