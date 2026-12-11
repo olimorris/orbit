@@ -718,12 +718,13 @@ export function AnswerKeys(props: { message?: Message; task?: Task; width?: numb
   const keys = (): [string, string][] => {
     const options = questionOptions(props.message);
     const full: [string, string][] = props.message && !isQuestion(props.message)
-      ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"], ["i", "reply to " + to()]]
+      ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
+        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ["i", "reply to " + to()]]
       : [...options, ["i", "reply to " + to()]];
     const room = props.width ?? Infinity;
     const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
     const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : [k, "reply"]));
+    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : [k, "reply"]));
     if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
     const letters = options.map(([k]) => k);
     const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];

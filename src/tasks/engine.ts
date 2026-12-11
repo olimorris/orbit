@@ -15,6 +15,7 @@ import { combine, trim, verdictText, checksText, type Verdict } from "./review.t
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { failureOf } from "./failure.ts";
 import { spent, type Task, type TaskStore } from "./store.ts";
+import type { Actions, Choice } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
@@ -25,8 +26,8 @@ import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
-/** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a and r do: [approve, reject]. */
-export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: [string, string] };
+/** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
+export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 export type Listener = {
   task(t: Task): void;
@@ -114,6 +115,8 @@ function notSynced(reason: SkipReason, base: string): string {
 const TURN = "turn.json";
 /** The task file naming the reviewers that are on the fallback agent, so a session that outlives a reload is still known as one. */
 const FALLBACKS = "fallback.json";
+/** The task's file that says its next build only runs the checks. It holds the title of the stop. */
+const RECHECK = "recheck";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
@@ -296,14 +299,20 @@ export class Engine {
   }
 
   /** A decision you made on a card. */
-  async decide(cardId: string, choice: "approve" | "reject") {
+  async decide(cardId: string, choice: Choice) {
     const card = parseCardId(cardId);
     if (!card) return;
     const { taskId, kind } = card;
     const task = await this.store.load(taskId);
     if (!task) return;
     // Every decision says at once what happens next.
-    if (kind === "spec") {
+    if (choice === "again") {
+      // Only a checks stop offers it, and a stale card must not rerun a task that has moved on.
+      if (kind !== "review" || task.stage !== "build" || task.status !== "needs-you") return;
+      // The stop's title, kept so the same stop comes back. In a file, as the task may queue across a reload.
+      await this.store.write(task.id, RECHECK, task.note ?? "Checks still fail");
+      await this.queue(task, `Running ${task.id}'s checks again.`, "");
+    } else if (kind === "spec") {
       const shown = this.drafts.get(taskId);
       if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
@@ -338,15 +347,15 @@ export class Engine {
   }
 
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. */
-  private async queue(task: Task, said?: string | false) {
+  private async queue(task: Task, said?: string | false, starting = "A worker is starting.") {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
     const stage = task.step === "review" && !this.feedback.has(task.id) ? "review" : "build";
     await this.moves.update(task, { stage, status: "queued", note: undefined });
     const started = await this.pump(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
-    const why = started ? "A worker is starting." : `It's queued: ${note?.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`;
-    this.on.notice(`${said ?? `Retrying ${task.id}.`} ${why}`);
+    const why = started ? starting : `It's queued: ${note?.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`;
+    this.on.notice([said ?? `Retrying ${task.id}.`, why].filter(Boolean).join(" "));
   }
 
   /**
@@ -955,6 +964,13 @@ export class Engine {
       this.base.set(task.id, task.base!);
       const note = this.feedback.get(task.id);
       this.feedback.delete(task.id);
+      // You asked to run the checks again. A note from the orchestrator goes to the worker instead.
+      const stopped = await this.store.read(task.id, RECHECK);
+      if (stopped) {
+        this.reload.stopIfHandingOver();
+        if (!note) return await this.recheck(task, stopped);
+        await this.store.write(task.id, RECHECK, "");
+      }
       // Blocked in review: the build is done and committed, so review resumes with nothing re-run.
       if (task.step === "review" && !note) {
         log("engine", "resume_at_review", {}, task.id);
@@ -1110,7 +1126,11 @@ export class Engine {
         const problems = await this.check(task);
         if (problems.length === 0) { await this.commitRound(task); break; }
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
-        if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
+        if ((task.rounds ?? 0) >= MAX_ROUNDS) {
+          // Running the checks again can pass this round, and its reviewers read the summary.
+          await this.store.write(task.id, "build.md", reply);
+          return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
+        }
         await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1 });
         const intro = await this.escalate(task);
         reply = await this.turn(task, intro + "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n"), { then: "build" });
@@ -1120,6 +1140,16 @@ export class Engine {
     } catch (e) {
       await this.failed(task, e);
     }
+  }
+
+  /** Runs only the checks, with no worker turn and no round counted. title is the stop you answered. */
+  private async recheck(task: Task, title: string) {
+    const problems = await this.check(task);
+    if ((await this.store.load(task.id))?.status === "dropped") return;
+    if (!problems.length) await this.commitRound(task);
+    await this.store.write(task.id, RECHECK, "");
+    if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
+    await this.review(task);
   }
 
   /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */

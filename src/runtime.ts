@@ -16,7 +16,7 @@ import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
-import { isQuestion } from "./tasks/thread.ts";
+import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
@@ -532,7 +532,7 @@ export async function startRuntime(opts: {
   };
 
   /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
-  const decide = async (id: string, choice: "approve" | "reject") => { if (!opts.demo) await engine.decide(id, choice); };
+  const decide = async (id: string, choice: Choice) => { if (!opts.demo) await engine.decide(id, choice); };
 
   /** Replaces the orchestrator's session. Turns wait on ready, so a message sent now goes to the new one. */
   const restartOrchestrator = () => {
@@ -616,11 +616,11 @@ export async function startRuntime(opts: {
     /** Resolves when the orchestrator session has started, or failed to. */
     get ready() { return ready; },
     /**
-     * Answers a waiting message, for the a and r keys and for `ratchet decide` alike: the thread and the chat record it,
+     * Answers a waiting message, for the a, r and e keys and for `ratchet decide` alike: the thread and the chat record it,
      * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
      * Returns the message, or undefined when nothing by that ID is waiting.
      */
-    async userDecide(id: string, choice: "approve" | "reject"): Promise<Message | undefined> {
+    async userDecide(id: string, choice: Choice): Promise<Message | undefined> {
       const msg = recordDecision(model, id, choice);
       if (!msg) return undefined;
       await decide(msg.id, choice);

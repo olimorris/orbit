@@ -4,7 +4,7 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { isQuestion, resultLabel, type Answer, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
+import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type ThreadEvent } from "../tasks/thread.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -119,7 +119,7 @@ export function answerWords(text: string, id: string): string {
   const words: Record<string, string> = {
     approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
     merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
-    "open PR anyway": "opened the PR anyway", stop: "stopped it",
+    "open PR anyway": "opened the PR anyway", stop: "stopped it", "run checks again": "ran the checks again",
   };
   return words[text] ?? text;
 }
@@ -510,15 +510,18 @@ export function createModel(init: Partial<State> = {}) {
 export type Model = ReturnType<typeof createModel>;
 
 /**
- * Records your decision on a waiting message, as the a and r keys and `ratchet decide` both make it: the thread
+ * Records your decision on a waiting message, as the a, r and e keys and `ratchet decide` both make it: the thread
  * and the chat say what you answered. It doesn't act on it. Returns the message, or undefined when nothing by that ID is waiting.
  */
-export function recordDecision(m: Model, id: string, choice: "approve" | "reject"): Message | undefined {
+export function recordDecision(m: Model, id: string, choice: Choice): Message | undefined {
   const msg = m.state.messages.find((x) => x.id === id && !x.answer);
   if (!msg) return undefined;
-  const label = msg.actions?.[choice === "approve" ? 0 : 1] ?? choice;
+  const named = msg.actions?.[choiceOrder.indexOf(choice)];
+  // Only a message that names a third action can be answered with it.
+  if (choice === "again" && !named) return undefined;
+  const label = named ?? choice;
   log("tui", choice, { message: msg.id, label }, msg.taskId);
-  m.answer(choice === "approve" ? "yes" : "no", past[label] ?? label, msg.id);
+  m.answer(choice === "reject" ? "no" : "yes", past[label] ?? label, msg.id);
   return msg;
 }
 

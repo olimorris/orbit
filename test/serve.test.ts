@@ -206,6 +206,9 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
   expect(["retry", "Drop", "a", "reject", "merge"].map((c) => pickChoice(retry, c))).toEqual(["approve", "reject", "approve", "reject", undefined]);
   expect(pickChoice({ actions: ["open PR anyway", "stop"] }, "open-pr-anyway")).toBe("approve");
   expect(pickChoice({}, "approve")).toBe("approve");
+  const checks = { actions: ["open PR anyway", "stop", "run checks again"] as [string, string, string] };
+  expect(["run checks again", "run-checks-again", "e"].map((c) => pickChoice(checks, c))).toEqual(["again", "again", "again"]);
+  expect(["run checks again", "e"].map((c) => pickChoice(retry, c))).toEqual([undefined, undefined]);
 });
 
 test("orchestrator tokens are saved, add up across restarts, and stay off the rule", async () => {
