@@ -311,6 +311,74 @@ test("a head gh reports that origin doesn't have stops the run before any agent"
   expect(fake.sessions).toHaveLength(0);
 });
 
+const POSTING = WORKFLOW.replace("on: pr\n", "on: pr\n    post: comment\n");
+
+/** A fake forge that records each comment, and what was saved when it came. Any other write throws, as it isn't there. */
+function commenting(ctx: Ctx, error?: string) {
+  const comments: { pr: string; body: string; saved: Run }[] = [];
+  const forge: Pick<Forge, "info" | "comment"> = {
+    info: async () => ctx.pr,
+    comment: async (_, pr, body) => { comments.push({ pr, body, saved: saved(ctx) }); return error; },
+  };
+  return { comments, forge: forge as Forge };
+}
+
+test("post: comment posts the printed result once, after it's saved, whatever the verdicts", async () => {
+  for (const verdict of ["approve", "changes"] as const) {
+    const ctx = await setup(POSTING);
+    const { forge, comments } = commenting(ctx);
+    const fake = agents(async (t) => {
+      if (t.o.role === "review") await callTool(t.o, "submit_verdict", verdictArgs(verdict));
+      else await handIn(t);
+    });
+    const r = await go(ctx, fake, ["pr", "7"], {}, { forge });
+    expect(r.code).toBe(verdict === "approve" ? 0 : 3);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({ pr: ctx.pr.url, body: r.out, saved: { exitCode: r.code, steps: { length: 3 } } });
+    expect(r.err).toContain("Posted the result on PR #7.");
+  }
+});
+
+test("a run that fails at a step still posts it, and one with no step or a halt posts nothing", async () => {
+  const failed = await setup(POSTING);
+  const a = commenting(failed);
+  const r = await go(failed, agents(async () => {}), ["pr", "7"], {}, { forge: a.forge });
+  expect(r.code).toBe(1);
+  expect(a.comments.map((c) => c.body)).toEqual([r.out]);
+
+  const early = await setup(POSTING);
+  const b = commenting({ ...early, pr: { ...early.pr, sha: "0".repeat(40) } });
+  expect((await go(early, agents(), ["pr", "7"], {}, { forge: b.forge })).code).toBe(1);
+  expect(b.comments).toEqual([]);
+
+  const halted = await setup(POSTING);
+  const c = commenting(halted);
+  const h = await go(halted, agents(async () => { halt(halted.repo); await new Promise(() => {}); }), ["pr", "7"], {}, { forge: c.forge, haltEvery: 20 });
+  expect(h.code).toBe(1);
+  expect(h.err).toContain("Couldn't post the result on PR #7: the run was stopped");
+  expect(c.comments).toEqual([]);
+});
+
+test("without post, nothing is written to the forge", async () => {
+  const ctx = await setup();
+  const { forge, comments } = commenting(ctx);
+  const r = await go(ctx, agents(), ["pr", "7"], {}, { forge });
+  expect(r.code).toBe(0);
+  expect(comments).toEqual([]);
+  expect(r.err).not.toContain("post");
+});
+
+test("a comment that can't be posted says why, exits 1 and keeps the saved result", async () => {
+  const ctx = await setup(POSTING);
+  const { forge, comments } = commenting(ctx, "HTTP 403");
+  const r = await go(ctx, agents(), ["pr", "7"], {}, { forge });
+  expect(r.code).toBe(1);
+  expect(comments).toHaveLength(1);
+  expect(r.out).toContain("security review approve (low risk)");
+  expect(r.err).toContain("Couldn't post the result on PR #7: HTTP 403");
+  expect(saved(ctx)).toMatchObject({ outcome: "approved", exitCode: 1, error: "Couldn't post the result on PR #7: HTTP 403", steps: { length: 3 } });
+});
+
 test("ratchet --help lists run, and a missing argument exits 1 with one line", async () => {
   const cli = join(import.meta.dir, "../src/cli.ts");
   expect(await $`${process.execPath} ${cli} --help`.quiet().text()).toContain("ratchet run <name> <PR number or URL>");

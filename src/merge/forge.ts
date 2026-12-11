@@ -10,13 +10,15 @@ export type PrView = { state: string; sha?: string; base?: string; mergeable?: s
 /** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
 export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
 
-/** Ratchet's only way to open, ready and merge a PR. Agents never get here: their sessions can't merge or push. */
+/** Ratchet's only way to open, ready, merge and comment on a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
   open(cwd: string, branch: string, title: string, body: string, base?: string, commits?: CommitFormat): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
   /** Reads a PR by number or URL, for `ratchet run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
+  /** Adds one comment to a PR. Returns why it failed, or undefined once posted. A forge without it can't post. */
+  comment?(cwd: string, pr: string, body: string): Promise<string | undefined>;
   /** The checks GitHub requires on a branch. Undefined when they can't be read. */
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
@@ -56,8 +58,8 @@ export function checksOf(rollup: Rollup[] = []): Check[] {
   });
 }
 
-async function gh(cwd: string, args: string[]) {
-  const r = await $`gh ${args}`.cwd(cwd).quiet().nothrow();
+async function gh(cwd: string, args: string[], stdin = "") {
+  const r = await $`gh ${args} < ${Buffer.from(stdin)}`.cwd(cwd).quiet().nothrow();
   log("git", "cmd", { cmd: "gh " + args.slice(0, 3).join(" "), cwd, exit: r.exitCode });
   return r;
 }
@@ -157,6 +159,11 @@ export const ghForge: Forge = {
     return v && { number: v.number, url: v.url, title: v.title, sha: v.headRefOid, base: v.baseRefName, fork: v.isCrossRepository !== false };
   },
   required: requiredChecks,
+  async comment(cwd, pr, body) {
+    // On stdin, so no body is read as a flag or is too long for a command line.
+    const r = await gh(cwd, ["pr", "comment", pr, "--body-file", "-"], body);
+    return r.exitCode === 0 ? undefined : r.stderr.toString().trim().split("\n")[0] || `gh pr comment exited with ${r.exitCode}`;
+  },
   async merge(cwd, pr, sha) {
     const ready = await gh(cwd, ["pr", "ready", pr]);
     if (ready.exitCode !== 0 && !/not a draft|already/i.test(ready.stderr.toString())) return ready.stderr.toString().trim().split("\n")[0] || "gh pr ready failed";

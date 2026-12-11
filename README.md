@@ -352,13 +352,28 @@ It runs in the foreground, with no TUI or `ratchet serve`. The result goes to st
 - **Saved file.** Each run writes its own JSON file in `.ratchet/state/runs/`: the PR, each step's result, checks and tokens, and the exit code. A run that stops early saves the steps that ran.
 - **Budget and halt.** A run spends from `budget.run`. It won't start when the budget is spent or Ratchet is halted, and stops when either happens part way.
 
-Nothing is posted to GitHub. `post: comment` isn't supported yet, so such a workflow only prints. A review step's `fallback` and `maxReviews` aren't used by a run.
+By default the result is only printed and saved. Add `post: comment` to also have it posted on the PR:
+
+```yaml
+workflows:
+  pr:
+    on: pr
+    post: comment
+    steps: [...]
+```
+
+- **What it posts.** One new comment per run, holding the result as printed. Ratchet posts it after saving the result. An earlier comment isn't edited.
+- **Never a verdict.** `ratchet run` never approves, requests changes or merges, whatever the reviewers say. Agents can't post: Ratchet's own code does it with `gh`.
+- **Failed runs.** A run that fails at a step still posts what it has. Nothing is posted when it stops before the first step, is interrupted or is halted.
+- **If it can't post.** It says why and exits 1. The result stays in `.ratchet/state/runs/`.
+
+A review step's `fallback` and `maxReviews` aren't used by a run.
 
 | Exit code | When |
 | --- | --- |
 | 0 | Every step finished, every check passed and every reviewer approved |
 | 3 | Every step finished, and a reviewer wants changes |
-| 1 | The run couldn't finish, or didn't start |
+| 1 | The run couldn't finish or didn't start, or its comment couldn't be posted |
 
 ### Headless
 
