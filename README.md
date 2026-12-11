@@ -422,12 +422,14 @@ And a `config.json`:
   "workers": { "max": 3 },
   "roadmap": "docs/ROADMAP.md",
   "adr": "docs/adr/",
-  "checks": { "minutes": 15 },
+  "checks": { "minutes": 15, "concurrency": 1 },
   "keepAwake": true
 }
 ```
 
-`checks.minutes` is how long each check gets. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
+`checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Ratchet runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`. Your personal file wins.
+
+`checks.minutes` is how long each check gets, counted from when it starts, not while it waits for a slot. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads. Your personal file wins.
 
 `keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` says so. Your personal file wins.
 

@@ -354,7 +354,7 @@ export async function startRuntime(opts: {
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
     update: (text, wake, taskId) => { updates.push({ text, task: taskId }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency }, undefined, undefined, inFlight);
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
