@@ -42,9 +42,12 @@ export type Workflow = {
 /** What the orchestrator does with an issue an agent finds outside its task. */
 export type FoundIssues = "ask" | "roadmap" | "task";
 export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === "task" ? v : "roadmap");
+/** What the orchestrator does with a reviewer's findings that don't block the merge. */
+export type ReviewNits = "ignore" | "roadmap" | "task";
+export const reviewNitsOf = (v: unknown): ReviewNits => (v === "ignore" || v === "task" ? v : "roadmap");
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues };
+  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -71,7 +74,7 @@ export const defaultWorkflow: Workflow = {
   hooks: {},
   commits: "conventional",
 };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -240,7 +243,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,

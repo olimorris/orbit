@@ -220,7 +220,7 @@ test("the loader reads agent and effort for every role, config.json's orchestrat
   expect(w.design).toMatchObject({ agent: "codex", effort: "low" });
   expect(w.implement).toMatchObject({ agent: "codex", model: "gpt-x", effort: "medium" });
   expect(w.reviewers).toEqual([{ agent: "codex", model: undefined, effort: "max" }]);
-  expect((await loadSettings(repo, home)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", foundIssues: "roadmap" });
+  expect((await loadSettings(repo, home)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", foundIssues: "roadmap", reviewNits: "roadmap" });
 });
 
 test("config.json's orchestrator instructions read like a stage's", async () => {
@@ -305,6 +305,18 @@ test("each foundIssues value puts its own rule into the orchestrator's prompt", 
   const rules = { ask: "ask whether to add it to the roadmap or make it a task", roadmap: "Don't create a task for it", task: "Create a fix task for it" };
   for (const [value, text] of Object.entries(rules)) {
     const { options } = await orchestratorOf({ orchestrator: { foundIssues: value } });
+    expect(options.instructions).toContain(text);
+    for (const [other, t] of Object.entries(rules)) if (other !== value) expect(options.instructions).not.toContain(t);
+    expect(options.instructions).not.toMatch(/\{\{[^}]*\}\}/);
+  }
+  const { options } = await orchestratorOf({});
+  expect(options.instructions).toContain(rules.roadmap);
+});
+
+test("each reviewNits value puts its own rule into the orchestrator's prompt", async () => {
+  const rules = { ignore: "Leave them alone", roadmap: "Don't create a task or add them to a send-back", task: "Create a follow-up task for them" };
+  for (const [value, text] of Object.entries(rules)) {
+    const { options } = await orchestratorOf({ orchestrator: { reviewNits: value } });
     expect(options.instructions).toContain(text);
     for (const [other, t] of Object.entries(rules)) if (other !== value) expect(options.instructions).not.toContain(t);
     expect(options.instructions).not.toMatch(/\{\{[^}]*\}\}/);

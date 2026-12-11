@@ -13,7 +13,7 @@ import { Engine } from "./tasks/engine.ts";
 import { Reload } from "./tasks/reload.ts";
 import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
-import type { AgentRef, FoundIssues } from "./config/workflow.ts";
+import type { AgentRef, FoundIssues, ReviewNits } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, counted } from "./tasks/store.ts";
 import { isQuestion } from "./tasks/thread.ts";
@@ -32,6 +32,12 @@ const foundIssuesRule: Record<FoundIssues, string> = {
   ask: "Tell the user about the issue in the chat and ask whether to add it to the roadmap or make it a task. Do neither until they answer.",
   roadmap: "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
   task: "Create a fix task for it with `create_task` and tell the user in a line.",
+};
+
+const reviewNitsRule: Record<ReviewNits, string> = {
+  ignore: "Leave them alone. Don't add them to the roadmap, a task or a send-back.",
+  roadmap: "Add them to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task or add them to a send-back for them.",
+  task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
 /** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Ratchet's own repo. */
@@ -127,7 +133,7 @@ export async function startRuntime(opts: {
   const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
     loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
-  const instructions = (await fitRepo(orchestratorPrompt, opts.cwd, workflow.shared)).replaceAll("{{roadmap}}", () => settings.roadmap).replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"]);
+  const instructions = (await fitRepo(orchestratorPrompt, opts.cwd, workflow.shared)).replaceAll("{{roadmap}}", () => settings.roadmap).replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"]).replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
