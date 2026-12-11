@@ -65,6 +65,7 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - The chat snapped to the bottom while you read back because of our own `scrollTo`, not OpenTUI's follow or a re-render. Solid's `on(deps, fn)` reruns `fn` whenever anything `deps` reads changes, even if `deps` returns the same value. Counting your messages with a `filter` over `s.items` reran it on every new item. Put such a value in a `createMemo` first.
 - **A Solid memo outside the TUI never updates.** Without the TUI, `ratchet serve` and the supervisor's child load Solid's server build. There `createMemo` works out its value once and keeps it. Memoise in components, never in `src/tui/model.ts`, which runs headless too.
 - **A list the rail reads per row must be a memo.** `m.taskGroups()` was a plain function, and each rail row read it through `idWidth` and `asked`. With 111 tasks a thread switch took about 175ms, and up to 900ms. The memo in `App` brought it to about 8ms.
+- **A chat message that starts mid-word is a split reply, not a layout fault.** A record, notice or warning that landed while the orchestrator was typing ended its chat item, so the rest began a new one further down, under its own section line. `openReply` in `src/tui/model.ts` now looks past those lines within a turn. To tell the two apart, compare `.ratchet/state/chat.json` with `agent_text` in `log.jsonl`.
 
 ## Threads
 

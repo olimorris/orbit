@@ -221,7 +221,17 @@ export function createModel(init: Partial<State> = {}) {
   const itemAt: number[] = [];
   /** Told after the chat's items change. Set by the app that owns the files. */
   let changed: (() => void) | undefined;
-  const touched = () => { const last = state.items.length - 1; while (itemAt.length < last) itemAt.push(Date.now()); if (last >= 0) itemAt[last] = Date.now(); changed?.(); };
+  const touched = (i = state.items.length - 1) => { while (itemAt.length < state.items.length) itemAt.push(Date.now()); if (i >= 0) itemAt[i] = Date.now(); changed?.(); };
+  /**
+   * The index of the reply the orchestrator's next words join, or -1 when they start a new one. It's the last item, or,
+   * mid-turn, the last one above the notices, records and warnings that have landed since.
+   */
+  const openReply = () => {
+    let i = state.items.length - 1;
+    if (state.busy) while (["notice", "record", "warning"].includes(state.items[i]?.kind ?? "")) i--;
+    const x = state.items[i];
+    return x?.kind === "orchestrator" && (i === state.items.length - 1 || x.turn === turn) ? i : -1;
+  };
   const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text, at: Date.now() }]); touched(); };
 
   return {
@@ -299,14 +309,16 @@ export function createModel(init: Partial<State> = {}) {
       const head = ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n");
       return "[The user ran these shell commands in the repo root]\n" + head + "\n\n" + text;
     },
-    /** Appends streamed orchestrator text, starting a new message after anything else. */
+    openReply,
+    /** Appends streamed orchestrator text to its open reply, or starts a new one. */
     stream(text: string) {
+      const i = openReply();
       set(produce((s) => {
-        const last = s.items[s.items.length - 1];
-        if (last?.kind === "orchestrator") last.text += text;
+        const x = s.items[i];
+        if (x?.kind === "orchestrator") x.text += text;
         else s.items.push({ kind: "orchestrator", text, at: Date.now(), turn });
       }));
-      touched();
+      touched(i === -1 ? undefined : i);
     },
     tool(id: string, title: string, status?: string) {
       set(produce((s) => {
