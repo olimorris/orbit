@@ -1,0 +1,109 @@
+# The TUI
+
+One screen shows the whole run, in your terminal's colours.
+
+## Keys
+
+| Key | What it does |
+| --- | --- |
+| `tab` | Switch between the chat and the Tasks tab |
+| `?` | Show every key, when the input is empty or keys don't type. Any key closes the list |
+| `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
+| `r` | Reject, in Tasks, such as drop or leave it |
+| `e` | Run checks again, in Tasks, on a message that offers it |
+| `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
+| `i` / `enter` | Start a reply in Tasks |
+| `esc` | Stop a reply, close the cost view, or go back |
+| `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
+| `enter` / `space` | Open a task from the rail or the narrow task list |
+| `d` | Show or fold done and dropped tasks, which start folded |
+| `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
+| `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
+| `c` | Show the open task's cost by stage |
+| `q` | Quit, from the Tasks tab or the rail |
+| `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+| `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
+| `ctrl+v` | Paste an image from the clipboard into the input |
+| `enter` | Send, in an input |
+| `shift+enter`, `alt+enter` or `ctrl+j` | Start a new line in an input |
+| `!` | Run a shell command from the chat |
+| `/` | List slash commands in the chat |
+| `up` / `down` | Move through the `/` list |
+| `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
+| `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
+
+On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
+
+`up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.ratchet/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `ratchet reset` leaves the file alone.
+
+## Header and narrow terminals
+
+The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs, with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+
+Ratchet also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
+
+Under 90 columns there's no rail. A one-line strip under the header lists every task as its mark and ID, grouped by `│`: Needs you, Running, Queued, Done. What doesn't fit is cut from the right and ends in `+N`. The Tasks tab opens on the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
+
+Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Ratchet keeps running, and the view comes back as it was when the terminal grows.
+
+Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
+
+## In the chat
+
+The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `RATCHET`, each with its time. Your `!` commands sit under `YOU`. Ratchet's notices and the record of each answer you gave sit under `RATCHET`.
+
+Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
+
+| Command | What it does |
+| --- | --- |
+| `/reload` | Start Ratchet again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
+| `/new` | Start a fresh orchestrator conversation. Refused while the orchestrator is busy, Ratchet is reloading or in the demo |
+| `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
+| `/summary` | Show the morning summary |
+| `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
+| `/mcp add <name> <url or command>` | Add an MCP server. The orchestrator starts a fresh conversation |
+| `/mcp agent on` or `off` | Let the orchestrator use the agent's own MCP servers too. Off by default. The orchestrator starts a fresh conversation |
+| `/keys` | Show every key |
+| `/quit` | Quit Ratchet |
+
+`/mcp add` takes an `http://` or `https://` URL, or else a stdio command with its arguments. Quotes keep an argument with spaces together. It saves the server to `orchestrator.mcpServers` in `~/.config/ratchet/config.json`, replacing one of the same name. It writes nothing when the line is incomplete, the name is `ratchet`, a URL has extra arguments, the command doesn't exist, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. To remove or edit a server, edit the file.
+
+The agent's own MCP servers are the ones you set up in the agent itself: for Claude Code, those in `~/.claude.json`, the repo's `.mcp.json` and your claude.ai connectors. Ratchet leaves them out by default, because they cost tokens in every session. `/mcp agent on` gives all of them to the orchestrator, never a chosen few. Workers, spec agents and reviewers never get them, and Claude's plugins stay off either way. Codex keeps its own MCP servers whatever the setting says. Ratchet's read-only guard covers files and commands, not MCP tools: a Claude orchestrator can call any tool on these servers, including ones that send or change things. The command saves `orchestrator.agentMcpServers` to `~/.config/ratchet/config.json`. It writes nothing when the line isn't `on` or `off`, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. A value that's already set changes nothing.
+
+Picking one of the orchestrator's sends `/name args` to it as your message. Ratchet's commands win a name clash.
+
+Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
+
+Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images. Paste more than 10 lines of text and the input shows `[Pasted Text #N]`. The agent gets the whole text when you send.
+
+## Reload
+
+`ratchet` and `ratchet serve` start a small supervisor. It holds the agents, and runs the rest of Ratchet as its child.
+
+`/reload` and `ratchet reload` replace only that child, so a reload takes seconds. It doesn't wait for agent turns. Agents keep running with their context, and the new Ratchet picks up their turns. It does wait for Ratchet's own work in hand: git commands, checks, opening a PR and hooks. `ratchet serve`'s commands fail for the moment it's down.
+
+The chat stays across a reload. A full restart, such as quitting and starting Ratchet again, starts with an empty chat.
+
+The orchestrator's session keeps the prompt and Ratchet tools it started with. When a reload changes either, the chat says so and points to `/new`, which starts a fresh conversation. Ratchet never starts one for this by itself.
+
+If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
+
+A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
+
+## Restarts and outside errors
+
+Quit Ratchet, or lose it to a crash, and the next start carries on every task that was running, from the stage it was at. A spec is drafted again, a build or review is queued again, with a new worker in the same worktree, and a merge runs again. The task's thread says it carried on.
+
+A network, agent or GitHub error doesn't block a task at once. Ratchet runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Ratchet tried. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict, a spent budget or a usage limit, aren't retried.
+
+## Behind origin
+
+Old running code can look like a new bug, so Ratchet checks at start and every 5 minutes, in the background, against origin's default branch. When the running Ratchet is behind, it says so with the commit count: `Running Ratchet is 3 commits behind origin/main. /reload to run the new code.` When your local default branch is behind `origin/<default>`, it says `Local main is 2 commits behind origin/main. Pull it.` The chat gets a notice when a check first finds it behind, not on every check. `ratchet status` always shows the latest result, and `ratchet status --json` has `ratchetBehind` and `mainBehind` with `count` and `branch`. When both are up to date, or a check can't run (no origin, can't be reached, Ratchet not a git checkout), nothing is shown. Ratchet only reports: it never pulls or reloads for you.
+
+## Tokens
+
+The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
+
+Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens and every [`ratchet run`](named-workflows.md)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
+
+The run budget counts from the last `ratchet budget reset`. The baseline is kept in `.ratchet/state/budget.json`. Token history and task budgets stay as they were.
