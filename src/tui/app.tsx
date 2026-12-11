@@ -13,11 +13,12 @@ import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMAND
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
-import { shortTokens } from "./dock.ts";
+import { SWITCH_KEY, shortTokens } from "./dock.ts";
+import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -34,6 +35,8 @@ export type AppProps = {
   onDecide?: (messageId: string, choice: Choice) => void;
   /** A written reply in a task's thread. The handler records it (recordReply) before it returns. It goes to the spec agent in spec, and to the orchestrator otherwise. */
   onReply?: (taskId: string, text: string, images?: Image[]) => void;
+  /** You picked another lifecycle for a task at spec. */
+  onLifecycle?: (taskId: string, name: string) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
   agentFor?: (task: Task) => string | undefined;
   /** Runs a command for !, in the repo root. Without it, Ratchet runs it in the current directory. */
@@ -828,6 +831,10 @@ export function App(props: AppProps) {
   const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
   // A folded task has no row in the list, so it has no position.
   const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
+  /** The open task's lifecycle, in a repo with lifecycles:. */
+  const lifecycle = () => { const t = openedTask(); return t && lifecycleView(t, s.lifecycles); };
+  /** The picker is open on this thread, and its task can still switch. */
+  const picking = () => s.screen === "tasks" && !!s.picking && s.picking === openedTask()?.id && !!lifecycle()?.others.length;
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
 
   // Ratchet owns shutdown: onQuit stops its agents and server, then closes the renderer.
@@ -870,7 +877,16 @@ export function App(props: AppProps) {
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
-  const reading = () => s.screen === "tasks" && !s.replying && !listing();
+  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking();
+  const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
+  const pick = (n: number) => {
+    const to = lifecycle()?.others[n];
+    const id = s.picking;
+    if (!to || !id) return;
+    m.closePicker();
+    log("tui", "switch_lifecycle", { to: to.name }, id);
+    props.onLifecycle?.(id, to.name);
+  };
   const inRail = railFocused;
   const decide = (choice: Choice) => {
     const msg = m.current();
@@ -963,10 +979,16 @@ export function App(props: AppProps) {
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
+      // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
+      ...(s.lifecycles ? [{ key: SWITCH_KEY, cmd: openPicker, desc: "switch lifecycle, at spec", group: "Tasks" as const }] : []),
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
+    ] },
+    { enabled: picking, bindings: [
+      ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
+      { key: "escape", cmd: () => m.closePicker() },
     ] },
     // On a question its option letters answer it. This layer is after the reading one, so it gets those keys first.
     { enabled: reading, bindings: [..."abcdefghijklmnopqrstuvwxyz"].filter((k) => !NEVER_ANSWER.includes(k)).map((key) => ({ key, cmd: () => answerQuestion(key) })) },
@@ -1055,7 +1077,7 @@ export function App(props: AppProps) {
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
                     <>
-                      <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} />
+                      <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
                       <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
@@ -1066,15 +1088,21 @@ export function App(props: AppProps) {
               <Show when={openedTask()}>
                 {(t) => (
                   <Show when={!s.breakdown}>
-                    <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} />
-                    {/* Quiet leaves out the file being edited. */}
-                    <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
-                      <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
+                    <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
+                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} />
+                      {/* Quiet leaves out the file being edited. */}
+                      <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
+                        <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
+                      </Show>
                     </Show>
                   </Show>
                 )}
               </Show>
-              <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} />
+              <Show when={!picking()} fallback={
+                <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
+              }>
+                <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} lifecycle={lifecycle()} />
+              </Show>
             </Show>
           }>
             <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>

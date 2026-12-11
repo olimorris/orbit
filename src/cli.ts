@@ -44,6 +44,7 @@ Headless, for an agent to run a live test with no TUI:
   ratchet chat [--since <iso>]        The chat so far
   ratchet decide <message-id> <choice>    Answer a waiting message, like pressing its key (approve, reject, retry, merge...)
   ratchet reply <task> "<text>"       Reply in a task's thread (to the spec agent in spec, else the orchestrator)
+  ratchet lifecycle <task> <name>     Give a task at spec another of the repo's lifecycles. Its spec is drafted again
   ratchet wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
   ratchet stop                        Stop ratchet serve
   ratchet reload                      Start ratchet serve again on the code on disk. Agents keep working
@@ -185,7 +186,7 @@ if (cmd === "serve") {
   }
 }
 
-if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "wait", "stop", "reload"].includes(cmd)) {
+if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "lifecycle", "wait", "stop", "reload"].includes(cmd)) {
   const { remote } = await import("./commands/remote.ts");
   const r = await remote(process.cwd(), cmd, rest);
   (r.code === 1 ? console.error : console.log)(r.out);

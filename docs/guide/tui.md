@@ -12,6 +12,7 @@ One screen shows the whole run, in your terminal's colours.
 | `r` | Reject, in Tasks, such as drop or leave it |
 | `e` | Run checks again, in Tasks, on a message that offers it |
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
+| `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
 | `esc` | Stop a reply, close the cost view, or go back |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |

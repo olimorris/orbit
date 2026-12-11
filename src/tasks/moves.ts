@@ -94,19 +94,28 @@ export class Moves {
   /** Set by park(): a task saved as working from then on is marked parked too. */
   private parkedAll = false;
   private waiters = new Set<Waiter>();
+  /** Copies a lifecycle switch left behind. */
+  private stale = new WeakSet<Task>();
 
   constructor(private d: Deps) {}
+
+  /** Refuses every later save from this copy of a task: its work stood down, as when a switch replaced its spec stage. */
+  retire(copy: Task) { this.stale.add(copy); }
+  retired(copy: Task): boolean { return this.stale.has(copy); }
 
   /**
    * Saves the task with the patch. It's refused for a dropped task and for a stale copy of a task that has left spec.
    * Returns whether it was saved. A plain field update, such as tokens or rounds, goes through here too.
    */
   async update(task: Task, patch: Partial<Task> = {}): Promise<boolean> {
+    if (this.stale.has(task)) return false;
     // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
     const saved = await this.d.store.load(task.id);
     if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return false;
     // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
     if (task.stage === "spec" && saved && saved.stage !== "spec") return false;
+    // Only a switch changes a task's lifecycle, so an older copy never puts the one before it back.
+    if (saved?.lifecycleName && !("lifecycleName" in patch)) Object.assign(task, { lifecycle: saved.lifecycle, lifecycleName: saved.lifecycleName });
     // The saved question wins over the caller's copy, which may be older than the question.
     if (saved && !("question" in patch)) task.question = saved.question;
     // A question is about a stopped task. Once Ratchet moves the task on, it's closed.

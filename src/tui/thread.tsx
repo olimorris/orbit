@@ -5,12 +5,12 @@ import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
-import { kindOf, stageAt, stagesOf } from "./stages.ts";
+import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
 import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, askKind, passes, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
+import { LABEL_WIDTH, SWITCH_KEY, askKind, passes, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -32,7 +32,8 @@ export type ThreadItem =
   | ToolSummary
   | { kind: "brief"; text: string }
   | { kind: "stage"; stage: Stage; at: number; parts: string[] }
-  | { kind: "answered"; answer: Answer["kind"]; text: string; at: number }
+  /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. */
+  | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
   /** How a stage ended without moving on: "Merged by Ratchet, as you approved." or a drop. */
   | { kind: "outcome"; text: string; at: number; dropped: boolean }
@@ -99,6 +100,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
     }
     else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "" } } : {}) });
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
+    else if (e.kind === "move" && /^Switched to \S+$/.test(e.text)) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && e.stage === section) {
       const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
@@ -123,10 +125,11 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
   // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
-  if (work < 0) return shown.filter((i) => i.kind === "you" || i.kind === "orchestrator");
+  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || (i.kind === "answered" && !!i.keep);
+  if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
-  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "spec" || i.kind === "you" || i.kind === "orchestrator");
+  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "spec" || kept(i));
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -223,11 +226,12 @@ export function threadHeader(task: Task, width: number, position?: string): Head
 export type Run = { text: string; fg?: string };
 
 /**
- * The header's second line, the ladder: every stage with its glyph, joined by ` ── `, and the agent right-aligned. It
- * never wraps. A short line cuts the agent with `…`, then drops it. Then the ladder shrinks: the other stages lose their
- * names, then the joiners lose their spaces, then the current stage's name is cut. Every glyph stays.
+ * The header's second line, the ladder: every stage with its glyph, joined by ` ── `, and the agent right-aligned. In a
+ * repo with lifecycles: the task's lifecycle name leads it. It never wraps. A short line cuts the agent with `…`, then
+ * drops it. Then the ladder shrinks: the other stages lose their names, the joiners lose their spaces, the lifecycle
+ * name is cut and then dropped, and last the current stage's name is cut. Every glyph stays.
  */
-export function ladder(task: Task, agent: string | undefined, width: number): Run[] {
+export function ladder(task: Task, agent: string | undefined, width: number, lifecycle?: string): Run[] {
   const stages = stagesOf(task);
   const at = task.status === "done" ? stages.length : stageAt(task);
   const cell = (i: number): { glyph: Run; name: Run } => {
@@ -247,14 +251,23 @@ export function ladder(task: Task, agent: string | undefined, width: number): Ru
     return runs;
   };
   const size = (runs: Run[]) => runs.reduce((n, r) => n + Bun.stringWidth(r.text), 0);
-  const full = build("all", " ── ");
+  /** The ladder after the lifecycle's name, which gets `room` columns. */
+  const named = (runs: Run[], room = Infinity): Run[] => (lifecycle ? [{ text: clip(lifecycle, room), fg: colour.dim }, { text: "  ", fg: colour.dim }, ...runs] : runs);
+  const full = named(build("all", " ── "));
   if (agent) {
     const room = width - size(full) - 2;
     const label = room >= Bun.stringWidth(agent) ? agent : room >= 3 ? clip(agent, room) : "";
     if (label) return [...full, { text: " ".repeat(Math.max(2, width - size(full) - Bun.stringWidth(label))), fg: colour.dim }, { text: label, fg: colour.dim }];
   }
   if (size(full) <= width) return full;
-  for (const runs of [build("current", " ── "), build("current", "─")]) if (size(runs) <= width) return runs;
+  for (const runs of [named(build("current", " ── ")), named(build("current", "─"))]) if (size(runs) <= width) return runs;
+  const tight = build("current", "─");
+  if (lifecycle) {
+    // At least two letters and the `…`, or the name goes.
+    const room = width - size(tight) - 2;
+    if (room >= 3) return named(tight, room);
+    if (size(tight) <= width) return tight;
+  }
   // The glyphs and joiners without the current name, then the name in what room is left.
   const bare = size(build("current", "─", 0));
   const cut = build("current", "─", Math.max(1, width - bare));
@@ -294,9 +307,9 @@ function outcomeOf(task: Task): string {
 }
 
 /** The open thread's header: which task it is, then the ladder, then what it needs from you. No band: the active tab above it has one. */
-export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string }) {
+export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string; lifecycle?: string }) {
   const h = () => threadHeader(props.task, props.width, props.position);
-  const runs = () => ladder(props.task, props.agent, props.width);
+  const runs = () => ladder(props.task, props.agent, props.width, props.lifecycle);
   const needed = () => neededLine(props.task, props.message, props.width);
   return (
     <>
@@ -722,7 +735,7 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
 }
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
-export function AnswerKeys(props: { message?: Message; task?: Task; width?: number }) {
+export function AnswerKeys(props: { message?: Message; task?: Task; width?: number; lifecycle?: LifecycleView }) {
   const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
   /**
    * The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. A question's last
@@ -730,14 +743,16 @@ export function AnswerKeys(props: { message?: Message; task?: Task; width?: numb
    */
   const keys = (): [string, string][] => {
     const options = questionOptions(props.message);
+    // A question's letters come first, so the switch key isn't one of its keys.
+    const swap: [string, string][] = props.lifecycle?.others.length && !options.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
     const full: [string, string][] = props.message && !isQuestion(props.message)
       ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
-        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ["i", "reply to " + to()]]
-      : [...options, ["i", "reply to " + to()]];
+        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", "reply to " + to()]]
+      : [...options, ...swap, ["i", "reply to " + to()]];
     const room = props.width ?? Infinity;
     const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
     const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : [k, "reply"]));
+    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
     if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
     const letters = options.map(([k]) => k);
     const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];
@@ -759,8 +774,8 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
  * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
  */
-export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number }) {
-  const dock = createMemo(() => dockOf(props.task, props.message, props.events));
+export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView }) {
+  const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
   return (
     <Show when={dock()}>
       {(d) => {
@@ -786,6 +801,36 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
         );
       }}
     </Show>
+  );
+}
+
+/** The lifecycle picker, in the dock's place: the others by name, each with what it's for, picked by its number. */
+export function LifecyclePicker(props: { view: LifecycleView; width: number }) {
+  const shown = () => props.view.others.slice(0, PICKS);
+  const column = () => Math.max(0, ...shown().map((l) => Bun.stringWidth(l.name))) + 2;
+  const room = () => props.width - 2;
+  return (
+    <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={colour.needsYou} paddingLeft={1}>
+      <text fg={colour.dim} wrapMode="none">
+        <span style={{ fg: colour.text, bold: true }}>switch lifecycle</span>
+        {clip(" · now " + props.view.name + " · the spec is drafted again", room() - 16)}
+      </text>
+      <Index each={shown()}>
+        {(l, i) => {
+          const name = () => clip(l().name, room() - 3);
+          return (
+            <text fg={colour.dim} wrapMode="none">
+              <span style={{ fg: colour.text, bold: true }}>{i + 1 + "  "}</span>
+              <span style={{ fg: colour.text }}>{name()}</span>
+              {clip(" ".repeat(Math.max(1, column() - Bun.stringWidth(name()))) + l().when.replace(/\s+/g, " "), room() - 3 - Bun.stringWidth(name()))}
+            </text>
+          );
+        }}
+      </Index>
+      <Show when={props.view.others.length > PICKS}>
+        <text fg={colour.dim} wrapMode="none">{clip(`+ ${props.view.others.length - PICKS} more · ratchet lifecycle <task> <name>`, room())}</text>
+      </Show>
+    </box>
   );
 }
 

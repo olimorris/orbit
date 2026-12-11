@@ -5,6 +5,7 @@ import { reasonText } from "../merge/gate.ts";
 import { isQuestion } from "../tasks/thread.ts";
 import { clip } from "./tools.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
+import type { LifecycleView } from "./stages.ts";
 
 /** How many items a list shows in the dock before it says how many more there are. */
 export const LIST_MAX = 3;
@@ -114,9 +115,13 @@ export function specDiff(before: string, after: string): { added: string[]; remo
   return { added: only(specLines(after), a), removed: only(specLines(before), b) };
 }
 
-function specRows(m: Message, events: ThreadEvent[]): DockRow[] {
+/** The key that opens the lifecycle picker. */
+export const SWITCH_KEY = "s";
+
+function specRows(m: Message, events: ThreadEvent[], lifecycle?: LifecycleView): DockRow[] {
   const words = m.summary.split(/\s+/).filter(Boolean).length;
-  const rows: DockRow[] = [{ label: "size", text: `${plural(specLines(m.summary).length, "line")} · ${`${short(words)} word${words === 1 ? "" : "s"}`}`, tone: "text" }];
+  const rows: DockRow[] = lifecycle ? [{ label: "lifecycle", text: lifecycle.name + (lifecycle.others.length ? ` · ${SWITCH_KEY} to switch` : ""), tone: "text" }] : [];
+  rows.push({ label: "size", text: `${plural(specLines(m.summary).length, "line")} · ${`${short(words)} word${words === 1 ? "" : "s"}`}`, tone: "text" });
   // The version before it: the latest earlier spec message in the thread.
   const specs = events.flatMap((e) => (e.kind === "message" && e.message.stage === "spec" && askKind(e.message) === "spec" ? [e.message] : []));
   const at = specs.findIndex((x) => x.id === m.id);
@@ -132,10 +137,10 @@ function specRows(m: Message, events: ThreadEvent[]): DockRow[] {
 }
 
 /** The dock for a task's open message: the ask and its evidence, from what's saved. Undefined when nothing is waiting. */
-export function dockOf(task: Task, message: Message | undefined, events: ThreadEvent[] = []): Dock | undefined {
+export function dockOf(task: Task, message: Message | undefined, events: ThreadEvent[] = [], lifecycle?: LifecycleView): Dock | undefined {
   if (!message || message.answer) return undefined;
   const kind = askKind(message);
-  const rows = kind === "spec" ? specRows(message, events) : kind === "block" ? blockRows(task) : kind === "review" ? reviewRows(task, events) : [];
+  const rows = kind === "spec" ? specRows(message, events, lifecycle) : kind === "block" ? blockRows(task) : kind === "review" ? reviewRows(task, events) : [];
   return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), rows };
 }
 

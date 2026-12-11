@@ -6,19 +6,22 @@ import type { Stage as LifecycleStage, StageKind } from "../config/lifecycle.ts"
 const lifecycle = (...list: (StageKind | [name: string, kind: StageKind])[]): LifecycleStage[] =>
   list.map((s) => (typeof s === "string" ? { name: s, kind: s } : { name: s[0], kind: s[1] }) as LifecycleStage);
 
+/** The sample repo has two lifecycles, so threads name the task's one and a spec can switch. */
+const demoLifecycles = [{ name: "feature", when: "New behaviour, or a change that needs a design." }, { name: "bugfix", when: "A fix for something that's broken, with no new behaviour." }];
+
 export const demoTasks: Task[] = [
-  { id: "T1", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
-  { id: "T2", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
-  { id: "T3", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
+  { id: "T1", lifecycleName: "feature", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
+  { id: "T2", lifecycleName: "bugfix", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
+  { id: "T3", lifecycleName: "feature", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
-  { id: "T4", title: "Rail rows", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
-  { id: "T5", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
+  { id: "T4", lifecycleName: "feature", title: "Rail rows", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
+  { id: "T5", lifecycleName: "feature", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
     tokens: { spec: { input: 8_000, output: 2_000, cacheRead: 15_000 }, research: { input: 21_000, output: 4_000, cacheRead: 130_000 } },
     models: { spec: ["claude/opus"], research: ["claude/sonnet"] } },
-  { id: "T6", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
+  { id: "T6", lifecycleName: "bugfix", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
     failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
-  { id: "T7", title: "Task drawer", stage: "spec", status: "working", owned: [] },
+  { id: "T7", lifecycleName: "feature", title: "Task drawer", stage: "spec", status: "working", owned: [] },
 ];
 
 /** The demo tasks' stepAt is how long ago the step began, in ms. A copy turns it into a time, so a long-lived process doesn't age it. */
@@ -46,6 +49,7 @@ export function setDemoState(m: Model, s: DemoState) {
 export function loadDemo(m: Model) {
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);
+  m.setLifecycles(demoLifecycles);
   m.say("Build the TUI shell for Ratchet");
   m.setBusy(true);
   m.stream("Split into 7 tasks. T1 has merged. T3's review is ready for you.");
@@ -132,6 +136,8 @@ const waitsOn: Record<number, string[]> = { 17: ["T16"], 30: ["T27", "T28"], 31:
 /** A written lifecycle at its longest: 8 stages, with reports, two reviews and a long name. */
 const writtenLifecycle = lifecycle("spec", ["research", "report"], ["threat-model", "report"], "build", ["accessibility-notes", "report"], ["security", "review"], "review", "merge");
 const writtenStages = writtenLifecycle.slice(0, 6).map((s) => s.name);
+/** More lifecycles than a picker needs, with a long name and long lines saying what each is for. */
+const heavyLifecycles = ["feature", "bugfix", "dependency-upgrades-and-security-patches", "chore", "docs"].map((name) => ({ name, when: `For ${name}: ${"work that needs its own stages, reviewers and merge policy, ".repeat(3)}and nothing else.` }));
 const crowdedPaths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`);
 const crowdedErrors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`);
 const dockEvidence: Record<number, Partial<Task>> = {
@@ -149,15 +155,15 @@ const dockEvidence: Record<number, Partial<Task>> = {
       ],
     },
   },
-  7: { owned: crowdedPaths },
+  7: { owned: crowdedPaths, lifecycleName: "feature" },
   8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
   // T16 is on the written lifecycle, at its second-last review.
   16: {
-    lifecycle: writtenLifecycle, stage: "review", step: "security", risk: "medium",
+    lifecycle: writtenLifecycle, lifecycleName: heavyLifecycles[2]!.name, stage: "review", step: "security", risk: "medium",
     tokens: Object.fromEntries(writtenStages.map((name, i) => [name, { input: 40_000 * (i + 1), output: 5_000, cacheRead: 900_000 * i, cacheWrite: 0 }])),
     models: Object.fromEntries(writtenStages.map((name) => [name, name === "security" ? ["codex/gpt-6.2-codex-max", "claude/claude-opus-5-5"] : ["claude/claude-sonnet-5-5"]])),
   },
-  24: { stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
+  24: { lifecycleName: "bugfix", stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
 };
 export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
@@ -177,6 +183,7 @@ export function loadHeavyDemo(m: Model) {
   m.setTokens(1_234_567);
   // A run budget, so the header shows tokens against it. The 32 tasks fill the strip and overflow it.
   m.setRun(1_234_567, 5_000_000);
+  m.setLifecycles(heavyLifecycles);
   m.setTasks(heavyTasks.map(began));
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday.");
   m.setBusy(true);
