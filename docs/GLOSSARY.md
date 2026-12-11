@@ -118,15 +118,19 @@ _Avoid_: exit criteria, DoD
 ## Lifecycle
 
 **Lifecycle**:
-The ordered list of **Stages** every **Task** goes through, defined by the **User** (ADR 0022). A **Written lifecycle** replaces the **Default lifecycle**. A **Task** keeps the list it started with. Planning happens before it, in the **Chat**.
+An ordered list of **Stages** a **Task** goes through, defined by the **User** (ADR 0022). A **Written lifecycle** replaces the **Default lifecycle**. A **Task** keeps the list it started with. Planning happens before it, in the **Chat**. A repo has one today. ADR 0025 allows several **Named lifecycles**, not built yet.
 _Avoid_: pipeline, workflow (that's a **Named workflow**)
 
 **Default lifecycle**:
-The **Lifecycle** with none written: spec, research and design when set, build, review, merge. It's built from `stages:` and the merge policy in `workflow.yaml`.
+The **Lifecycle** with none written: spec, research and design when set, build, review, merge. It's built from `stages:` and the merge policy in `workflow.yaml`. It isn't `defaultLifecycle`, the **Named lifecycle** a **Task** gets when none is picked (ADR 0025).
 
 **Written lifecycle**:
 The **Lifecycle** a **User** lists under `lifecycle:` in `workflow.yaml`.
 _Avoid_: custom lifecycle, custom pipeline
+
+**Named lifecycle**:
+One of several **Lifecycles** in a repo, with a name such as `bugfix` and a line saying when to use it. Each **Task** runs one. The **Orchestrator** picks it and the **User** can switch it until the spec passes. Decided in ADR 0025. Ratchet doesn't read `lifecycles:` yet.
+_Avoid_: profile, template, track (that's the rail's), workflow
 
 **Stage**:
 One step of a **Lifecycle**, with a name and a **Stage kind**. It passes only on **Checks**.
@@ -137,7 +141,7 @@ What a **Stage** does: `spec`, `report`, `build`, `review` or `merge`. Ratchet's
 _Avoid_: stage type
 
 **Named workflow**:
-A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**.
+A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**. A named workflow isn't a **Named lifecycle**, and the two may share a name (ADR 0025).
 _Avoid_: lifecycle, pipeline
 
 **Build step**:
