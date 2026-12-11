@@ -18,7 +18,8 @@ export type AgentRef = { agent: "claude" | "codex"; model?: string; effort?: str
 export type Step = AgentRef & { instructions?: string; checks: string[] };
 export type Workflow = {
   /** docs: docs every task must keep in step. Each task owns them, they're shared, and the reviewers check them. */
-  done: { checks: string[]; criteria: string[]; docs: string[] };
+  /** checkRetries: reruns of a check that fails after a worker's build, before Ratchet tries it on the base commit. Unset means 1. */
+  done: { checks: string[]; criteria: string[]; docs: string[]; checkRetries?: number };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
   spec: AgentRef & { advance: "auto" | "approve"; instructions?: string; checks: string[] };
   /** Build steps not set in workflow.yaml are skipped. */
@@ -68,7 +69,7 @@ export type Settings = {
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
-  done: { checks: [], criteria: [], docs: [] },
+  done: { checks: [], criteria: [], docs: [], checkRetries: 1 },
   spec: { agent: "claude", advance: "approve", checks: [] },
   implement: { agent: "claude" },
   reviewers: [{ agent: "claude" }, { agent: "claude" }],
@@ -183,6 +184,7 @@ export const neverClash = (w: Workflow): string[] => [...w.shared, ...w.done.doc
 const textsOf = (raw: unknown[]): string[] => raw.filter((p): p is string => typeof p === "string");
 
 const positive = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
+const count = (v: unknown): v is number => v === 0 || positive(v);
 
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
   const text = await readIf(join(repo, ".ratchet/workflow.yaml"));
@@ -191,7 +193,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   const workflow: Omit<Workflow, "lifecycle"> = {
-    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docs: Array.isArray(y.done?.docs) ? textsOf(y.done.docs) : defaultWorkflow.done.docs },
+    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docs: Array.isArray(y.done?.docs) ? textsOf(y.done.docs) : defaultWorkflow.done.docs, checkRetries: count(y.done?.checkRetries) ? y.done.checkRetries : defaultWorkflow.done.checkRetries },
     spec: {
       ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? defaultWorkflow.spec.advance,
@@ -338,6 +340,9 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const maxReviews = y.stages?.review?.maxReviews;
   if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
     skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
+  const retries = y.done?.checkRetries;
+  if (retries !== undefined && retries !== null && !count(retries))
+    skip(file, `done.checkRetries isn't a whole number, 0 or above, so it's ${defaultWorkflow.done.checkRetries}.`);
   for (const [key, list] of [["shared", y.shared], ["done.docs", y.done?.docs]] as const) {
     if (list === undefined || list === null) continue;
     if (!Array.isArray(list)) skip(file, `${key} isn't a list, so the default is used.`);

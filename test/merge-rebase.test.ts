@@ -12,11 +12,12 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 
-setDefaultTimeout(60_000);
+// Generous: with many tasks running at once, one rebase can take well over 15 seconds.
+setDefaultTimeout(120_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 const tmp = () => mkdtemp(join(tmpdir(), "ratchet-mr-"));
-const until = async (f: () => boolean, ms = 15_000) => {
+const until = async (f: () => boolean, ms = 45_000) => {
   const end = Date.now() + ms;
   while (!f()) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
 };

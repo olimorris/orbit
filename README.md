@@ -347,7 +347,7 @@ Set up the lifecycle with `stages:`. A `lifecycle:` key in `workflow.yaml` isn't
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
-Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch.
+Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch.
 
 The orchestrator can recreate a task that needs a fresh start (`recreate_task`). The copy starts from main, its worker can read the old branch with git, and tasks waiting on the old task wait on the copy.
 
@@ -363,6 +363,7 @@ commits: conventional   # or plain
 done:
   checks:               # must pass before review
     - bun run test
+  checkRetries: 1       # reruns of a failed check before Ratchet tries it on the base. The default is 1
   criteria:             # reviewers judge every task against these, on top of its spec
     - New behaviour has a test.
   docs: [README.md]     # every task keeps these in step. The default is none
@@ -389,6 +390,14 @@ stages:
 ```
 
 `stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Ratchet opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Ratchet restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
+
+When a `done.checks` command fails after a worker's build, Ratchet first finds out whether the task broke it. It reruns the command up to `done.checkRetries` times (default 1). If it still fails, Ratchet runs it on a clean checkout of the commit the task started from, set up with your `worktreeSetup` commands, and removes the checkout afterwards. There are three outcomes:
+
+- **It passes on a rerun.** It counts as passed. There's no fix round.
+- **It fails on the base commit too.** The task didn't break it. Ratchet creates one fix task, first in line, or uses the one already open. The worker gets no fix round and the task goes on to review. Its PR waits for the fix task before Ratchet merges it.
+- **It fails only on the task's branch.** The worker gets a fix round with the output. This is also what happens when Ratchet can't run it on the base, or can't create the fix task.
+
+Each time, the orchestrator and the task's thread hear the command, its failing lines and the outcome. A fix task's own checks fail on the base to begin with, so Ratchet reruns them and then gives it a fix round. `checkRetries: 0` skips the reruns and goes straight to the base commit. Checks after a review or a rebase aren't handled this way.
 
 `done.docs` lists docs every task must keep in step. Ratchet adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
 

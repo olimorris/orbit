@@ -99,7 +99,7 @@ test("files setup and checks wrote outside owned paths are left alone and don't 
   const h = await start({
     hooks: { worktreeSetup: ["echo env > .env; echo changed > README.md"] },
     // Fails the first time, so a second round runs with the check's output already there.
-    done: { checks: ["echo out >> report.txt; grep -q two a.txt"], criteria: [], docs: [] },
+    done: { checks: ["echo out >> report.txt; ! test -f a.txt || grep -q two a.txt"], criteria: [], docs: [], checkRetries: 0 },
   }, async (cwd, turn) => write(cwd, "a.txt", turn === 1 ? "one\n" : "two\n"));
   await h.settled();
   expect(h.task().status).toBe("done");

@@ -1671,7 +1671,7 @@ test("the step's start time is saved when the stage or step changes", async () =
 test("a failing check is saved with its command and error lines, and a passing run clears it", async () => {
   const repo = await tempRepo();
   // Always fails: the task comes to you with the evidence on its record.
-  const cmd = "echo 'error: first problem' >&2; echo noise; echo 'FAIL second problem'; exit 1";
+  const cmd = "test -f a.txt || exit 0; echo 'error: first problem' >&2; echo noise; echo 'FAIL second problem'; exit 1";
   const failing = stepHarness(repo, { done: { ...defaultWorkflow.done, checks: [cmd] } }, []);
   const t = await failing.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => failing.tasks.get(t.id)?.status === "needs-you");
@@ -1680,9 +1680,10 @@ test("a failing check is saved with its command and error lines, and a passing r
   expect(saved.rounds).toBe(2);
   // Fails once, then passes: the failure is gone when the check passes.
   const repo2 = await tempRepo();
-  const once = stepHarness(repo2, { done: { ...defaultWorkflow.done, checks: ["if [ -e ran-once ]; then true; else touch ran-once; echo 'error: once' >&2; exit 1; fi"] } }, []);
+  // Each worker turn adds a line to a.txt, so the first round fails and the second passes.
+  const once = stepHarness(repo2, { done: { ...defaultWorkflow.done, checks: ["test ! -f a.txt || test $(wc -l < a.txt) -ge 2 || { echo 'error: once' >&2; exit 1; }"] } }, []);
   const u = await once.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
-  // It passes on the second run, so the task moves on. This repo has no remote, so it finishes on its branch.
+  // It passes after the fix round, so the task moves on. This repo has no remote, so it finishes on its branch.
   await until(() => once.tasks.get(u.id)?.status === "done");
   const after = (await once.store.load(u.id))!;
   expect(after.rounds).toBe(1);
@@ -2105,6 +2106,104 @@ test("after a restart a hold on a fix task that finished meanwhile is released",
   expect((await h.store.load("T1"))?.heldBy).toBeUndefined();
 });
 
+/** A task whose build runs one done check. The worker adds a line to src/a.ts each turn, or lib/a.ts for a task titled "Add b". */
+async function checked(check: string, o: { retries?: number; setup?: string[] } = {}) {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  const thread: string[] = [];
+  const h = harness(repo, fakeAgents({ write: (p) => { prompts.push(p); return [p.includes(": Add b") ? "lib/a.ts" : "src/a.ts"]; } }), 3, undefined, { advance: "auto" }, offline, thread,
+    { done: { ...defaultWorkflow.done, checks: [check], checkRetries: o.retries ?? 1 }, hooks: { worktreeSetup: o.setup } });
+  const lines = (id: string) => thread.filter((l) => l.startsWith(`${id}: \``));
+  const checkUpdates = (id: string) => h.updates.filter((u) => u.startsWith(`${id}: \``));
+  /** Whether anything is left of the task's checkout of its base: the folder, or git's record of it. */
+  const baseLeft = (id: string) => existsSync(join(repo, ".ratchet/state/worktrees", `${id}-base`)) || existsSync(join(repo, ".git/worktrees", `${id}-base`));
+  const create = () => h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  return { ...h, repo, prompts, thread, lines, checkUpdates, baseLeft, create };
+}
+
+/** A file outside every worktree, where a check records each run's folder. */
+const runsFile = async () => join(await mkdtemp(join(tmpdir(), "ratchet-runs-")), "runs");
+const ranIn = async (file: string) => (await Bun.file(file).text()).trim().split("\n").map((d) => d.split("/").at(-1));
+
+test("a check that passes on a rerun goes to review with no fix round", async () => {
+  const runs = await runsFile();
+  const check = `pwd >> ${runs}; test $(wc -l < ${runs}) -gt 1 || { echo 'FAIL flaky test'; exit 1; }`;
+  const r = await checked(check);
+  await r.create();
+  await until(() => r.tasks.get("T1")?.status === "done");
+  expect(r.prompts).toHaveLength(1);
+  const t = (await r.store.load("T1"))!;
+  expect(t.rounds ?? 0).toBe(0);
+  expect(t.failure).toBeUndefined();
+  expect(await ranIn(runs)).toEqual(["T1", "T1"]);
+  for (const said of [r.lines("T1"), r.checkUpdates("T1")]) {
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(check);
+    expect(said[0]).toContain("FAIL flaky test");
+    expect(said[0]).toContain("passed on a rerun");
+  }
+});
+
+test("a check that fails only on the task's branch gets a fix round, and the base checkout is removed", async () => {
+  const runs = await runsFile();
+  // Fails with one line in src/a.ts, as the first turn leaves it. The base has no such file. setup.txt shows the base was set up.
+  const check = `pwd >> ${runs}; test -f setup.txt || exit 3; test ! -f src/a.ts || test $(wc -l < src/a.ts) -ge 2 || { echo 'FAIL broken by the task'; exit 1; }`;
+  const r = await checked(check, { setup: ["touch setup.txt"] });
+  await r.create();
+  await until(() => r.tasks.get("T1")?.status === "done");
+  expect(r.prompts).toHaveLength(2);
+  expect(r.prompts[1]).toContain("checks failed");
+  expect(r.prompts[1]).toContain("FAIL broken by the task");
+  expect((await r.store.load("T1"))!.rounds).toBe(1);
+  expect(await ranIn(runs)).toEqual(["T1", "T1", "T1-base", "T1"]);
+  expect(r.baseLeft("T1")).toBe(false);
+  expect(await r.store.load("T2")).toBeUndefined();
+  for (const said of [r.lines("T1"), r.checkUpdates("T1")]) {
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(check);
+    expect(said[0]).toContain("FAIL broken by the task");
+    expect(said[0]).toContain("only on the task's branch");
+    expect(said[0]).toContain("Fix round.");
+  }
+});
+
+test("two tasks whose check fails on the base too make one fix task, get no fix round and go to review", async () => {
+  const check = "echo 'FAIL broken on main'; exit 1";
+  const r = await checked(check, { retries: 0 });
+  // Neither waits for the other, so their checks run side by side.
+  await r.create();
+  await r.engine.createTask({ title: "Add b", brief: "y", owned: ["lib"] });
+  await until(() => ["T1", "T2"].every((id) => r.tasks.get(id)?.reviews === 1));
+  const fixes = (await r.store.list()).filter((t) => t.mainFix);
+  expect(fixes.map((t) => t.id)).toEqual(["T3"]);
+  for (const id of ["T1", "T2"]) {
+    expect((await r.store.load(id))!.rounds ?? 0).toBe(0);
+    expect(r.prompts.filter((p) => p.includes(`# Task ${id}:`) && p.includes("checks failed"))).toEqual([]);
+    for (const said of [r.lines(id), r.checkUpdates(id)]) {
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(check);
+      expect(said[0]).toContain("FAIL broken on main");
+      expect(said[0]).toContain("fails on the base commit too");
+      expect(said[0]).toContain("T3 fixes it");
+    }
+    expect(r.baseLeft(id)).toBe(false);
+  }
+});
+
+test("a main-fix task whose check fails after its reruns gets a fix round without a base run", async () => {
+  const runs = await runsFile();
+  const r = await checked(`pwd >> ${runs}; echo 'FAIL still broken'; exit 1`);
+  await r.engine.createTask({ title: "Fix main", brief: "x", owned: ["src"] }, { mainFix: true });
+  await until(() => r.tasks.get("T1")?.status === "needs-you");
+  expect((await r.store.load("T1"))!.rounds).toBe(2);
+  expect(r.prompts).toHaveLength(3);
+  // Three builds, each run once and rerun once, all in the task's own worktree.
+  expect(await ranIn(runs)).toEqual(Array(6).fill("T1"));
+  expect(r.lines("T1")).toHaveLength(3);
+  expect(r.checkUpdates("T1")[0]).toContain("Fix round.");
+  expect(r.checkUpdates("T1")[2]).toContain("comes to the user");
+});
+
 test("a task's temp folder is a short path under /tmp, set by the repo and the task", () => {
   expect(git.taskTmp("/a/repo", "T1")).toMatch(/^\/tmp\/ratchet-[0-9a-f]{8}-T1$/);
   expect(git.taskTmp("/a/repo", "T1")).toBe(git.taskTmp("/a/repo", "T1"));
@@ -2197,7 +2296,7 @@ test("with no done.docs, the owned paths and the review prompt are unchanged", a
   expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n\n## Checks");
 });
 
-/** A task stopped on a check that passes only once `gate` exists, a file outside the repo. */
+/** A task stopped on a check that, with the worker's file there, passes only once `gate` exists, a file outside the repo. It passes on the base. */
 async function stoppedOnChecks() {
   const repo = await tempRepo();
   const gate = join(await mkdtemp(join(tmpdir(), "ratchet-gate-")), "open");
@@ -2207,7 +2306,7 @@ async function stoppedOnChecks() {
     const s = await agents(o);
     return { ...s, prompt: async (text: string) => { if (o.instructions?.includes("You are a worker")) prompts.push(text); return s.prompt(text); } };
   };
-  const check = `test -f ${gate} || { cat ${gate}.why 2>/dev/null; echo gate shut; false; }`;
+  const check = `test ! -f src/a.ts || test -f ${gate} || { cat ${gate}.why 2>/dev/null; echo gate shut; false; }`;
   const h = harness(repo, counting, 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [check] } });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");

@@ -490,18 +490,23 @@ export class MergeStage {
     }
   }
 
-  /** The open main-fix task, or a new one. One at a time, even when several tasks find the breakage together. */
-  private fixMain(found: Task, base: string, sha: string, checks: string[]): Promise<Task | undefined> {
+  /**
+   * The open main-fix task, or a new one. One at a time, even when several tasks find the breakage together. Undefined
+   * when it couldn't be created. local: the checks are done.checks commands run after the task's build, not the
+   * required checks of its PR, and the caller writes the thread line.
+   */
+  fixMain(found: Task, base: string, sha: string, checks: string[], local = false): Promise<Task | undefined> {
     const next = this.fixing.then(async () => {
       const open = await this.openFix();
       if (open) return open;
       const names = checks.join(", ");
-      const brief = `# Fix the broken ${base}\n\nThe required ${checks.length > 1 ? "checks" : "check"} ${names} fail on \`${base}\` itself, at ${sha}. `
-        + `${found.id}'s PR found it, and fails them for the same reason. Fix ${base} so ${checks.length > 1 ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
+      const what = `${local ? "" : "required "}${checks.length > 1 ? "checks" : "check"} ${names}`;
+      const brief = `# Fix the broken ${base}\n\nThe ${what} fail on \`${base}\` itself, at ${sha}. `
+        + `${found.id}'s ${local ? "build" : "PR"} found it, and fails them for the same reason. Fix ${base} so ${checks.length > 1 ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
       const fix = await this.d.work.createTask({ title: `Fix the broken ${base}: ${names}`, brief, owned: [] }, { mainFix: true, priority: Date.now() });
       log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, found.id);
-      this.d.on.notice(`${found.id}'s required ${checks.length > 1 ? "checks" : "check"} ${names} fail on ${base} too. Ratchet created ${fix.id} to fix it, first in line.`, "bad");
-      this.line(found, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
+      this.d.on.notice(`${found.id}'s ${what} fail on ${base} too. Ratchet created ${fix.id} to fix it, first in line.`, "bad");
+      if (!local) this.line(found, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
       return fix;
     }).catch((e) => { logError("engine", "fix_main", e, found.id); return undefined; });
     this.fixing = next;
