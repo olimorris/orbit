@@ -11,10 +11,12 @@
 
 - :robot: Runs Claude Code or Codex in any role
 - :building_construction: Drives every task through plan, spec, build, review and merge
+- :jigsaw: Lets you define your own stages, with checks and approvals
 - :vertical_traffic_light: Moves a task on only when checks run by code pass
 - :lock: Keeps each worker to the paths it owns
 - :unlock: Lets the orchestrator widen those paths when a worker needs another file
 - :mag: Reviews each task with several agents side by side
+- :microscope: Runs your own read-only workflow on any PR with `ratchet run`
 - :speech_balloon: Gives every task its own thread in the Tasks tab
 - :raising_hand: Brings you the decisions that need you
 - :shield: Holds risky PRs for you with a merge policy
@@ -25,6 +27,8 @@
 - :zap: Runs slash commands and `!` shell commands from the chat
 - :sunrise: Writes a morning summary: PRs in review order, what's blocked, tokens spent
 - :page_facing_up: Keeps all state in plain files you can read
+- :coffee: Keeps your Mac awake while tasks work
+- :keyboard: Runs headless, so a script or an agent can drive it
 - :desktop_computer: Shows the whole run in one TUI, in your terminal's colours
 
 ## Why
@@ -74,6 +78,11 @@ ratchet           # open the TUI
 5. Answer what's under "Needs you".
 6. Read the morning summary with `ratchet summary`.
 
+`ratchet init` writes:
+
+- `.ratchet/workflow.yaml`. `done.checks` holds the `test`, `typecheck` and `lint` scripts it finds in `package.json`. You approve each spec. The worker is Claude Sonnet, and two reviewers run, Claude Opus and Claude Sonnet. The merge policy is commented out, so you merge every PR.
+- `.ratchet/config.json`. The orchestrator is Claude Opus, 3 workers run at once and the token budgets are 2,000,000 per task and 20,000,000 per run.
+
 By default, you merge every PR. To look around with sample tasks and nothing running, use `ratchet --demo`. `ratchet --demo heavy` shows the worst case: 32 tasks, long titles and full threads. `ratchet --demo halted` (or `spent`, `reloading`, `outdated`) opens with the header in that state.
 
 ### Tasks and threads
@@ -81,12 +90,23 @@ By default, you merge every PR. To look around with sample tasks and nothing run
 The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move. Each stage is a section under its own heading, and each review leads with its verdict. Lines that are new since you last looked carry a yellow bar in the margin.
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.
-- Answer a message with `a` or `r`.
+- Answer a message by pressing its key. The keys it offers show under it, each with what it does.
 - A task whose checks still fail, after its fix rounds or after review fixes, also offers `e`, run checks again. Use it when the failure wasn't the work's fault, such as a flaky test. Ratchet runs the checks in the task's worktree with no worker turn and no round counted. If they pass, it commits and the task goes to review. If they fail, the message comes back with the new output.
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator.
 - The orchestrator can ask you a question in a stopped task's thread, with lettered options. Press an option's letter to answer with it. While the question is open, those letters don't do their usual jobs, such as `c` or `d`. It has no approve or reject. To answer in words, like `b, but keep the old flag`, press `i`. The letters `i`, `j`, `k` and `q` never answer, so type those. The chat shows only a one-line pointer to the thread, like "T3 needs an answer in its thread". A task holds one open question at a time. When you answer, the message it replaced shows again.
 - The orchestrator can also ask about the plan, with no task. This plan question is the first entry under Needs you, as `Plan`, and counts in `Tasks ◆`. Open it to read the question and its lettered options. Press an option's letter, or press `i` and write a reply like `b, but keep the old flag`. It then leaves Needs you and you're back in the chat, where the orchestrator answers. It stays open until you answer, through `/reload` and restarts. One is open at a time. The headless commands don't show it yet.
+
+| Waiting message | `a` | `r` | `e` |
+| --- | --- | --- | --- |
+| A spec to approve | approve | reject, which drops the task | |
+| A stage with `advance: approve` | approve | reject, which drops the task | |
+| A blocked task | retry | drop | |
+| Reviewers still want changes | open PR anyway | stop | |
+| Checks still fail | open PR anyway | stop | run checks again |
+| A held PR | merge | leave it | |
+
+A retry starts the task's rounds, reviews and send-backs again. A stage gets 2 fix rounds to pass. The orchestrator can send a task back twice.
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Ratchet reloads during the turn.
 
@@ -96,11 +116,15 @@ When a task stopped at build is sent back or you retry it, Ratchet first rebases
 
 A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. It can also widen the paths of a task waiting on you. Your message stays open. Reviewers are told about each added path and the reason for it. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
 
+Ask the orchestrator to run a queued task first. It still waits for the tasks it builds on, a free worker and its paths.
+
+Agents share notes about the repo, such as findings and decisions, in `.ratchet/state/knowledge/`. A `research` stage's report is saved there too.
+
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 
 ### Merging
 
-Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The `merge:` policy in `workflow.yaml` decides which ones Ratchet merges by itself. A PR waits for you when it breaks a rule, such as:
+Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The merge policy, `stages.merge` in `workflow.yaml`, decides which ones Ratchet merges by itself. See [Merge policy](#merge-policy). A PR waits for you when it breaks a rule, such as:
 
 - its risk is above `maxRisk`
 - it touches a protected path
@@ -138,7 +162,7 @@ What to try
 
 **Not re-reviewed** lists the findings of reviewers who wanted changes, when the PR got past them: an overrule, the review cap or you opening it. **Commits since review** lists each commit on the PR that no reviewer saw. It leaves out the base branch's commits, and rebased copies that didn't change. With no review on record, it says `None on record.` The orchestrator is told only that the PR is held, and gives a one-line recommendation.
 
-When a required check fails, Ratchet reruns it on GitHub, up to `merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
+When a required check fails, Ratchet reruns it on GitHub, up to `stages.merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Ratchet sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
 
 If the check still fails, Ratchet looks at the same check on the latest commit of the PR's base branch on GitHub. If it failed there too, main is broken, not your task. Ratchet creates one fix task, first in line, and doesn't send the task back. Until the fix task merges, Ratchet merges no other PR. Each waits on its own, with a note naming the fix task and no question for you. Once the fix task merges (or is dropped), each waiting PR is rebased onto the new main and goes through the gate again. If the check passes on main, or can't be read there, the task is sent back as above.
 
@@ -194,32 +218,40 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 | Key | What it does |
 | --- | --- |
 | `tab` | Switch between the chat and the Tasks tab |
-| `?` | Show every key, when the input is empty or keys don't type |
-| `a` | Approve, in Tasks |
-| `r` | Reject, in Tasks |
+| `?` | Show every key, when the input is empty or keys don't type. Any key closes the list |
+| `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
+| `r` | Reject, in Tasks, such as drop or leave it |
+| `e` | Run checks again, in Tasks, on a message that offers it |
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, or close what's open |
-| `j/k` | Move between tasks |
+| `esc` | Stop a reply, close the cost view, or go back |
+| `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
+| `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
-| `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
-| `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
+| `q` | Quit, from the Tasks tab or the rail |
+| `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+| `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
+| `ctrl+v` | Paste an image from the clipboard into the input |
+| `enter` | Send, in an input |
+| `shift+enter`, `alt+enter` or `ctrl+j` | Start a new line in an input |
 | `!` | Run a shell command from the chat |
 | `/` | List slash commands in the chat |
 | `up` / `down` | Move through the `/` list |
 | `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
 | `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
 
-On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
+On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.ratchet/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `ratchet reset` leaves the file alone.
 
 ### Header and narrow terminals
 
 The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs, with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+
+Ratchet also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
 Under 90 columns there's no rail. A one-line strip under the header lists every task as its mark and ID, grouped by `│`: Needs you, Running, Queued, Done. What doesn't fit is cut from the right and ends in `+N`. The Tasks tab opens on the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
 
@@ -283,7 +315,7 @@ Old running code can look like a new bug, so Ratchet checks at start and every 5
 
 The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
-Set budgets in `config.json`, per task and per run. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens and every [`ratchet run`](#named-workflows)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
+Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens and every [`ratchet run`](#named-workflows)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Ratchet says so once per agent per run.
 
 The run budget counts from the last `ratchet budget reset`. The baseline is kept in `.ratchet/state/budget.json`. Token history and task budgets stay as they were.
 
@@ -292,14 +324,18 @@ The run budget counts from the last `ratchet budget reset`. The baseline is kept
 | Command | What it does |
 | --- | --- |
 | `ratchet` | Open the TUI |
+| `ratchet --demo [heavy] [halted\|spent\|reloading\|outdated]` | Open the TUI with sample tasks. Nothing runs. See [First run](#first-run) |
 | `ratchet init` | Write a starting `workflow.yaml` and `config.json`. `--lifecycle` writes the stages as a [`lifecycle:`](#your-own-lifecycle) list. `--force` overwrites |
-| `ratchet doctor` | Check your agents, adapter versions, logins, `gh` and config. Says which agents can be workers and which take pasted images |
-| `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued, and carry on when `--lift` undoes it |
-| `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. See below |
+| `ratchet doctor` | Check git, the remote, `gh`, your agents, adapter versions, logins and config. Says which agent each role runs and which agents take pasted images. Exits 1 on a problem |
+| `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued. `--lift` (or `--off`) undoes it, and they carry on |
+| `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. `--yes` skips the question. See below |
 | `ratchet budget reset` | Count the run budget from now. See below |
 | `ratchet summary` | Print the morning summary |
-| `ratchet run <name> <PR>` | Run a named workflow on one PR. See [Named workflows](#named-workflows) |
-| `ratchet reload` | Start `ratchet serve` again on the code on disk |
+| `ratchet run <name> <PR number or URL>` | Run a named workflow on one PR. See [Named workflows](#named-workflows) |
+| `ratchet serve` and the commands that drive it | See [Headless](#headless) |
+| `ratchet help` (or `--help`, `-h`) | Print the commands |
+
+There's also `ratchet hook pre-tool-use --owned <paths> --role <role>`. Ratchet's guard for Claude runs it. You never do.
 
 `ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, the roadmap, the config and everything on the remote. It refuses while Ratchet runs in the repo.
 
@@ -326,6 +362,18 @@ workflows:
           skills: [security-review]
         checks: [bun test]
 ```
+
+| Key | Values |
+| --- | --- |
+| `on` | `pr`, required |
+| `post` | `comment`, or unset (the default) |
+| `steps` | A list with at least one step |
+| A step's `kind` | `report` or `review` |
+| A step's `name` | Defaults to its kind. Unique in the workflow |
+| A report step | `agent`, `model`, `effort`, `instructions`, `checks` |
+| A review step | `reviewers`, `instructions`, `checks`. With no `reviewers`, two run on the default agent |
+
+A workflow that breaks a rule stops Ratchet launching, and `ratchet doctor` says why.
 
 Then run it with a PR number or URL:
 
@@ -377,7 +425,7 @@ A review step's `fallback` and `maxReviews` aren't used by a run.
 
 ### Headless
 
-Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet serve`, then use the other commands from the same repo. Each returns plain text, or JSON with `--json`.
+Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet serve`, then use the other commands from the same repo. Each returns plain text. Every command but `serve` takes `--json` for JSON.
 
 | Command | What it does |
 | --- | --- |
@@ -393,7 +441,7 @@ Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet se
 | `ratchet reload` | Start `ratchet serve` again on the code on disk. Agents keep working |
 
 - `serve` listens on `.ratchet/state/ratchet.sock` and writes `.ratchet/state/serve.json`. It clears a stale socket and refuses to start while another serve in the repo is alive. It prints one line, then stays quiet: read `.ratchet/state/log.jsonl`. `stop`, SIGINT or SIGTERM stop it cleanly.
-- A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, run checks again, merge, leave it), or `a`, `r` or `e`. `run checks again` and `e` work only on a message that offers them.
+- A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, run checks again, merge, leave it), or `a`, `r` or `e`. `approve` and `reject` stand for `a` and `r` on any message. `run checks again` and `e` work only on a message that offers them.
 - `reply` goes to the spec agent in the spec stage. Otherwise it goes to the orchestrator, and its answer is printed. The message stays waiting, so answer it with `decide`. A question from the orchestrator is the exception: your reply answers it, and `decide` refuses it.
 - `wait` returns when a message needs you, or when every task is done, dropped or blocked with nothing running and the orchestrator idle. A message you've replied to doesn't count as needing you, but the run isn't settled until you answer it. It prints why, then the same as `status`.
 - `say`, `reply` and `wait` take `--timeout <seconds>`, 600 by default.
@@ -413,14 +461,42 @@ With no serve running, every command in this table but `serve` exits 1 with `No 
 | File | Holds |
 | --- | --- |
 | `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](#named-workflows) |
-| `.ratchet/config.json` | The default agent, the orchestrator's agent, model and effort, token budgets, the most workers, the roadmap's path, the ADR folder, how long a check gets and whether the Mac stays awake while tasks work |
-| `~/.config/ratchet/config.json` | Your personal overrides |
+| `.ratchet/config.json` | [Settings](#settings), such as agents, budgets and the most workers |
+| `~/.config/ratchet/config.json` | Your personal settings, which win over the team's |
+| `.ratchet/spec.md` | The template every spec follows. Optional. Else `~/.config/ratchet/spec.md`, else a built-in one |
 
-Commit the two `.ratchet/` files, so your team shares one setup.
+Commit the three `.ratchet/` files, so your team shares one setup. Ratchet reads `workflow.yaml` and `config.json` when it starts or reloads. It reads budgets again as it runs.
+
+#### Settings
+
+These go in either `config.json`. Your personal file wins.
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `defaultAgent` | `"claude"` or `"codex"` | `"claude"` |
+| `orchestrator.agent` | `"claude"` or `"codex"` | `defaultAgent` |
+| `orchestrator.model` | A model the agent offers | The agent's own |
+| `orchestrator.effort` | An effort the agent offers, such as `"low"`, `"medium"` or `"high"` | The agent's own |
+| `orchestrator.instructions` | [Instructions](#instructions) | None |
+| `orchestrator.mcpServers` | A list of MCP servers | None |
+| `orchestrator.agentMcpServers` | `true` or `false` | `false` |
+| `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | `"roadmap"` |
+| `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
+| `workers.max` | How many tasks are worked on at once | `3` |
+| `budget.task` | Tokens | No limit |
+| `budget.run` | Tokens | No limit |
+| `roadmap` | A path from the repo root | `"docs/ROADMAP.md"` |
+| `adr` | A folder from the repo root | Unset |
+| `checks.minutes` | A number above 0 | `15` |
+| `checks.concurrency` | A whole number above 0 | `1` |
+| `keepAwake` | `true` or `false` | `true` |
+| `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
+
+A personal file that changes `orchestrator.agent` and names no model drops the team's model.
 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
-`defaultAgent`, `"claude"` or `"codex"`, in either `config.json` picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
+`defaultAgent`, `"claude"` or `"codex"`, picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
 
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
 
@@ -428,13 +504,76 @@ Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) wi
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
-Ratchet skips a badly shaped entry and carries on: a hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch.
+Ratchet skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 The orchestrator can recreate a task that needs a fresh start (`recreate_task`). The copy starts from main, its worker can read the old branch with git, and tasks waiting on the old task wait on the copy. The copy keeps the old title and `after` unless the orchestrator gives new ones.
 
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
 
 `orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `ratchet doctor` says which it is.
+
+#### `workflow.yaml`
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `commits` | `conventional` or `plain` | `conventional` |
+| `done.checks` | Commands | None |
+| `done.checkRetries` | A whole number, 0 or more | `1` |
+| `done.criteria` | Sentences the reviewers judge | None |
+| `done.docs` | Paths | None |
+| `shared` | Docs any number of tasks may own at once | `[GLOSSARY.md]` |
+| `owned.autoWiden` | Paths or globs | None |
+| `hooks.worktreeSetup`, `hooks.postMerge`, `hooks.taskDone`, `hooks.taskBlocked` | A command or a list. See [Hooks](#hooks) | Unset. `postMerge` has a built-in default |
+| `stages` | The default lifecycle's stages, below | |
+| `lifecycle` | [Your own lifecycle](#your-own-lifecycle), instead of `stages` | Unset |
+| `workflows` | [Named workflows](#named-workflows) | None |
+
+The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `model` and `effort` to the agent's own.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on | `approve` |
+| `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
+| `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
+| `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |
+| `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail | Unset, so the same worker carries on |
+| `stages.review.reviewers` | A list of `agent`, `model`, `effort` | Two on the default agent |
+| `stages.review.fallback` | `agent`, `model`, `effort` | Unset |
+| `stages.review.maxReviews` | A whole number above 0 | `3` |
+| `stages.merge` | The [merge policy](#merge-policy) | You merge every PR |
+
+`checks` are commands that must exit 0 for the stage to pass.
+
+#### Instructions
+
+`instructions` is text, or a block:
+
+```yaml
+instructions:
+  skills: [security-review]
+  rules:
+    always: [Follow AGENTS.md]
+    never: [Weaken a test to make it pass]
+  prompt: Check every new input.
+```
+
+#### Merge policy
+
+These sit under `stages.merge`.
+
+| Key | A PR waits for you when | Default |
+| --- | --- | --- |
+| `stages.merge.maxRisk` | Its risk is above this: `none`, `low`, `medium` or `high`. `none` holds every PR | `none` |
+| `stages.merge.protect` | It touches one of these paths or globs | None |
+| `stages.merge.maxLines` | It changes more lines than this | No limit |
+| `stages.merge.maxFiles` | It changes more files than this | No limit |
+| `stages.merge.perRun` | Ratchet has already merged this many since it started or reloaded. Your own approvals don't count | `3` |
+| `stages.merge.cooldown` | Ratchet's last merge was fewer than this many minutes ago | `0` |
+| `stages.merge.required` | One of these checks hasn't passed | GitHub's required checks for the base branch |
+| `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |
+| `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
+
+A bad value turns merging off until you fix it, and the held PR's message says why.
 
 A short `workflow.yaml`:
 
@@ -548,7 +687,7 @@ The keys:
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
 | `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `perRun`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
 
-`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, for the move out of the stage. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
+`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
 
 The order rules:
 
@@ -658,24 +797,24 @@ stages:
       - agent: claude
         model: opus
 
-  # Ratchet merges low-risk PRs itself once CI's check passes.
-  # Changes to how Ratchet guards, merges or prompts its agents always wait for you.
-  merge:
-    maxRisk: low
-    maxLines: 400
-    perRun: 3
-    required: [check]
-    protect:
-      - ".github/**"
-      - ".ratchet/**"
-      - "package.json"
-      - "bun.lock"
-      - "AGENTS.md"
-      - "prompts/**"
-      - "src/guard/**"
-      - "src/merge/**"
-      - "src/acp/**"
-      - "docs/adr/**"
+# Ratchet merges low-risk PRs itself once CI's check passes.
+# Changes to how Ratchet guards, merges or prompts its agents always wait for you.
+merge:
+  maxRisk: low
+  maxLines: 400
+  perRun: 3
+  required: [check]
+  protect:
+    - ".github/**"
+    - ".ratchet/**"
+    - "package.json"
+    - "bun.lock"
+    - "AGENTS.md"
+    - "prompts/**"
+    - "src/guard/**"
+    - "src/merge/**"
+    - "src/acp/**"
+    - "docs/adr/**"
 ```
 
 `.ratchet/config.json`:
@@ -699,4 +838,4 @@ stages:
 
 For another repo, change the `done.checks` commands, the `merge.protect` paths and the `merge.required` check name (`check` is this repo's CI job).
 
-A top-level `merge:` block is also read, and `stages.merge` wins when both are set.
+A top-level `merge:` block, as above, is also read. `stages.merge` wins when both are set.
