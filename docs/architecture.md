@@ -66,7 +66,7 @@ Ratchet serves its tools as one MCP server on localhost (`src/mcp/server.ts`). T
 | Path | Who gets it | Tools |
 |---|---|---|
 | `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks` and the knowledge tools |
-| `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools |
+| `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
 
 Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
@@ -106,6 +106,7 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 | An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
 | A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-ratchet-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
+| A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | 45 seconds a call, then it says to call again |
 | A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
@@ -114,6 +115,8 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
 Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Ratchet quits, a waiting check never starts.
+
+A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload forgets them.
 
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
 

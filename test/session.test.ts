@@ -343,7 +343,7 @@ test("a session reaches Ratchet's stage tools over HTTP at the URL it got in ses
     const { session, text, until } = await start({ mcp: [{ name: "ratchet", url: grant.url }] });
     grant.expect();
     await session.prompt("tools");
-    expect(text()).toContain("tools:submit_build,report_blocked,report_progress,knowledge_search,knowledge_read,knowledge_add");
+    expect(text()).toContain("tools:submit_build,report_blocked,report_progress,run_checks,knowledge_search,knowledge_read,knowledge_add");
     await session.prompt(`call:submit_verdict:${JSON.stringify({ verdict: "approve", risk: "low", summary: "s", findings: [] })}`);
     await until(() => text().includes("result:"));
     expect(text()).toContain("isn't a tool for this session");

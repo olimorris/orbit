@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync,mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync,mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
@@ -128,6 +129,23 @@ export async function changedFiles(worktree: string, base: string): Promise<stri
 /** Every file the branch's commits changed since base. */
 export async function committedFiles(worktree: string, base: string): Promise<string[]> {
   return (await $`git diff --name-only ${base}...HEAD`.cwd(worktree).quiet().text()).split("\n").map((f) => f.trim()).filter(Boolean);
+}
+
+/**
+ * The git tree of the worktree's files as they are now: untracked ones count, ignored ones don't, and committing them
+ * changes nothing. Built in an index of its own, so the worktree's index is left alone.
+ */
+export async function worktreeTree(worktree: string): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "ratchet-index-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+  try {
+    // From HEAD, so a tracked file that an ignore rule matches still counts.
+    await logged(worktree, "git read-tree HEAD", $`git read-tree HEAD`.cwd(worktree).env(env).quiet());
+    await logged(worktree, "git add -A", $`git add -A`.cwd(worktree).env(env).quiet());
+    return (await logged(worktree, "git write-tree", $`git write-tree`.cwd(worktree).env(env).quiet())).text().trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** What each path holds: "-" for nothing, "d" for a folder, a symlink's target, or a file's mode and blob. */

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
 import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
-import { midOperation, restoreStash, stashTracked } from "../src/tasks/git.ts";
+import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
 const dirs: string[] = [];
@@ -442,4 +442,21 @@ test("origin must exist and be on GitHub", async () => {
     await $`git remote set-url origin ${url}`.cwd(dir).quiet();
     expect(await originProblem(dir)).toBeUndefined();
   }
+});
+
+test("worktreeTree counts untracked and edited files, not ignored ones or commits, and leaves the index alone", async () => {
+  const dir = await repo();
+  await $`echo '*.log' > .gitignore && echo kept > kept.log && git add .gitignore && git add -f kept.log && git commit -qm ignore`.cwd(dir);
+  const start = await worktreeTree(dir);
+  await $`echo x > new.log`.cwd(dir);
+  expect(await worktreeTree(dir)).toBe(start);
+  await $`echo x > new.txt`.cwd(dir);
+  const added = await worktreeTree(dir);
+  expect(added).not.toBe(start);
+  expect((await $`git status --porcelain`.cwd(dir).text()).trim()).toBe("?? new.txt");
+  await $`git add new.txt && git commit -qm new`.cwd(dir);
+  expect(await worktreeTree(dir)).toBe(added);
+  // Tracked, though an ignore rule matches it.
+  await $`echo changed > kept.log`.cwd(dir);
+  expect(await worktreeTree(dir)).not.toBe(added);
 });

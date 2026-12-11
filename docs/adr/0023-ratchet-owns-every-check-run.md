@@ -16,7 +16,11 @@ Ratchet owns every check run.
 - **Low priority.** Checks run under `nice -n 10`, so agents and the TUI stay responsive.
 - **The timer starts at the slot.** `checks.minutes` counts from when a check gets its slot. Waiting doesn't count.
 
-This also covers the `run_checks` tool that comes next. It lets agents run checks through the same slots, at the same priority and with the same timer, instead of in their own shell.
+Workers run checks through Ratchet too, instead of in their own shell.
+
+- **`run_checks`.** A worker's MCP tool. It runs `done.checks` in the task's worktree, through the same slots, at the same priority and with the same timer. It isn't a hand-in.
+- **A 45-second answer.** A call answers within 45 seconds, so it doesn't hit an agent's tool-call timeout. A run that isn't finished carries on, and the next call waits on that same run.
+- **Reuse by tree.** At hand-in, a passing run stands for the done checks if the git tree of the worktree's files is the same as when the run started. Untracked files count, ignored files don't, and commits don't matter. A failed run is never reused. The owned-paths check and a build stage's own checks still run.
 
 The pool lives in the reloadable part, next to the code that runs checks, not in the supervisor (ADR 0019).
 
@@ -25,5 +29,8 @@ The pool lives in the reloadable part, next to the code that runs checks, not in
 - Easier: the load from checks stays bounded however many workers run, in any repo and with any agent.
 - Harder: with one slot, a task can wait behind another task's slow check, so a run can take longer.
 - Harder: a reload waits for the checks in line as well as the one running.
-- Not covered: what an agent runs in its own shell.
+- Easier: after a passing `run_checks` with no change since, the done checks run once, not again at hand-in.
+- Harder: a check that writes files git doesn't ignore changes the tree, so its run is never reused.
+- Harder: runs and their results are in memory, so after a reload the checks run again.
+- Not covered: what an agent runs in its own shell. The worker prompt asks it to use `run_checks`, but an agent can still run the suite itself.
 - A change to `checks.concurrency` takes effect after a restart or reload.

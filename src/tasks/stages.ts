@@ -9,7 +9,8 @@ import type { SessionMeta } from "../supervisor/wire.ts";
 /**
  * How a stage agent hands its work to Ratchet: by calling a tool, never by what it says. Each stage agent session
  * gets a Grant: its own MCP URL with a token Ratchet maps back to a task and a role. The session sees only its own
- * submit tool, report_blocked, report_progress and the knowledge tools. A submission is checked against a schema before Ratchet takes it.
+ * submit tool, report_blocked, report_progress and the knowledge tools, and a worker also run_checks. A submission is
+ * checked against a schema before Ratchet takes it.
  */
 
 export type StageRole = "spec" | "research" | "design" | "implement" | "review";
@@ -22,7 +23,9 @@ export type SubmitTool = (typeof KIND_TOOL)[HandInKind];
 const ROLE_KIND: Record<StageRole, HandInKind> = { spec: "spec", research: "report", design: "report", implement: "build", review: "review" };
 export const BLOCKED_TOOL = "report_blocked";
 export const PROGRESS_TOOL = "report_progress";
-type StageTool = SubmitTool | typeof BLOCKED_TOOL | typeof PROGRESS_TOOL;
+/** Runs the done checks for a worker. Not a hand-in. */
+export const CHECKS_TOOL = "run_checks";
+type StageTool = SubmitTool | typeof BLOCKED_TOOL | typeof PROGRESS_TOOL | typeof CHECKS_TOOL;
 
 /** The stage a role works in. A thread event's stage comes from here, never from the agent. */
 const ROLE_STAGE: Record<StageRole, Stage> = { spec: "spec", research: "build", design: "build", implement: "build", review: "review" };
@@ -72,6 +75,11 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     properties: { text: { type: "string", description: "One short line, like: Running the tests" } },
     required: ["text"],
   },
+  run_checks: {
+    description: "Run Ratchet's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. If it says the checks are still running, call it again. It isn't a hand-in, so carry on after it.",
+    properties: {},
+    required: [],
+  },
 };
 
 const text = (name: string) => z.string({ error: `${name} must be a string` }).trim().min(1, `${name} can't be empty`);
@@ -87,6 +95,7 @@ const schemas = {
   }).refine((v) => v.verdict === "approve" || v.findings.length > 0, { path: ["findings"], message: 'a verdict of "changes" needs at least one finding saying what to change' }),
   report_blocked: z.strictObject({ reason: text("reason") }),
   report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
+  run_checks: z.strictObject({}),
 };
 
 /** What a session's checks can depend on. The spec's is its template. */
@@ -119,7 +128,7 @@ export class Grant {
   }
 
   /** The tools this session can call, besides the knowledge tools. */
-  get tools(): string[] { return [this.tool, BLOCKED_TOOL, PROGRESS_TOOL]; }
+  get tools(): string[] { return [this.tool, BLOCKED_TOOL, PROGRESS_TOOL, ...(this.role === "implement" ? [CHECKS_TOOL] : [])]; }
 
   /** Who a thread event is from: this session's stage and role, and a reviewer's name. */
   get from() { return { stage: ROLE_STAGE[this.role], role: this.role, ...(this.role === "review" ? { reviewer: this.session } : {}) }; }
@@ -155,8 +164,8 @@ export class Grant {
     return got;
   }
 
-  /** The agent called one of this session's tools. Returns what to tell it. */
-  submit(tool: string, args: unknown): { ok: true; text: string } | { ok: false; error: string } {
+  /** The agent called one of this session's tools. Returns what to tell it, which for run_checks comes later. */
+  submit(tool: string, args: unknown): { ok: true; text: string | Promise<string> } | { ok: false; error: string } {
     const at = { tool, role: this.role, session: this.session, sizes: sizes(args) };
     if (!this.tools.includes(tool)) {
       const error = `${tool} isn't a tool for this session. It's the ${this.role} stage, so it finishes with ${this.tool}.`;
@@ -172,6 +181,10 @@ export class Grant {
     if (!checked.ok) {
       log("mcp", "stage_rejected", { ...at, error: checked.error }, this.task);
       return checked;
+    }
+    if (tool === CHECKS_TOOL) {
+      if (!this.stages.onChecks) return { ok: false, error: "Ratchet can't run checks for this session." };
+      return { ok: true, text: this.stages.onChecks(this.task) };
     }
     if (tool === PROGRESS_TOOL) {
       log("mcp", "stage_progress", at, this.task);
@@ -198,6 +211,8 @@ export class Grant {
 export class Stages {
   /** Where the MCP server listens, such as http://127.0.0.1:51234. Set when it starts. */
   base?: string;
+  /** Runs a task's done checks for its worker, and says how they went. */
+  onChecks?: (task: string) => Promise<string>;
   /** Takes each progress line a session posts. */
   onProgress?: (task: string, event: StageEvent) => void;
   /** Takes each hand-in as it arrives, so it can be saved before the turn ends. */
