@@ -93,7 +93,7 @@ A task starts from the default branch on `origin`, so you don't need to pull. A 
 
 When a task stopped at build is sent back or you retry it, Ratchet first rebases its branch onto the base on origin, so the worker sees what has landed since. The worker resolves any conflicts, then carries on. If the rebase fails, the task blocks and says why. A task built on one unmerged task's branch isn't rebased.
 
-A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
+A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. Reviewers are told about each added path and the reason for it. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 
