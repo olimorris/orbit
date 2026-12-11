@@ -38,13 +38,13 @@ async function setup() {
   const rpc = async (method: string, params: object = {}) => (await server.respond({ id: ++id, method, params })) as any;
   return { engine, server, rpc, updates, answered, lines, specCard, store };
 }
-const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"] };
+const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" };
 
 test("create_task answers at once with the task's ID, and Ratchet wakes the orchestrator once when the task stops", async () => {
   const { engine, rpc, updates, specCard } = await setup();
   const r = await rpc("tools/call", { name: "create_task", arguments: args });
   expect(r.result.resultType).toBeUndefined();
-  expect(r.result.content[0].text).toBe("Created T1. It's at spec, working. Ratchet tells you when it stops.");
+  expect(r.result.content[0].text).toBe(`Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Ratchet tells you when it stops.`);
   expect(updates).toEqual([]);
   await engine.decide(await specCard("T1"), "reject");
   expect(updates).toEqual(["[wake] T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
@@ -341,4 +341,67 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"] });
   expect((await ask({ id: "T1" })).content[0].text).toBe("Asked the user in T1's thread. In the chat, say only that T1 needs an answer there.");
   expect((await store.load("T1"))!.question?.text).toBe("One PR or two?\na) one\nb) two");
+});
+
+const roadmapOf = (store: TaskStore) => Bun.file(join(store.repo, "docs/ROADMAP.md")).text();
+
+test("create_task makes the roadmap, then adds each line to its section", async () => {
+  const { rpc, store } = await setup();
+  await call(rpc, "create_task", args);
+  expect(await roadmapOf(store)).toBe("# Roadmap\n\n## Tasks\n\n- **T1 - Add a.** Adds a.\n");
+  const r = await call(rpc, "create_task", { ...args, title: "Add b.", summary: "Adds b.", section: "Chat input" });
+  expect(r.result.content[0].text).toContain('Added T2 to docs/ROADMAP.md under "Chat input".');
+  await call(rpc, "create_task", { ...args, title: "Add c", summary: "Adds c" });
+  expect(await roadmapOf(store)).toBe("# Roadmap\n\n## Tasks\n\n- **T1 - Add a.** Adds a.\n- **T3 - Add c.** Adds c.\n\n## Chat input\n\n- **T2 - Add b.** Adds b.\n");
+});
+
+test("create_task calls made together each keep their line", async () => {
+  const { rpc, store } = await setup();
+  await Promise.all([call(rpc, "create_task", args), call(rpc, "create_task", args)]);
+  expect((await roadmapOf(store)).match(/^- \*\*T/gm)).toHaveLength(2);
+});
+
+test("create_task without a summary is refused, and creates no task", async () => {
+  const { rpc, store } = await setup();
+  const { summary: _, ...bare } = args;
+  expect((await call(rpc, "create_task", bare)).error).toEqual({ code: -32602, message: "missing argument: summary" });
+  expect((await call(rpc, "create_task", { ...args, summary: "  " })).error.code).toBe(-32602);
+  expect(await store.list()).toEqual([]);
+  expect(await Bun.file(join(store.repo, "docs/ROADMAP.md")).exists()).toBe(false);
+});
+
+test("create_task says the task exists when the roadmap can't be written", async () => {
+  const { rpc, store } = await setup();
+  await Bun.write(join(store.repo, "docs"), "a file where the folder goes");
+  const r = (await call(rpc, "create_task", args)).result;
+  expect(r.isError).toBe(true);
+  expect(r.content[0].text).toStartWith("Created T1, but couldn't add its line to docs/ROADMAP.md:");
+  expect(await store.load("T1")).toBeDefined();
+});
+
+test("recreate_task gives the copy the old task's line, and moves the old one to Done", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked" }));
+  await store.write("T1", "brief.md", "Do it.");
+  await Bun.write(join(store.repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n- Keep\n");
+  const text = (await call(rpc, "recreate_task", { id: "T1", reason: "fresh start" })).result.content[0].text;
+  expect(text).toContain('Added T2 to docs/ROADMAP.md under "Chat input".');
+  expect(await roadmapOf(store)).toBe("# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it.\n- Keep\n\n## Done\n\n- **T1 - Task T1.** Dropped: The orchestrator dropped it: recreated as T2: fresh start.\n");
+});
+
+test("recreate_task adds a line when the old task has none in the plan", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked" }));
+  await store.write("T1", "brief.md", "Do it.");
+  await call(rpc, "recreate_task", { id: "T1", reason: "x", summary: "Does it again", section: "Chat input" });
+  expect(await roadmapOf(store)).toStartWith("# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it again.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ");
+});
+
+test("recreate_task with a new title puts it on the copy's roadmap line", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "blocked" }));
+  await store.write("T1", "brief.md", "Do it.");
+  await Bun.write(join(store.repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n");
+  await call(rpc, "recreate_task", { id: "T1", reason: "x", title: "Better" });
+  expect(await roadmapOf(store)).toStartWith("# Roadmap\n\n## Chat input\n\n- **T2 - Better.** Does it.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ");
 });

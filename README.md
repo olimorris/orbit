@@ -67,7 +67,7 @@ ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json
 ratchet           # open the TUI
 ```
 
-1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks. Ratchet marks each task done or dropped there, with its PR.
+1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks. Ratchet adds each new task's line to it, and marks each task done or dropped there, with its PR.
 2. Press `tab` to open the Tasks tab.
 3. Review each task's spec in its thread. Reply to change it. Press `a` to approve it.
 4. Walk away. Ratchet builds and reviews each approved task, then opens a PR.
@@ -431,7 +431,7 @@ And a `config.json`:
 
 `keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` says so. Your personal file wins.
 
-`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
+`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet adds each new task's line to it, under the section the orchestrator names or `## Tasks`. A recreated task takes the old task's line. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file. Your personal file wins.
 
 `adr` is the folder your repo keeps its ADRs in, relative to the repo root. It's unset by default. With it set, the spec agent, the design step and the reviewers read the ADRs that bear on a task before they go against one. A task that goes against an ADR, or makes a decision that needs one, gets a new ADR in its spec and design, and the worker writes it. Reviewers ask for changes when a change goes against an ADR and adds no new one. Your personal file wins.
 

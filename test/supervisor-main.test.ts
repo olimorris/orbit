@@ -107,7 +107,7 @@ test("a reload mid-turn keeps the agent's session, and the new part finishes the
 test("a stage agent hands in after a reload, to the same link", async () => {
   const { dir, sessions } = await serve();
   const url = sessions[0]!.options.mcp![0]!.url!;
-  await rpc(url, "tools/call", { name: "create_task", arguments: { title: "Add a", brief: "Make a", owned: ["src/a.ts"] } });
+  await rpc(url, "tools/call", { name: "create_task", arguments: { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" } });
   const found = () => sessions.find((s) => s.options.role === "spec");
   await until(() => found()?.prompts.length);
   const spec = found()!;
