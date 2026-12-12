@@ -15,7 +15,7 @@ export const demoTasks: Task[] = [
   { id: "T3", lifecycleName: "feature", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
-  { id: "T4", lifecycleName: "feature", title: "Rail rows", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
+  { id: "T4", lifecycleName: "feature", title: "Rail 2: give each task name its own line", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
   { id: "T5", lifecycleName: "feature", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
     tokens: { spec: { input: 8_000, output: 2_000, cacheRead: 15_000 }, research: { input: 21_000, output: 4_000, cacheRead: 130_000 } },
     models: { spec: ["claude/opus"], research: ["claude/sonnet"] } },
@@ -166,7 +166,7 @@ const dockEvidence: Record<number, Partial<Task>> = {
   24: { lifecycleName: "bugfix", stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
 };
 export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
-  id: "T" + (i + 1), title: i % 2 ? heavyTitle : "Short " + i, owned: [],
+  id: "T" + (i + 1), title: i === 7 ? "Lifecycles 5: " + heavyTitle : i % 2 ? heavyTitle : "Short " + i, owned: [],
   stage: (["spec", "spec", "build", "review", "merge"] as const)[i % 5]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
   ...dockEvidence[i + 1],

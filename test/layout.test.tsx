@@ -176,11 +176,12 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
           expect(width - at).toBe(width >= 120 ? 36 : 28);
           expect(f).toMatch(/◆ Needs you {2}\d+/);
           expect(f).toMatch(/Running {2}\d+/);
-          // Running caps at 6, with a "+ N more" line.
-          expect(f).toMatch(/\+ \d+ more/);
-          // Every title is cut with … and the track keeps every cell: 4 by default, 8 for T16's written lifecycle.
-          expect(f).toMatch(/Rework the[^│\n]*… [━·◆▸■◌✓✗]{4}/);
-          expect(f).toMatch(/T16 [^\n]*… ━━━━━◆··/);
+          // The caps and "+ N more" lines show in the tall test below: three-line rows push them past this height.
+          // A long title is on its own line, cut with …. The track stays on the ID line with every cell: 4 by default, 8 for T16's written lifecycle.
+          expect(f).toMatch(/Rework the[^│\n]*…/);
+          expect(f).toMatch(/T16 +━━━━━◆··/);
+          // T8's prefix sits beside its track, and the rest of its title is alone on the next line.
+          expect(f).toMatch(/T8 +Lifecycles 5: +[━·◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
           if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
           else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
         }
@@ -342,8 +343,14 @@ for (const width of [100, 130, 170]) {
     const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
     expect(rail).toMatch(/◆ Needs you {2}8/);
     // Each running row has its stage under it.
-    expect(rail).toMatch(width >= 120 ? /Running {2}7.*\n(.*\n){12}.*\+ 1 more T30/ : /Running {2}7.*\n(.*\n){6}.*\+ 1 more T30/);
-    expect(rail).toMatch(/Queued {2}4.*\n(.*\n){2,4}.*\+ 2 more T31 T32/);
+    const between = (from: RegExp, to: RegExp) => rail.split(from)[1]!.split(to)[0]!;
+    const rows = (s: string) => s.split("\n").filter((l) => /^ ?\S T\d+/.test(l)).length;
+    expect(rail).toMatch(/\+ 1 more T30/);
+    expect(rows(between(/Running {2}7.*\n/, /\+ 1 more T30/))).toBe(6);
+    expect(rail).toMatch(/Queued {2}4/);
+    expect(rows(between(/Queued {2}4.*\n/, /\+ 2 more T31 T32/))).toBe(2);
+    // Every row has its title on line 2. T8's prefix is on its ID line.
+    expect(rail).toMatch(/T8 +Lifecycles 5: +\S+\s*\n\s*Rework the/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
     if (width >= 120) expect(rail).toContain("waits on T16");
     else expect(rail).not.toContain("waits on");
@@ -356,7 +363,7 @@ for (const width of [60, 89]) {
     test(`the strip and the narrow list at ${width} columns on the ${tab} tab`, async () => {
       const model = heavy();
       if (tab === "tasks") model.toggleScreen(true);
-      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
       open.push(t);
       await t.renderOnce();
       await Bun.sleep(10);
@@ -376,8 +383,9 @@ for (const width of [60, 89]) {
         expect(f).toMatch(/◆ Needs you {2}8/);
         expect(f).toMatch(/Running {2}7/);
         expect(f).toMatch(/\+ 1 more T30/);
-        expect(f).toMatch(/Rework the[^\n]*… [━·◆▸■◌✓✗]{4}/);
-        expect(f).toMatch(/T16 [^\n]*… ━━━━━◆··/);
+        expect(f).toMatch(/Rework the[^\n]*…/);
+        expect(f).toMatch(/T16 +━━━━━◆··/);
+        expect(f).toMatch(/T8 +Lifecycles 5: +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
         expect(f).not.toContain("Brief from the orchestrator");
       }

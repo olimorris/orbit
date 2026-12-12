@@ -73,8 +73,8 @@ Every glyph is one cell wide. No emoji.
 
 | Width | Rail |
 | --- | --- |
-| 120 columns and up | 36 columns, two lines for each task that needs you |
-| 90 to 119 | 28 columns, one line per task |
+| 120 columns and up | 36 columns, up to three lines for each task |
+| 90 to 119 | 28 columns, two lines for each task (no status line) |
 | Under 90 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running, and the view comes back as it was when the terminal grows |
 
@@ -92,9 +92,9 @@ One line. Left: the tabs, with the count of tasks that need you (`Tasks ◆ 2`).
 
 Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
 
-- A row: mark, ID, title, **track**. The ID column is as wide as the longest ID. The title is cut with `…`. The mark, ID and track never are.
+- A row is up to three lines. **Line 1:** mark, ID, the title's series prefix (the title up to and including its first `: `, minus the space) and the **track** at the right edge. **Line 2:** the rest of the title, first letter capitalised, under the ID (`Lifecycles 5:` then `Turn on lifecycles`). A title with no `: ` has just the mark, ID and track on line 1 and the whole title on line 2. **Line 3:** the status line below. The ID column is as wide as the longest ID. A title that's too wide is cut with `…` and never wraps. The mark, ID and track never are. The selected row's band covers every line.
 - The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━◆·` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
-- At 36 columns a task that needs you gets a second dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · #147`). A long line is cut before the number, which is the last thing to go. A click on the number opens the PR in the browser, and doesn't open or select the task.
+- At 36 columns a task that needs you gets a third dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · #147`). A long line is cut before the number, which is the last thing to go. A click on the number opens the PR in the browser, and doesn't open or select the task.
 - Needs you always shows in full. Running shows up to 6, then `+ N more` and the IDs that fit. Queued shows 2, then `+ N more`. Done is one line, folded, `d` shows it. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past a cap.
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.

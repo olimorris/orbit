@@ -91,8 +91,8 @@ const idColour = (t: Task) =>
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
- * folded to its header until shown. Each row is the mark, the ID, the title and the track. Wide rails give a
- * task that needs you a second line saying what it wants, and a queued task one saying why it waits.
+ * folded to its header until shown. Each row is up to three lines: the mark, ID, the title's series prefix and the track; the rest of the
+ * title; then, on wide rails, what a task that needs you wants, or why a queued task waits.
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
@@ -113,6 +113,14 @@ export function Rail(props: {
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     const titleWidth = () => Math.max(1, props.width - 4 - stagesOf(p.t).length - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
+    // "Lifecycles 5: turn on lifecycles" splits at the first ": " into "Lifecycles 5:" and "Turn on lifecycles".
+    const split = () => {
+      const t = p.t.title;
+      const at = t.indexOf(": ");
+      const rest = at > 0 ? t.slice(at + 2).trim() : "";
+      const body = rest || t.trim();
+      return { prefix: rest ? t.slice(0, at + 1) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
+    };
     const second = () => {
       if (!props.wide) return undefined;
       if (p.t.halted && p.t.status === "blocked") return "stopped by the halt";
@@ -151,11 +159,12 @@ export function Rail(props: {
           <span style={{ fg: markFg(), bg: bg() }}>{markOf() + " "}</span>
           <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
           <span style={{ bg: bg() }}>{" "}</span>
-          <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(p.t.title, titleWidth()), titleWidth())}</span>
+          <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(split().prefix, titleWidth()), titleWidth())}</span>
           <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} wrapMode="none" onMouseDown={openPr}>{"  " + secondLine(s())}</text>}</Show>
+        <text wrapMode="none"><span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth("  " + clip(split().rest, props.width - 2), on() ? props.width : 0)}</span></text>
+        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>{padWidth("  " + secondLine(s()), on() ? props.width : 0)}</text>}</Show>
       </box>
     );
   };
