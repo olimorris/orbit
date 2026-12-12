@@ -2,7 +2,6 @@ import { createModel, recordDecision, recordReply, agentCommand, type SavedChat 
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
-import { autonomyOf } from "./config/autonomy.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
