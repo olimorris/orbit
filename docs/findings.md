@@ -45,6 +45,16 @@ Live checks with claude-agent-acp 0.114.0 through `probeAgent` and a real `start
 - It takes no Claude Code `_meta`, so Ratchet sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. (On v1 it had none, and Ratchet put them in front of the first prompt. That's now the fallback.)
 - The model is its `model` config option, as for every agent. The `CODEX_CONFIG` env var is no longer used. Ratchet denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
 
+## gemini (T201, 12 Dec 2026)
+
+Gemini CLI 0.72.0, started with `gemini --acp`. Checked by hand over stdio.
+
+- **It speaks ACP protocol v1.** `initialize` with `protocolVersion: 1` answers `protocolVersion: 1`, with `agentInfo` (not `info`) and `agentCapabilities`: `loadSession`, images, audio, embedded context, MCP over `http` and `sse` (no `stdio` listed). Ratchet's v2 SDK sends `info` and the reply fails to parse, so `probeAgent` with `gemini --acp` fails at `initialize`. There's no v1 path here.
+- **`session/new` needs a login first.** With no API key it answers "Gemini API key is missing or not configured." So the config options of a session weren't read live. Not checked: whether it offers a `mode` option (its CLI has `--approval-mode`, with a `plan` choice that's read-only) or hooks Ratchet could set.
+- **A folder it doesn't trust loses its project hooks.** stderr says "Project hooks disabled because the folder is not trusted." A hook guard would need the folder trusted.
+- **No sandbox mode in ACP that holds a worker to its owned paths.** So Gemini's registry guard is `none`: a session on it never starts, and doctor fails each role that names it. Making it run a role needs a v1 path and a verified mode or hook. Follow-up.
+- **No adapter package.** Gemini is started from PATH, so there's no pin. Doctor reports `gemini --version`.
+
 ## Build steps
 
 - `research` and `design` can't edit, so Ratchet runs them with the same no-edit guard as reviewers (`guardSettings([])`) and writes their reply to `research.md` or `design.md` itself. The agent never has to be trusted to save a file.

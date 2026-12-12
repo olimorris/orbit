@@ -961,7 +961,7 @@ test("widened owned paths reach a new worker session, the old one closes, and an
   const base = fakeAgents({ write: [] });
   const agents: StartAgent = async (o) => {
     if (!o.instructions?.includes("You are a worker")) return base(o);
-    const w = { guard: JSON.stringify(o.settings), closed: false, prompts: [] as string[] };
+    const w = { guard: JSON.stringify(o.owned), closed: false, prompts: [] as string[] };
     const first = workers.push(w) === 1;
     return {
       async prompt(text: string) {
@@ -987,7 +987,7 @@ test("widened owned paths reach a new worker session, the old one closes, and an
   await h.engine.sendBack("T1", "Carry on");
   await until(() => done(h, "T1"));
   expect(workers.length).toBe(2);
-  expect(workers[1]!.guard).toContain("src/a.ts,src/b.ts");
+  expect(workers[1]!.guard).toContain('["src/a.ts","src/b.ts"]');
   expect(workers[1]!.prompts[0]).toContain("You own: src/a.ts, src/b.ts");
   expect(workers[1]!.prompts.length).toBe(1);
   const branch = h.tasks.get("T1")!.branch!;
@@ -1184,9 +1184,9 @@ test("the loader reads the spec stage, defaulting to claude with no model", asyn
 
 test("the spec agent gets the brief and the template, its model and instructions, and is read-only", async () => {
   const repo = await tempRepo();
-  const seen: { model?: string; instructions?: string; text: string; settings?: unknown }[] = [];
+  const seen: { model?: string; instructions?: string; text: string; owned?: unknown }[] = [];
   const agents: StartAgent = async (o) => ({
-    async prompt(text: string) { seen.push({ model: o.model, instructions: o.instructions, text, settings: o.settings }); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"]) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); },
+    async prompt(text: string) { seen.push({ model: o.model, instructions: o.instructions, text, owned: o.owned }); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"]) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); },
     async cancel() {}, close() {},
   });
   const store = new TaskStore(repo);
@@ -1201,7 +1201,7 @@ test("the spec agent gets the brief and the template, its model and instructions
   expect(seen[0]!.text).toContain("Acceptance criteria");
   expect(seen[0]!.text).toContain("submit_spec");
   expect(seen[0]!.text).not.toContain("Reply with the spec only");
-  expect(JSON.stringify(seen[0]!.settings)).toContain("PreToolUse");
+  expect(seen[0]!.owned).toEqual([]);
 });
 
 test("HEAD moving in your checkout during a spec turn fails the step without blaming the spec agent", async () => {

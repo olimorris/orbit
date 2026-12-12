@@ -121,31 +121,31 @@ test("defaultAgent picks the agent for every role that names none, and the perso
 });
 
 const unknown: [string, { workflow?: string; team?: object; mine?: object }, string, string][] = [
-  ["spec", { workflow: "stages:\n  spec:\n    agent: gemini\n" }, ".ratchet/workflow.yaml", "spec"],
-  ["research", { workflow: "stages:\n  build:\n    research:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "research"],
-  ["design", { workflow: "stages:\n  build:\n    design:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "design"],
-  ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "implement"],
-  ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: gemini\n" }, ".ratchet/workflow.yaml", "implement.escalate"],
-  ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: gemini\n" }, ".ratchet/workflow.yaml", "reviewer 2"],
-  ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: gemini\n" }, ".ratchet/workflow.yaml", "review.fallback"],
-  ["team orchestrator", { team: { orchestrator: { agent: "gemini" } }, mine: { orchestrator: { agent: "claude" } } }, ".ratchet/config.json", "orchestrator"],
-  ["personal orchestrator", { mine: { orchestrator: { agent: "gemini" } } }, "~/.config/ratchet/config.json", "orchestrator"],
-  ["defaultAgent", { team: { defaultAgent: "gemini" } }, ".ratchet/config.json", "defaultAgent"],
+  ["spec", { workflow: "stages:\n  spec:\n    agent: aider\n" }, ".ratchet/workflow.yaml", "spec"],
+  ["research", { workflow: "stages:\n  build:\n    research:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "research"],
+  ["design", { workflow: "stages:\n  build:\n    design:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "design"],
+  ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "implement"],
+  ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: aider\n" }, ".ratchet/workflow.yaml", "implement.escalate"],
+  ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: aider\n" }, ".ratchet/workflow.yaml", "reviewer 2"],
+  ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "review.fallback"],
+  ["team orchestrator", { team: { orchestrator: { agent: "aider" } }, mine: { orchestrator: { agent: "claude" } } }, ".ratchet/config.json", "orchestrator"],
+  ["personal orchestrator", { mine: { orchestrator: { agent: "aider" } } }, "~/.config/ratchet/config.json", "orchestrator"],
+  ["defaultAgent", { team: { defaultAgent: "aider" } }, ".ratchet/config.json", "defaultAgent"],
 ];
 for (const [name, files, file, role] of unknown) {
   test(`an unknown agent stops the launch: ${name}`, async () => {
     const { repo, home } = await setup(files);
-    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`${file}: ${role} names the agent "gemini"`);
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`${file}: ${role} names the agent "aider"`);
   });
 }
 
 test("ratchet and ratchet serve exit 1 with one plain line for an unknown agent", async () => {
-  const { repo, home } = await setup({ workflow: "stages:\n  spec:\n    agent: gemini\n" });
+  const { repo, home } = await setup({ workflow: "stages:\n  spec:\n    agent: aider\n" });
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
     const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString().trim()).toBe('.ratchet/workflow.yaml: spec names the agent "gemini". Ratchet runs claude or codex.');
+    expect(r.stderr.toString().trim()).toBe('.ratchet/workflow.yaml: spec names the agent "aider". Ratchet runs claude, codex or gemini.');
   }
 });
 
@@ -320,11 +320,11 @@ test("a written lifecycle sets the merge policy and the roles read outside the s
 });
 
 test("an unknown agent in a written lifecycle stops launch, and a bad maxReviews is skipped with a warning", async () => {
-  const { repo, home } = await setup({ workflow: "lifecycle:\n  - { kind: spec, agent: gemini }\n  - { kind: build, escalate: { agent: gpt } }\n  - { kind: review, maxReviews: 0, reviewers: [{ agent: grok }] }\n  - kind: merge\n" });
+  const { repo, home } = await setup({ workflow: "lifecycle:\n  - { kind: spec, agent: aider }\n  - { kind: build, escalate: { agent: gpt } }\n  - { kind: review, maxReviews: 0, reviewers: [{ agent: grok }] }\n  - kind: merge\n" });
   const found = await checkConfig(repo, home);
-  expect(found.unknownAgents.map((p) => p.agent)).toEqual(["gemini", "gpt", "grok"]);
+  expect(found.unknownAgents.map((p) => p.agent)).toEqual(["aider", "gpt", "grok"]);
   expect(found.skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: lifecycle.review.maxReviews isn't a whole number above 0, so it's 3."]);
-  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`lifecycle.spec names the agent "gemini"`);
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`lifecycle.spec names the agent "aider"`);
 });
 
 test("ratchet and ratchet serve exit 1 with one plain line for a broken lifecycle", async () => {
@@ -503,12 +503,12 @@ test("ratchet and ratchet serve exit 1 with one plain line for a build or merge 
 
 test("an unknown agent in a workflow stops the launch, naming the workflow and step", async () => {
   for (const [list, role] of [
-    ["[{ name: context, kind: report, agent: gemini }]", "workflows.pr.context"],
-    ["[{ name: security, kind: review, reviewers: [{ agent: gemini }] }]", "workflows.pr.security reviewer 1"],
-    ["[{ kind: review, fallback: { agent: gemini } }]", "workflows.pr.review fallback"],
+    ["[{ name: context, kind: report, agent: aider }]", "workflows.pr.context"],
+    ["[{ name: security, kind: review, reviewers: [{ agent: aider }] }]", "workflows.pr.security reviewer 1"],
+    ["[{ kind: review, fallback: { agent: aider } }]", "workflows.pr.review fallback"],
   ] as const) {
     const { repo, home } = await setup({ workflow: steps(list) });
-    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.ratchet/workflow.yaml: ${role} names the agent "gemini"`);
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.ratchet/workflow.yaml: ${role} names the agent "aider"`);
   }
 });
 
@@ -576,7 +576,7 @@ test("each named lifecycle's stages follow the rules of lifecycle:, and each mes
 
 test("an unknown agent or a bad maxReviews anywhere in a named lifecycle is reported", async () => {
   const stages = [
-    { kind: "spec", agent: "gemini" },
+    { kind: "spec", agent: "aider" },
     { kind: "report", name: "design", agent: "llama" },
     { kind: "build", escalate: { agent: "gpt" } },
     { kind: "review", maxReviews: 0, reviewers: [{ agent: "grok" }], fallback: { agent: "qwen" } },

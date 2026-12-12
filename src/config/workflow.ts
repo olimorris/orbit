@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
+import { agentList, DEFAULT_AGENT, isAgent, type AgentKind } from "../acp/agents.ts";
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
@@ -14,7 +15,7 @@ export type { Stage, StageKind } from "./lifecycle.ts";
  * Which agent runs a role. model and effort are optional: unset, the agent's own default runs and Ratchet passes none.
  * effort is low, medium, high or whatever else the agent offers (Claude's effort, Codex's reasoning_effort).
  */
-export type AgentRef = { agent: "claude" | "codex"; model?: string; effort?: string };
+export type AgentRef = { agent: AgentKind; model?: string; effort?: string };
 /** One entry under lifecycles: (ADR 0025). when says what it's for. */
 export type NamedLifecycle = { when: string; stages: Stage[] };
 /** A build step that runs before implement. Read-only: it hands the next step a written result. */
@@ -84,9 +85,9 @@ export type Settings = {
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
   done: { checks: [], criteria: [], docs: [], checkRetries: 1 },
-  spec: { agent: "claude", advance: "approve", checks: [] },
-  implement: { agent: "claude" },
-  reviewers: [{ agent: "claude" }, { agent: "claude" }],
+  spec: { agent: DEFAULT_AGENT, advance: "approve", checks: [] },
+  implement: { agent: DEFAULT_AGENT },
+  reviewers: [{ agent: DEFAULT_AGENT }, { agent: DEFAULT_AGENT }],
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
@@ -96,7 +97,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: "claude", foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -113,8 +114,8 @@ function instructionsText(raw: any): string | undefined {
   return lines.join("\n") || undefined;
 }
 
-type Agent = AgentRef["agent"];
-export const isAgent = (raw: unknown): raw is Agent => raw === "claude" || raw === "codex";
+type Agent = AgentKind;
+export { isAgent };
 /**
  * A role that names no agent gets the fallback. An unknown name is kept as it is, never swapped for another agent:
  * checkConfig reports it, and Ratchet refuses to launch.
@@ -348,7 +349,7 @@ const teamSettings = (repo: string) => readConfig(join(repo, ".ratchet/config.js
 const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/ratchet/config.json");
 
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
-const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, "claude");
+const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, DEFAULT_AGENT);
 
 /** tui.threads from the personal config only: "full" opens threads full, anything else quiet. */
 export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
@@ -464,7 +465,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const named = (file: string, role: string, raw: unknown) => {
     if (raw === undefined || raw === null || isAgent(raw)) return;
     const agent = typeof raw === "string" ? raw : JSON.stringify(raw);
-    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Ratchet runs claude or codex.` });
+    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Ratchet runs ${agentList()}.` });
   };
   const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
 

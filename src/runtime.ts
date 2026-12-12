@@ -12,7 +12,6 @@ import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine } from "./tasks/engine.ts";
 import { Reload } from "./tasks/reload.ts";
-import { guardSettings } from "./guard/owned.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
@@ -531,7 +530,8 @@ export async function startRuntime(opts: {
     instructions: orchestratorInstructions,
     // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
     access: "read-only",
-    settings: guardSettings([], "orchestrator"),
+    owned: [],
+    guardRole: "orchestrator",
     // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.
     headless: true,
     mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],

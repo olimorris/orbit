@@ -54,6 +54,6 @@ test("doctor reports the Codex adapter, and accepts Codex in any role", async ()
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n");
   checks = await doctor(dir);
   expect(checks.find((c) => c.label === "Workflow")?.ok).toBe(true);
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: aider\n");
   expect((await doctor(dir)).find((c) => c.label === "Workflow")?.ok).toBe(false);
 });

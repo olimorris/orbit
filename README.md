@@ -97,7 +97,7 @@ A start that takes more than 2 minutes fails. A turn where the agent sends nothi
 
 To see the settings Ratchet will use, run `ratchet config`. It prints each role's agent, model and effort, your autonomy level and the switches it sets, the lifecycles, the merge policy and more. Each value says where it came from: the default, the autonomy level, the repo's file or your personal `config.json`.
 
-Ratchet never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Today Ratchet runs Claude Code and Codex. Coming: Gemini.
+Ratchet never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Ratchet runs Claude Code and Codex. Gemini CLI is in the registry, but it can't be kept in bounds yet, so `ratchet doctor` fails any role that names it and Ratchet won't start it (docs/findings.md). `ratchet doctor` also fails when an installed adapter isn't the version Ratchet pins.
 
 ## Quick start
 
