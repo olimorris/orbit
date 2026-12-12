@@ -73,6 +73,8 @@ Each repo needs a remote named `origin` that's on GitHub. Without it, Ratchet re
 ratchet doctor
 ```
 
+Under Config, doctor also prints your autonomy level and where it came from (`.ratchet/config.json`, your personal `config.json` or the default). Then it prints each switch the level sets, such as `merge.maxRisk` or `spec advance`, with its value and its source: the level, or the file that wrote it.
+
 Ratchet never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Today Ratchet runs Claude Code and Codex. Coming: Gemini.
 
 ## Quick start
@@ -80,7 +82,7 @@ Ratchet never signs you in. It uses the login each agent already has: `claude se
 In the repo you want to work on:
 
 ```sh
-ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json
+ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json. It sets no advance, so your autonomy level decides
 ratchet           # open the TUI
 ```
 

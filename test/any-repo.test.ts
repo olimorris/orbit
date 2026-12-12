@@ -52,3 +52,20 @@ test("init says when it finds no checks", async () => {
   const r = await init(await temp());
   expect(r.lines).toContain("No checks found. Add them under `done.checks` in .ratchet/workflow.yaml.");
 });
+
+test("init writes no advance on the spec stage, and both files still load", async () => {
+  const { workflowYaml, lifecycleYaml } = await import("../src/commands/init.ts");
+  const { loadWorkflow } = await import("../src/config/workflow.ts");
+  for (const make of [workflowYaml, lifecycleYaml]) {
+    const text = make(["bun test"]);
+    expect(text).not.toMatch(/^\s*advance:/m);
+    expect(text).toContain("# advance: approve");
+    const repo = await temp(), home = await temp();
+    await Bun.write(join(repo, ".ratchet/workflow.yaml"), text);
+    const w = await loadWorkflow(repo, home);
+    expect(w.spec.advance).toBe("approve");
+    const hands = join(home, ".config/ratchet/config.json");
+    await Bun.write(hands, JSON.stringify({ autonomy: "hands-off" }));
+    expect((await loadWorkflow(repo, home)).spec.advance).toBe("delegate");
+  }
+});
