@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clip, flushLog, initLog, log, logError, stopLog } from "../src/log.ts";
+import { clip, flushLog, initLog, log, logError, stopLog, timed, watchStalls } from "../src/log.ts";
 
 afterEach(() => stopLog());
 
@@ -66,4 +66,31 @@ test("never throws, whatever it's given, and does nothing before init", () => {
   Bun.write(bad, "");
   expect(() => initLog(join(bad, "x"), {}, join(bad, "x/log.jsonl"))).not.toThrow();
   expect(() => log("engine", "after-bad-init")).not.toThrow();
+});
+
+test("a blocked event loop logs a stall with its length and what was running", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ratchet-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  const stop = watchStalls();
+  await Bun.sleep(30);
+  timed("busy step", () => { const end = performance.now() + 150; while (performance.now() < end); });
+  await Bun.sleep(60);
+  stop();
+  flushLog();
+  const stalls = lines(file).filter((l) => l.event === "stall");
+  expect(stalls).toHaveLength(1);
+  expect(stalls[0]).toMatchObject({ src: "tui", during: "busy step" });
+  expect(stalls[0].ms).toBeGreaterThanOrEqual(100);
+});
+
+test("an idle loop logs no stall", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ratchet-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  const stop = watchStalls();
+  await Bun.sleep(400);
+  stop();
+  flushLog();
+  expect(lines(file).filter((l) => l.event === "stall")).toHaveLength(0);
 });

@@ -22,7 +22,8 @@ import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
-import { flushLog, initLog, log, logError } from "./log.ts";
+import { coalesce } from "./tui/coalesce.ts";
+import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
 import { createAwake } from "./awake.ts";
 import pkg from "../package.json";
@@ -195,6 +196,7 @@ export async function startRuntime(opts: {
     loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
+  let stopStalls = () => {};
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
@@ -203,6 +205,7 @@ export async function startRuntime(opts: {
   if (!opts.demo) {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
     for (const [event, fn] of onCrash) process.on(event, fn);
+    stopStalls = watchStalls();
   }
   // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
   const restored = held && readChat(opts.cwd, held.session);
@@ -265,6 +268,7 @@ export async function startRuntime(opts: {
   let chatSession: string | undefined;
   let chatTimer: ReturnType<typeof setTimeout> | undefined;
   const saveChat = () => {
+    chunks.flush();
     clearTimeout(chatTimer);
     chatTimer = undefined;
     if (!chatSession) return;
@@ -278,6 +282,8 @@ export async function startRuntime(opts: {
     const limit = limitOf(error);
     if (limit) model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
   };
+  // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
+  const chunks = coalesce();
   // Whether the turn in hand reported its tokens.
   let metered = false;
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
@@ -285,6 +291,7 @@ export async function startRuntime(opts: {
     inTurn = false;
     running = undefined;
     const said = orchestratorTurn;
+    chunks.flush();
     if (routed) { model.threadEnd(routed); log("tui", "thread_answer", { chars: orchestratorTurn.length }, routed); }
     routed = undefined;
     setBusy(false);
@@ -408,10 +415,10 @@ export async function startRuntime(opts: {
     plan: (q) => model.setPlan(q),
     brief: (id, text) => model.addThread(id, { kind: "brief", text }),
     thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
-    report: (id, event) => model.addThread(id, event),
+    report: (id, event) => { chunks.flush(); model.addThread(id, event); },
     answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
-    feed: (id, item) => model.feed(id, item),
-    notice: (text, tone) => model.notice(text, tone),
+    feed: (id, item) => { if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text })); else { chunks.flush(); model.feed(id, item); } },
+    notice: (text, tone) => { chunks.flush(); model.notice(text, tone); },
     reload: () => { reloadWanted = true; reloader?.(); },
     delegated: (id, on) => model.delegate(id, on),
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
@@ -463,7 +470,7 @@ export async function startRuntime(opts: {
   let baseline = store.baseline();
   // Says when the running code or local main is behind origin. Runs in the background, so start-up isn't held up.
   const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => model.notice(text) });
-  const watcher = opts.demo ? undefined : setInterval(() => {
+  const watcher = opts.demo ? undefined : setInterval(() => timed("watcher", () => {
     showUsage();
     const saved = store.baseline();
     if (saved !== baseline) {
@@ -478,7 +485,7 @@ export async function startRuntime(opts: {
     log("tui", now ? "halted" : "halt_lifted");
     if (now) { engine.halt(); model.notice("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
     else void engine.lifted();
-  }, 2000);
+  }), 2000);
 
   // Whether the orchestrator's session has reported its context size, and whether the chat has said it doesn't.
   let sized = false, toldUnsized = false;
@@ -494,8 +501,15 @@ export async function startRuntime(opts: {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
     const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
-    if (e.kind === "text") { orchestratorTurn += e.text; if (inTurn && routed) model.threadStream(routed, e.text); else if (!shown) model.stream(e.text); }
-    else if (e.kind === "tool") { if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else if (!shown) model.tool(e.id, e.title, e.status); }
+    if (e.kind === "text") {
+      orchestratorTurn += e.text;
+      const to = routed;
+      // A replay lands as it did, and the chunks before it first. Only live chunks are joined.
+      if (e.seen) chunks.flush();
+      const put = (key: string, apply: (text: string) => void) => (e.seen ? apply(e.text) : chunks.add(key, e.text, apply));
+      if (inTurn && to) put("thread:" + to, (text) => model.threadStream(to, text)); else if (!shown) put("chat", (text) => model.stream(text));
+    }
+    else if (e.kind === "tool") { chunks.flush(); if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else if (!shown) model.tool(e.id, e.title, e.status); }
     else if (e.kind === "tokens") {
       metered = true;
       // A replay of one already counted.
@@ -512,6 +526,7 @@ export async function startRuntime(opts: {
       model.setContext(Math.round((e.used / e.size) * 100));
     }
     else if (e.kind === "done") {
+      chunks.flush();
       setBusy(false);
       // Fails closed: no size, no context part on the rule, and the chat says why.
       if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
@@ -885,7 +900,9 @@ export async function startRuntime(opts: {
       // Whatever came since reload(), such as the turn's own text, goes to disk before this process exits.
       if (reloading) saveChat();
       clearTimeout(chatTimer);
+      chunks.flush();
       clearInterval(watcher);
+      stopStalls();
       behind?.stop();
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);

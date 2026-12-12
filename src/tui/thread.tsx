@@ -7,6 +7,7 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
 import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
+import { timed } from "../log.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
@@ -854,11 +855,11 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
   const items = createMemo(() => threadItemsOf(props.model, props.taskId));
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
-  const read = () => {
+  const read = () => timed("ThreadScroll read", () => {
     if (!box || box.isDestroyed || !props.visible) return setView(undefined);
     const next = scrollView(box, items(), !!view());
     if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
-  };
+  });
   // Scrolling, a resize and new content all move the numbers. The timer catches what has no event of its own.
   const timer = setInterval(read, 100);
   onCleanup(() => clearInterval(timer));

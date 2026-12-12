@@ -82,3 +82,40 @@ export function stopLog() {
 }
 
 process.on("exit", flushLog);
+
+/** A stall is the event loop not running for this long, in ms. Idle never gets near it. */
+export const STALL_MS = 50;
+const TICK_MS = 20;
+const SLOW_STEP_MS = 10;
+/** The slowest tagged step that ended since the last stall check, so a stall can say what was running. */
+let slowest: { label: string; ms: number } | undefined;
+
+/** Runs fn and, if it took a while, remembers its label so a stall line can name it. Two clock reads: cheap. */
+export function timed<T>(label: string, fn: () => T): T {
+  const t0 = performance.now();
+  try { return fn(); }
+  finally {
+    const ms = performance.now() - t0;
+    if (ms >= SLOW_STEP_MS && (!slowest || ms > slowest.ms)) slowest = { label, ms };
+  }
+}
+
+/**
+ * Watches the event loop: a timer that should fire every 20ms, and when it comes late by over 50ms the loop was blocked,
+ * so it logs `tui stall { ms, during? }`. `during` is the slowest `timed` step in that window. Returns a stop function.
+ */
+export function watchStalls(): () => void {
+  let last = performance.now();
+  slowest = undefined;
+  const t = setInterval(() => {
+    const now = performance.now();
+    const late = now - last - TICK_MS;
+    last = now;
+    const step = slowest;
+    slowest = undefined;
+    if (late < STALL_MS) return;
+    log("tui", "stall", { ms: Math.round(late), ...(step ? { during: step.label, stepMs: Math.round(step.ms) } : {}) });
+  }, TICK_MS);
+  t.unref?.();
+  return () => clearInterval(t);
+}
