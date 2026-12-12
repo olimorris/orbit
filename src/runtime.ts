@@ -280,10 +280,12 @@ export async function startRuntime(opts: {
   /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
   const warnLimit = (error: unknown) => {
     const limit = limitOf(error);
-    if (limit) model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
+    if (limit) { chunks.flush(); model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`); }
   };
   // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
   const chunks = coalesce();
+  /** Every write that can follow streamed text goes through a flush, so the text lands first. */
+  const note = (text: string, tone?: Parameters<typeof model.notice>[1]) => { chunks.flush(); model.notice(text, tone); };
   // Whether the turn in hand reported its tokens.
   let metered = false;
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
@@ -342,7 +344,7 @@ export async function startRuntime(opts: {
           save();
           // The news is gone with the turn, so a spec it held goes to the user.
           void handBack(news);
-          if (failed) model.notice(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
+          if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
           setBusy(false);
           return "";
         }
@@ -392,7 +394,7 @@ export async function startRuntime(opts: {
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
   if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
   for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
-  const noImages = () => model.notice(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
+  const noImages = () => note(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   /** Starts a stage agent in the supervisor, with the meta that lets the next runtime take it over. */
@@ -413,8 +415,8 @@ export async function startRuntime(opts: {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
     card: (c) => model.message(c),
     plan: (q) => model.setPlan(q),
-    brief: (id, text) => model.addThread(id, { kind: "brief", text }),
-    thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
+    brief: (id, text) => { chunks.flush(); model.addThread(id, { kind: "brief", text }); },
+    thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
     answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
     feed: (id, item) => { if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text })); else { chunks.flush(); model.feed(id, item); } },
@@ -469,7 +471,7 @@ export async function startRuntime(opts: {
   // ratchet budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
   let baseline = store.baseline();
   // Says when the running code or local main is behind origin. Runs in the background, so start-up isn't held up.
-  const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => model.notice(text) });
+  const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => note(text) });
   const watcher = opts.demo ? undefined : setInterval(() => timed("watcher", () => {
     showUsage();
     const saved = store.baseline();
@@ -483,7 +485,7 @@ export async function startRuntime(opts: {
     halted = now;
     model.setHalted(now);
     log("tui", now ? "halted" : "halt_lifted");
-    if (now) { engine.halt(); model.notice("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
+    if (now) { engine.halt(); note("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
     else void engine.lifted();
   }), 2000);
 
@@ -529,10 +531,10 @@ export async function startRuntime(opts: {
       chunks.flush();
       setBusy(false);
       // Fails closed: no size, no context part on the rule, and the chat says why.
-      if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; model.notice(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
+      if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; note(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
     }
     else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
-    else if (e.kind === "error") { if (!shown) model.notice("Orchestrator error: " + e.message, "bad"); setBusy(false); }
+    else if (e.kind === "error") { chunks.flush(); if (!shown) note("Orchestrator error: " + e.message, "bad"); setBusy(false); }
     // The client acks what it delivers, so what arrives after the last save is saved at once.
     if (stopped && reloading) saveChat();
   };
@@ -562,7 +564,7 @@ export async function startRuntime(opts: {
     saveChat();
     try { writeState(fingerprintFile(opts.cwd), { session: id, fingerprint: await current }); }
     catch (e) { logError("engine", "save_fingerprint", e); }
-  }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); model.notice("Couldn't start the orchestrator: " + String(e), "bad"); });
+  }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); note("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });
@@ -576,7 +578,7 @@ export async function startRuntime(opts: {
       saveChat();
       if (live === undefined) rejoined.resolve();
       const started = readFingerprint(opts.cwd, session);
-      if (started && started !== (await current)) model.notice(CHANGED);
+      if (started && started !== (await current)) note(CHANGED);
     } catch (e) {
       logError("acp", "rejoin_orchestrator", e);
       orchestrator?.close();
@@ -626,9 +628,10 @@ export async function startRuntime(opts: {
   /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
   const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
     // Refused before it's recorded, so the question stays open.
-    if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
-    if (restarting) { model.notice("Ratchet is restarting, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (reloading && !supervisor) { note("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (restarting) { note("Ratchet is restarting, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return ""; }
+    chunks.flush();
     const about = model.answerPlan(text)!;
     log("tui", "plan_answer", { message: about.id });
     if (!opts.demo) engine.planAnswered();
@@ -642,10 +645,11 @@ export async function startRuntime(opts: {
     // While a plan question is open, your message answers it. An agent command runs as usual.
     if (model.state.plan && !command) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
-    if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
-    if (restarting) { model.notice("Ratchet is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    if (reloading && !supervisor) { note("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    if (restarting) { note("Ratchet is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
+    chunks.flush();
     model.say(text);
     setBusy(true);
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
@@ -672,7 +676,7 @@ export async function startRuntime(opts: {
       if (sent === "no-images") return { to: "spec agent", sent: false, text: "" };
       log("tui", "thread_route", { to: "spec agent", message: (early ?? (images?.length ? record() : undefined))?.id }, taskId);
       // The engine says itself when the spec agent can't take images.
-      if (sent === false) model.notice(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
+      if (sent === false) note(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
       return { to: "spec agent", sent: sent === true, text: "" };
     }
     // At hands-on you can talk to a worker (ADR 0024): a reply on a build stage goes to it, unless the orchestrator's question is open. Ratchet's code sends it, so the orchestrator hears of it only in its next updates.
@@ -707,31 +711,31 @@ export async function startRuntime(opts: {
 
   /** /new: a fresh orchestrator session, with the prompt and tools of the code now running. */
   const newCommand = () => {
-    const refuse = (why: string) => model.notice(why, "bad");
+    const refuse = (why: string) => note(why, "bad");
     if (opts.demo) return refuse("The demo can't start a new conversation.");
     if (reloading) return refuse("Ratchet is reloading. Run /new once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
-    model.notice("The orchestrator starts a fresh conversation.");
+    note("The orchestrator starts a fresh conversation.");
     restartOrchestrator();
   };
 
   /** /mcp agent on|off. Like adding a server, it saves to your config and starts a fresh orchestrator session. */
   const agentMcpCommand = (value?: string, extra?: string) => {
-    const refuse = (why: string) => model.notice(why, "bad");
+    const refuse = (why: string) => note(why, "bad");
     if ((value !== "on" && value !== "off") || extra !== undefined) return refuse(MCP_USAGE);
     const on = value === "on";
     if (opts.demo) return refuse("The demo can't change MCP servers.");
     if (reloading) return refuse("Ratchet is reloading. Change it once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so the setting wasn't changed. Try again when it's idle.");
-    if (on === agentMcp) return model.notice(`The agent's own MCP servers are already ${value}.`);
+    if (on === agentMcp) return note(`The agent's own MCP servers are already ${value}.`);
     // Saved, it would stop the orchestrator starting, now and on every later launch.
     if (on && !keepsAgentMcp(settings.orchestrator.agent)) return refuse(`${settings.orchestrator.agent} can't keep its own MCP servers, so the setting wasn't changed.`);
     try { setAgentMcpServers(opts.cwd, on, home); }
     catch (e) { logError("engine", "mcp_agent", e); return refuse(`Couldn't change the setting: ${e instanceof Error ? e.message : e}`); }
     agentMcp = on;
     log("engine", "mcp_agent", { on });
-    model.notice(`The agent's own MCP servers are ${value}. The orchestrator starts a fresh conversation ${on ? "to get them" : "without them"}.`);
+    note(`The agent's own MCP servers are ${value}. The orchestrator starts a fresh conversation ${on ? "to get them" : "without them"}.`);
     restartOrchestrator();
   };
 
@@ -742,12 +746,12 @@ export async function startRuntime(opts: {
    */
   const mcpCommand = (args = "") => {
     const [verb, serverName, target, ...rest] = words(args);
-    const refuse = (why: string) => model.notice(why, "bad");
+    const refuse = (why: string) => note(why, "bad");
     if (verb === "agent") return agentMcpCommand(serverName, target);
     if (!verb) {
-      model.notice(`The agent's own MCP servers are ${agentMcp ? "on" : "off"}.`);
-      if (!servers.length) return model.notice("No MCP servers added. " + MCP_USAGE);
-      for (const s of servers) model.notice(`MCP server ${s.name}: ${s.url || [s.command, ...((s as { args?: string[] }).args ?? [])].join(" ")}`);
+      note(`The agent's own MCP servers are ${agentMcp ? "on" : "off"}.`);
+      if (!servers.length) return note("No MCP servers added. " + MCP_USAGE);
+      for (const s of servers) note(`MCP server ${s.name}: ${s.url || [s.command, ...((s as { args?: string[] }).args ?? [])].join(" ")}`);
       return;
     }
     if (verb !== "add" || !serverName || !target) return refuse(MCP_USAGE);
@@ -763,7 +767,7 @@ export async function startRuntime(opts: {
     try { servers = addMcpServer(opts.cwd, server, home); }
     catch (e) { logError("engine", "mcp_add", e); return refuse(`Couldn't add ${serverName}: ${e instanceof Error ? e.message : e}`); }
     log("engine", "mcp_added", { name: serverName });
-    model.notice(`Added the MCP server ${serverName}. The orchestrator starts a fresh conversation to get it.`);
+    note(`Added the MCP server ${serverName}. The orchestrator starts a fresh conversation to get it.`);
     restartOrchestrator();
   };
 
@@ -831,7 +835,7 @@ export async function startRuntime(opts: {
       } else {
         const drained = engine.drain();
         const what = [...inFlight.waitingFor, ...(inTurn ? ["the orchestrator"] : [])];
-        if (what.length) model.notice(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
+        if (what.length) note(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
         // The orchestrator's turn is counted too.
         await drained;
         // A merge that reloads has just queued taskDone, so give hooks a moment to finish.
@@ -867,14 +871,14 @@ export async function startRuntime(opts: {
       log("engine", "restart_requested");
       const drained = engine.drain();
       const n = inFlight.count("turn");
-      if (n) model.notice(`Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`);
+      if (n) note(`Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`);
       const done = (async () => {
         await Promise.race([drained, wait.cancel.promise]);
         // Hooks a merge queued.
         if (!wait.cancelled) await Promise.race([engine.hooksIdle(), Bun.sleep(10_000), wait.cancel.promise]);
         if (wait.cancelled) return false;
         wait.committed = true;
-        model.notice("Restarting.");
+        note("Restarting.");
         await engine.park();
         log("engine", "restart_ready");
         return true;
@@ -884,13 +888,13 @@ export async function startRuntime(opts: {
     /** Ends a restart's wait: work carries on as before it. Says so when none waits. Returns whether one was cancelled. */
     cancelRestart(): boolean {
       const wait = restarting;
-      if (!wait || wait.committed) { model.notice(wait ? "Ratchet is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
+      if (!wait || wait.committed) { note(wait ? "Ratchet is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
       restarting = undefined;
       wait.cancelled = true;
       wait.cancel.resolve();
       wait.gate.resolve();
       log("engine", "restart_cancelled");
-      model.notice("Restart cancelled. Work carries on.");
+      note("Restart cancelled. Work carries on.");
       void engine.undrain().catch((e) => logError("engine", "undrain", e));
       return true;
     },
