@@ -17,7 +17,7 @@ export type Tone = "text" | "dim" | "pass" | "fail";
 export type DockRow = { label: string; text: string; tone: Tone; mark?: { text: string; tone: Tone } };
 /** The pinned open ask: what it is, who sent it, and the evidence under it. */
 /** lead: why it's waiting on you, in a sentence or two. It wraps, and comes before the evidence. */
-export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; lead?: string; rows: DockRow[] };
+export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; lead?: string; /** False for a question, whose lead never folds. */ foldable?: boolean; rows: DockRow[] };
 
 type Kind = "spec" | "block" | "review";
 
@@ -141,7 +141,7 @@ export function dockOf(task: Task, message: Message | undefined, events: ThreadE
   if (!message || message.answer) return undefined;
   const kind = askKind(message);
   const rows = kind === "spec" ? specRows(message, events, lifecycle) : kind === "block" ? blockRows(task) : kind === "review" ? reviewRows(task, events) : [];
-  return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), rows };
+  return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), foldable: !isQuestion(message), rows };
 }
 
 /** The PR's number from its link (`…/pull/222` is 222), when the task has one. */
@@ -160,15 +160,47 @@ const sentence = (s: string) => {
 /**
  * Why the ask is waiting on you, from what Ratchet saved: what held the PR, or what stopped the task. A failed check
  * says it in its rows. A question is its whole message, since in quiet this is the only place its options are. Any
- * other ask with no evidence of its own is its message, to six lines.
+ * other ask with no evidence of its own is its message. The dock folds a long lead to 3 lines (x).
  */
 export function leadOf(kind: Kind | undefined, task: Task, message: Message): string | undefined {
   if (kind === "spec") return undefined;
   if (kind === "review") return task.gate?.reasons.length ? task.gate.reasons.map((r) => sentence(reasonText(r))).join(" ") : undefined;
   if (kind === "block") return task.failure ? undefined : task.note ? sentence(task.note) : undefined;
   if (isQuestion(message)) return message.summary.trim();
-  const lines = message.summary.trim().split("\n");
-  return lines.slice(0, 6).join("\n") + (lines.length > 6 ? "\n…" : "");
+  return message.summary.trim() || undefined;
+}
+
+/** How many lines a lead shows folded. */
+export const LEAD_LINES = 3;
+
+/** Text wrapped to `width` at words, keeping its line breaks. A word wider than the line is split. */
+export function wrapAll(text: string, width: number): string[] {
+  const out: string[] = [];
+  const w = Math.max(1, width);
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (let word of para.split(/\s+/).filter(Boolean)) {
+      while (Bun.stringWidth(word) > w) {
+        if (line) { out.push(line); line = ""; }
+        let cut = "";
+        for (const ch of word) { if (Bun.stringWidth(cut + ch) > w) break; cut += ch; }
+        if (!cut) cut = [...word][0]!;
+        out.push(cut);
+        word = word.slice(cut.length);
+      }
+      if (line && Bun.stringWidth(line + " " + word) > w) { out.push(line); line = word; }
+      else line = line ? line + " " + word : word;
+    }
+    out.push(line);
+  }
+  while (out.length && !out.at(-1)) out.pop();
+  return out;
+}
+
+/** A lead folded: its first lines and how many are hidden. A question's lead never folds, nor does one of 3 lines or fewer. */
+export function foldLead(lead: string, width: number, foldable = true): { lines: string[]; hidden: number } {
+  const lines = wrapAll(lead, width);
+  return foldable && lines.length > LEAD_LINES ? { lines: lines.slice(0, LEAD_LINES), hidden: lines.length - LEAD_LINES } : { lines, hidden: 0 };
 }
 
 /** Time on the step, short: 8s, 3m12s, 1h05m. */

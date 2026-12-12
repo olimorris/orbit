@@ -113,6 +113,8 @@ export type State = {
   breakdown: boolean;
   /** The latest review in full, in place of the thread. */
   reviewing: boolean;
+  /** The ID of the open message whose long lead shows in full (x). Another message starts folded. Not saved. */
+  leadOpen?: string;
   /** The repo's lifecycles:, set at launch. Unset in a repo without them. */
   lifecycles?: LifecycleChoice[];
   /** The task whose lifecycle picker is open, by ID. Not saved. */
@@ -295,6 +297,8 @@ export function createModel(init: Partial<State> = {}) {
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
     toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); },
+    /** x: the open message's long lead in full, and folded again. */
+    toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
     toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
@@ -574,7 +578,7 @@ export function recordDecision(m: Model, id: string, choice: Choice): Message | 
 }
 
 /** Keys that keep their job on a question: reply, move between tasks and quit. A question with that many options is answered by typing. */
-export const NEVER_ANSWER = ["i", "j", "k", "q"];
+export const NEVER_ANSWER = ["i", "j", "k", "q", "x"];
 
 /**
  * The letters that answer a question, each with its option's text, read from the `a) ...` lines that end its summary.
