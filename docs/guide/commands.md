@@ -5,7 +5,8 @@
 | `ratchet` | Open the TUI |
 | `ratchet --demo [heavy] [halted\|spent\|reloading\|outdated]` | Open the TUI with sample tasks. Nothing runs. See [First run](getting-started.md) |
 | `ratchet init` | Write a starting `workflow.yaml` and `config.json`. `--lifecycle` writes the stages as a [`lifecycle:`](configuration.md#your-own-lifecycle) list. `--lifecycles` writes two [named lifecycles](configuration.md#several-lifecycles), `feature` and `bugfix`. `--force` overwrites |
-| `ratchet doctor` | Check git, the remote, `gh`, your agents, adapter versions, logins and config. Says which agent each role runs and which agents take pasted images. Exits 1 on a problem |
+| `ratchet doctor` | Check git, the remote, `gh`, your agents, adapter versions, logins and config. Prints only the warnings and failures, each with its fix. When all pass, one line: `✓ 14 checks passed`. Exits 1 on a failure. `--all` lists every check, passed ones too, grouped. See below |
+| `ratchet config` | Print the settings Ratchet will use, and where each came from. Changes nothing. See below |
 | `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued. `--lift` (or `--off`) undoes it, and they carry on |
 | `ratchet reset` | Remove task worktrees, local task branches and task state, after you confirm. `--yes` skips the question. See below |
 | `ratchet budget reset` | Count the run budget from now. See below |
@@ -15,6 +16,10 @@
 | `ratchet help` (or `--help`, `-h`) | Print the commands |
 
 There's also `ratchet hook pre-tool-use --owned <paths> --role <role>`. Ratchet's guard for Claude runs it. You never do.
+
+`ratchet doctor` is health only. A check that can fail is there: git, the remote, `gh`, logins, adapters, each role's probe, required checks and the config files. A line that only reports a value is in `ratchet config`.
+
+`ratchet config` prints what Ratchet will actually use, after the defaults, your autonomy level and both config files are merged. It groups it as Roles (each role's agent, model, effort and whether it takes pasted images), Autonomy (the level, then each switch it sets), Lifecycles, Merge policy, Commit format and Other settings (keep awake, MCP servers, workers, budgets, check timeouts and the like). Each value says where it came from: the default, the autonomy level, `.ratchet/workflow.yaml`, `.ratchet/config.json` or your personal `~/.config/ratchet/config.json`. Your personal file wins over the repo's. Whether an agent takes images needs a probe, so it starts each agent once. One that won't start reads `unknown`. If the config doesn't load, it prints the error and exits 1. It never writes a file and needs no running Ratchet.
 
 `ratchet reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local `ratchet/t*` branches, task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, the roadmap, the config and everything on the remote. It refuses while Ratchet runs in the repo.
 
