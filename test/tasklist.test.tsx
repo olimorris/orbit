@@ -29,7 +29,7 @@ async function setup(height: number) {
   /** The whole list, from the top, with nothing missing, blank or out of order. */
   const check = async () => {
     const want = titles.flatMap(([name, title]) =>
-      groups[name].length ? ["", `${title}  ${groups[name].length}${name === "finished" ? " · d to hide" : ""}`, ...groups[name].map((x) => x.id)] : []).slice(1);
+      groups[name].length ? ["", `${title}  ${groups[name].length}${name === "finished" ? " · d to hide" : ""}`, ...groups[name].flatMap((x) => [x.id, "  Title " + x.id])] : []).slice(1);
     const got = (await frame()).slice(0, want.length).map((l) => l.match(/^\S (T\d+)/)?.[1] ?? l);
     expect(got).toEqual(want);
   };
@@ -55,18 +55,18 @@ test("every header and row shows as tasks move between groups", async () => {
 });
 
 test("a list taller than the panel keeps its lines and scrolls to the selected task", async () => {
-  const t = await setup(8);
+  const t = await setup(14);
   const done = Array.from({ length: 12 }, (_, i) => "T" + (i + 1));
   t.move({ waiting: ["T30"], queued: ["T31"], finished: done });
   // The top of the list shows whole: no blank header, no skipped row.
-  const top = ["◆ Needs you  1", "◆ T30 title T30           ━◆··", "", "Queued  1", "◌ T31 title T31           ━◌··", "", "Done  12 · d to hide", "✓ T1  title T1            ━✓··"];
-  expect((await t.frame()).slice(0, 8)).toEqual(top);
+  const top = ["◆ Needs you  1", "◆ T30                     ━◆··", "  Title T30", "", "Queued  1", "◌ T31                     ━◌··", "  Title T31", "", "Done  12 · d to hide", "✓ T1                      ━✓··", "  Title T1", "✓ T2                      ━✓··", "  Title T2"];
+  expect((await t.frame()).slice(0, 13)).toEqual(top);
 
   t.select("T12");
-  expect((await t.frame())[7]).toBe("✓ T12 title T12           ━✓··");
+  expect((await t.frame()).join("\n")).toContain("✓ T12                     ━✓··\n  Title T12");
   // Back to the first task, its header comes back with it.
   t.select("T30");
-  expect((await t.frame()).slice(0, 8)).toEqual(top);
+  expect((await t.frame()).slice(0, 13)).toEqual(top);
   t.renderer.destroy();
 });
 
@@ -75,15 +75,15 @@ test("Running shows 6 and Queued 2, then +N more with the IDs that fit, and the 
   t.move({ running: Array.from({ length: 9 }, (_, i) => "T" + (i + 1)), queued: ["T20", "T21", "T22", "T23"] });
   let f = (await t.frame()).join("\n");
   expect(f).toContain("Running  9");
-  expect(f).toContain("T6  title T6");
+  expect(f).toContain("  Title T6");
   expect(f).toContain("+ 3 more T7 T8 T9");
   expect(f).toContain("+ 2 more T22 T23");
-  expect(f).not.toContain("T22 title");
+  expect(f).not.toContain("  Title T22");
   // T9 is past the cap: it takes the sixth place, so its row shows.
   t.select("T9");
   f = (await t.frame()).join("\n");
-  expect(f).toContain("T9  title T9");
-  expect(f).not.toContain("T6  title");
+  expect(f).toContain("  Title T9");
+  expect(f).not.toContain("  Title T6");
   expect(f).toContain("+ 3 more T6 T7 T8");
   t.renderer.destroy();
 });

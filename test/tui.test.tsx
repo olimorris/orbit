@@ -977,14 +977,14 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
   expect(rail).not.toContain("Queued");
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
-  expect(rail).toMatch(/◆ T3 +ACP session wrapper +━━◆·/);
-  expect(rail).toMatch(/■ T6 +Key bar and modes +━■··/);
+  expect(rail).toMatch(/◆ T3 +━━◆· *\n  ACP session wrapper/);
+  expect(rail).toMatch(/■ T6 +━■·· *\n  Key bar and modes/);
   // A working task in its spec stage shows the plain mark, not the spinner.
   // Only the header spins: a working row is a still ▸, with its stage under it.
-  expect(rail).toMatch(/▸ T7 +Task drawer +▸··· *\n  spec/);
+  expect(rail).toMatch(/▸ T7 +▸··· *\n  Task drawer *\n  spec/);
   // A task that needs you says what it wants on a second dim line.
-  expect(rail).toMatch(/T3 .*\n +review ready/);
-  expect(rail).toMatch(/T6 .*\n +blocked/);
+  expect(rail).toMatch(/T3 .*\n.*\n +review ready/);
+  expect(rail).toMatch(/T6 .*\n.*\n +blocked/);
   // Done is folded: T1 has no row until d.
   expect(rail).not.toContain("T1 ");
 });
@@ -996,7 +996,7 @@ test("d shows the Done rows in the rail, with a track that ends in ✓", async (
   await settle(t);
   const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
   expect(rail).toContain("Done  1 · d to hide");
-  expect(rail).toMatch(/✓ T1 +Parse workflow.yaml +━━━✓/);
+  expect(rail).toMatch(/✓ T1 +━━━✓ *\n  Parse workflow.yaml/);
   t.mockInput.pressKey("d");
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("Parse workflow.yaml");
@@ -1012,12 +1012,13 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
   await settle(t);
   const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
   expect(rail).toContain("Running  8");
-  expect(rail).toContain("T26 Title T26");
-  expect(rail).not.toContain("T27 Title T27");
+  expect(rail).toContain("T26 ");
+  expect(rail).toContain("Title T26");
+  expect(rail).not.toContain("Title T27");
   expect(rail).toMatch(/\+ 2 more T27 T28/);
   expect(rail).toContain("Queued  3");
   // T20 isn't a task here, so only T21 holds T31 back.
-  expect(rail).toMatch(/T31 +Title T31 +━◌·· *\n +waits on T21/);
+  expect(rail).toMatch(/T31 +━◌·· *\n  Title T31 *\n +waits on T21/);
   expect(rail).not.toContain("Title T33");
   expect(rail).toMatch(/\+ 1 more T33/);
 });
@@ -1031,10 +1032,10 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T2 .*\n  review · #147 *\n/);
-  expect(rail()).toMatch(/T3 .*\n  review ready · #148 *\n/);
+  expect(rail()).toMatch(/T2 .*\n.*\n  review · #147 *\n/);
+  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · #148 *\n/);
   // No trailing number, no suffix.
-  expect(rail()).toMatch(/T4 .*\n  review *\n/);
+  expect(rail()).toMatch(/T4 .*\n.*\n  review *\n/);
 
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Ratchet", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
@@ -1141,7 +1142,7 @@ test("clicking Chat or Tasks in the header moves between them", async () => {
 
 test("clicking a task opens it", async () => {
   const t = await setup(130);
-  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("Lifecycle track"));
+  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("T5 "));
   const col = t.captureCharFrame().split("\n")[row]!.indexOf("T5");
   await t.mockMouse.click(col, row);
   await settle(t);
@@ -1460,8 +1461,8 @@ test("a thread with unread events opens with the new marker at the top on a clic
   t.model.openThread("T6");
   await settle(t);
   const rows = t.captureCharFrame().split("\n");
-  const row = rows.findIndex((l) => /T3 +ACP/.test(l));
-  await t.mockMouse.click(rows[row]!.search(/T3 +ACP/), row);
+  const row = rows.findIndex((l) => /│ \S T3 /.test(l));
+  await t.mockMouse.click(rows[row]!.search(/T3 /), row);
   await settle(t);
   await settle(t);
   atMarker(t);
@@ -1524,10 +1525,12 @@ test("a wide-character task title in the Tasks list stays inside its row", async
   t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
   await toTasks(t);
   await settle(t);
-  const row = t.captureCharFrame().split("\n").find((l) => /│ \S T1 /.test(l))!;
-  const list = row.slice(row.indexOf("│") >= 0 ? row.indexOf("│") : 0);
-  expect(Bun.stringWidth(row)).toBeLessThanOrEqual(100);
-  expect(list).toContain("…");
+  const lines = t.captureCharFrame().split("\n");
+  const at = lines.findIndex((l) => /│ \S T1 /.test(l));
+  expect(Bun.stringWidth(lines[at]!)).toBeLessThanOrEqual(100);
+  // The title is alone on line 2: cut with …, inside the row.
+  expect(Bun.stringWidth(lines[at + 1]!)).toBeLessThanOrEqual(100);
+  expect(lines[at + 1]).toContain("…");
 });
 
 test("clip never splits a grapheme such as a flag or a family emoji", async () => {
@@ -2134,15 +2137,15 @@ const doneSetup = async () => {
 test("done and dropped tasks fold into their header, and d shows and folds them", async () => {
   const t = await doneSetup();
   expect(t.captureCharFrame()).toContain("Done  2 · d to show");
-  expect(t.captureCharFrame()).not.toContain("task T1");
-  expect(t.captureCharFrame()).not.toContain("task T4");
+  expect(t.captureCharFrame()).not.toContain("Task T1");
+  expect(t.captureCharFrame()).not.toContain("Task T4");
   await t.press("d");
   expect(t.captureCharFrame()).toContain("Done  2 · d to hide");
-  expect(t.captureCharFrame()).toContain("task T1");
-  expect(t.captureCharFrame()).toContain("task T4");
+  expect(t.captureCharFrame()).toContain("Task T1");
+  expect(t.captureCharFrame()).toContain("Task T4");
   await t.press("d");
   expect(t.captureCharFrame()).toContain("Done  2 · d to show");
-  expect(t.captureCharFrame()).not.toContain("task T1");
+  expect(t.captureCharFrame()).not.toContain("Task T1");
 });
 
 test("d in a reply types a d", async () => {
@@ -3261,4 +3264,40 @@ test("the breakdown names an 8-stage task's rows by stage, and keeps tokens unde
   expect(rows.map((r) => [r.step, r.kind])).toEqual([["spec", "spec"], ["threat-model", "report"], ["notes", "report"], ["security", "review"], ["total", undefined]]);
   expect(breakdownRows({ tokens: { implement: x, design: x, research: x, spec: x } }).map((r) => [r.step, r.kind]))
     .toEqual([["spec", "spec"], ["research", "report"], ["design", "report"], ["implement", "build"], ["total", undefined]]);
+});
+
+test("the rail puts the series prefix beside the track and the rest of the title on its own line", async () => {
+  for (const [width, offset] of [[130, 96], [100, 74]] as const) {
+    const model = createModel();
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+    const mk = (id: string, title: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title, stage: "build", status, owned: [], ...extra });
+    const long = "x".repeat(80);
+    model.setTasks([
+      mk("T184", "Lifecycles 5: turn on lifecycles", "working"),
+      mk("T185", "no series here, just a title", "queued", { after: ["T184"] }),
+      mk("T186", "Series 2: " + long, "working", { pr: "https://github.com/o/r/pull/9" }),
+    ]);
+    await settle(t);
+    const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
+    const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
+    // 1: prefix on the ID line beside the track, the rest alone below.
+    expect(rail[at("T184")]).toMatch(/^▸ T184 Lifecycles 5: +━▸··/);
+    expect(rail[at("T184") + 1]!.trimEnd()).toBe("  Turn on lifecycles");
+    // 2: no prefix, the ID and track on line 1 and the whole title below, capitalised.
+    expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌··/);
+    expect(rail[at("T185") + 1]).toMatch(/^  No series here, just a title|^  No series here/);
+    // 3: a long title ends in …, and the ID and track stay whole.
+    expect(rail[at("T186")]).toMatch(/^▸ T186 Series 2: +━▸··/);
+    expect(rail[at("T186") + 1]).toMatch(/^  Xxxx|^  xxx/);
+    expect(rail[at("T186") + 1]).toContain("…");
+    // 4: the status line is line 3, only on the wide rail.
+    if (width >= 120) {
+      expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
+      expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
+      expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · #9");
+    } else {
+      expect(rail[at("T184") + 2]!.trim()).not.toBe("build");
+    }
+    t.renderer.destroy();
+  }
 });
