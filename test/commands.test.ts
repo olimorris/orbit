@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
+import { configReport } from "../src/commands/config.ts";
 import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
 import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
@@ -135,7 +136,8 @@ test("doctor says per agent whether it takes pasted images, and a missing capabi
   const dir = await repo();
   const probe = (images: boolean) => async () => ({ options: [{ id: "effort", values: ["low"] }], images });
   const line = async (images: boolean) => (await doctor(dir, { required: async () => ["ci"] }, probe(images), offline)).filter((c) => c.label.startsWith("Images"));
-  expect(await line(true)).toMatchObject([{ ok: true, label: "Images (claude)", detail: "takes pasted images" }]);
+  // An agent that takes images is no check to print.
+  expect(await line(true)).toEqual([]);
   const without = await line(false);
   expect(without).toMatchObject([{ ok: "warn", label: "Images (claude)", detail: "can't take pasted images" }]);
   expect(formatChecks(without, { colour: false, repo: dir })).toContain("No problems, 1 warning");
@@ -236,11 +238,12 @@ test("ratchet init --lifecycles won't overwrite without --force, and --help list
   expect((await $`${process.execPath} ${cli} --help`.quiet().text())).toContain("--lifecycles");
 });
 
-test("doctor prints a sample commit message, and names a bad commits: line", async () => {
+test("config prints a sample commit message, and doctor names a bad commits: line", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
-  expect((await doctor(dir)).find((c) => c.label === "Commits")?.detail).toBe("e.g. feat(tui): add a --json flag");
+  const shown = await configReport(dir, undefined, join(dir, "home"));
+  expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".ratchet/workflow.yaml" });
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{oops}'\n");
   const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
   expect(bad).toContain("unknown placeholder {oops}");

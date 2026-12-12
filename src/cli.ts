@@ -27,7 +27,8 @@ Usage:
   ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites).
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
                      --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
-  ratchet doctor     Check git, gh, Claude's login and the config
+  ratchet doctor     Check git, gh, the agents' logins and the config. Prints only what's wrong (--all lists every check)
+  ratchet config     Print the settings Ratchet will use, and where each came from
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
   ratchet budget reset
                      Count the run budget (budget.run) from now. Keeps the token history
@@ -76,8 +77,19 @@ if (cmd === "doctor") {
   const checks = await doctor(process.cwd(), undefined, (agent) => probeAgent(agent, process.cwd()));
   const home = process.env.HOME ?? "";
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
-  console.log(formatChecks(checks, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo }));
+  console.log(formatChecks(checks, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, all: rest.includes("--all") }));
   process.exit(checks.some((c) => c.ok === false) ? 1 : 0);
+}
+
+if (cmd === "config") {
+  const { configReport, formatConfig } = await import("./commands/config.ts");
+  const { probeAgent } = await import("./acp/session.ts");
+  const r = await configReport(process.cwd(), (agent) => probeAgent(agent, process.cwd()));
+  if (!r.ok) { console.error(r.error); process.exit(1); }
+  const home = process.env.HOME ?? "";
+  const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
+  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo }));
+  process.exit(0);
 }
 
 if (cmd === "reset") {

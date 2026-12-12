@@ -326,7 +326,7 @@ test("each reviewNits value puts its own rule into the orchestrator's prompt", a
   expect(options.instructions).toContain(rules.roadmap);
 });
 
-test("doctor lists each role's agent, model and effort, and fails a Codex that offers no mode", async () => {
+test("doctor probes each role, and fails a Codex that offers no mode", async () => {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-x\n    effort: high\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: claude\n        effort: ultra\n");
   const good = { id: "mode", values: ["read-only", "workspace-write", "agent"] };
@@ -336,13 +336,16 @@ test("doctor lists each role's agent, model and effort, and fails a Codex that o
   const find = (checks: Awaited<ReturnType<typeof doctor>>, label: string) => checks.find((c) => c.label === label)!;
   let checks = await doctor(dir, undefined, probe(true));
   expect(find(checks, "Spec agent")).toMatchObject({ ok: true });
-  expect(find(checks, "Spec agent").detail).toContain("codex gpt-x, effort high");
+  // A role that passes its probe doesn't repeat its settings. `ratchet config` shows those.
+  expect(find(checks, "Spec agent").detail).not.toContain("gpt-x");
   expect(find(checks, "Spec agent").detail).toContain("sandbox mode read-only");
   expect(find(checks, "Implement").detail).toContain("sandbox mode workspace-write");
   expect(find(checks, "Orchestrator").detail).toContain("claude");
   // A reviewer on Claude with an effort Claude doesn't offer.
   expect(find(checks, "Reviewer 1").ok).toBe(false);
   expect(find(checks, "Reviewer 1").fix).toContain("Its efforts: low, high");
+  // A failing role names what it asked for.
+  expect(find(checks, "Reviewer 1").detail).toContain("effort ultra");
   checks = await doctor(dir, undefined, probe(false));
   expect(find(checks, "Spec agent").ok).toBe(false);
   expect(find(checks, "Spec agent").fix).toContain("no mode option");

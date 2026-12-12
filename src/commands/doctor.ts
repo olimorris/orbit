@@ -4,11 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { defaultBranch, originProblem, taskMessage } from "../tasks/git.ts";
+import { defaultBranch, originProblem } from "../tasks/git.ts";
 import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
-import { autonomyOf, isAutonomy } from "../config/autonomy.ts";
-import { isKind } from "../config/lifecycle.ts";
-import { checkConfig, commitsOf, commitsProblems, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -24,40 +22,42 @@ const run: Exec = async (cmd, cwd) => {
 /** Starts an agent far enough to read the config options it offers. `ratchet doctor` passes the real one, tests pass a fake. */
 export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
-type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write" };
+/** at: where the role is written in workflow.yaml, as a path. A `lifecycle:` list is read by `ratchet config` from the same path under stages. */
+export type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write"; at?: (string | number)[] };
 
 /** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
 function stageRoles(lifecycle: string, stages: Stage[]): Role[] {
-  return stages.flatMap((s): Role[] => {
+  return stages.flatMap((s, n): Role[] => {
     if (s.kind === "merge") return [];
-    const role = (label: string, ref: AgentRef, access: Role["access"] = "read-only"): Role =>
-      ({ label: `${lifecycle}: ${label}${s.kind === "report" || s.name === s.kind ? "" : ` (${s.name})`}`, ref, access });
+    const base = ["lifecycles", lifecycle, "stages", n];
+    const role = (label: string, ref: AgentRef, access: Role["access"] = "read-only", sub: (string | number)[] = []): Role =>
+      ({ label: `${lifecycle}: ${label}${s.kind === "report" || s.name === s.kind ? "" : ` (${s.name})`}`, ref, access, at: [...base, ...sub] });
     if (s.kind === "build") return [
       role("Implement", s, "workspace-write"),
-      ...(s.escalate ? [role("Escalate", s.escalate, "workspace-write")] : []),
+      ...(s.escalate ? [role("Escalate", s.escalate, "workspace-write", ["escalate"])] : []),
     ];
     if (s.kind === "review") return [
-      ...s.reviewers.map((ref, i) => role(`Reviewer ${i + 1}`, ref)),
-      ...(s.fallback ? [role("Review fallback", s.fallback)] : []),
+      ...s.reviewers.map((ref, i) => role(`Reviewer ${i + 1}`, ref, "read-only", ["reviewers", i])),
+      ...(s.fallback ? [role("Review fallback", s.fallback, "read-only", ["fallback"])] : []),
     ];
     return [role(s.kind === "spec" ? "Spec agent" : s.name.charAt(0).toUpperCase() + s.name.slice(1), s)];
   });
 }
 
 /** Every role a run starts an agent for, with what it may do to the files. */
-function rolesOf(w: Workflow, s: Settings): Role[] {
-  const orchestrator: Role = { label: "Orchestrator", ref: s.orchestrator, access: "read-only" };
+export function rolesOf(w: Workflow, s: Settings): Role[] {
+  const orchestrator: Role = { label: "Orchestrator", ref: s.orchestrator, access: "read-only", at: ["orchestrator"] };
   const named = Object.entries(w.lifecycles ?? {}).flatMap(([name, l]) => stageRoles(name, l.stages));
   if (named.length) return [orchestrator, ...named];
   return [
     orchestrator,
-    { label: "Spec agent", ref: w.spec, access: "read-only" },
-    ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const }] : []),
-    ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const }] : []),
-    { label: "Implement", ref: w.implement, access: "workspace-write" },
-    ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const }] : []),
-    ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const })),
-    ...(w.reviewFallback ? [{ label: "Review fallback", ref: w.reviewFallback, access: "read-only" as const }] : []),
+    { label: "Spec agent", ref: w.spec, access: "read-only", at: ["stages", "spec"] },
+    ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const, at: ["stages", "build", "research"] }] : []),
+    ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const, at: ["stages", "build", "design"] }] : []),
+    { label: "Implement", ref: w.implement, access: "workspace-write", at: ["stages", "build", "implement"] },
+    ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const, at: ["stages", "build", "implement", "escalate"] }] : []),
+    ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const, at: ["stages", "review", "reviewers", i] })),
+    ...(w.reviewFallback ? [{ label: "Review fallback", ref: w.reviewFallback, access: "read-only" as const, at: ["stages", "review", "fallback"] }] : []),
   ];
 }
 
@@ -129,7 +129,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     for (const { label, ref, access } of roles) {
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
       const offered = found.get(ref.agent);
-      if (!probe) { add(true, label, `${shown} · not probed`); continue; }
+      // Which agent, model and effort a role has is `ratchet config`'s. Here a role is a probe that passes or fails.
+      if (!probe) continue;
       if (offered instanceof Error) { add("warn", label, `${shown} · couldn't start ${ref.agent} to check it`, offered.message.split("\n")[0]); continue; }
       const values = (id: string) => offered?.find((o) => o.id === id)?.values;
       const problems: string[] = [];
@@ -147,13 +148,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
         else if (!efforts.includes(ref.effort)) problems.push(`It doesn't offer the effort ${ref.effort}. Its efforts: ${efforts.join(", ")}.`);
       }
       const kept = ref.agent === "codex" ? `sandbox mode ${access}` : "Ratchet's hook";
-      add(!problems.length, label, `${shown} · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
+      add(!problems.length, label, problems.length ? shown : `${ref.agent} starts and offers what the role needs · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
     }
     // Whether the orchestrator keeps its agent's own MCP servers. An agent that can't never starts with the setting on.
     if (orchestrator && isAgent(orchestrator.agent)) {
       const on = orchestrator.agentMcpServers === true;
       const ok = !on || keepsAgentMcp(orchestrator.agent);
-      add(ok, "Agent MCP", `${on ? "on" : "off"} · the orchestrator keeping its agent's own MCP servers`,
+      add(ok, "Agent MCP", ok ? "the orchestrator can keep its agent's own MCP servers" : "on · the orchestrator can't keep its agent's own MCP servers",
         ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
     }
     // Ratchet's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
@@ -164,17 +165,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     }
     // Pasted images go to the orchestrator and the spec agent. An agent that can't take them is a warning: messages with images are refused, the rest works.
     for (const [kind, takes] of images) {
-      if (takes) add(true, `Images (${kind})`, "takes pasted images");
-      else add("warn", `Images (${kind})`, "can't take pasted images", `Messages with an [Image N] to ${kind} are refused. Text messages work as before.`);
+      if (!takes) add("warn", `Images (${kind})`, "can't take pasted images", `Messages with an [Image N] to ${kind} are refused. Text messages work as before.`);
     }
   }
 
   group = "Config";
-  if (keepAwake !== undefined) {
-    const unable = keepAwake && !awake;
-    add(unable ? "warn" : true, "Keep awake", !keepAwake ? "off · the machine may sleep while a task works" : unable ? "on · Ratchet can't keep this machine awake" : "on · keeping the Mac awake while a task works",
-      unable ? "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep." : undefined);
-  }
+  if (keepAwake && !awake) add("warn", "Keep awake", "on · Ratchet can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
   let y: any = {};
@@ -198,81 +194,36 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Ratchet won't launch until this is fixed.");
   for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `Claude and Codex can do any job. Not ${p.agent}.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
-  if (!invalid && !commitsProblems(y.commits).length) {
-    const commits = commitsOf(y.commits);
-    add(true, "Commits", `e.g. ${taskMessage({ id: "T7", title: "Series 2: add a --json flag", ...(commits.scopes[0] ? { scope: commits.scopes[0] } : {}) }, commits)}`);
-  }
   const cfg = Bun.file(join(repo, ".ratchet/config.json"));
   if (await cfg.exists()) {
     try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }
     catch (e) { add(false, "Settings", ".ratchet/config.json isn't valid JSON", String(e instanceof Error ? e.message : e)); }
   }
-  // A bad autonomy or lifecycle is a ✗ line above. The switches below would only guess at a level that didn't load.
-  if (!invalid && !problems.lifecycle.length) await autonomyLines(repo, home, y, add);
+  // A merge: block that can't be read turns merging off.
+  if (!invalid && !problems.lifecycle.length) {
+    const off = await loadWorkflow(repo, home).then((w) => w.merge.problem).catch(() => undefined);
+    if (off) add("warn", "merge", off, "Merging is off until this is fixed.");
+  }
   return checks;
 }
 
-const TEAM_CONFIG = ".ratchet/config.json", MY_CONFIG = "~/.config/ratchet/config.json";
-
-/** The autonomy level and where it came from, then each switch the level sets, with its value and its source (ADR 0024). */
-async function autonomyLines(repo: string, home: string, y: any, add: (ok: Check["ok"], label: string, detail: string, fix?: string) => void) {
-  const json = async (path: string): Promise<any> => { const t = await Bun.file(path).text().catch(() => ""); return t ? (JSON.parse(t) ?? {}) : {}; };
-  let team: any, mine: any, w: Workflow, settings: Settings;
-  try {
-    team = await json(join(repo, TEAM_CONFIG));
-    mine = await json(join(home, ".config/ratchet/config.json"));
-    w = await loadWorkflow(repo, home);
-    settings = await loadSettings(repo, home);
-  } catch { return; }
-  const raw = mine.autonomy ?? team.autonomy;
-  if (raw !== undefined && raw !== null && !isAutonomy(raw)) return;
-  const level = autonomyOf(team, mine);
-  const levelSource = `autonomy ${level}`;
-  const from = raw === undefined || raw === null ? "the default" : mine.autonomy !== undefined && mine.autonomy !== null ? MY_CONFIG : TEAM_CONFIG;
-  add(true, "Autonomy", `${level} · from ${from}`);
-  const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
-  const line = (label: string, value: unknown, written: string | undefined) => {
-    const shown = Array.isArray(value) ? (value.length ? JSON.stringify(value) : "none") : value === undefined ? "no limit" : String(value);
-    add(true, label, `${shown} · ${written ?? levelSource}`);
-  };
-
-  // advance, one per stage. A written lifecycle: names advance on any stage. stages: names it on the spec only.
-  const written = Array.isArray(y.lifecycle) ? y.lifecycle.filter((s: any) => isKind(s?.kind)) : undefined;
-  w.lifecycle.forEach((s, i) => {
-    if (s.kind === "merge") return;
-    const own = written ? written[i]?.advance !== undefined : s.kind === "spec" && y.stages?.spec?.advance !== undefined;
-    line(`${s.name} advance`, s.advance ?? "approve", own ? ".ratchet/workflow.yaml" : undefined);
-  });
-
-  // merge, key by key.
-  if (w.merge.problem) add("warn", "merge", w.merge.problem, "Merging is off until this is fixed.");
-  else {
-    const entry = written ? written.find((s: any) => s.kind === "merge") : y.stages?.merge ?? y.merge;
-    const own = obj(entry);
-    for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required", "withoutChecks", "checkRetries"] as const) {
-      const value = key === "required" ? (w.merge.required ?? "GitHub's required checks") : w.merge[key];
-      // maxRisk written empty is none, the level's value never.
-      line(`merge.${key}`, value, key in own && (own[key] !== undefined || key === "maxRisk") ? ".ratchet/workflow.yaml" : undefined);
-    }
-  }
-
-  // orchestrator switches come from the config files, the personal one winning.
-  for (const key of ["foundIssues", "reviewNits"] as const) {
-    const file = mine.orchestrator?.[key] !== undefined ? MY_CONFIG : team.orchestrator?.[key] !== undefined ? TEAM_CONFIG : undefined;
-    line(`orchestrator.${key}`, settings.orchestrator[key], file);
-  }
-  line("owned.autoWiden", w.owned.autoWiden, y.owned?.autoWiden !== undefined ? ".ratchet/workflow.yaml" : undefined);
-}
-
-/** Prints like other CLIs' doctors: grouped checks, coloured marks, a fix under anything wrong, then a summary. */
-export function formatChecks(checks: Check[], opts: { colour: boolean; repo: string }): string {
+/**
+ * Prints like other CLIs' doctors: coloured marks, a fix under anything wrong, then a summary. Only the warnings and failures
+ * are listed, or with `all` every check, grouped. With nothing wrong it's one line.
+ */
+export function formatChecks(checks: Check[], opts: { colour: boolean; repo: string; all?: boolean }): string {
   const c = (code: number, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
   const green = (s: string) => c(32, s), yellow = (s: string) => c(33, s), red = (s: string) => c(31, s), dim = (s: string) => c(2, s), bold = (s: string) => c(1, s);
   const mark = (k: Check) => (k.ok === true ? green("✓") : k.ok === "warn" ? yellow("!") : red("✗"));
-  const width = Math.max(...checks.map((k) => k.label.length)) + 2;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const problems = checks.filter((k) => k.ok === false).length;
+  const warnings = checks.filter((k) => k.ok === "warn").length;
+  if (!problems && !warnings && !opts.all) return green(`✓ ${plural(checks.length, "check")} passed`);
+  const shown = opts.all ? checks : checks.filter((k) => k.ok !== true);
+  const width = Math.max(...shown.map((k) => k.label.length)) + 2;
   const lines = [`${bold("Ratchet doctor")} ${dim(opts.repo)}`];
   for (const group of ["Repo", "Agents", "Config"] as const) {
-    const inGroup = checks.filter((k) => k.group === group);
+    const inGroup = shown.filter((k) => k.group === group);
     if (!inGroup.length) continue;
     lines.push("", bold(group));
     for (const k of inGroup) {
@@ -280,9 +231,6 @@ export function formatChecks(checks: Check[], opts: { colour: boolean; repo: str
       if (k.fix) lines.push(`    ${" ".repeat(width)}${k.ok === "warn" ? yellow("→") : red("→")} ${k.fix}`);
     }
   }
-  const problems = checks.filter((k) => k.ok === false).length;
-  const warnings = checks.filter((k) => k.ok === "warn").length;
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   lines.push("", problems ? red(`✗ ${plural(problems, "problem")}${warnings ? ", " + plural(warnings, "warning") : ""}. Fix the problems before running Ratchet.`)
     : warnings ? yellow(`! No problems, ${plural(warnings, "warning")}. Ratchet will run.`)
     : green("✓ No problems. Ratchet is ready."));

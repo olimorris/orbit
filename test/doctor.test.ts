@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { doctor } from "../src/commands/doctor.ts";
+import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-doctor-"));
@@ -26,11 +26,12 @@ test("doctor checks the review fallback like any reviewer", async () => {
   try {
     const good = await check("    fallback:\n      agent: codex\n      model: gpt-x\n      effort: high\n");
     expect(good).toMatchObject({ ok: true, group: "Agents" });
-    expect(good!.detail).toContain("codex gpt-x, effort high");
+    expect(good!.detail).not.toContain("gpt-x");
     expect(good!.detail).toContain("read-only, kept by sandbox mode read-only");
 
     const bad = await check("    fallback:\n      agent: codex\n      model: gpt-y\n      effort: ultra\n");
     expect(bad!.ok).toBe(false);
+    expect(bad!.detail).toContain("codex gpt-y, effort ultra");
     expect(bad!.fix).toContain("It doesn't offer the model gpt-y. Its models: gpt-x.");
     expect(bad!.fix).toContain("It doesn't offer the effort ultra. Its efforts: low, high.");
 
@@ -40,26 +41,27 @@ test("doctor checks the review fallback like any reviewer", async () => {
   }
 });
 
-test("doctor says whether the orchestrator keeps its agent's own MCP servers", async () => {
+test("doctor keeps the Agent MCP check, which passes while every agent can keep its MCP servers", async () => {
   const dir = await tempRepo();
   const line = async () => (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).find((c) => c.label === "Agent MCP");
   try {
-    expect(await line()).toMatchObject({ ok: true, group: "Agents", detail: expect.stringMatching(/^off /) });
+    expect(await line()).toMatchObject({ ok: true, group: "Agents" });
     await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
-    expect(await line()).toMatchObject({ ok: true, group: "Agents", detail: expect.stringMatching(/^on /) });
+    expect(await line()).toMatchObject({ ok: true });
+    // Every agent Ratchet runs keeps them today, so the line never fails.
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("doctor says whether keep-awake is on, off or unsupported here", async () => {
+test("doctor prints keep-awake only when the machine can't keep awake", async () => {
   const dir = await tempRepo();
   const line = async (able: boolean) => (await doctor(dir, undefined, probe, undefined, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
   try {
-    expect(await line(true)).toEqual([expect.objectContaining({ ok: true, group: "Config", detail: expect.stringMatching(/^on /) })]);
+    expect(await line(true)).toEqual([]);
     expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Ratchet can't keep this machine awake" })]);
     await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
-    for (const able of [true, false]) expect(await line(able)).toEqual([expect.objectContaining({ ok: true, detail: "off · the machine may sleep while a task works" })]);
+    for (const able of [true, false]) expect(await line(able)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -144,68 +146,63 @@ lifecycles:
   }
 });
 
-/** The autonomy lines doctor prints, by label. */
-async function autonomyLines(files: { team?: unknown; mine?: unknown; workflow?: string }) {
+test("doctor no longer prints the autonomy level or its switches", async () => {
   const dir = await tempRepo();
   try {
-    if (files.team) await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(files.team));
-    if (files.mine) await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify(files.mine));
-    if (files.workflow) await Bun.write(join(dir, ".ratchet/workflow.yaml"), files.workflow);
+    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-off" }));
     const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
-    const by = (label: string) => checks.find((c) => c.label === label)?.detail;
-    return { checks, by };
+    expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge.") || c.label.endsWith("advance") || c.label.startsWith("orchestrator."))).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-test("doctor prints balanced from the default, and every switch sourced from the level", async () => {
-  const { by } = await autonomyLines({});
-  expect(by("Autonomy")).toBe("balanced · from the default");
-  expect(by("spec advance")).toBe("approve · autonomy balanced");
-  expect(by("build advance")).toBe("auto · autonomy balanced");
-  expect(by("review advance")).toBe("auto · autonomy balanced");
-  expect(by("merge.maxRisk")).toBe("none · autonomy balanced");
-  expect(by("merge.maxLines")).toBe("no limit · autonomy balanced");
-  expect(by("merge.perRun")).toBe("3 · autonomy balanced");
-  expect(by("merge.required")).toBe("GitHub's required checks · autonomy balanced");
-  expect(by("orchestrator.foundIssues")).toBe("roadmap · autonomy balanced");
-  expect(by("orchestrator.reviewNits")).toBe("roadmap · autonomy balanced");
-  expect(by("owned.autoWiden")).toBe("none · autonomy balanced");
-});
-
-test("doctor sources a written switch from its file and the rest from the level", async () => {
-  const { by } = await autonomyLines({ team: { autonomy: "hands-off", orchestrator: { reviewNits: "ignore" } }, workflow: "stages:\n  merge:\n    maxRisk: none\n" });
-  expect(by("Autonomy")).toBe("hands-off · from .ratchet/config.json");
-  expect(by("merge.maxRisk")).toBe("none · .ratchet/workflow.yaml");
-  expect(by("merge.maxLines")).toBe("400 · autonomy hands-off");
-  expect(by("spec advance")).toBe("delegate · autonomy hands-off");
-  expect(by("orchestrator.foundIssues")).toBe("task · autonomy hands-off");
-  expect(by("orchestrator.reviewNits")).toBe("ignore · .ratchet/config.json");
-  expect(by("owned.autoWiden")).toBe('["test/**","README.md"] · autonomy hands-off');
-});
-
-test("doctor names a written advance, per stage under a lifecycle", async () => {
-  const { by } = await autonomyLines({ workflow: "lifecycle:\n  - kind: spec\n    advance: auto\n  - kind: build\n  - kind: merge\n    maxLines: 9\n" });
-  expect(by("spec advance")).toBe("auto · .ratchet/workflow.yaml");
-  expect(by("build advance")).toBe("auto · autonomy balanced");
-  expect(by("merge.maxLines")).toBe("9 · .ratchet/workflow.yaml");
-  expect(by("merge.perRun")).toBe("3 · autonomy balanced");
-});
-
-test("doctor shows the personal autonomy and names it as the source", async () => {
-  const { by } = await autonomyLines({ team: { autonomy: "hands-off" }, mine: { autonomy: "hands-on" } });
-  expect(by("Autonomy")).toBe("hands-on · from ~/.config/ratchet/config.json");
-  expect(by("orchestrator.foundIssues")).toBe("ask · autonomy hands-on");
-  expect(by("build advance")).toBe("approve · autonomy hands-on");
 });
 
 test("doctor fails a bad autonomy naming its file, and prints no switches", async () => {
-  const { checks } = await autonomyLines({ team: { autonomy: "hands-on" }, mine: { autonomy: "loose" } });
-  const bad = checks.filter((c) => c.ok === false && c.detail.includes("autonomy"));
-  expect(bad).toHaveLength(1);
-  expect(bad[0]!.detail).toContain("~/.config/ratchet/config.json");
-  expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge."))).toBe(false);
+  const dir = await tempRepo();
+  try {
+    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-on" }));
+    await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify({ autonomy: "loose" }));
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const bad = checks.filter((c) => c.ok === false && c.detail.includes("autonomy"));
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.detail).toContain("~/.config/ratchet/config.json");
+    expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge."))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor prints one line when everything passes, and only the problems otherwise", () => {
+  const ok = (label: string): Check => ({ ok: true, label, detail: "fine", group: "Repo" });
+  const healthy = [ok("Git"), ok("Remote"), ok("gh")];
+  expect(formatChecks(healthy, { colour: false, repo: "~/x" })).toBe("✓ 3 checks passed");
+  expect(formatChecks([ok("Git")], { colour: false, repo: "~/x" })).toBe("✓ 1 check passed");
+
+  const warned = [...healthy, { ok: "warn", label: "Codex", detail: "no login", fix: "Run codex login.", group: "Agents" } as Check];
+  const out = formatChecks(warned, { colour: false, repo: "~/x" });
+  expect(out).toContain("Codex");
+  expect(out).toContain("→ Run codex login.");
+  expect(out).toContain("No problems, 1 warning");
+  expect(out).not.toContain("Git");
+  expect(out).not.toContain("Remote");
+
+  const failed = formatChecks([...warned, { ok: false, label: "Claude", detail: "not logged in", fix: "Log in.", group: "Agents" }], { colour: false, repo: "~/x" });
+  expect(failed).toMatch(/Claude.*\n.*→ Log in\./);
+  expect(failed).toContain("1 problem, 1 warning");
+  expect(failed).not.toContain("Git");
+});
+
+test("doctor --all lists every check, passed ones too, grouped", () => {
+  const checks: Check[] = [
+    { ok: true, label: "Git", detail: "repo has commits", group: "Repo" },
+    { ok: true, label: "Claude", detail: "logged in", group: "Agents" },
+    { ok: "warn", label: "Codex", detail: "no login", fix: "Run codex login.", group: "Agents" },
+  ];
+  const out = formatChecks(checks, { colour: false, repo: "~/x", all: true });
+  for (const part of ["Repo", "Agents", "Git", "repo has commits", "Claude", "logged in", "Codex"]) expect(out).toContain(part);
+  expect(out).toContain("No problems, 1 warning");
+  // Healthy, --all still lists the checks.
+  expect(formatChecks(checks.slice(0, 2), { colour: false, repo: "~/x", all: true })).toContain("✓ No problems. Ratchet is ready.");
 });
 
 test("doctor fails an agent without MCP over http, warns for one without stdio, and passes one with both", async () => {
