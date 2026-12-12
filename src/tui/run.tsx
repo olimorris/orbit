@@ -109,8 +109,12 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   ), renderer);
 }
 
-/** The autonomy level now, read from the config files, as the runtime reads it when it routes a reply. */
+/** The autonomy level, read from the config files as the runtime reads it when it routes a reply. Kept for a second, so drawing never reads files on every frame. */
+let autonomySeen: { at: number; level: ReturnType<typeof autonomyOf> } | undefined;
 function autonomyNow(cwd: string) {
+  if (autonomySeen && Date.now() - autonomySeen.at < 1000) return autonomySeen.level;
   const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-  return autonomyOf(read(join(cwd, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+  const level = autonomyOf(read(join(cwd, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+  autonomySeen = { at: Date.now(), level };
+  return level;
 }
