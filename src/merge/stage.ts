@@ -11,7 +11,7 @@ import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
 import type { Reload } from "../tasks/reload.ts";
 import type { GateEvidence, Task, TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
-import { githubSlug, shotsSection } from "./shots.ts";
+import { githubSlug, shotsSection, withShotsSection } from "./shots.ts";
 import { readShots } from "../tasks/shots.ts";
 import { join } from "node:path";
 import type { Forge } from "./forge.ts";
@@ -219,10 +219,9 @@ export class MergeStage {
         // The shots go to origin first, so the body can link them. A PR body with no image still opens the PR.
         const shots = readShots(join(this.d.store.dir(task.id), "shots"));
         const withShots = async () => {
-          if (!shots.length) return body;
+          if (!shots.length) return "";
           const url = (await $`git config --get remote.origin.url`.cwd(task.worktree!).quiet().nothrow()).stdout.toString().trim();
-          const section = await shotsSection(task.worktree!, task.id, shots, githubSlug(url));
-          return section ? body + "\n\n" + section : body;
+          return shotsSection(task.worktree!, task.id, shots, githubSlug(url));
         };
         this.flows.set(task.id, joined?.merge ?? { path: task.pr ? "update" : "open", verdicts });
         if (joined && joined.merge.path === "gate") {
@@ -237,7 +236,7 @@ export class MergeStage {
           let base: string | undefined = target.branch;
           if (!target.rebase) await rebase.checks(task, joined);
           else if (!(await rebase.onto(task, this.onto(task.id, target.branch), joined))) base = undefined;
-          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), await withShots(), base);
+          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), await withShots().then((section) => (section ? body + "\n\n" + section : body)), base);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
           await moves.update(task, { pr, prBase: base });
@@ -245,9 +244,15 @@ export class MergeStage {
         } else {
           head = await this.updatePr(task);
           // The shots may have changed since the PR opened.
-          if (shots.length && this.d.forge.describe && !joined) {
-            const err = await this.d.forge.describe(task.worktree ?? this.d.repo, task.pr, await withShots()).catch((e) => message(e));
-            if (err) log("engine", "pr_describe_failed", { pr: task.pr, error: err }, task.id);
+          if (shots.length && this.d.forge.describe && this.d.forge.body && !joined) {
+            // Only the Screenshots section changes: the rest of the body may have been edited by hand.
+            const cwd = task.worktree ?? this.d.repo;
+            const current = await this.d.forge.body(cwd, task.pr).catch(() => undefined);
+            if (current === undefined) log("engine", "pr_describe_failed", { pr: task.pr, error: "couldn't read the PR's body" }, task.id);
+            else {
+              const err = await this.d.forge.describe(cwd, task.pr, withShotsSection(current, await withShots())).catch((e) => message(e));
+              if (err) log("engine", "pr_describe_failed", { pr: task.pr, error: err }, task.id);
+            }
           }
           // The held PR changed, so what the gate saw about it is stale.
           if (head && task.gate) await moves.update(task, { gate: undefined });

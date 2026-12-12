@@ -21,6 +21,8 @@ export type Forge = {
   comment?(cwd: string, pr: string, body: string): Promise<string | undefined>;
   /** Replaces the PR's body. Returns why it failed, or undefined once changed. A forge without it leaves an open PR's body as it was. */
   describe?(cwd: string, pr: string, body: string): Promise<string | undefined>;
+  /** The PR's current body, as edited since it opened. Undefined when it can't be read. A forge without it can't update just the screenshots. */
+  body?(cwd: string, pr: string): Promise<string | undefined>;
   /** The checks GitHub requires on a branch. Undefined when they can't be read. */
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
@@ -165,6 +167,10 @@ export const ghForge: Forge = {
     // On stdin, so no body is read as a flag or is too long for a command line.
     const r = await gh(cwd, ["pr", "comment", pr, "--body-file", "-"], body);
     return r.exitCode === 0 ? undefined : r.stderr.toString().trim().split("\n")[0] || `gh pr comment exited with ${r.exitCode}`;
+  },
+  async body(cwd, pr) {
+    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "body"]);
+    return typeof v?.body === "string" ? v.body : undefined;
   },
   async describe(cwd, pr, body) {
     const r = await gh(cwd, ["pr", "edit", pr, "--body-file", "-"], body);

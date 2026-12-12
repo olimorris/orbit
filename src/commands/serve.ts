@@ -190,7 +190,10 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         }
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
         if (route === "POST /restart") {
-          if (body.cancel) return Response.json({ cancelled: rt.cancelRestart() });
+          if (body.cancel) {
+            if (rt.restartCommitted) return fail("Ratchet is already restarting, so it's too late to cancel.");
+            return Response.json({ cancelled: rt.cancelRestart() });
+          }
           if (reloaded) return fail("Ratchet is reloading.");
           const asked = rt.restart();
           if ("already" in asked) return Response.json({ restarting: true, already: true });
@@ -199,6 +202,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           return Response.json({ restarting: true, waitingFor: asked.waitingFor });
         }
         if (route === "POST /reload") {
+          if (rt.restarting) return fail("Ratchet is waiting to restart, so it won't reload. Run ratchet restart --cancel to stop waiting.");
           reload();
           return Response.json({ reloading: true });
         }

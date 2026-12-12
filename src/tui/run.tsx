@@ -22,6 +22,29 @@ import type { DemoState } from "./demo.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
 
+/** What /restart does, with its parts passed in so a test can drive it. */
+export function restarter(d: {
+  demo: boolean;
+  rt: Pick<Awaited<ReturnType<typeof startRuntime>>, "restart" | "cancelRestart">;
+  notice: (text: string) => void;
+  isReloading: () => boolean;
+  saveDraft: () => void;
+  quit: (code: number) => Promise<void>;
+}) {
+  return async (cancel: boolean) => {
+    if (d.demo) return d.notice("The demo can't restart.");
+    if (cancel) return void d.rt.cancelRestart();
+    if (d.isReloading()) return d.notice("Ratchet is reloading, so it won't restart.");
+    log("tui", "restart");
+    const asked = d.rt.restart();
+    if ("already" in asked) return;
+    if ("refused" in asked) return d.notice(asked.refused);
+    if (!(await asked.done)) return;
+    d.saveDraft();
+    await d.quit(RESTART_EXIT);
+  };
+}
+
 export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient }) {
   const rt = await startRuntime(opts).catch((e) => {
     if (!(e instanceof UnknownAgentError)) throw e;
@@ -71,19 +94,11 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     await quit(RELOAD_EXIT);
   };
   /** /restart: start Ratchet again in full, once running turns have ended. /restart cancel stops the wait. */
-  const restart = async (cancel: boolean) => {
-    if (opts.demo) return model.notice("The demo can't restart.");
-    if (cancel) return void rt.cancelRestart();
-    if (reloading) return model.notice("Ratchet is reloading, so it won't restart.");
-    log("tui", "restart");
-    const asked = rt.restart();
-    if ("already" in asked) return;
-    if ("refused" in asked) return model.notice(asked.refused);
-    if (!(await asked.done)) return;
-    // Taken now, so what you typed while it waited is kept.
-    saveDraft(opts.cwd, readDraft?.());
-    await quit(RESTART_EXIT);
-  };
+  const restart = restarter({
+    demo: opts.demo, rt, notice: (t) => model.notice(t), isReloading: () => reloading,
+    // Taken once the wait ends, so what you typed while it waited is kept.
+    saveDraft: () => saveDraft(opts.cwd, readDraft?.()), quit,
+  });
   /** A slash command from the chat's input. */
   const command = async (name: string, args?: string) => {
     // The arguments aren't logged: a server's URL or args can hold secrets.

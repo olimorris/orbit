@@ -55,18 +55,31 @@ export async function pushShots(cwd: string, taskId: string, shots: Shot[]): Pro
   return { error: `couldn't push ${SHOTS_BRANCH}` };
 }
 
+/** A shot's name as image alt text: a newline is a space, and a backslash or `]` is escaped so it can't end the alt early. */
+const altText = (label: string) => label.replace(/\s*[\r\n]+\s*/g, " ").replace(/[\\\]]/g, "\\$&");
+
+/** `body` with its `## Screenshots` section replaced by `section`, or with it added at the end when there's none. The rest of the body is as it was. */
+export function withShotsSection(body: string, section: string): string {
+  const found = /(^|\n)## Screenshots[ \t]*(\n[\s\S]*?)?(?=\n## |$)/.exec(body);
+  if (!found) return body.trimEnd() ? body.trimEnd() + "\n\n" + section : section;
+  const start = found.index + found[1]!.length;
+  // The blank lines that closed the old section stay, so the next heading keeps its gap.
+  const gap = /\s*$/.exec(found[0])![0];
+  return body.slice(0, start) + section + gap + body.slice(found.index + found[0].length);
+}
+
 /**
  * The PR body's Screenshots section, or "" with no shots. With a GitHub repo and a successful push each shot is an image,
  * linked by commit so it shows on a private repo. Otherwise the names are listed. A failed push is logged and never throws.
  */
 export async function shotsSection(cwd: string, taskId: string, shots: Shot[], slug: string | undefined): Promise<string> {
   if (!shots.length) return "";
-  const names = "## Screenshots\n\n" + shots.map((s) => "- " + shotLabel(s)).join("\n");
+  const names = "## Screenshots\n\n" + shots.map((s) => "- " + shotLabel(s).replace(/\s*[\r\n]+\s*/g, " ")).join("\n");
   if (!slug) return names;
   try {
     const pushed = await pushShots(cwd, taskId, shots);
     if ("error" in pushed) { logError("git", "shots_push", new Error(pushed.error), taskId); return names; }
-    return "## Screenshots\n\n" + shots.map((s) => `![${shotLabel(s)}](https://github.com/${slug}/blob/${pushed.sha}/${taskId}/${encodeURIComponent(basename(s.path))}?raw=true)`).join("\n\n");
+    return "## Screenshots\n\n" + shots.map((s) => `![${altText(shotLabel(s))}](https://github.com/${slug}/blob/${pushed.sha}/${taskId}/${encodeURIComponent(basename(s.path))}?raw=true)`).join("\n\n");
   } catch (e) {
     logError("git", "shots_push", e, taskId);
     return names;
