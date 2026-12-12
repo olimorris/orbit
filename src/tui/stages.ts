@@ -13,6 +13,20 @@ export const setFallbackLifecycle = (stages: LifecycleStage[]) => void setFallba
 /** The task's stages, in order. */
 export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] => lifecycleOf(task, { lifecycle: fallback() });
 
+/** One of the repo's lifecycles:, as the switch picker lists it. */
+export type LifecycleChoice = { name: string; when: string };
+/** The most lifecycles the picker offers, one per digit key. */
+export const PICKS = 9;
+/** The task's lifecycle, and the others it can switch to: none once it has left spec. */
+export type LifecycleView = { name: string; others: LifecycleChoice[] };
+
+/** Undefined in a repo without lifecycles: (all is unset), and for a task with no lifecycle name, so nothing shows. */
+export function lifecycleView(task: Pick<Task, "lifecycleName" | "stage" | "status">, all: LifecycleChoice[] | undefined): LifecycleView | undefined {
+  if (!all || !task.lifecycleName) return undefined;
+  const open = task.stage === "spec" && task.status !== "done" && task.status !== "dropped";
+  return { name: task.lifecycleName, others: open ? all.filter((l) => l.name !== task.lifecycleName) : [] };
+}
+
 /**
  * Where the task is in its list, or -1. `task.step` names the stage when it's one the task's
  * `stage` covers: build covers the report and build stages.

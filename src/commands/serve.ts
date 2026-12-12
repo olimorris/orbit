@@ -173,6 +173,15 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           if (task.stage === "spec") { const r = await routed; return Response.json({ to: r.to, sent: r.sent }); }
           return Response.json({ to: "orchestrator", sent: true, turn: startTurn(routed.then((r) => r.text)) });
         }
+        if (route === "POST /lifecycle") {
+          const taskId = String(body.task ?? "");
+          try {
+            const r = await rt.switchLifecycle(taskId, String(body.name ?? ""));
+            return Response.json({ task: taskId, lifecycle: r.task.lifecycleName, changed: r.changed, message: r.message });
+          } catch (e) {
+            return fail(e instanceof Error ? e.message : String(e));
+          }
+        }
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
         if (route === "POST /reload") {
           reload();

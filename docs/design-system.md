@@ -110,13 +110,15 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - Line 1: ID and title, both bold in the foreground, with no band: the active tab sits on the band right above it. Then then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
 - Line 3 says where the task stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`. A working task's step is the live line's. The history is the thread's sections, so there's no status line.
+- In a repo with `lifecycles:`, line 2 starts with the task's **lifecycle name**, dim, two spaces before the first glyph: `bugfix  ✓ spec ── ▸ build ── · merge`. It stays for the task's whole life. A repo without `lifecycles:` shows none.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
-- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─·`), cut the current name with `…`. Every glyph stays until the line is too narrow to hold them.
+- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─·`), cut the lifecycle name with `…` and drop it once fewer than 3 columns are left for it, cut the current stage's name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
 
 - Each stage move opens a **stage section**: a section heading with the stage name upper-cased in its kind's colour, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
 - A review leads with its verdict: `✓` or `✗`, the reviewer in bold, `· pass · low risk` dim, then the reviewer's words indented under it.
+- A lifecycle switch is a line, `· Switched to bugfix  15:02`, after the line saying the old spec card was withdrawn. It shows in quiet too, even with an ask open.
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
 - Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them.
@@ -189,9 +191,26 @@ A halt is your own call, so it never asks you anything: a task it stops waits un
 - Then the evidence, one row per line, label column first (10 columns). Each row is a one-line element cut with `…`. A label shows on a list's first row only. A row with no data is left out, so a review ask before any PR exists shows only the reviewers and risk.
 - Review (reviewers want changes, or the merge gate held the PR): PR size, checks, then one row per reviewer: `✓` or `✗`, the model in a column, its verdict and its own risk rating. The policy's reasons lead. There's no overall risk row: the reviewers' rows and the lead say it. A task with a risk and no reviews yet shows it as a `risk` row.
 - Block (blocked, or checks still fail after N rounds): the failing command, its first 3 errors, rounds used as `N/MAX`, owned paths, a cause when code can tell (files outside the owned paths). "Checks still fail" is a needs-you, so it keeps the yellow bar.
-- Spec: its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
+- Spec: in a repo with `lifecycles:`, first a `lifecycle` row with the task's lifecycle name and the switch key (`bugfix · s to switch`, the name alone when there's no other). Then its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
 - Lists stop at 3, then `+ N more · l for the full log`. The `l` key isn't built yet, so the hint stands for a log viewer to come.
 - The dock is hidden while the cost breakdown shows.
+
+### Lifecycle switch
+
+In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its spec stage: drafting, waiting on you or blocked. Past spec, and in a repo without `lifecycles:`, the key does nothing and shows nowhere. The key list names it only in a repo with `lifecycles:`.
+
+`s` opens the **picker** in the dock's place, with a yellow `┃` bar:
+
+```
+┃ switch lifecycle · now feature · the spec is drafted again
+┃ 1  bugfix   A fix for something that's broken, with no new behaviour.
+┃ 2  chore    Upkeep with no change in behaviour.
+1-2 pick   esc cancel
+```
+
+- One line for each other lifecycle: its number, its name, then its `when`. Names line up. Each line is cut with `…`.
+- A number picks and closes it. `esc` closes it and changes nothing. Leaving the thread closes it. While it's open the key row is its own, and `a` and `r` don't act.
+- It offers 9, then a line saying how many more and naming `ratchet lifecycle`.
 
 ### Cost view
 
@@ -203,7 +222,7 @@ A working task with no open message has no dock. It has one line in the dock's p
 
 ### Key row
 
-One line above the input. Only the keys that work right now. Keys that answer the ask take its colour. Drops dim keys first.
+One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.
 
 ### Input
 

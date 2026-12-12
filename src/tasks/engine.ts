@@ -10,7 +10,7 @@ import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
-import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval } from "./moves.ts";
+import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERDICTS, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
@@ -156,6 +156,9 @@ const RECHECK = "recheck";
 const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
+/** The task file there from a lifecycle switch until the new spec stage's draft passes: the draft it works from, and a reply that draft didn't have yet. */
+const SWITCHED = "switched.json";
+type Switched = { draft?: string; reply?: string };
 /** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
 const DUE = "rebase-due.json";
 /** The task file there from a review's fix round until review starts again, from the first review stage. */
@@ -201,6 +204,15 @@ export class Engine {
   private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
   private drafts = new Map<string, string>();
+  /** The copy of each task its latest spec flow works on, which a switch stands down. */
+  private specRuns = new Map<string, Task>();
+  /** The user's reply the spec agent is revising the draft for, until a draft passes. */
+  private revising = new Map<string, string>();
+  /** Each task's newest spec card, and the cards a switch withdrew. */
+  private specCards = new Map<string, string>();
+  private withdrawn = new Set<string>();
+  /** What's in line to move each task on from spec, so a switch and an approval never cross. */
+  private specTurns = new Map<string, Promise<unknown>>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Reviewers that hit a usage limit and were handed to the fallback agent, as "<task> <reviewer>". */
@@ -464,6 +476,13 @@ export class Engine {
     const card = parseCardId(cardId);
     if (!card) return;
     const { taskId, kind } = card;
+    const act = () => this.decided(cardId, taskId, kind, choice);
+    return kind === "spec" || kind === "blocked" ? this.inSpecTurn(taskId, act) : act();
+  }
+
+  private async decided(cardId: string, taskId: string, kind: CardKind, choice: Choice) {
+    // A switch withdrew it, so the draft it showed can't be approved.
+    if (this.withdrawn.has(cardId)) return;
     const task = await this.store.load(taskId);
     if (!task) return;
     this.forgetRetries(taskId);
@@ -520,6 +539,75 @@ export class Engine {
         await this.cleanUp(task);
       }
     }
+  }
+
+  /** Runs one thing at a time per task, of those that move it on from spec or switch its lifecycle. */
+  private inSpecTurn<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const next = (this.specTurns.get(id) ?? Promise.resolve()).then(run);
+    this.specTurns.set(id, next.catch(() => {}));
+    return next;
+  }
+
+  /**
+   * The user's move: give a task at spec another of the repo's lifecycles (ADR 0025). The new lifecycle's spec stage
+   * runs again from the current draft, and the open spec card is withdrawn. Past spec the lifecycle is fixed. Throws
+   * with why when it can't, having changed nothing.
+   */
+  switchLifecycle(id: string, name: string): Promise<{ task: Task; changed: boolean; message: string }> {
+    return this.inSpecTurn(id, async () => {
+      const { lifecycles } = this.workflow;
+      if (!lifecycles) throw new Error("This repo has no named lifecycles, so there's nothing to switch.");
+      const found = await this.store.load(id);
+      if (!found) throw new Error(`There's no task ${id}.`);
+      const ended = found.status === "done" || found.status === "dropped";
+      if (ended || found.stage !== "spec") throw new Error(`${id} ${ended ? `is ${found.status}` : "has passed its spec"}, so its lifecycle is fixed. A different lifecycle means a new task.`);
+      if (!Object.hasOwn(lifecycles, name)) throw new Error(`There's no lifecycle "${name}". The lifecycles are: ${Object.keys(lifecycles).join(", ")}.`);
+      if (found.lifecycleName === name) return { task: found, changed: false, message: `${id} already runs ${name}, so nothing changed.` };
+
+      // The spec stage in hand stands down: nothing it still does is saved.
+      const running = this.specRuns.get(id);
+      if (running) {
+        this.moves.retire(running);
+        this.store.keepTokens(running);
+      }
+      const card = this.specCards.get(id);
+      if (card) this.withdrawn.add(card);
+      this.specs.get(id)?.session.close();
+      this.specs.delete(id);
+      this.forgetRetries(id);
+
+      const before = await this.switchedFrom(id);
+      // The draft you were shown. A revision that hasn't passed its checks overwrites spec.md.
+      const draft = this.drafts.get(id) ?? before?.draft ?? (await this.store.read(id, "spec.md"));
+      const reply = this.revising.get(id) ?? before?.reply;
+      this.drafts.delete(id);
+      this.store.patchState(id, (s) => { delete s.draft; delete s.seats?.["spec agent"]; });
+      if (draft !== undefined) await this.store.write(id, "spec.md", draft);
+      await this.store.write(id, SWITCHED, JSON.stringify({ draft, reply } satisfies Switched));
+
+      const task = (await this.store.load(id))!;
+      // Under a halt nothing starts: the new spec stage runs when it's lifted.
+      const halted = haltRefusal(this.repo);
+      await this.moves.update(task, {
+        lifecycle: lifecycles[name]!.stages, lifecycleName: name, step: undefined, failure: undefined, question: undefined,
+        ...(halted ? { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` } : { status: "working", halted: undefined, note: undefined }),
+      });
+      log("engine", "lifecycle_switched", { from: found.lifecycleName, to: name }, id);
+      await this.store.event(id, { type: "lifecycle", from: found.lifecycleName, to: name });
+      this.on.answered?.(id, "Withdrawn: the lifecycle changed", "ratchet");
+      this.threadLine(task, `Switched to ${name}`);
+      this.on.update?.(`The user switched ${id} to the ${name} lifecycle.`, false, id);
+      const message = `Switched ${id} to ${name}. ${halted ? "Its spec is drafted again when the halt is lifted." : "The spec agent is drafting its spec again."}`;
+      this.on.notice(message);
+      const saved = { ...task };
+      if (!halted) void this.draftSpec(task);
+      return { task: saved, changed: true, message };
+    });
+  }
+
+  private async switchedFrom(id: string): Promise<Switched | undefined> {
+    const saved = await this.store.read(id, SWITCHED);
+    return saved ? JSON.parse(saved) : undefined;
   }
 
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. */
@@ -943,9 +1031,16 @@ export class Engine {
   private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void, joined?: SpecFlow) {
     // A spec that advances starts the build before this flow ends, so one task can have two.
     const end = this.reload.begin("flow", task.id);
+    this.specRuns.set(task.id, task);
+    // A switch replaced this spec stage, so this flow stands down.
+    const stoodDown = () => this.moves.retired(task);
+    if (reply !== undefined) this.revising.set(task.id, reply);
     try {
-      const spec = this.specStage(task);
       await this.moves.update(task, { status: "working", note: undefined });
+      if (stoodDown()) return;
+      // Read after the save, which brings the lifecycle as it is saved.
+      const spec = this.specStage(task);
+      let switched: Switched | undefined;
       let w = this.specs.get(task.id);
       let prompt: string;
       if (joined) {
@@ -957,6 +1052,7 @@ export class Engine {
         prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
+        if (stoodDown()) return;
         const holder: Seat & { task: Task } = { session: undefined as never, grant: undefined as never, text: "", task, watch: { cwd: this.repo, checkout: true } };
         const opened = await this.openSession(task, spec.name, "spec", "spec agent", {
           cwd: this.repo, ...this.role(spec, "read-only"), instructions: [this.prompts.spec, adrRule("spec", this.prompts.adr), spec.instructions].filter(Boolean).join("\n\n"),
@@ -965,46 +1061,61 @@ export class Engine {
         }, { template });
         holder.session = opened.session;
         holder.grant = opened.grant;
+        if (stoodDown()) return holder.session.close();
         this.specs.set(task.id, holder);
         w = holder;
         // The check is the session's: an agent that can't take images fails closed, and the spec stays waiting for a reply.
         if (images?.length && !holder.session.images) { checked?.(false); return await this.noImages(task, "spec agent"); }
         const brief = (await this.store.read(task.id, "brief.md")) ?? "";
-        const current = reply === undefined ? undefined : await this.store.read(task.id, "spec.md");
+        switched = await this.switchedFrom(task.id);
+        const current = switched?.draft ?? (reply === undefined ? undefined : await this.store.read(task.id, "spec.md"));
         prompt = specPrompt(task, brief, template);
-        // A new session after a restart knows nothing, so it gets the spec so far and the user's reply too.
-        if (reply !== undefined) prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}\n\nThe user replied:\n\n${reply}\n\nSubmit the whole revised spec with submit_spec.`;
+        // A new session knows nothing, as after a restart or a switch, so it gets the spec so far and the user's reply too.
+        if (switched || reply !== undefined) {
+          prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}`;
+          if (switched) prompt += `\n\nThe user switched this task to the ${task.lifecycleName} lifecycle. Write the spec again from the spec so far, as your instructions ask.`;
+          const said = reply ?? switched?.reply;
+          if (said !== undefined) prompt += `\n\nThe user replied:\n\n${said}`;
+          prompt += "\n\nSubmit the whole revised spec with submit_spec.";
+        }
       }
       checked?.(true);
-      const revised = joined?.revised ?? reply !== undefined;
+      const revised = joined?.revised ?? (reply !== undefined || switched?.draft !== undefined);
       for (let round = joined?.round ?? 0; ; round++) {
         w!.flow = { round, revised };
         const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
-        if (await this.pastSpec(task.id)) return;
+        if ((await this.pastSpec(task.id)) || stoodDown()) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems = await this.stageChecks(task, this.repo, spec.checks);
+        if (stoodDown()) return;
         if (!problems.length) break;
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
       }
       this.forgetRetries(task.id);
-      // The user can also decide while the checks run.
-      if (await this.pastSpec(task.id)) return;
-      const text = (await this.store.read(task.id, "spec.md")) ?? "";
-      // submit_spec only takes a spec with owned paths, and they define what the worker owns.
-      const parsed = parseOwnedPaths(text);
-      const owned = parsed && this.withDocs(parsed);
-      if (owned) await this.moves.update(task, { owned });
-      // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
-      this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
-      if (spec.advance === "approve") {
-        await this.moves.update(task, { status: "needs-you" });
-        this.postSpec(task, text, revised);
-      } else {
-        await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
-      }
+      // A switch waits until the draft is posted or the task has left spec.
+      await this.inSpecTurn(task.id, async () => {
+        // The user can also decide while the checks run.
+        if (stoodDown() || (await this.pastSpec(task.id))) return;
+        this.revising.delete(task.id);
+        await this.store.write(task.id, SWITCHED, "");
+        const text = (await this.store.read(task.id, "spec.md")) ?? "";
+        // submit_spec only takes a spec with owned paths, and they define what the worker owns.
+        const parsed = parseOwnedPaths(text);
+        const owned = parsed && this.withDocs(parsed);
+        if (owned) await this.moves.update(task, { owned });
+        // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
+        this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
+        if (spec.advance === "approve") {
+          await this.moves.update(task, { status: "needs-you" });
+          this.postSpec(task, text, revised);
+        } else {
+          await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
+        }
+      });
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
+      if (stoodDown()) return void log("engine", "spec_stood_down", {}, task.id);
       logError("engine", "spec_failed", e, task.id);
       if (await this.pastSpec(task.id)) return;
       if (reply !== undefined) this.unfinished.set(task.id, { reply, images });
@@ -1021,12 +1132,18 @@ export class Engine {
   private postSpec(task: Task, spec: string, revised: boolean) {
     this.drafts.set(task.id, spec);
     this.store.patchState(task.id, (s) => { s.draft = spec; });
-    this.on.card({ id: cardId(task.id, "spec"), taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
+    const id = cardId(task.id, "spec");
+    this.specCards.set(task.id, id);
+    this.on.card({ id, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }
 
   /** The user's written reply about a task in spec goes to its spec agent, which revises the spec. */
-  async replySpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
+  replySpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
+    return this.inSpecTurn(id, () => this.replyToSpec(id, text, images));
+  }
+
+  private async replyToSpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
     const task = await this.store.load(id);
     if (!task || task.stage !== "spec" || task.status !== "needs-you") return false;
     // A spec agent already running that can't take images never gets the reply: nothing starts.
@@ -2528,11 +2645,14 @@ export class Engine {
   private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Handoff> {
     let join = w.join;
     w.join = undefined;
-    const at = (change: (turn: TurnRecord | undefined) => TurnRecord | undefined) =>
+    // A flow that stood down leaves the record alone: the session that replaced it has the same name.
+    const at = (change: (turn: TurnRecord | undefined) => TurnRecord | undefined) => {
+      if (this.moves.retired(task)) return;
       this.store.patchState(w.grant.task, (s) => {
         const seat = ((s.seats ??= {})[w.grant.session] ??= {});
         seat.turn = change(seat.turn);
       });
+    };
     const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
     for (let attempt = join?.attempt ?? 0; attempt < 2; attempt++) {
       let before: Awaited<ReturnType<Engine["snapshot"]>> | undefined;
@@ -2569,7 +2689,7 @@ export class Engine {
         if (result) this.on.report?.(task.id, result);
         if (w.watch && before) await this.untouched(task, who, w.watch, before);
         const agent = this.agents.get(w.grant);
-        if (sentNow && agent && !this.metered.has(w.grant)) await this.unmetered(agent);
+        if (sentNow && agent && !this.metered.has(w.grant) && !this.moves.retired(task)) await this.unmetered(agent);
         await this.settle(task);
       } catch (e) {
         // A turn handed over is still running, so its grant and record stay.
@@ -2580,6 +2700,8 @@ export class Engine {
       }
       at(() => undefined);
       if (got) return got;
+      // No reminder for a session that's been replaced.
+      if (this.moves.retired(task)) break;
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();

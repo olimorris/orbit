@@ -152,6 +152,12 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       if (answer === undefined) return { out: show({ ...r, reply: null, timedOut: true }, `The orchestrator is still answering after ${limit} seconds. Read it with: ratchet thread ${task}`), code: 2 };
       return { out: show({ ...r, reply: answer }, answer || "(The orchestrator said nothing.)"), code: 0 };
     }
+    if (cmd === "lifecycle") {
+      const [task, name, ...more] = words;
+      if (!task || !name || more.length) throw new Failure("Usage: ratchet lifecycle <task> <name>");
+      const r = await call<{ task: string; lifecycle: string; changed: boolean; message: string }>(repo, "POST", "/lifecycle", { task, name });
+      return { out: show(r, r.message), code: 0 };
+    }
     if (cmd === "wait") {
       const limit = seconds(600);
       const end = Date.now() + limit * 1000;

@@ -563,6 +563,9 @@ export async function startRuntime(opts: {
     host.ready();
   }
 
+  // The TUI names lifecycles and offers a switch only when the repo has them. The demo loads its own.
+  if (!opts.demo && workflow.lifecycles) model.setLifecycles(Object.entries(workflow.lifecycles).map(([name, l]) => ({ name, when: l.when })));
+
   const orchestratorName = agentName(settings.orchestrator);
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
@@ -709,6 +712,11 @@ export async function startRuntime(opts: {
     /** Sets what runs when a merge changes Ratchet's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
+    /** Switches a task at spec to another lifecycle, for the s key and for `ratchet lifecycle` alike. Throws with why when it can't. */
+    async switchLifecycle(taskId: string, name: string) {
+      if (opts.demo) throw new Error("The demo can't switch a lifecycle.");
+      return engine.switchLifecycle(taskId, name);
+    },
     /** Resolves once the orchestrator has no turn running or queued, and isn't busy. */
     idle(): Promise<void> {
       if (isIdle()) return Promise.resolve();

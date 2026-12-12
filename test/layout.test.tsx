@@ -87,6 +87,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   block: { setup: (m) => m.openThread("T8") },
   "revised spec": { setup: (m) => m.openThread("T7") },
   working: { setup: (m) => { m.setQuiet(false); m.openThread("T24"); } },
+  // The lifecycle picker on T7's spec, with long names and long lines saying what each is for.
+  "lifecycle picker": { setup: (m) => m.openThread("T7"), press: "s" },
   // T7's spec: two versions, 40 criteria, 21 deep paths and long checks. At the bottom, then scrolled up into it.
   spec: { setup: (m) => m.openThread("T7"), height: 52 },
   "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
