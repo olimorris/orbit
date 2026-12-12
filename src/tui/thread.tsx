@@ -1,6 +1,6 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
-import { ActivityLine, Item, Keys, Md, clip, groupItems, shortTokens } from "./app.tsx";
+import { ActivityLine, AgentLine, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
@@ -13,7 +13,7 @@ import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, SWITCH_KEY, askKind, passes, askText, dockOf, editedFile, liveParts, midCut, type Tone } from "./dock.ts";
+import { LABEL_WIDTH, SWITCH_KEY, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -659,19 +659,11 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
   const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
   return (
-    <Switch fallback={<Item item={props.item as ChatItem} model={props.model} youBg={colour.you} last={props.last} width={props.width} />}>
+    <Switch fallback={<Item item={props.item as ChatItem} model={props.model} last={props.last} width={props.width} />}>
       <Match when={props.item.kind === "brief" && props.item}>
         {(it) => (
           <box id={id()} flexDirection="column" marginTop={1}>
             <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
-            <Md text={(it() as { text: string }).text} width={props.width} />
-          </box>
-        )}
-      </Match>
-      <Match when={props.item.kind === "worker" && props.item}>
-        {(it) => (
-          <box flexDirection="column" marginTop={1}>
-            <text fg={stageColour.build} attributes={TextAttributes.BOLD} wrapMode="none">WORKER</text>
             <Md text={(it() as { text: string }).text} width={props.width} />
           </box>
         )}
@@ -768,11 +760,47 @@ export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
   return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, task?.tokens, s.quiet, task);
 }
 
+type Voice = "you" | "orchestrator" | "worker";
+const voiceName: Record<Voice, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", worker: "WORKER" };
+const voiceColour = (v: Voice) => (v === "you" ? stageColour.spec : v === "orchestrator" ? stageColour.review : stageColour.build);
+const voiceOf = (k: string): Voice | undefined => (k === "you" || k === "orchestrator" || k === "worker" ? k : undefined);
+
+/** Item groups, with a run of one speaker's conversation items merged into one group that carries its speaker. */
+export function speakerGroups(groups: { activity: boolean; items: number[] }[], kinds: string[] = []): { activity: boolean; items: number[]; voice?: Voice }[] {
+  const out: { activity: boolean; items: number[]; voice?: Voice }[] = [];
+  for (const g of groups) {
+    const voice = g.activity ? undefined : voiceOf(kinds[g.items[0]!] ?? "");
+    const last = out[out.length - 1];
+    if (voice && last?.voice === voice && last.items[last.items.length - 1] === g.items[0]! - 1) last.items.push(...g.items);
+    else out.push({ ...g, voice });
+  }
+  return out;
+}
+
+/** A run of one speaker's conversation in a thread: the chat's heading, then its lines as the chat draws them. */
+function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; model: Model; width: number; first: boolean }) {
+  return (
+    <>
+      <SectionLine name={voiceName[props.voice]} fg={voiceColour(props.voice)} parts={[]} width={props.width} first={props.first} />
+      <Index each={props.at}>
+        {(i, n) => {
+          const it = () => props.items[i()] as { text: string };
+          return (
+            <Show when={props.voice === "you"} fallback={<AgentLine text={it().text} width={props.width} marginTop={n > 0 ? 1 : 0} streaming={i() === props.items.length - 1 && props.model.state.busy} />}>
+              <YouLine text={it().text} marginTop={n > 0 ? 1 : 0} />
+            </Show>
+          );
+        }}
+      </Index>
+    </>
+  );
+}
+
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
 export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[] }) {
   const items = createMemo(() => (props.items ? props.items() : threadItemsOf(props.model, props.taskId)));
   const hasSpec = createMemo(() => items().some((x) => x.kind === "spec"));
-  const groups = createMemo(() => groupItems(items().map((x) => x.kind)), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const groups = createMemo(() => { const kinds = items().map((x) => x.kind); return speakerGroups(groupItems(kinds), kinds); }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
       {/* Quiet can show nothing above an open ask. That isn't an empty thread. */}
@@ -781,10 +809,12 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
         {(g) => (
           <Gutter at={g().items[0]!} items={items()} width={props.width}>
             {(width) => (
-              <Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
+              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
                 </box>
+              </Show>}>
+                {(v) => <Conversation voice={v()} items={items()} at={g().items} model={props.model} width={width} first={g().items[0] === 0} />}
               </Show>
             )}
           </Gutter>
@@ -885,35 +915,32 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
   );
 }
 
+/** The answer keys that fit `room`: with the full labels, then "reply" alone, then the plain a and r. A question's last forms are its letters without their text. */
+export function answerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; lifecycle?: LifecycleView }, room = Infinity): [string, string][] {
+  const to = props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator";
+  const options = questionOptions(props.message);
+  // A question's letters come first, so the switch key isn't one of its keys.
+  const swap: [string, string][] = props.lifecycle?.others.length && !options.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
+  const full: [string, string][] = props.message && !isQuestion(props.message)
+    ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
+      ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to)]]
+    : [...options, ...swap, ["i", keyLabel(to)]];
+  const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+  const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
+  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
+  if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
+  const letters = options.map(([k]) => k);
+  const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];
+  const range: [string, string][] = [[letters[0] + "-" + letters.at(-1), "answer"], ["i", "reply"]];
+  return [full, short, listed].find((ks) => wide(ks) <= room) ?? range;
+}
+
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
 export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView }) {
-  const to = () => (props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator");
-  /**
-   * The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. A question's last
-   * forms are its letters without their text.
-   */
-  const keys = (): [string, string][] => {
-    const options = questionOptions(props.message);
-    // A question's letters come first, so the switch key isn't one of its keys.
-    const swap: [string, string][] = props.lifecycle?.others.length && !options.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
-    const full: [string, string][] = props.message && !isQuestion(props.message)
-      ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
-        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to())]]
-      : [...options, ...swap, ["i", keyLabel(to())]];
-    const room = props.width ?? Infinity;
-    const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
-    const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-    const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
-    if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
-    const letters = options.map(([k]) => k);
-    const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];
-    const range: [string, string][] = [[letters[0] + "-" + letters.at(-1), "answer"], ["i", "reply"]];
-    return [full, short, listed].find((ks) => wide(ks) <= room) ?? range;
-  };
   return (
     <Show when={props.task}>
       <box flexShrink={0} marginTop={1}>
-        <Keys dim keys={keys()} />
+        <Keys dim keys={answerKeys(props, props.width ?? Infinity)} />
       </box>
     </Show>
   );
@@ -925,7 +952,7 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
  * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
  */
-export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView }) {
+export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
   return (
     <Show when={dock()}>
@@ -933,6 +960,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
         const bar = () => (d().tone === "blocked" ? colour.blocked : colour.needsYou);
         const room = () => props.width - 2 - LABEL_WIDTH;
         return (
+          <Show when={props.folded} fallback={
           <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={bar()} paddingLeft={1}>
             <text fg={colour.text} wrapMode="word">
               <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
@@ -949,9 +977,41 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               )}
             </Index>
           </box>
+          }>
+            <FoldedDock dock={d()} task={props.task} message={props.message} autonomy={props.autonomy} lifecycle={props.lifecycle} width={props.width} bar={bar()} />
+          </Show>
         );
       }}
     </Show>
+  );
+}
+
+/** The dock while you reply, in one line: the mark, the ask, the PR number, then the ask's keys. Cut with `…`, never wrapped. */
+function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string }) {
+  const line = () => {
+    const room = props.width - 2;
+    const mk = props.dock.tone === "blocked" ? "■" : "◆";
+    const head = mk + " " + props.dock.ask + (prNumber(props.task) ? " · #" + prNumber(props.task) : "");
+    const forms = (r: number) => answerKeys({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([k]) => k !== "i");
+    let keys = forms(Infinity);
+    const text = (ks: [string, string][]) => ks.map(([k, l]) => k + " " + l).join("   ");
+    // The key row's shortening, using what the ask leaves.
+    for (const r of [Infinity, room - Bun.stringWidth(head) - 3]) {
+      keys = forms(r);
+      if (Bun.stringWidth(head) + 3 + Bun.stringWidth(text(keys)) <= room) break;
+    }
+    const k = text(keys);
+    const full = head + (k ? " · " + k : "");
+    return { mk, shown: clip(full, room), head, k };
+  };
+  return (
+    <box flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={props.bar} paddingLeft={1}>
+      <text fg={colour.dim} wrapMode="none">
+        <span style={{ fg: props.bar }}>{line().shown.slice(0, 1)}</span>
+        <span style={{ fg: colour.text, bold: true }}>{line().shown.slice(1, line().head.length)}</span>
+        {line().shown.slice(line().head.length)}
+      </text>
+    </box>
   );
 }
 

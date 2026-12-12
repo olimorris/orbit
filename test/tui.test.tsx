@@ -121,7 +121,8 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(f).toContain("✓ spec ── ✓ build ── ◆ review ── · merge");
   // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
   expect(f).toContain("Brief from the orchestrator");
-  expect(f).toContain("› Also cover the case where initialize fails.");
+  expect(f).toMatch(/YOU[^\n]*\n[^\n]*Also cover the case where initialize fails\./);
+  expect(f).not.toContain("› Also cover");
   // Answered messages are one line with the answer and time. A stage move starts a section: its heading in capitals.
   expect(f).toMatch(/✓ You approved the spec  \d\d:\d\d/);
   expect(f).not.toContain("approve the revised spec");
@@ -217,7 +218,8 @@ test("i writes a reply, which goes to the orchestrator, and the chat gets one li
   expect(t.model.taskGroups().waiting.map((x) => x.id)).toContain("T3");
   expect(t.model.state.threads["T3"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "fix the leak first" });
   const f = t.captureCharFrame();
-  expect(f).toContain("› fix the leak first");
+  expect(f).toMatch(/YOU[^\n]*\n[^\n]*fix the leak first/);
+  expect(f).not.toContain("› fix the leak first");
   expect(f).toContain("Needs you · From Reviewers");
   expect(f).toContain("a approve   r reject");
 });
@@ -504,7 +506,8 @@ test("every line of your multi-line message lines up under the first, in the cha
   await settle(thread);
   const f = thread.captureCharFrame();
   const [alpha, bravo, charlie] = columns(f, ["alpha", "bravo", "charlie"]);
-  expect(f).toContain("› alpha");
+  expect(f).toContain("YOU");
+  expect(f).not.toContain("› alpha");
   expect([bravo, charlie]).toEqual([alpha, alpha]);
 });
 
@@ -3531,5 +3534,92 @@ test("the key list names o", async () => {
   t.mockInput.pressKey("?");
   await settle(t);
   expect(t.captureCharFrame()).toMatch(/o +open the latest review/);
+  t.renderer.destroy();
+});
+
+async function convo(width: number, height = 40) {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
+  model.addThread("T3", { kind: "move", stage: "build", text: "Moved to build", at: 1 });
+  model.addThread("T3", { kind: "say", at: 2, from: "you", text: "use a map" });
+  model.addThread("T3", { kind: "say", at: 3, from: "orchestrator", text: "Sure, **a map** it is." });
+  model.addThread("T3", { kind: "say", at: 4, from: "orchestrator", text: "Second orchestrator line." });
+  model.addThread("T3", { kind: "say", at: 5, from: "worker", text: "Done, it's a map now." });
+  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - PR held for you", summary: "held" });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} onReply={(id, text) => recordReply(model, id, text)} />, { width, height });
+  await settle(t);
+  return { model, ...t };
+}
+
+for (const width of [130, 80]) {
+  test(`a thread's conversation is drawn as the chat's, at ${width} columns`, async () => {
+    const { stageColour } = await import("../src/tui/theme.ts");
+    const t = await convo(width);
+    const f = t.captureCharFrame();
+    expect(f).toMatch(/YOU[^\n]*\n[^\n]*use a map/);
+    expect(f).not.toContain("› use a map");
+    expect(f.match(/ORCHESTRATOR/g)).toHaveLength(1);
+    expect(f).toContain("Second orchestrator line.");
+    expect(f).toContain("WORKER");
+    expect(f).toContain("Done, it's a map now.");
+    const spans = t.captureSpans().lines.flatMap((l) => l.spans);
+    const fg = (name: string) => spans.find((s) => s.text.includes(name))!.fg.toInts();
+    expect(fg("YOU")).toEqual(RGBA.fromHex(stageColour.spec).toInts());
+    expect(fg("ORCHESTRATOR")).toEqual(RGBA.fromHex(stageColour.review).toInts());
+    expect(fg("WORKER")).toEqual(RGBA.fromHex(stageColour.build).toInts());
+    t.renderer.destroy();
+  });
+
+  test(`the dock folds to one line while you reply, and comes back on esc and on send, at ${width} columns`, async () => {
+    const t = await convo(width);
+    const dockLines = () => t.captureCharFrame().split("\n").filter((l) => l.includes("┃"));
+    expect(dockLines().length).toBeGreaterThan(1);
+    t.mockInput.pressKey("i");
+    await settle(t);
+    expect(t.model.state.replying).toBe(true);
+    const folded = dockLines();
+    expect(folded).toHaveLength(1);
+    expect(folded[0]).toContain("◆ PR held for you · #222");
+    if (width >= 100) expect(folded[0]).toMatch(/a approve {3}r reject/);
+    else expect(folded[0]!.trimEnd().length).toBeLessThanOrEqual(width);
+    t.mockInput.pressEscape();
+    await Bun.sleep(50);
+    await t.renderOnce();
+    expect(t.model.state.replying).toBe(false);
+    expect(dockLines().length).toBeGreaterThan(1);
+    t.mockInput.pressKey("i");
+    await settle(t);
+    expect(dockLines()).toHaveLength(1);
+    await t.mockInput.typeText("hello");
+    t.mockInput.pressEnter();
+    await settle(t);
+    expect(t.model.state.replying).toBe(false);
+    expect(dockLines().length).toBeGreaterThan(1);
+    t.renderer.destroy();
+  });
+}
+
+test("a folded dock is one line for a block and a question too, cut with … when narrow", async () => {
+  const q = await openQuestion(["keep it", "warn"], 60);
+  q.mockInput.pressKey("i");
+  await settle(q);
+  const lines = q.captureCharFrame().split("\n").filter((l) => l.includes("┃"));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/◆ .*a keep it/);
+  q.renderer.destroy();
+
+  const model = createModel({ quiet: false });
+  model.upsertTask({ ...base, status: "blocked", failure: { cmd: "bun test", lines: ["boom"] } } as never);
+  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 40 });
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  const b = t.captureCharFrame().split("\n").filter((l) => l.includes("┃"));
+  expect(b).toHaveLength(1);
+  expect(b[0]).toContain("■ ");
+  expect(b[0]).toContain("…");
   t.renderer.destroy();
 });
