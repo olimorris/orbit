@@ -95,6 +95,33 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       },
     },
     {
+      name: "approve_spec",
+      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, the spec goes to the user.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        reason: { type: "string", description: "Why the spec is routine and fine to approve, in a short sentence" },
+      },
+      required: ["id", "reason"],
+      async run(args) {
+        const t = await engine.approveSpec(args.id as string, args.reason as string);
+        return `Approved ${t.id}'s spec. It queues for a worker, and Ratchet tells you when it stops.`;
+      },
+    },
+    {
+      name: "revise_spec",
+      description: "Send a spec draft you were sent to read first back to its spec agent with a note, when the spec stage is set to delegate. The spec agent revises it, and the new draft comes back to you. The note goes to the spec agent as yours, not the user's. Refused when you don't hold the draft or when the user has written in the task's thread.",
+      properties: {
+        id: { type: "string", description: "The task's ID, like 'T3'" },
+        note: { type: "string", description: "What the spec agent should change, in plain words" },
+        reason: { type: "string", description: "Why the draft needs it, in a short sentence" },
+      },
+      required: ["id", "note", "reason"],
+      async run(args) {
+        const t = await engine.reviseSpec(args.id as string, args.note as string, args.reason as string);
+        return `Sent ${t.id}'s spec back to the spec agent. The revised draft comes to you.`;
+      },
+    },
+    {
       name: "add_owned_paths",
       description: "Add paths to the owned paths of a blocked task or one waiting on the user, past its spec when it's waiting, such as when its worker needs a file outside them. The reason goes in the task's thread. The task keeps its status, so call send_back next.",
       properties: {

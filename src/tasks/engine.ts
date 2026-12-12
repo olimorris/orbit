@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
-import { loadSettings, loadSpecTemplate, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
+import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -23,6 +23,7 @@ import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
+import { isProtected } from "../merge/gate.ts";
 import { MergeStage, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
@@ -62,9 +63,10 @@ export type Listener = {
   /**
    * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
-   * the task the news is about, so the orchestrator's answer can go in that task's thread.
+   * the task the news is about, so the orchestrator's answer can go in that task's thread. hold names the spec hold the
+   * news hands over, so the turn that hears it hands back only that hold.
    */
-  update?(text: string, wake?: boolean, taskId?: string): void;
+  update?(text: string, wake?: boolean, taskId?: string, hold?: string): void;
 };
 export type StartAgent = (opts: SessionOptions) => Promise<AgentSession>;
 
@@ -158,6 +160,11 @@ const BROKEN = "base-broken.json";
 const SETUP = "setup-pending";
 /** The task file there from a lifecycle switch until the new spec stage's draft passes: the draft it works from, and a reply that draft didn't have yet. */
 const SWITCHED = "switched.json";
+/** The task file that says the orchestrator holds the spec draft, to approve it or send it back. Empty once it doesn't. */
+const HELD = "spec-held";
+let holds = 0;
+/** The task file there once the user has replied about the spec: from then on the spec is theirs. */
+const SPEC_USER = "spec-user";
 type Switched = { draft?: string; reply?: string };
 /** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
 const DUE = "rebase-due.json";
@@ -504,6 +511,8 @@ export class Engine {
       await this.moves.update(task, { step: next?.name, status: task.status });
       await this.queue(task, `Approved ${task.id}'s ${name} stage.`, next?.kind === "build" ? "A worker is starting." : "It's carrying on.");
     } else if (kind === "spec") {
+      // Your decision wins over the orchestrator's hold.
+      await this.store.write(taskId, HELD, "");
       const shown = this.drafts.get(taskId);
       if (shown !== undefined) await this.store.write(taskId, "spec.md", shown);
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
@@ -862,7 +871,7 @@ export class Engine {
   }
 
   /** Records one of the orchestrator's choices on a task, in its events. */
-  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise" | "add_owned_paths" | "waive", text: string, extra: Record<string, unknown> = {}) {
+  private choice(task: Task, move: "send_back" | "overrule" | "ask_user" | "drop" | "prioritise" | "add_owned_paths" | "waive" | "approve_spec" | "revise_spec", text: string, extra: Record<string, unknown> = {}) {
     log("engine", "choice", { move, text, ...extra }, task.id);
     return this.store.event(task.id, { type: "choice", move, text, ...extra });
   }
@@ -1028,7 +1037,8 @@ export class Engine {
    * calling submit_spec: it's stored as spec.md, and comes to the user as a new message. The session stays open for
    * the user's next reply.
    */
-  private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void, joined?: SpecFlow) {
+  private async draftSpec(task: Task, reply?: string, images?: Image[], checked?: (ok: boolean) => void, joined?: SpecFlow, byOrchestrator = false) {
+    const wrote = byOrchestrator ? "The orchestrator wrote this note about the spec, not the user" : "The user replied";
     // A spec that advances starts the build before this flow ends, so one task can have two.
     const end = this.reload.begin("flow", task.id);
     this.specRuns.set(task.id, task);
@@ -1049,7 +1059,7 @@ export class Engine {
       } else if (w) {
         w.task = task;
         if (images?.length && !w.session.images) { checked?.(false); return await this.noImages(task, "spec agent"); }
-        prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : "The user replied:\n\n" + reply + "\n\nSubmit the whole revised spec with submit_spec.";
+        prompt = reply === undefined ? "Try the spec again. Submit the whole spec with submit_spec." : `${wrote}:\n\n` + reply + "\n\nSubmit the whole revised spec with submit_spec.";
       } else {
         const template = await loadSpecTemplate(this.repo);
         if (stoodDown()) return;
@@ -1075,7 +1085,7 @@ export class Engine {
           prompt += `\n\n## Spec so far\n${current ?? "(none yet)"}`;
           if (switched) prompt += `\n\nThe user switched this task to the ${task.lifecycleName} lifecycle. Write the spec again from the spec so far, as your instructions ask.`;
           const said = reply ?? switched?.reply;
-          if (said !== undefined) prompt += `\n\nThe user replied:\n\n${said}`;
+          if (said !== undefined) prompt += `\n\n${said === reply ? wrote : "The user replied"}:\n\n${said}`;
           prompt += "\n\nSubmit the whole revised spec with submit_spec.";
         }
       }
@@ -1106,13 +1116,9 @@ export class Engine {
         if (owned) await this.moves.update(task, { owned });
         // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
         this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
-        // delegate waits for you too, until the orchestrator can approve a spec.
-        if (spec.advance !== "auto") {
-          await this.moves.update(task, { status: "needs-you" });
-          this.postSpec(task, text, revised);
-        } else {
-          await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
-        }
+        if (spec.advance === "auto") await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
+        else if (await this.delegable(task)) await this.holdSpec(task, text, revised);
+        else await this.toUser(task, text, revised);
       });
     } catch (e) {
       if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
@@ -1139,6 +1145,103 @@ export class Engine {
       summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
   }
 
+  /** The spec goes to you: its card, and the task waits on you. A card already showing the draft stays as it is. */
+  private async toUser(task: Task, spec: string, revised: boolean, shown = false) {
+    await this.store.write(task.id, HELD, "");
+    await this.moves.update(task, { status: "needs-you", note: undefined });
+    if (!shown) this.postSpec(task, spec, revised);
+  }
+
+  /** Whether you've written in the task's thread: a say from you, or a reply. */
+  private async userWrote(id: string): Promise<boolean> {
+    if (await this.store.read(id, SPEC_USER)) return true;
+    const lines = ((await this.store.read(id, "thread.jsonl")) ?? "").split("\n");
+    return lines.some((line) => {
+      try {
+        const e = JSON.parse(line);
+        return (e.kind === "say" && e.from === "you") || (e.kind === "answer" && e.answer?.kind === "reply");
+      } catch { return false; }
+    });
+  }
+
+  /** The spec stage as the current config has it, for a task's lifecycle. */
+  private currentSpecStage(task: Task) {
+    return (taskLifecycle(this.workflow, task.lifecycleName) ?? this.workflow).spec;
+  }
+
+  /** Whether the orchestrator may read this task's spec first: delegate in the task's saved stage and in the config now, and you haven't written. */
+  private async delegable(task: Task): Promise<boolean> {
+    return this.specStage(task).advance === "delegate" && this.currentSpecStage(task).advance === "delegate" && !(await this.userWrote(task.id));
+  }
+
+  /** The orchestrator reads the draft first. It's told, and the task isn't waiting on you. */
+  private async holdSpec(task: Task, text: string, revised: boolean) {
+    const hold = `${Date.now().toString(36)}${(holds++).toString(36)}`;
+    await this.store.write(task.id, HELD, hold);
+    // Its card is up, so your a and r still work and win. The task only waits on you once the orchestrator hands it over.
+    this.postSpec(task, text, revised);
+    await this.moves.update(task, { status: "working", note: "The orchestrator is reading the spec." });
+    log("engine", "spec_held", {}, task.id);
+    this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either to hand it to the user.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id, hold);
+  }
+
+  /** The orchestrator's turn ended: each spec hold it was told of, and still has, goes to the user. A newer hold is left for its own turn. */
+  async specTurnEnded(told: { id: string; hold: string }[]) {
+    for (const { id, hold } of told) {
+      await this.inSpecTurn(id, async () => {
+        const task = await this.store.load(id);
+        if (!task || task.stage !== "spec" || (await this.store.read(id, HELD)) !== hold) return;
+        const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
+        log("engine", "spec_to_user", { why: "the orchestrator's turn ended without approve_spec or revise_spec" }, id);
+        const card = this.specCards.get(id);
+        await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
+        this.on.notice(`${id}'s spec is waiting for you.`);
+      });
+    }
+  }
+
+  /** What approve_spec and revise_spec check. Throws with why they can't, having changed nothing. */
+  private async heldSpec(id: string, tool: "approve_spec" | "revise_spec"): Promise<Task> {
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+    if (task.stage !== "spec" || task.status === "done" || task.status === "dropped") throw new Error(`${id} is at ${task.stage}, ${task.status}, not at spec. ${tool} works only on a spec you hold.`);
+    if (this.specStage(task).advance !== "delegate" || this.currentSpecStage(task).advance !== "delegate") throw new Error(`${id}'s spec stage isn't set to delegate, so the user approves its spec. ${tool} is refused.`);
+    if (!(await this.store.read(id, HELD))) throw new Error(`You aren't holding ${id}'s spec: it's with the user or the spec agent. ${tool} is refused.`);
+    if (await this.userWrote(id)) throw new Error(`The user has written in ${id}'s thread, so its spec is theirs to approve. ${tool} is refused.`);
+    return task;
+  }
+
+  /** The orchestrator's approve_spec: moves the spec on as your approval does. */
+  approveSpec(id: string, reason: string): Promise<Task> {
+    return this.inSpecTurn(id, async () => {
+      const task = await this.heldSpec(id, "approve_spec");
+      const { protect } = (taskLifecycle(this.workflow, task.lifecycleName) ?? this.workflow).merge;
+      // An owned folder overlaps a glob when it holds, or sits in, the glob's literal folder.
+      const base = (g: string) => { const at = g.search(/[*?[{]/); return at < 0 ? g : g.slice(0, at).replace(/[^/]*$/, ""); };
+      const hit = task.owned.filter((p) => isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])));
+      if (hit.length) throw new Error(`${id} owns ${hit.join(", ")}, which the merge policy protects (${protect.join(", ")}), so the user approves its spec. approve_spec is refused.`);
+      await this.choice(task, "approve_spec", reason);
+      await this.store.write(id, HELD, "");
+      const shown = this.drafts.get(id);
+      if (shown !== undefined) await this.store.write(id, "spec.md", shown);
+      this.on.answered?.(id, "approved by the orchestrator");
+      await this.queue(task, `The orchestrator approved ${id}'s spec: ${reason}`);
+      return task;
+    });
+  }
+
+  /** The orchestrator's revise_spec: its note goes to the spec agent, as a reply of yours does. */
+  reviseSpec(id: string, note: string, reason: string): Promise<Task> {
+    return this.inSpecTurn(id, async () => {
+      const task = await this.heldSpec(id, "revise_spec");
+      await this.choice(task, "revise_spec", reason, { note });
+      await this.store.write(id, HELD, "");
+      this.threadLine(task, `The orchestrator sent the spec back: ${reason}`);
+      void this.draftSpec(task, note, undefined, undefined, undefined, true);
+      return task;
+    });
+  }
+
   /** The user's written reply about a task in spec goes to its spec agent, which revises the spec. */
   replySpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
     return this.inSpecTurn(id, () => this.replyToSpec(id, text, images));
@@ -1146,7 +1249,10 @@ export class Engine {
 
   private async replyToSpec(id: string, text: string, images?: Image[]): Promise<boolean | "no-images"> {
     const task = await this.store.load(id);
-    if (!task || task.stage !== "spec" || task.status !== "needs-you") return false;
+    if (!task || task.stage !== "spec" || (task.status !== "needs-you" && !(await this.store.read(id, HELD)))) return false;
+    // From now on the spec is yours: the orchestrator doesn't hold the next draft.
+    await this.store.write(id, SPEC_USER, "1");
+    await this.store.write(id, HELD, "");
     // A spec agent already running that can't take images never gets the reply: nothing starts.
     if (images?.length && this.specs.get(id) && !this.specs.get(id)!.session.images) { this.noImagesNotice(task, "spec agent"); return "no-images"; }
     // With images, wait until the spec agent's session is known to take them: a session opened now is checked in draftSpec.
@@ -1855,6 +1961,10 @@ export class Engine {
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
         continue;
+      } else if (task.stage === "spec" && task.status === "working" && (await this.store.read(task.id, HELD))) {
+        // The orchestrator held this spec when Ratchet closed. Its turn is gone, so the spec goes to you.
+        await this.moves.update(task, { parked: undefined });
+        await this.toUser(task, (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "", false);
       } else if (task.status === "working" && task.heldBy) {
         // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
         if (task.parked) await this.moves.update(task, { parked: undefined });

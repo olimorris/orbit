@@ -36,6 +36,8 @@ That's a factory, and you're its owner. The orchestrator is your floor manager. 
 
 Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. Add research, design or stages of your own in [`workflow.yaml`](docs/guide/configuration.md#your-own-lifecycle). Name [several lifecycles](docs/guide/configuration.md#several-lifecycles) in one repo, such as `bugfix` and `feature`. Each task runs one.
 
+On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). Otherwise, or once you write in the task's thread, the spec comes to you to approve.
+
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Ratchet's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 
 ## Choose your autonomy
@@ -53,6 +55,7 @@ At every level, merging stays with code. The orchestrator never merges a held PR
 Today you can get part of the way with these switches:
 
 - **Fewer stops.** [`advance: auto`](docs/guide/configuration.md#workflowyaml) on the spec sends it straight on, with nobody approving it. A [merge policy](docs/guide/merging.md#merge-policy), such as `maxRisk: low`, lets some PRs merge by themselves.
+- **Orchestrator reads the spec first.** `stages.spec.advance: delegate` has the orchestrator approve a routine spec for you, or send it back to the spec agent. A spec on a protected path, or one you've written about, still waits for you.
 - **More stops.** [`advance: approve`](docs/guide/configuration.md#your-own-lifecycle) on a report or build stage makes its result wait for you.
 - **Found issues.** [`orchestrator.foundIssues`](docs/guide/configuration.md#settings) takes `ask`, `roadmap` or `task`.
 
