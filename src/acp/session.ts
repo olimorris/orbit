@@ -91,6 +91,10 @@ export type SessionOptions = {
   env?: Record<string, string>;
   /** The command to run instead of the adapter's bin. Tests point it at a fake agent. */
   command?: string[];
+  /** How long starting the agent (initialize, session/new, config options) may take. Defaults to 2 minutes. Tests use a short one. */
+  startTimeoutMs?: number;
+  /** How long a turn may go with no update from the agent before Ratchet stops it. Defaults to 30 minutes. Tests use a short one. */
+  stallMs?: number;
   onEvent: (e: AgentEvent) => void;
 };
 
@@ -124,6 +128,56 @@ export function killAgents() { for (const p of running) p.kill(); running.clear(
 process.on("exit", killAgents);
 // Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Ratchet.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => { killAgents(); process.exit(0); });
+
+/** How long starting an agent may take, and how long a turn may go quiet. */
+const START_TIMEOUT_MS = 2 * 60_000;
+const STALL_MS = 30 * 60_000;
+/** How much of an adapter's stderr is kept. */
+const STDERR_TAIL = 8 * 1024;
+
+/** A span in plain words: "2 minutes", "30 seconds". */
+function span(ms: number) {
+  const n = (v: number) => String(Math.round(v * 10) / 10);
+  return ms >= 60_000 ? `${n(ms / 60_000)} minute${ms === 60_000 ? "" : "s"}` : `${n(ms / 1000)} second${ms === 1000 ? "" : "s"}`;
+}
+
+/** Reads a process's stderr all the time and keeps its last ~8 KB, so a crash can say why. */
+function watchStderr(proc: ReturnType<typeof Bun.spawn>, who: Record<string, unknown>, task?: string) {
+  let tail = "";
+  const decoder = new TextDecoder();
+  const done = (async () => {
+    try {
+      for await (const c of proc.stderr as ReadableStream<Uint8Array>) {
+        tail += decoder.decode(c, { stream: true });
+        if (tail.length > STDERR_TAIL) tail = tail.slice(-STDERR_TAIL);
+      }
+    } catch { /* the stream ended */ }
+  })();
+  let logged = false;
+  /** The tail so far, once the stream has ended or a moment has passed. Logs it once. */
+  const settled = async () => {
+    await Promise.race([done, Bun.sleep(300)]);
+    const text = tail.trim();
+    if (text && !logged) { logged = true; log("acp", "stderr", { ...who, stderr: text }, task); }
+    return text;
+  };
+  void proc.exited.then(settled);
+  return { settled };
+}
+
+/** The message with the adapter's stderr under it, when there is any. */
+const withStderr = (message: string, tail: string) => (tail ? `${message}\nThe agent's stderr:\n${tail}` : message);
+
+/** Why a turn that ended with this stop reason failed. Undefined for a stop that counts as success. */
+function stopProblem(stopReason: string): string | undefined {
+  if (stopReason === "refusal") return "The agent stopped: it refused the request (refusal).";
+  if (stopReason === "max_tokens") return "The agent stopped: it hit its output token limit (max_tokens).";
+  if (stopReason === "max_turn_requests") return "The agent stopped: it hit its limit on model requests in one turn (max_turn_requests).";
+  return undefined;
+}
+
+/** Whether the agent echoes the prompt's user message back as an update, so a turn can be tied to its prompt. An agent that doesn't ends its turn at the first idle after its prompt is accepted. */
+const echoesPrompt: Record<AgentKind, boolean> = { claude: true, codex: false };
 
 /** Tool kinds a read-only session may use. Everything else (edit, delete, move, execute, ...) could change files, so it's denied. */
 const harmless = new Set(["read", "search", "fetch", "think"]);
@@ -215,9 +269,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
   // A lean Claude session leaves out the claude.ai connectors too, unless it keeps the agent's own MCP servers.
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
-  const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: opts.cwd, env });
+  const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
+  const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const conn = acp.client({ name: "ratchet" })
     .onRequest("session/request_permission", async ({ params }) => {
@@ -237,13 +292,20 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const who = { role: opts.role, agent: kind, model: opts.model };
   const stopProcess = () => { conn.close(); proc.kill(); };
 
-  let session: acp.ActiveSession;
+  let session!: acp.ActiveSession;
   // Instructions that didn't go in the system prompt go in front of the first prompt.
   let preface = "";
   let images = false;
-  try {
+  const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
+  const starting = async () => {
     const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
     images = !!init.capabilities?.session?.prompt?.image;
+    // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
+    const mcpCaps = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
+    for (const transport of ["http", "stdio"] as const) {
+      const needing = (opts.mcp ?? []).filter((s) => (s.url !== undefined && s.url !== "" ? "http" : "stdio") === transport).map((s) => `"${s.name}"`);
+      if (needing.length && mcpCaps?.[transport] == null) throw new Error(`${kind} doesn't support MCP servers over ${transport}, which ${needing.length === 1 ? "this server needs" : "these servers need"}: ${needing.join(", ")}.`);
+    }
     const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (kind === "claude") {
@@ -275,7 +337,16 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (kind === "codex" && opts.access) await chooseMode(session, opts.access);
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
-  } catch (e) { stopProcess(); throw e; }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const began = starting();
+    began.catch(() => {});
+    await Promise.race([began, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`The agent didn't start within ${span(startMs)}.`)), startMs); })]);
+  } catch (e) {
+    stopProcess();
+    throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
+  } finally { clearTimeout(timer); }
 
   log("acp", "session_start", { ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: kind === "claude" ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
@@ -292,7 +363,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
 
   // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
-  type Turn = { /** What the agent has said in this turn. */ reply: string; accepted: boolean; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
+  // It ends at the first idle after the prompt's own user message. The prompt's reply and its echo can come in either order.
+  type Turn = { /** What the agent has said in this turn. */ reply: string; accepted: boolean; /** The reply's messageId, once it's known. */ messageId?: string; /** The prompt's user message has come back. */ echoed: boolean; echoId?: string; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
   let turn: Turn | undefined;
   let closed = false;
   // The agent's last reported state, and whether anything happened since the last idle that counted. An idle with
@@ -310,20 +382,45 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       opts.onEvent({ kind: "tokens", ...t });
     }
     opts.onEvent({ kind: "done", stopReason });
-    const error = stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : undefined;
+    const error = stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : stopProblem(stopReason);
     if (!turn) return;
+    // An idle before the prompt's own message is an older turn's. An error ends the turn whatever came before it.
+    // An agent that doesn't echo messages ends its turn at the first idle after its prompt is accepted.
+    if (stopReason !== "error" && echoesPrompt[kind] && !turn.echoed) return;
     // The idle can arrive before the reply to the prompt that started the turn. It counts once the prompt is accepted.
     if (!turn.accepted) turn.early = { error };
     else turn.end(error);
+  };
+
+  // A turn with no update from the agent for the stall limit is stopped.
+  const stallMs = opts.stallMs ?? STALL_MS;
+  let lastUpdate = Date.now();
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  const stopClock = () => { clearTimeout(clock); clock = undefined; };
+  const startClock = (mine: Turn) => {
+    stopClock();
+    lastUpdate = Date.now();
+    const check = () => {
+      if (turn !== mine) return;
+      const quiet = Date.now() - lastUpdate;
+      if (quiet < stallMs) { clock = setTimeout(check, stallMs - quiet); return; }
+      note("stall", { quietMs: quiet });
+      mine.fail(new Error(`The agent sent nothing for ${span(stallMs)}, so Ratchet stopped the turn.`));
+      void ctx.notify("session/cancel", { sessionId: session.sessionId }).catch(() => {});
+      api.close();
+    };
+    clock = setTimeout(check, stallMs);
   };
 
   void (async () => {
     for (;;) {
       const m = await session.nextUpdate().catch(() => null);
       if (!m) { flushText(); return; }
+      lastUpdate = Date.now();
       const u = m.update as { sessionUpdate: string; [k: string]: any };
       if (m.kind === "stop") {
-        if (state === "idle" && !active) { note("state_update", { state: "idle", repeated: true }); continue; }
+        // An idle that carries an error counts even with nothing before it: it's how a turn that failed to start ends.
+        if (state === "idle" && !active && (u as { stopReason?: string }).stopReason !== "error") { note("state_update", { state: "idle", repeated: true }); continue; }
         state = "idle"; active = false;
         opts.onEvent({ kind: "state", state: "idle" });
         onIdle(u as never);
@@ -337,7 +434,11 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           if (u.state === "running" || u.state === "requires_action") opts.onEvent({ kind: "state", state: u.state });
         }
       }
-      else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") active = true;
+      else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") {
+        active = true;
+        // The first one after the prompt went out is the prompt's own, unless the agent says it's another message's.
+        if (turn && !turn.echoed && !(turn.messageId && u.messageId && turn.messageId !== u.messageId)) { turn.echoed = true; turn.echoId = u.messageId ?? undefined; }
+      }
       else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) turn.reply += u.content.text; opts.onEvent({ kind: "text", text: u.content.text }); }
       else if (u.sessionUpdate === "tool_call_update") {
         active = true;
@@ -356,12 +457,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   })().catch((e) => logError("acp", "session_updates", e, opts.task));
 
   // The connection ended (the agent exited, or Ratchet closed it): a turn still waiting will never end.
-  void conn.closed.then(() => { closed = true; turn?.fail(new Error("The agent's connection closed.")); });
+  void conn.closed.then(async () => { closed = true; const tail = await stderr.settled(); turn?.fail(new Error(withStderr("The agent's connection closed.", tail))); });
 
-  return {
+  const api: AgentSession = {
     images,
     async prompt(text, pasted, how) {
-      if (closed) throw new Error("The agent's connection closed.");
+      if (closed) throw new Error(withStderr("The agent's connection closed.", await stderr.settled()));
       // Fails closed: nothing is sent to an agent that can't take images.
       if (pasted?.length && !images) throw new Error(`${kind} can't take images.`);
       if (turn) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
@@ -370,14 +471,22 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (!how?.command) preface = "";
       note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
       const ended = new Promise<void>((resolve, reject) => {
-        const t: Turn = { reply: "", accepted: false, end: (error) => { turn = undefined; error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; reject(e); } };
+        const t: Turn = { reply: "", accepted: false, echoed: false, end: (error) => { turn = undefined; stopClock(); error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; stopClock(); reject(e); } };
         turn = t;
       });
       ended.catch(() => {});
       const mine = turn!;
+      // Settles only when the turn fails, so a stalled or closed turn doesn't wait on a reply that won't come.
+      const gone = ended.then(() => new Promise<never>(() => {}));
+      gone.catch(() => {});
+      startClock(mine);
       try {
-        const reply = await session.prompt(pasted?.length ? [{ type: "text", text: sent }, ...pasted.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))] : sent);
+        // The turn can end before the prompt's reply: a stall, or a closed connection. Don't wait on a reply that won't come.
+        const reply = await Promise.race([gone, session.prompt(pasted?.length ? [{ type: "text", text: sent }, ...pasted.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))] : sent)]);
         mine.accepted = true;
+        mine.messageId = reply.messageId ?? undefined;
+        // An echo of some other message isn't this prompt's.
+        if (mine.echoed && mine.echoId && mine.messageId && mine.echoId !== mine.messageId) mine.echoed = false;
         note("prompt_accepted", { messageId: reply.messageId });
         if (mine.early) mine.end(mine.early.error);
         // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
@@ -388,6 +497,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (limit) throw new UsageLimitError(kind, limit);
       } catch (e) {
         if (turn === mine) turn = undefined;
+        stopClock();
         flushText(); logError("acp", "prompt", e, opts.task);
         const message = e instanceof Error ? e.message : String(e);
         // A limit isn't reported as an error event: the caller says what it means.
@@ -398,15 +508,16 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       }
     },
     async cancel() { note("cancel"); await ctx.notify("session/cancel", { sessionId: session.sessionId }); },
-    close() { note("session_stop", who); closed = true; turn?.fail(new Error("The session was closed.")); session.dispose(); stopProcess(); },
+    close() { note("session_stop", who); closed = true; stopClock(); turn?.fail(new Error("The session was closed.")); session.dispose(); stopProcess(); },
   };
+  return api;
 }
 
 /** One select config option an agent offers: its ID, its current value and every value. */
 export type OfferedOption = { id: string; current?: string; values: string[] };
 
-/** What probeAgent reads: the config options an agent offers, and whether it takes images in a prompt. */
-export type Probed = { options: OfferedOption[]; images: boolean };
+/** What probeAgent reads: the config options an agent offers, whether it takes images in a prompt, and which MCP transports it takes. */
+export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean } };
 
 /**
  * Starts an agent just far enough to read the config options it offers, then stops it. `ratchet doctor` uses it to
@@ -415,9 +526,10 @@ export type Probed = { options: OfferedOption[]; images: boolean };
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<Probed> {
   const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
-  const proc = Bun.spawn(command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd, env: headlessEnv() });
+  const proc = Bun.spawn(command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
+  const stderr = watchStderr(proc, { agent: kind, probe: true });
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const conn = acp.client({ name: "ratchet" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -425,12 +537,16 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
     return await Promise.race([
       (async () => {
         const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+        const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => ({ id: o.configId, current: (o as { currentValue?: string }).currentValue, values: offered(o) }));
         session.dispose();
-        return { options, images: !!init.capabilities?.session?.prompt?.image };
+        return { options, images: !!init.capabilities?.session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null } };
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`it didn't answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs); }),
     ]);
+  } catch (e) {
+    conn.close(); proc.kill();
+    throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
   } finally { clearTimeout(timer); conn.close(); proc.kill(); }
 }

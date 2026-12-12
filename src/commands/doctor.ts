@@ -119,10 +119,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     const found = new Map<AgentKind, OfferedOption[] | Error>();
     // Whether each agent takes pasted images. A probe that only lists options says nothing about it.
     const images = new Map<AgentKind, boolean>();
+    // Which MCP transports each agent takes, when the probe says.
+    const mcp = new Map<AgentKind, { http: boolean; stdio: boolean }>();
     if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) {
       const got = await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e))));
       if (got instanceof Error || Array.isArray(got)) found.set(kind, got);
-      else { found.set(kind, got.options); images.set(kind, got.images); }
+      else { found.set(kind, got.options); images.set(kind, got.images); if (got.mcp) mcp.set(kind, got.mcp); }
     }
     for (const { label, ref, access } of roles) {
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
@@ -153,6 +155,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       const ok = !on || keepsAgentMcp(orchestrator.agent);
       add(ok, "Agent MCP", `${on ? "on" : "off"} · the orchestrator keeping its agent's own MCP servers`,
         ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
+    }
+    // Ratchet's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
+    for (const [kind, caps] of mcp) {
+      if (!caps.http) add(false, `MCP (${kind})`, "doesn't take MCP servers over http", `Ratchet's own tools (submit_*) reach ${kind} over http, so it can't hand in work. Update its adapter, or use another agent.`);
+      else if (!caps.stdio) add("warn", `MCP (${kind})`, "takes MCP servers over http, not stdio", `Ratchet's own tools work. Your own stdio MCP servers won't start in a ${kind} session.`);
+      else add(true, `MCP (${kind})`, "takes MCP servers over http and stdio");
     }
     // Pasted images go to the orchestrator and the spec agent. An agent that can't take them is a warning: messages with images are refused, the rest works.
     for (const [kind, takes] of images) {

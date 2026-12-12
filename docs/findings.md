@@ -25,6 +25,17 @@ Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK
 - A permission request has `title`, `subject` and `options`: no `toolCall`. `subject` is `{ type: "tool_call", toolCall }` or `{ type: "command", command, cwd }`. A tool call arrives only as `tool_call_update` upserts (the first for an ID has the title, later ones may have none), not `tool_call`. Both adapters ran an `echo` without a permission request, in their default modes.
 - Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Ratchet leaves them alone.
 
+## ACP session limits and turn ends (T202, 12 Dec 2026)
+
+Live checks with claude-agent-acp 0.114.0 through `probeAgent` and a real `startAgent` session (two prompts). Codex wasn't checked.
+
+- Claude advertises `capabilities.session.mcp` with both `http` and `stdio`. In v2 each is an object, and `{}` means supported, like `prompt.image`. `session.ts` refuses to start an agent that lacks the transport an MCP server needs. A fake agent must send `{}`, not `true`.
+- Claude echoes the prompt as a `user_message` update with a `messageId` (a UUID), before the reply to `session/prompt` comes back. A turn ends at the first idle after that echo. An idle before it belongs to an older turn. An idle with `stopReason: "error"` ends the turn at once, even with no update before it.
+- Codex isn't confirmed to echo the message. `echoesPrompt` in `session.ts` is false for it, so its turn ends at the first idle after the prompt is accepted, as before. Turn it on once a live Codex run shows the echo.
+- Claude wrote nothing to stderr in a healthy session. A crash or a missing login is the case the stderr tail is for: `session.ts` keeps the last 8 KB and adds it to the "connection closed" and start errors, and logs it once as `acp` `stderr`.
+- A start has 2 minutes, and a turn with no update from the agent has 30 minutes (`SessionOptions.startTimeoutMs` and `stallMs` override them). Any update resets the stall clock, a running tool call included.
+- `refusal`, `max_tokens` and `max_turn_requests` fail the turn. `end_turn` and `cancelled` pass. The `done` event still carries the raw stop reason.
+
 ## codex-acp
 
 - A Codex reviewer's first turn often ended `cancelled` (7 Dec 2026, codex-acp in this repo): it asked to run `bun test`, which its read-only sandbox can't, and Ratchet refused by picking the first `reject_once` option. Codex offers two: `decline` ("No, continue without running it") and `cancel` ("No, and tell Codex what to do differently"), which ends the turn. Ratchet now prefers a reject whose ID isn't cancel or abort, the reviewer prompt says it can't run commands, and the reminder names what was refused.
