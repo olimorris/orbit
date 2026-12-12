@@ -32,6 +32,7 @@ import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
+import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
@@ -2639,12 +2640,14 @@ export class Engine {
     const workerSaid = this.messagesToWorker(task.id);
     const excused = broken.length ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}` : "";
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
+    const shots = readShots(join(this.store.dir(task.id), "shots"));
+    const shotsText = shots.length ? shots.map((s) => `- ${shotLabel(s)}: ${s.path}`).join("\n") : "None were handed in.";
     const runs = stage.reviewers.map(async (r, n) => {
       const earlier = names.slice(0, n).filter((other) => other === names[n]).length;
       const name = prefix + (earlier ? `${names[n]}#${earlier + 1}` : names[n]!);
       const judged = saved?.done[name];
       if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = stage.fallback;
       const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
@@ -3014,6 +3017,19 @@ export class Engine {
   }
 
   /**
+   * Takes a build hand-in's screenshots into the task's state folder, and puts them on the hand-in as `shots`. Shots from
+   * an earlier hand-in stay until a later one brings its own. A TUI task with none on record says so in its summary.
+   */
+  private keepShots(task: Task, value: Record<string, any>) {
+    const dir = join(this.store.dir(task.id), "shots");
+    const paths: string[] = value.screenshots ?? [];
+    delete value.screenshots;
+    const shots = paths.length ? saveShots(dir, paths) : readShots(dir);
+    if (shots.length) value.shots = shots;
+    else if (isTuiTask(task) && !String(value.summary).includes(NO_SHOTS)) value.summary = String(value.summary).trimEnd() + "\n\n" + NO_SHOTS;
+  }
+
+  /**
    * Prompts a stage agent and returns what it hands in through its tool (or report_blocked). An agent that ends its turn
    * without calling it gets one reminder in the same session. Past that, this throws. What the agent says is never read
    * as a result. `who` names it in messages.
@@ -3065,6 +3081,7 @@ export class Engine {
         await this.ask(w.grant, run);
         got = w.grant.take();
         tell();
+        if (got?.kind === "submitted" && w.grant.role === "implement") this.keepShots(task, got.value);
         const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
         if (result) this.on.report?.(task.id, result);
         if (w.watch && before) await this.untouched(task, who, w.watch, before);

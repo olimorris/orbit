@@ -13,6 +13,8 @@ Finish by calling `submit_verdict`. Ratchet reads nothing you say, only what you
 - `summary`: one sentence
 - `findings`: an array of strings, each one sentence with file:line. Give at least one when the verdict is "changes".
 
+The "Screenshots" section lists the TUI screenshots the worker handed in, with their paths. Open the files to check criteria that ask for screenshots.
+
 On a second round you're in the same session. Ratchet sends only what changed since your last verdict: judge whether your findings are fixed, and look for new problems in the new code.
 
 If you can't review the change, call `report_blocked` with `{ reason }`. Ratchet counts that as a failed review, not as a request for changes.

@@ -12,6 +12,7 @@ import { reasonText, tryText, type MergeConfig } from "../src/merge/gate.ts";
 import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { saveShots } from "../src/tasks/shots.ts";
 
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 setDefaultTimeout(30_000);
@@ -68,9 +69,10 @@ async function setup(o: Setup = {}) {
     task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
     thread: (id, text) => thread.push(`${id}: ${text}`), update: (text) => news.push(text),
   };
-  const calls = { reruns: 0, merged: [] as string[], opened: 0 };
+  const calls = { reruns: 0, merged: [] as string[], opened: 0, bodies: [] as string[], described: [] as string[] };
   const forge: Forge = {
-    open: async () => { calls.opened++; return PR; },
+    open: async (_c, _b, _t, body) => { calls.opened++; calls.bodies.push(body); return PR; },
+    describe: async (_c, _pr, body) => { calls.described.push(body); return undefined; },
     view: async (_c, pr) => ({ state: calls.merged.includes(pr) ? "MERGED" : "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }], ...o.view?.(pr) }),
     required: async () => ["ci"],
     merge: async (_c, pr) => { calls.merged.push(pr); return undefined; },
@@ -341,4 +343,53 @@ test("perRun counts the gate's merges from every lifecycle together", async () =
   await h.stage.run(other);
   expect(h.calls.merged).toEqual([PR]);
   expect((await h.load("T2")).gate?.reasons).toEqual([{ why: "quota-reached", merged: 1, max: 1 }]);
+});
+
+/** Puts a PNG with a sidecar in the task's shots folder, as the engine does at a build's hand-in. */
+async function handedShots(h: Awaited<ReturnType<typeof setup>>) {
+  const from = await mkdtemp(join(tmpdir(), "ratchet-png-"));
+  dirs.push(from);
+  await Bun.write(join(from, "a.png"), "png");
+  await Bun.write(join(from, "a.png.json"), JSON.stringify({ name: "thread folded", size: "130x36" }));
+  saveShots(join(h.store.dir("T1"), "shots"), [join(from, "a.png")]);
+}
+
+test("the PR opens with a Screenshots section linking the shots on ratchet/shots, and no image reaches the task branch or main", async () => {
+  const h = await setup();
+  await handedShots(h);
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
+  await h.stage.run((await h.load()));
+  const sha = (await $`git ls-remote origin refs/heads/ratchet/shots`.cwd(h.repo).text()).split("\t")[0];
+  expect(sha).toMatch(/^[0-9a-f]{40}$/);
+  expect(h.calls.bodies[0]).toContain(`## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`);
+  expect((await $`git ls-tree -r --name-only ${sha}`.cwd(h.repo).text()).trim()).toBe("T1/a.png");
+  expect((await $`git ls-tree -r --name-only ratchet/t1`.cwd(h.repo).text()).trim()).toBe("README.md\na.txt");
+  expect((await $`git ls-tree -r --name-only main`.cwd(h.repo).text()).trim()).toBe("README.md");
+});
+
+test("an updated PR gets its body again, with the shots", async () => {
+  const h = await setup();
+  await handedShots(h);
+  await h.stage.run(h.task);
+  expect(h.calls.opened).toBe(0);
+  expect(h.calls.described[0]).toContain("## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/");
+});
+
+test("when the shots fail to push, the PR still opens and its body lists the names", async () => {
+  const h = await setup();
+  await handedShots(h);
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
+  // Origin can't take the push, but the PR opens on the forge's own word.
+  await $`git remote set-url --push origin ${"/nonexistent/origin.git"}`.cwd(h.repo).quiet();
+  await h.stage.run((await h.load()));
+  expect(h.calls.opened).toBe(1);
+  expect(h.calls.bodies[0]).toContain("## Screenshots\n\n- thread folded · 130x36");
+  expect(h.calls.bodies[0]).not.toContain("![");
+});
+
+test("a task with no shots has no Screenshots section", async () => {
+  const h = await setup();
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
+  await h.stage.run((await h.load()));
+  expect(h.calls.bodies[0]).not.toContain("Screenshots");
 });

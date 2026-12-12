@@ -1114,7 +1114,7 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
-                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing} ref={(el) => (threadScroll = el)} />
+                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>

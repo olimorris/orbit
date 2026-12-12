@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { log } from "../log.ts";
 import { checkSpec } from "./spec.ts";
+import { checkShots } from "./shots.ts";
 import type { StageKind } from "../config/lifecycle.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { NewThreadEvent } from "./thread.ts";
@@ -52,7 +53,10 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
   },
   submit_build: {
     description: "Say you've finished building. Call it when the work is in the worktree. Ratchet runs its checks and commits for you.",
-    properties: { summary: { type: "string", description: "What you changed, and anything you couldn't do." } },
+    properties: {
+      summary: { type: "string", description: "What you changed, and anything you couldn't do." },
+      screenshots: { type: "array", description: "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Ratchet copies them, and any .json file next to each, into the task's state folder." },
+    },
     required: ["summary"],
   },
   submit_verdict: {
@@ -86,7 +90,7 @@ const text = (name: string) => z.string({ error: `${name} must be a string` }).t
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
   submit_report: z.strictObject({ report: text("report") }),
-  submit_build: z.strictObject({ summary: text("summary") }),
+  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional() }),
   submit_verdict: z.strictObject({
     verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
     risk: z.enum(["low", "medium", "high"], { error: 'risk must be "low", "medium" or "high"' }),
@@ -109,6 +113,10 @@ export function validate(tool: StageTool, args: unknown, context: GrantContext =
   if (tool === "submit_spec") {
     const problems = checkSpec(value.markdown, context.template ?? "");
     if (problems.length) return { ok: false, error: "submit_spec was refused. The spec isn't complete:\n" + problems.map((p) => "- " + p).join("\n") + "\nFix it and call `submit_spec` again with the whole spec." };
+  }
+  if (tool === "submit_build" && value.screenshots?.length) {
+    const bad = checkShots(value.screenshots);
+    if (bad) return { ok: false, error: `submit_build was refused. ${bad}.\nGive the absolute path of each PNG you took, then call \`submit_build\` again.` };
   }
   return { ok: true, value };
 }
@@ -137,7 +145,7 @@ export class Grant {
   result(value: Record<string, any>): StageEvent | undefined {
     if (this.role === "spec") return undefined;
     const at = { kind: "result" as const, ...this.from };
-    if (this.role !== "review") return { ...at, text: String(value.report ?? value.summary) };
+    if (this.role !== "review") return { ...at, text: String(value.report ?? value.summary), ...(value.shots?.length ? { shots: value.shots } : {}) };
     const findings = (value.findings as string[]).map((f) => "- " + f.replace(/\s+/g, " ")).join("\n");
     return { ...at, verdict: value.verdict, risk: value.risk, text: [value.summary, findings].filter(Boolean).join("\n\n") };
   }
