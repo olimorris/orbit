@@ -1,4 +1,4 @@
-// Switching a task's lifecycle at its spec stage (ADR 0025). The Workflow is built by hand: loading lifecycles: is still refused.
+// Switching a task's lifecycle at its spec stage (ADR 0025).
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { $ } from "bun";
@@ -206,7 +206,7 @@ test("ratchet lifecycle switches over the socket, prints what it did, and is in 
   try {
     const none = await remote(repo, "lifecycle", ["T1", "chore"]);
     expect(none).toEqual({ code: 1, out: "This repo has no named lifecycles, so there's nothing to switch." });
-    // lifecycles: is still refused at load, so the running engine's workflow gets them here.
+    // The repo starts with no lifecycles:, so the running engine's workflow gets them here.
     Object.assign((s.runtime.engine as unknown as { workflow: Workflow }).workflow, { lifecycle: feature, lifecycles, defaultLifecycle: "feature" });
     await s.runtime.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
 
