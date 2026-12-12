@@ -151,3 +151,15 @@ test("idle resolves at once with nothing of its kinds in flight", async () => {
   expect(await settled(r.idle("hook"))).toBe(true);
   expect(await settled(r.idle("turn"))).toBe(false);
 });
+
+test("resume ends a drain, so work starts again, and does nothing after a handover", async () => {
+  const r = new Reload();
+  void r.drain();
+  expect(r.draining).toBe(true);
+  expect(r.resume()).toBe(true);
+  expect(r.draining).toBe(false);
+  expect(r.resume()).toBe(false);
+  void r.handOver();
+  expect(r.resume()).toBe(false);
+  expect(r.handingOver).toBe(true);
+});

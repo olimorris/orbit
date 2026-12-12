@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { UnknownAgentError, loadWorkflow, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
-import { RELOAD_EXIT } from "../reload.ts";
+import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { DemoState } from "./demo.ts";
 import { haltCommand } from "../commands/halt.ts";
@@ -45,7 +45,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   }))));
   let quitting = false;
   let reloading = false;
-  const quit = async (reload = false) => {
+  const quit = async (code = 0) => {
     if (quitting) return;
     quitting = true;
     rt.stop();
@@ -54,20 +54,35 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     renderer.destroy();
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
-    // The supervisor starts a new Ratchet on RELOAD_EXIT, and stops its agents on any other.
-    process.exit(reload ? RELOAD_EXIT : 0);
+    // The supervisor starts a new Ratchet on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
+    process.exit(code);
   };
   let readDraft: (() => Draft | undefined) | undefined;
   const gate = reloadGate({ hasText: () => !!readDraft?.(), notice: (t) => model.notice(t), start: () => void reload() });
   /** /reload: start again on the code on disk. Agents keep working, and the new Ratchet picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
+    if (rt.restarting) return model.notice("Ratchet is waiting to restart, so it won't reload. Run /restart cancel to stop waiting.");
     reloading = true;
     log("tui", "reload");
     saveDraft(opts.cwd, readDraft?.());
     model.notice("Reloading. Agents keep working.");
     await rt.reload();
-    await quit(true);
+    await quit(RELOAD_EXIT);
+  };
+  /** /restart: start Ratchet again in full, once running turns have ended. /restart cancel stops the wait. */
+  const restart = async (cancel: boolean) => {
+    if (opts.demo) return model.notice("The demo can't restart.");
+    if (cancel) return void rt.cancelRestart();
+    if (reloading) return model.notice("Ratchet is reloading, so it won't restart.");
+    log("tui", "restart");
+    const asked = rt.restart();
+    if ("already" in asked) return;
+    if ("refused" in asked) return model.notice(asked.refused);
+    if (!(await asked.done)) return;
+    // Taken now, so what you typed while it waited is kept.
+    saveDraft(opts.cwd, readDraft?.());
+    await quit(RESTART_EXIT);
   };
   /** A slash command from the chat's input. */
   const command = async (name: string, args?: string) => {
@@ -76,6 +91,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "mcp") return rt.mcpCommand(args);
     if (name === "new") return rt.newCommand();
     if (name === "reload") return reload();
+    if (name === "restart") return restart(args === "cancel");
     if (name === "quit") return quit();
     if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));
     if (name === "summary") return model.shell("ratchet summary", await summary(opts.cwd).catch((e) => String(e)), 0);

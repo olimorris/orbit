@@ -228,7 +228,7 @@ test("changed supervisor files are said in red, and nothing is said without any"
   };
   expect(await notices([])).toEqual([]);
   expect(await notices(["bun.lock", "src/log.ts"])).toMatchObject([
-    { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Quit and start Ratchet again to use it.", tone: "bad" },
+    { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Run /restart to use it.", tone: "bad" },
   ]);
 });
 
@@ -561,4 +561,59 @@ test("at hands-on, an open orchestrator question is still answered to the orches
   expect(existsSync(said)).toBe(false);
   a.end();
   expect((await routed).to).toBe("orchestrator");
+});
+
+test("a restart waits for the orchestrator's turn, refuses messages, and asks again quietly", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  const asked = r.restart();
+  if (!("done" in asked)) throw new Error("expected a wait");
+  expect(asked.waitingFor).toBe(1);
+  const notices = () => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+  expect(notices()).toContain("Restarting once 1 agent finishes its turn. Nothing new starts.");
+  expect(r.restart()).toEqual({ already: true });
+  await r.say("two");
+  expect(notices().some((t) => t.includes("Ratchet is restarting, so the orchestrator didn't get that"))).toBe(true);
+  expect(notices().filter((t) => t.startsWith("Restarting")).length).toBe(1);
+  let done: boolean | undefined;
+  void asked.done.then((d) => (done = d));
+  await Bun.sleep(100);
+  expect(done).toBeUndefined();
+  a.end();
+  await until(() => done !== undefined);
+  expect(done).toBe(true);
+  expect(notices()).toContain("Restarting.");
+  expect(a.prompts).toEqual(["one"]);
+});
+
+test("a restart with no running turns is ready at once", async () => {
+  const dir = await repo();
+  const r = await start(dir, undefined, async () => agent().session);
+  const asked = r.restart();
+  if (!("done" in asked)) throw new Error("expected a wait");
+  expect(await asked.done).toBe(true);
+  expect(r.model.state.items.some((i) => i.kind === "notice" && i.text.includes("Restarting once"))).toBe(false);
+});
+
+test("cancelling a restart lets a held turn go, and says so; with none waiting it says there's nothing", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const notices = () => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+  expect(r.cancelRestart()).toBe(false);
+  expect(notices()).toContain("No restart is waiting, so there's nothing to cancel.");
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  const asked = r.restart();
+  if (!("done" in asked)) throw new Error("expected a wait");
+  expect(r.cancelRestart()).toBe(true);
+  expect(await asked.done).toBe(false);
+  expect(r.restarting).toBe(false);
+  expect(notices()).toContain("Restart cancelled. Work carries on.");
+  a.end();
+  void r.say("two");
+  await until(() => a.prompts.length === 2);
 });

@@ -50,6 +50,7 @@ Headless, for an agent to run a live test with no TUI:
   ratchet wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
   ratchet stop                        Stop ratchet serve
   ratchet reload                      Start ratchet serve again on the code on disk. Agents keep working
+  ratchet restart [--cancel]          Start Ratchet again in full, once running turns end. --cancel stops the wait
   Add --json to any of these for JSON. say and reply also take --timeout (default 600).
 `;
 
@@ -188,18 +189,18 @@ if (cmd === "serve") {
   try {
     const supervisor = await joinSupervisor(socket!);
     const { serve } = await import("./commands/serve.ts");
-    const { RELOAD_EXIT } = await import("./reload.ts");
+    const { RELOAD_EXIT, RESTART_EXIT } = await import("./reload.ts");
     const s = await serve(process.cwd(), { supervisor });
     console.log(`Ratchet is serving on ${s.socket} (pid ${process.pid}). The log is .ratchet/state/log.jsonl. Stop it with: ratchet stop`);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void s.stop());
     await s.stopped;
-    process.exit(s.reloaded() ? RELOAD_EXIT : 0);
+    process.exit(s.reloaded() ? RELOAD_EXIT : s.restarted() ? RESTART_EXIT : 0);
   } catch (e) {
     failed(e);
   }
 }
 
-if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "lifecycle", "wait", "stop", "reload"].includes(cmd)) {
+if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "lifecycle", "wait", "stop", "reload", "restart"].includes(cmd)) {
   const { remote } = await import("./commands/remote.ts");
   const r = await remote(process.cwd(), cmd, rest);
   (r.code === 1 ? console.error : console.log)(r.out);

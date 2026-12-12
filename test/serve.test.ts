@@ -305,3 +305,76 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
   expect(s.runtime.model.state.messages.find((m) => m.id === id)!.answer).toEqual({ kind: "reply", text: "b, but keep the old flag" });
   expect(s.runtime.model.waiting().map((m) => m.id.split("-")[1])).toEqual(["blocked"]);
 });
+
+/** A spec agent whose turns the test ends by hand. */
+function gated() {
+  const ends: (() => void)[] = [];
+  const state = { starts: 0 };
+  const agent: StartAgent = async (o) => {
+    state.starts++;
+    return { async prompt() { await new Promise<void>((r) => ends.push(r)); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+  };
+  return { agent, ends, state };
+}
+const said = (s: Awaited<ReturnType<typeof start>>["s"], text: string) => s.runtime.model.state.items.filter((i) => i.kind === "notice" && i.text.includes(text)).length;
+
+test("ratchet restart waits for a running turn, starts nothing new, and exits for a restart once it ends", async () => {
+  const g = gated();
+  const { dir, s } = await start(g.agent);
+  await task(s);
+  await until(() => g.ends.length === 1);
+  const r = await remote(dir, "restart", []);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("Restarting once 1 agent finishes its turn.");
+  // Asking again changes nothing and adds no line.
+  expect((await remote(dir, "restart", [])).out).toContain("Already waiting");
+  expect(said(s, "Restarting once")).toBe(1);
+  // A new task's spec agent doesn't start.
+  await s.runtime.engine.createTask({ title: "Add b", brief: "Make b", owned: ["src/b.ts"] });
+  await Bun.sleep(300);
+  expect(g.state.starts).toBe(1);
+  expect(s.restarted()).toBe(false);
+  // The turn that ends still hands in.
+  g.ends[0]!();
+  await s.stopped;
+  expect(s.restarted()).toBe(true);
+  expect(s.reloaded()).toBe(false);
+  expect(said(s, "Restarting.")).toBe(1);
+  expect(g.state.starts).toBe(1);
+  expect(s.runtime.model.state.tasks.find((t) => t.title === "Add a")?.status).toBe("needs-you");
+  // The task that was still working is parked, so the next Ratchet carries it on.
+  const parked = await new TaskStore(dir).list();
+  expect(parked.find((t) => t.title === "Add b")?.parked).toBe(true);
+});
+
+test("ratchet restart with nothing running exits at once", async () => {
+  const { dir, s } = await start();
+  const r = await remote(dir, "restart", []);
+  expect(r.out).toContain("Restarting.");
+  await s.stopped;
+  expect(s.restarted()).toBe(true);
+});
+
+test("ratchet restart --cancel ends the wait, and a task that stopped at its next prompt carries on", async () => {
+  const g = gated();
+  const { dir, s } = await start(g.agent);
+  expect((await remote(dir, "restart", ["--cancel"])).out).toContain("nothing to cancel");
+  await task(s);
+  await until(() => g.ends.length === 1);
+  await remote(dir, "restart", []);
+  await s.runtime.engine.createTask({ title: "Add b", brief: "Make b", owned: ["src/b.ts"] });
+  await Bun.sleep(300);
+  expect(g.state.starts).toBe(1);
+  const r = await remote(dir, "restart", ["--cancel"]);
+  expect(r.out).toContain("Restart cancelled");
+  expect(said(s, "Restart cancelled")).toBe(1);
+  // Task b's spec agent starts now, with no restart.
+  await until(() => g.state.starts === 2);
+  g.ends[0]!();
+  await Bun.sleep(300);
+  expect(s.restarted()).toBe(false);
+  expect(s.runtime.restarting).toBe(false);
+  await until(() => g.ends.length === 2);
+  g.ends[1]!();
+  await until(() => s.runtime.model.state.tasks.every((t) => t.status === "needs-you"));
+});

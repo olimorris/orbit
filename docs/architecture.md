@@ -29,6 +29,7 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 - The reloadable part holds the engine, the TUI or `ratchet serve`, and the MCP tools themselves.
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
 - A **Reload** replaces only the child. Agents keep running, and their turns carry on.
+- A **Restart** (`/restart`, `ratchet restart`) replaces the supervisor too. The child drains: `Runtime.restart()` calls `Engine.drain()`, so no task, stage session or prompt starts (the orchestrator's queued turns hold too), and waits for running turns. Then it parks working tasks, and the TUI saves the draft and exits with `RESTART_EXIT` (76). `ratchet serve` exits the same way. The supervisor returns 76 and `bin/ratchet` starts Ratchet again, where `Engine.resume` carries the parked tasks on. `Runtime.cancelRestart()` calls `Engine.undrain()` (`Reload.resume()`): tasks that stopped at their next prompt, retries that came due and the queue carry on. A reload asked while a restart waits is refused, and the other way round.
 
 ## What survives a reload
 

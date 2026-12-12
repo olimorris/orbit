@@ -57,6 +57,7 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 
 | Command | What it does |
 | --- | --- |
+| `/restart` | Start Ratchet again in full, once every running agent turn has ended. `/restart cancel` stops the wait. See [Reload](#reload) |
 | `/reload` | Start Ratchet again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
 | `/new` | Start a fresh orchestrator conversation. Refused while the orchestrator is busy, Ratchet is reloading or in the demo |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
@@ -91,7 +92,9 @@ The orchestrator's session keeps the prompt and Ratchet tools it started with. W
 
 If the new code fails to start, say on a syntax error, your agents stay alive and the error is printed. Press Enter to try again, or Ctrl+C to quit, which stops the agents too. `ratchet serve` with no terminal tries again every 5 seconds. `ratchet halt` stops the agents even then.
 
-A change to the supervisor's own code takes effect only after you quit and start Ratchet again. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
+A change to the supervisor's own code takes effect only after a full restart: run `/restart`. After a reload, the chat says in red which supervisor files changed, and `ratchet status` names them too. When the new code can't talk to the old supervisor at all, Ratchet says why and starts again in full. Run as `bun src/cli.ts`, it asks you to start it yourself.
+
+`/restart` and `ratchet restart` start Ratchet again in full, the supervisor included, in the same terminal. From then on nothing new starts: no task, no stage session, no prompt to any agent, the orchestrator included. Turns already running finish, and a turn that ends still hands in. The chat says one line, such as `Restarting once 2 agents finish their turns.`, then `Restarting.` once every turn has ended. With no turn running it restarts at once. Asking again while it waits changes nothing and adds no line. `/restart cancel` ends the wait: the chat says so, and work carries on as before, including a task that stopped at its next prompt. While it waits, a message to the orchestrator is refused with a notice, and `/reload` is refused. Your unsent input comes back after the restart, as after a reload, and working tasks carry on from their step. The chat starts empty, because the orchestrator gets a new session. Through `bin/ratchet` Ratchet starts again by itself. Run as `bun src/cli.ts`, it asks you to start it yourself.
 
 ## Restarts and outside errors
 

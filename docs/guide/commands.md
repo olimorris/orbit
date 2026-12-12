@@ -12,7 +12,7 @@
 | `ratchet budget reset` | Count the run budget from now. See below |
 | `ratchet summary` | Print the morning summary |
 | `ratchet run <name> <PR number or URL>` | Run a named workflow on one PR. See [Named workflows](named-workflows.md) |
-| `ratchet serve` and the commands that drive it | See [Headless](headless.md) |
+| `ratchet serve` and the commands that drive it, such as `ratchet restart` | See [Headless](headless.md) |
 | `ratchet help` (or `--help`, `-h`) | Print the commands |
 
 There's also `ratchet hook pre-tool-use --owned <paths> --role <role>`. Ratchet's guard for Claude runs it. You never do.

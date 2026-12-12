@@ -154,7 +154,7 @@ const CHANGED = "The orchestrator's prompt or tools changed, but its session sti
 
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
 const restartNotice = (files: string[]) =>
-  files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Quit and start Ratchet again to use it.` : undefined;
+  files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Run /restart to use it.` : undefined;
 
 const MCP_USAGE = "Usage: /mcp add <name> <url>, /mcp add <name> <command> [args...], or /mcp agent on|off. /mcp lists them.";
 
@@ -241,6 +241,9 @@ export async function startRuntime(opts: {
   let reloading = false;
   // Every unit of work in flight, the orchestrator's turns included, so a reload without a supervisor waits for them.
   const inFlight = new Reload();
+  // Set by restart() while it waits: no orchestrator turn starts, and cancelRestart() or the exit ends it. committed: it's past cancelling.
+  type Restart = { gate: PromiseWithResolvers<void>; cancel: PromiseWithResolvers<void>; cancelled: boolean; committed: boolean };
+  let restarting: Restart | undefined;
   /** True when the orchestrator has nothing running, queued or streaming. */
   const isIdle = () => pending === 0 && !inTurn && !model.state.busy;
   // Callers of idle(), resolved when it goes idle. Every change it depends on calls checkIdle.
@@ -317,7 +320,7 @@ export async function startRuntime(opts: {
     const failed = userText ? startError : undefined;
     return (queue = queue.then(async () => {
       // Counted as a turn while it may run, so a drain waits for it.
-      const end = inFlight.begin("turn");
+      let end = inFlight.begin("turn");
       try {
         if (reloading) return "";
         const news = command ? [] : updates.splice(0);
@@ -339,6 +342,12 @@ export async function startRuntime(opts: {
         }
         // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
         if (images?.length && !orchestrator.images) { leave(); save(); noImages(); setBusy(false); return ""; }
+        // A restart waits for running turns only, so this one holds until it's cancelled.
+        if (restarting) {
+          end();
+          await restarting.gate.promise;
+          end = inFlight.begin("turn");
+        }
         setBusy(true);
         inTurn = true;
         // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
@@ -603,6 +612,7 @@ export async function startRuntime(opts: {
   const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
     // Refused before it's recorded, so the question stays open.
     if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (restarting) { model.notice("Ratchet is restarting, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return ""; }
     const about = model.answerPlan(text)!;
     log("tui", "plan_answer", { message: about.id });
@@ -618,6 +628,7 @@ export async function startRuntime(opts: {
     if (model.state.plan && !command) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
     if (reloading && !supervisor) { model.notice("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    if (restarting) { model.notice("Ratchet is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
     model.say(text);
@@ -824,6 +835,49 @@ export async function startRuntime(opts: {
       saveChat();
       markReloaded(opts.cwd);
       log("engine", "reload_ready");
+    },
+    /** True while a restart waits for running turns to end. */
+    get restarting() { return !!restarting; },
+    /**
+     * Asks for a restart in full. From now on no task, session or prompt starts, and running turns finish. Resolves
+     * `done` to true once every turn has ended, tasks are parked and the chat has said so: the caller exits with
+     * RESTART_EXIT. It resolves to false if cancelRestart() ended the wait. Returns "already" while one waits, and
+     * `refused` when Ratchet is reloading.
+     */
+    restart(): { already: true } | { refused: string } | { waitingFor: number; done: Promise<boolean> } {
+      if (restarting) return { already: true };
+      if (reloading) return { refused: "Ratchet is reloading." };
+      const wait: Restart = { gate: Promise.withResolvers(), cancel: Promise.withResolvers(), cancelled: false, committed: false };
+      restarting = wait;
+      log("engine", "restart_requested");
+      const drained = engine.drain();
+      const n = inFlight.count("turn");
+      if (n) model.notice(`Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`);
+      const done = (async () => {
+        await Promise.race([drained, wait.cancel.promise]);
+        // Hooks a merge queued.
+        if (!wait.cancelled) await Promise.race([engine.hooksIdle(), Bun.sleep(10_000), wait.cancel.promise]);
+        if (wait.cancelled) return false;
+        wait.committed = true;
+        model.notice("Restarting.");
+        await engine.park();
+        log("engine", "restart_ready");
+        return true;
+      })();
+      return { waitingFor: n, done };
+    },
+    /** Ends a restart's wait: work carries on as before it. Says so when none waits. Returns whether one was cancelled. */
+    cancelRestart(): boolean {
+      const wait = restarting;
+      if (!wait || wait.committed) { model.notice(wait ? "Ratchet is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
+      restarting = undefined;
+      wait.cancelled = true;
+      wait.cancel.resolve();
+      wait.gate.resolve();
+      log("engine", "restart_cancelled");
+      model.notice("Restart cancelled. Work carries on.");
+      void engine.undrain().catch((e) => logError("engine", "undrain", e));
+      return true;
     },
     /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {

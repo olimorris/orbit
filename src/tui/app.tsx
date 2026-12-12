@@ -52,7 +52,7 @@ export type AppProps = {
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
   onOpenUrl?: (url: string) => void;
-  /** A slash command typed in the chat, by name: reload, new, halt, summary, mcp or quit. keys is handled here. Only mcp takes args. */
+  /** A slash command typed in the chat, by name: reload, restart, new, halt, summary, mcp or quit. keys is handled here. Only mcp and `restart cancel` take args. */
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
   prompts?: Prompts;
@@ -662,8 +662,10 @@ export function App(props: AppProps) {
     const text = pastesIn(shown);
     // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
     const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
-    const matches = s.screen === "chat" && mcpArgs === undefined ? slashMatches(text, s.commands) : [];
-    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
+    // /restart cancel is the other: it ends a restart that waits.
+    const restartCancel = s.screen === "chat" && /^\/restart\s+cancel$/.test(text);
+    const matches = s.screen === "chat" && mcpArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
+    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
       const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
@@ -681,6 +683,7 @@ export function App(props: AppProps) {
       log("tui", "slash", { name: cmd.name });
       if (cmd.name === "keys") setHelp(true);
       else if (mcpArgs !== undefined) props.onCommand?.(cmd.name, mcpArgs);
+      else if (restartCancel) props.onCommand?.(cmd.name, "cancel");
       else props.onCommand?.(cmd.name);
       return;
     }
