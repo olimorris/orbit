@@ -64,7 +64,12 @@ export type TurnRecord = {
   ended?: { error?: string };
 };
 
-export type SeatRecord = { agent?: AgentKind; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
+export type SeatRecord = {
+  agent?: AgentKind;
+  /** The agent's own (ACP) ID for the seat's session. It survives a full restart, so the session can be resumed. Removed when the session closes for good. */
+  sessionId?: string;
+  /** Set on a restart: a turn was running when Ratchet went down, so the resumed session is told to carry on. */
+  cutOff?: boolean; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
 
 /** A task's step.json: what the engine otherwise holds only in memory. Read only when taking live sessions over. */
 export type StepState = {

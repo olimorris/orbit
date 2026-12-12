@@ -176,9 +176,10 @@ export async function connect(path: string): Promise<SupervisorClient> {
     }
   };
 
-  const proxy = (id: string, images?: boolean): ClientSession => ({
+  const proxy = (id: string, images?: boolean, acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed"> = {}): ClientSession => ({
     id,
     images,
+    ...acp,
     prompt: (text, images, opts) =>
       new Promise<void>((resolve, reject) => {
         const turn = crypto.randomUUID();
@@ -205,7 +206,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
       sessions.set(id, { onEvent });
       try {
         const ok = await request({ kind: "session.start", session: id, options, meta });
-        return proxy(id, ok.images);
+        return proxy(id, ok.images, { sessionId: ok.sessionId, resumed: ok.resumed, ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}) });
       } catch (e) {
         sessions.delete(id);
         throw e;
@@ -218,7 +219,8 @@ export async function connect(path: string): Promise<SupervisorClient> {
       held = held.filter((m) => m.session !== id);
       for (const m of mine) deliver(m);
       ackDelivered();
-      return proxy(id, welcome.sessions.find((s) => s.session === id)?.images);
+      const info = welcome.sessions.find((s) => s.session === id);
+      return proxy(id, info?.images, { sessionId: info?.sessionId });
     },
     setMeta: (session, meta) => done({ kind: "session.meta", session, meta }),
     openPath: (path) => done({ kind: "mcp.open", path }),

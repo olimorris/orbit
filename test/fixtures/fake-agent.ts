@@ -14,6 +14,9 @@ const mcpTransports = (process.env.FAKE_MCP ?? "http,stdio").split(",").filter(B
 // FAKE_HANG_INIT=1 never answers initialize. FAKE_DIE_INIT=<text> writes it to stderr and exits instead of answering.
 const hangInit = process.env.FAKE_HANG_INIT === "1";
 const dieInit = process.env.FAKE_DIE_INIT;
+// FAKE_NO_SESSION=1 advertises no session capabilities, so the agent can't resume. FAKE_RESUME_FAIL=<text> answers session/resume with that error.
+const noSession = process.env.FAKE_NO_SESSION === "1";
+const resumeFail = process.env.FAKE_RESUME_FAIL;
 let nextId = 1000;
 let nextMessage = 1;
 let sessionParams: unknown;
@@ -124,13 +127,18 @@ async function handle(m: any) {
   if (m.method === "initialize") {
     if (hangInit) return;
     if (dieInit) { process.stderr.write(dieInit + "\n"); process.exit(1); }
-    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { mcp: Object.fromEntries(mcpTransports.map((t) => [t, {}])), prompt: takesImages ? { image: {} } : {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
+    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: noSession ? {} : { session: { mcp: Object.fromEntries(mcpTransports.map((t) => [t, {}])), prompt: takesImages ? { image: {} } : {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
   }
   if (m.method === "session/new") {
     if (m.params.systemPrompt && refuseSystemPrompt) return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });
     sessionParams = m.params;
     // FAKE_COMMANDS lists the slash commands the session/new reply carries.
     return send({ id: m.id, result: { sessionId: "s1", configOptions: configOptions(), ...(process.env.FAKE_COMMANDS ? { availableCommands: commands(process.env.FAKE_COMMANDS) } : {}) } });
+  }
+  if (m.method === "session/resume") {
+    if (resumeFail) return send({ id: m.id, error: { code: -32602, message: resumeFail } });
+    sessionParams = m.params;
+    return send({ id: m.id, result: { configOptions: configOptions() } });
   }
   if (m.method === "session/set_config_option") {
     const { configId, value } = m.params;

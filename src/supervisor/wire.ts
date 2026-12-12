@@ -48,6 +48,8 @@ export type SessionInfo = {
   turn?: string;
   images?: boolean;
   commands?: AgentCommand[];
+  /** The agent's own ID for the session (ACP), saved so a full restart can resume it. */
+  sessionId?: string;
 };
 
 /** A message that's kept until it's acked. seen: a replay of one the old client had acked. */
@@ -59,7 +61,7 @@ export type SupervisorMessage =
   /** Why this client can't connect. */
   | { kind: "refused"; reason: string }
   /** images answers session.start: whether the agent takes images in a prompt. */
-  | { kind: "ok"; req: number; images?: boolean }
+  | { kind: "ok"; req: number; images?: boolean; sessionId?: string; resumed?: boolean; resumeFailed?: string }
   | { kind: "failed"; req: number; error: string }
   /** No turn: the agent said it between turns, such as its commands at the start. */
   | (Buffered & { kind: "event"; turn?: string; event: AgentEvent })

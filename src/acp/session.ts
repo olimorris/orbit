@@ -93,6 +93,12 @@ export type SessionOptions = {
   headless?: boolean;
   /** Extra environment for the agent process. */
   env?: Record<string, string>;
+  /**
+   * The ACP session ID of an earlier session to resume with session/resume, after a restart. The session gets these
+   * options (cwd, MCP servers, model, effort, mode) as a new one does. When the agent can't resume it, or resume fails,
+   * a fresh session starts and AgentSession.resumeFailed says why.
+   */
+  resume?: string;
   /** The command to run instead of the adapter's bin. Tests point it at a fake agent. */
   command?: string[];
   /** How long starting the agent (initialize, session/new, config options) may take. Defaults to 2 minutes. Tests use a short one. */
@@ -106,6 +112,12 @@ export type SessionOptions = {
 export type Image = { data: string; mimeType: string };
 
 export type AgentSession = {
+  /** The agent's own ID for the session. Ratchet saves it so a restart can resume the session. */
+  sessionId?: string;
+  /** The session is an earlier one, resumed with session/resume: it still has its context. */
+  resumed?: boolean;
+  /** SessionOptions.resume was set but a fresh session started instead. Why. */
+  resumeFailed?: string;
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
   /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection, and with UsageLimitError when the agent hit its usage limit or quota. One turn at a time: callers queue. */
@@ -301,6 +313,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Instructions that didn't go in the system prompt go in front of the first prompt.
   let preface = "";
   let images = false;
+  let resumed = false;
+  let resumeFailed: string | undefined;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const starting = async () => {
     const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
@@ -330,7 +344,22 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       else preface = opts.instructions + "\n\n";
     }
     const start = (r: acp.NewSessionRequest) => { let b = ctx.buildSession(r); return b.start(); };
-    try { session = await start(request); }
+    // Resume is a baseline session method: an agent with session capabilities has it (ACP v2). The reply has no session ID, so it's attached under the one asked for.
+    if (opts.resume) {
+      if (!init.capabilities?.session) resumeFailed = `${kind} doesn't advertise session support, so it can't resume a session.`;
+      else {
+        try {
+          const response = await ctx.request("session/resume", { sessionId: opts.resume, cwd: request.cwd, mcpServers: request.mcpServers, ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}), ...(request._meta ? { _meta: request._meta } : {}) });
+          // attachSession is private in the SDK's types but is how its own start() wraps a session/new reply.
+          session = (ctx as unknown as { attachSession(r: acp.NewSessionResponse): acp.ActiveSession }).attachSession({ ...response, sessionId: opts.resume });
+          resumed = true;
+        } catch (e) {
+          resumeFailed = e instanceof Error ? e.message : String(e);
+          log("acp", "resume_failed", { ...who, sessionId: opts.resume, error: resumeFailed }, opts.task);
+        }
+      }
+    }
+    try { if (!session) session = await start(request); }
     catch (e) {
       // An agent that refuses the system prompt still gets the instructions, in front of the first prompt.
       if (!request.systemPrompt) throw e;
@@ -339,7 +368,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       delete request.systemPrompt;
       session = await start(request);
     }
-    // The mode comes first: a session that can't be made safe never gets as far as its model.
+    // The mode comes first: a session that can't be made safe never gets as far as its model. A resumed session gets the same, so a changed setting applies.
     if (agent.guard === "sandbox" && opts.access) await chooseMode(session, opts.access);
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
@@ -354,7 +383,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
   } finally { clearTimeout(timer); }
 
-  log("acp", "session_start", { ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
+  if (resumed) preface = "";
+  if (resumed) log("acp", "session_resumed", { ...who, cwd: opts.cwd, sessionId: session.sessionId, task: opts.task }, opts.task);
+  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
   let said = "";
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };
@@ -467,6 +499,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
 
   const api: AgentSession = {
     images,
+    sessionId: session.sessionId,
+    resumed,
+    ...(resumeFailed ? { resumeFailed } : {}),
     async prompt(text, pasted, how) {
       if (closed) throw new Error(withStderr("The agent's connection closed.", await stderr.settled()));
       // Fails closed: nothing is sent to an agent that can't take images.

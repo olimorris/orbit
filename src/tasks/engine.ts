@@ -31,7 +31,7 @@ import { MergeStage, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
-import type { LiveEvent, LiveSession, ReviewFlow, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
+import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
@@ -75,6 +75,9 @@ export type Listener = {
   /** At hands-off, the orchestrator has a stopped task first (on) until its turn ends (off). The task isn't in Needs you meanwhile. */
   delegated?(taskId: string, on: boolean): void;
 };
+/** What a resumed session is told when a restart cut its turn off. The step's own prompt follows it. */
+const CARRY_ON = "Ratchet restarted during your last turn. Carry on from where you were.";
+
 export type StartAgent = (opts: SessionOptions) => Promise<AgentSession>;
 
 /** What the spec agent works from when its session starts. */
@@ -375,6 +378,12 @@ export class Engine {
   }
 
   private live = new Set<AgentSession>();
+  /** After a full restart: each task's seats whose agent sessions can be resumed, by seat name. Each is used once, by the first session that starts for it. */
+  private resumable = new Map<string, Map<string, SeatRecord>>();
+  /** Resumed sessions whose turn was cut off by the restart: their next prompt says so. */
+  private carryOn = new WeakSet<Grant>();
+  /** Ratchet is quitting: sessions close, but their saved IDs stay for the restart. */
+  private quitting = false;
   /** Hooks run one at a time, the default postMerge included, so two syncs can't fight over git's index. */
   private hooking: Promise<unknown> = Promise.resolve();
 
@@ -2156,7 +2165,15 @@ export class Engine {
     if (planned) this.on.plan?.(planned);
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
-    if (!live.length) for (const t of await this.store.list()) this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; });
+    // The session IDs are kept: the sessions started again can resume them.
+    if (!live.length) for (const t of await this.store.list()) {
+      const kept: Record<string, SeatRecord> = {};
+      for (const [label, seat] of Object.entries(this.store.state(t.id).seats ?? {})) {
+        if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...(seat.turn || seat.cutOff ? { cutOff: true } : {}) };
+      }
+      if (Object.keys(kept).length) this.resumable.set(t.id, new Map(Object.entries(kept)));
+      this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
+    }
     const carried: Task[] = [];
     /** Working when Ratchet closed, with no reload to park them. */
     const restarted: Task[] = [];
@@ -2296,7 +2313,7 @@ export class Engine {
       const { session, turn } = l.attach(this.meter(grant, agent, onEvent));
       turn?.catch(() => {});
       this.live.add(session);
-      seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); } };
+      seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); this.unsave(task.id, label, seatOf.sessionId); } };
       if (turnOf) {
         const unsent = turnOf.prompt === undefined ? undefined : { text: turnOf.prompt, images: turnOf.images };
         const error = turnOf.ended?.error;
@@ -2970,11 +2987,24 @@ export class Engine {
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
       const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
+      // The seat's session from before a restart is resumed once, and only for the same agent and stage.
+      const before = this.resumable.get(task.id)?.get(label);
+      this.resumable.get(task.id)?.delete(label);
+      const resume = before && before.agent === opts.agent && before.stage === stage ? before : undefined;
+      if (resume) options.resume = resume.sessionId;
       const session = await this.startAgent(options);
-      this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent, stage }; });
+      this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent, stage, ...(session.sessionId ? { sessionId: session.sessionId } : {}) }; });
+      if (resume && session.resumed) {
+        log("engine", "session_resumed", { role, session: label, sessionId: session.sessionId, cutOff: !!resume.cutOff }, task.id);
+        if (resume.cutOff) this.carryOn.add(grant);
+      } else if (resume) {
+        const why = session.resumeFailed ?? "the agent started a new session";
+        log("engine", "session_resume_failed", { role, session: label, sessionId: resume.sessionId, why }, task.id);
+        this.threadLine(task, `Couldn't resume the ${label}'s session: ${why}. Started a fresh one.`);
+      }
       // The caller doesn't hold the session yet, so a failed save has to close it here.
-      await this.ran(task, stage, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); throw e; });
-      return { session: { ...session, close: () => { grant.close(); session.close(); } }, grant };
+      await this.ran(task, stage, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); this.unsave(task.id, label, session.sessionId); throw e; });
+      return { session: { ...session, close: () => { grant.close(); session.close(); this.unsave(task.id, label, session.sessionId); } }, grant };
     } catch (e) {
       grant.close();
       throw e;
@@ -3012,6 +3042,8 @@ export class Engine {
       } else {
         const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
         const send = join?.unsent ?? { text: attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, images: attempt === 0 ? images : undefined };
+        // A resumed session whose turn the restart cut off hears so, once, in front of what the step sends.
+        if (attempt === 0 && !join?.unsent && this.carryOn.delete(w.grant)) send.text = `${CARRY_ON}\n\n${send.text}`;
         w.text = "";
         w.denied = [];
         before = w.watch ? await this.snapshot(w.watch) : undefined;
@@ -3084,7 +3116,19 @@ export class Engine {
     return got.value;
   }
 
-  closeAll() { this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+  /** Forgets a closed session's saved ID, so a restart doesn't resume it. Kept while Ratchet quits: the restart is what resumes it. */
+  private unsave(id: string, label: string, sessionId?: string) {
+    if (this.quitting) return;
+    this.store.patchState(id, (s) => { const seat = s.seats?.[label]; if (seat?.sessionId && (!sessionId || seat.sessionId === sessionId)) delete seat.sessionId; });
+  }
+
+  closeAll() {
+    this.quitting = true;
+    // A turn in hand is cut off by this. Its record goes when the session closes, so the restart is told here.
+    for (const id of new Set([...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()])) {
+      this.store.patchState(id, (s) => { for (const seat of Object.values(s.seats ?? {})) if (seat.turn) seat.cutOff = true; });
+    }
+    this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Where Ratchet's own updates of your base branch left HEAD. In a file, so a reload keeps it. */
