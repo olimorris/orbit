@@ -181,7 +181,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
           expect(f).toMatch(/Rework the[^│\n]*…/);
           expect(f).toMatch(/T16 +━━━━━◆··/);
           // T8's prefix sits beside its track, and the rest of its title is alone on the next line.
-          expect(f).toMatch(/T8 +Lifecycles 5: +[━·◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
+          expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
           if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
           else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
         }
@@ -350,7 +350,7 @@ for (const width of [100, 130, 170]) {
     expect(rail).toMatch(/Queued {2}4/);
     expect(rows(between(/Queued {2}4.*\n/, /\+ 2 more T31 T32/))).toBe(2);
     // Every row has its title on line 2. T8's prefix is on its ID line.
-    expect(rail).toMatch(/T8 +Lifecycles 5: +\S+\s*\n\s*Rework the/);
+    expect(rail).toMatch(/T8 +Lifecycles 5 +\S+\s*\n\s*Rework the/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
     if (width >= 120) expect(rail).toContain("waits on T16");
     else expect(rail).not.toContain("waits on");
@@ -385,7 +385,7 @@ for (const width of [60, 89]) {
         expect(f).toMatch(/\+ 1 more T30/);
         expect(f).toMatch(/Rework the[^\n]*…/);
         expect(f).toMatch(/T16 +━━━━━◆··/);
-        expect(f).toMatch(/T8 +Lifecycles 5: +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
+        expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
         expect(f).not.toContain("Brief from the orchestrator");
       }
