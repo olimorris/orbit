@@ -136,6 +136,8 @@ The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colo
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.
 
+**The worker's reply** in a thread (hands-on, after your message to it) is its own item: a `WORKER` label in the build colour, bold, then its words drawn as the orchestrator's are. Your message to it stays on the band as yours. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
+
 **The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the whole question with its lettered options and recommendation. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `answer the plan question`. Your next message answers it, and shows under it as your message. The rail turns faint and the `◆` goes. The Tasks tab, the strip and `Tasks ◆ N` leave it out.
 
 ### Spec
@@ -224,9 +226,11 @@ A working task with no open message has no dock. It has one line in the dock's p
 
 One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.
 
+`i` names who a reply goes to: `i reply to the spec agent` at spec, `i reply to the orchestrator` otherwise, and `i reply to the worker` at `autonomy: hands-on` while the task is at a build stage with no open orchestrator question. An open question is always answered to the orchestrator. It shortens to `i reply` as before. One helper (`recipientOf`, `src/tui/recipient.ts`) decides the recipient for this row and the input rule.
+
 ### Input
 
-- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut.
+- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks working first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker.
 - What you type grows to 6 lines, then scrolls inside itself. Once there's more than one line, the rule shows the line count first (`3 lines · 1.2M tokens`).
 - A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
 

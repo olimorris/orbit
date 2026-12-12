@@ -109,6 +109,9 @@ export function loadDemo(m: Model) {
   m.feed("T2", { kind: "tool", id: "r2", title: "Review by claude (sonnet): approve, low risk", status: "completed" });
   m.addThread("T4", { kind: "brief", at: at(30), text: "Draw each task as a row in one list, with a track of its stages." });
   move("T4", "build", 25);
+  // At hands-on you message the worker, and it answers in the thread.
+  m.addThread("T4", { kind: "say", from: "you", at: at(9), text: "Keep the track to one line per task." });
+  m.addThread("T4", { kind: "say", from: "worker", at: at(8), text: "Done. The track is one line per task, cut with `…` when it's too wide." });
   m.feed("T4", { kind: "tool", id: "h0", title: "Run cat <<EOF > notes.md\nsome heredoc body that goes on\n\n   and on EOF", status: "completed" });
   for (const [i, title] of ["Read src/tui/panel.tsx", "Edit src/tui/panel.tsx", "Run bun test"].entries()) m.feed("T4", { kind: "tool", id: "t" + i, title, status: i < 2 ? "completed" : "in_progress", ...(title.startsWith("Edit ") ? { toolKind: "edit", locations: [{ path: title.slice(5) }] } : {}) });
   m.addThread("T5", { kind: "brief", at: at(30), text: "Show where a task is in its lifecycle as a cell per stage, with the status you can read at a glance." });

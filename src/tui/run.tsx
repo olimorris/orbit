@@ -9,6 +9,10 @@ import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
+import { autonomyOf } from "../config/autonomy.ts";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { UnknownAgentError, loadWorkflow, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
@@ -96,9 +100,21 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onShell={(command) => runShell(command, opts.cwd)}
       onDecide={(id, choice) => void rt.userDecide(id, choice)}
       agentFor={rt.agentFor}
+      // The demos show hands-on, where a reply on a build stage goes to the worker.
+      autonomy={() => (opts.demo ? "hands-on" : autonomyNow(opts.cwd))}
       onLifecycle={(taskId, name) => void rt.switchLifecycle(taskId, name).catch((e) => model.notice(e instanceof Error ? e.message : String(e), "bad"))}
       onReply={(taskId, text, images) => void rt.userReply(taskId, text, images)}
       onSubmit={(text, images) => void rt.say(text, images)}
     />
   ), renderer);
+}
+
+/** The autonomy level, read from the config files as the runtime reads it when it routes a reply. Kept for a second, so drawing never reads files on every frame. */
+let autonomySeen: { at: number; level: ReturnType<typeof autonomyOf> } | undefined;
+function autonomyNow(cwd: string) {
+  if (autonomySeen && Date.now() - autonomySeen.at < 1000) return autonomySeen.level;
+  const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
+  const level = autonomyOf(read(join(cwd, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+  autonomySeen = { at: Date.now(), level };
+  return level;
 }

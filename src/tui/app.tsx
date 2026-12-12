@@ -17,6 +17,8 @@ import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } fro
 import { SWITCH_KEY, shortTokens } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
+import type { Autonomy } from "../config/autonomy.ts";
+import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { AnswerKeys, Breakdown, Dock, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
@@ -34,6 +36,8 @@ export type AppProps = {
   onQuit: () => void;
   /** A decision you made on a message with a, r or e. The handler records it (recordDecision) before it returns, then acts on it. */
   onDecide?: (messageId: string, choice: Choice) => void;
+  /** The autonomy level now, so a thread can say a reply goes to the worker at hands-on. Without it, replies read as at any other level. */
+  autonomy?: () => Autonomy | undefined;
   /** A written reply in a task's thread. The handler records it (recordReply) before it returns. It goes to the spec agent in spec, and to the orchestrator otherwise. */
   onReply?: (taskId: string, text: string, images?: Image[]) => void;
   /** You picked another lifecycle for a task at spec. */
@@ -1048,7 +1052,7 @@ export function App(props: AppProps) {
   const spinTimer = setInterval(() => { if (counts().worked || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
-  const replyLabel = () => (s.screen === "chat" ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ` reply to ${openedTask()!.id} ` : "");
+  const replyLabel = () => (s.screen === "chat" ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
@@ -1118,7 +1122,7 @@ export function App(props: AppProps) {
               <Show when={!picking()} fallback={
                 <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
               }>
-                <AnswerKeys message={m.current()} task={openedTask()} width={chatWidth()} lifecycle={lifecycle()} />
+                <AnswerKeys message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} />
               </Show>
             </Show>
           }>
