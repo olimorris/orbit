@@ -18,6 +18,7 @@ export type SlashCommand = { name: string; desc: string };
 /** Ratchet's own commands. */
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
+  { name: "restart", desc: "restart Ratchet in full once turns end; cancel stops" },
   { name: "new", desc: "start a fresh orchestrator conversation" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },

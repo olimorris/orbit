@@ -175,6 +175,16 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       const r = await call<{ reloading: true }>(repo, "POST", "/reload");
       return { out: show(r, "Reloading. Agents keep working, and ratchet serve starts again on the code on disk."), code: 0 };
     }
+    if (cmd === "restart") {
+      if (args.includes("--cancel")) {
+        const r = await call<{ cancelled: boolean }>(repo, "POST", "/restart", { cancel: true });
+        return { out: show(r, r.cancelled ? "Restart cancelled. Work carries on." : "No restart is waiting, so there's nothing to cancel."), code: 0 };
+      }
+      const r = await call<{ restarting: true; already?: true; waitingFor?: number }>(repo, "POST", "/restart");
+      const n = r.waitingFor ?? 0;
+      const said = r.already ? "Already waiting to restart." : n ? `Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.` : "Restarting.";
+      return { out: show(r, said + ""), code: 0 };
+    }
     if (cmd === "stop") {
       await call(repo, "POST", "/stop");
       // The server answers, then shuts down. Wait for its pid to go so the next serve can start.

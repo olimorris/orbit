@@ -25,7 +25,7 @@ export type Status = {
   needsYou: boolean;
   /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
   settled: boolean;
-  /** Set while the supervisor's own files have changed: quit and start Ratchet again. */
+  /** Set while the supervisor's own files have changed: /restart loads them. */
   notice?: string;
   /** Commits the running Ratchet is behind origin's default branch. Missing when up to date or unknown. */
   ratchetBehind?: { count: number; branch: string };
@@ -100,6 +100,8 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   let stopping = false;
   // Set by POST /reload: the caller starts Ratchet again once this one has stopped.
   let reloaded = false;
+  // Set once a restart's wait is over: the caller exits with RESTART_EXIT.
+  let restarted = false;
   let done!: () => void;
   const stopped = new Promise<void>((r) => (done = r));
   const cleanup = () => { rmSync(socket, { force: true }); rmSync(info, { force: true }); };
@@ -115,7 +117,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   };
 
   // This serve stops, and a new one starts on the code on disk.
-  const reload = () => { if (!reloaded) { reloaded = true; void rt.reload().then(() => stop()); } };
+  const reload = () => { if (!reloaded && !rt.restarting) { reloaded = true; void rt.reload().then(() => stop()); } };
 
   const server = Bun.serve({
     unix: socket,
@@ -185,6 +187,15 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           }
         }
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
+        if (route === "POST /restart") {
+          if (body.cancel) return Response.json({ cancelled: rt.cancelRestart() });
+          if (reloaded) return fail("Ratchet is reloading.");
+          const asked = rt.restart();
+          if ("already" in asked) return Response.json({ restarting: true, already: true });
+          if ("refused" in asked) return fail(asked.refused);
+          void asked.done.then((go) => { if (go) { restarted = true; void stop(); } });
+          return Response.json({ restarting: true, waitingFor: asked.waitingFor });
+        }
         if (route === "POST /reload") {
           reload();
           return Response.json({ reloading: true });
@@ -200,5 +211,5 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   process.on("exit", cleanup);
   // Last, so the server and its files exist for stop() to take down.
   rt.onReload(reload);
-  return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket), reloaded: () => reloaded };
+  return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket), reloaded: () => reloaded, restarted: () => restarted };
 }

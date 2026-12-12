@@ -15,6 +15,7 @@ Run Ratchet with no TUI, so a script or an agent can drive it. Start `ratchet se
 | `ratchet wait [--timeout <seconds>]` | Wait until something needs you or the run settles |
 | `ratchet stop` | Stop `ratchet serve` |
 | `ratchet reload` | Start `ratchet serve` again on the code on disk. Agents keep working |
+| `ratchet restart [--cancel]` | Start Ratchet again in full, supervisor included, once every running agent turn has ended. Nothing new starts meanwhile. `--cancel` ends the wait, and with none waiting says so. A second `restart` while it waits changes nothing. `serve` exits with 76, so `bin/ratchet serve` starts it again |
 
 - `serve` listens on `.ratchet/state/ratchet.sock` and writes `.ratchet/state/serve.json`. It clears a stale socket and refuses to start while another serve in the repo is alive. It prints one line, then stays quiet: read `.ratchet/state/log.jsonl`. `stop`, SIGINT or SIGTERM stop it cleanly.
 - A `decide` choice is the key's label (approve, reject, retry, drop, open PR anyway, stop, run checks again, merge, leave it), or `a`, `r` or `e`. `approve` and `reject` stand for `a` and `r` on any message. `run checks again` and `e` work only on a message that offers them.

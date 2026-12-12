@@ -89,6 +89,13 @@ export class Reload {
     return this.idle(...DRAIN);
   }
 
+  /** Cancels drain(): work starts again. False when Ratchet isn't draining, such as after a handover. */
+  resume(): boolean {
+    if (this.mode !== "draining") return false;
+    this.mode = "running";
+    return true;
+  }
+
   /**
    * For a reload that keeps the agents running (ADR 0019): as drain(), but waits for no turn. Every turn waited on
    * stops waiting with Paused. Resolves once Ratchet's own work in flight is done, hooks included.

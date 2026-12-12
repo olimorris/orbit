@@ -189,7 +189,7 @@ test("a reload after a supervisor file changed says to restart, in the chat and 
   const source = await mkdtemp(join(tmpdir(), "ratchet-src-"));
   for (const path of ["src", "package.json", "bun.lock"]) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(source, path), { recursive: true });
   const { dir } = await serve(source);
-  const notice = "Reloaded. The supervisor changed too (src/acp/session.ts). Quit and start Ratchet again to use it.";
+  const notice = "Reloaded. The supervisor changed too (src/acp/session.ts). Run /restart to use it.";
   const said = async () => [(await remote(dir, "status", [])).out, (await remote(dir, "chat", [])).out].map((out) => out.includes("The supervisor changed"));
 
   appendFileSync(join(source, "src/tui/app.tsx"), "\n// edited\n");

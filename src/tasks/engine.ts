@@ -201,7 +201,11 @@ export class Engine {
   /** Tasks in a build's rebase now. One that fails while Ratchet closes still blocks, saying why. */
   private rebasingBuild = new Set<string>();
   /** Stops the check for held PRs' bases moving. */
-  private readonly unwatch: () => void;
+  private unwatch: () => void;
+  private readonly watchHeld: () => () => void;
+  /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
+  private paused = new Set<string>();
+  private retryHeld = new Map<string, Stage>();
   /** Build stages whose fix rounds run on their escalate agent, as "<task> <stage>". */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
@@ -278,7 +282,8 @@ export class Engine {
       reload: this.reload,
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
-    this.unwatch = this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
+    this.watchHeld = () => this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
+    this.unwatch = this.watchHeld();
     this.checkRuns = new CheckRuns(limits.checkMinutes);
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
@@ -1175,7 +1180,7 @@ export class Engine {
         else await this.toUser(task, text, revised);
       });
     } catch (e) {
-      if (e instanceof Paused) return void log("engine", "paused_for_reload", { stage: "spec" }, task.id);
+      if (e instanceof Paused) { this.paused.add(task.id); return void log("engine", "paused_for_reload", { stage: "spec" }, task.id); }
       if (stoodDown()) return void log("engine", "spec_stood_down", {}, task.id);
       logError("engine", "spec_failed", e, task.id);
       if (await this.pastSpec(task.id)) return;
@@ -2038,7 +2043,7 @@ export class Engine {
 
   /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */
   private async failed(task: Task, e: unknown) {
-    if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
+    if (e instanceof Paused) { this.paused.add(task.id); log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
     await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
@@ -2098,12 +2103,20 @@ export class Engine {
   /** The wait is over: runs the task's stage again, as your retry of a blocked task does. */
   private async retry(id: string, stage: Stage) {
     const waiting = this.retries.get(id);
-    if (!waiting || this.reload.closing || this.reload.draining) return;
+    if (!waiting || this.reload.closing) return;
+    // Draining: it runs again if the drain is cancelled.
+    if (this.reload.draining) { this.retryHeld.set(id, stage); return; }
     const task = await this.store.load(id);
     // Dropped, halted or moved on while it waited.
     if (this.retries.get(id) !== waiting || !task || task.status !== "working" || task.stage !== stage) return;
     waiting.timer = undefined;
     if (haltRefusal(this.repo)) return this.blocked(task, "Stopped while waiting to retry.");
+    return this.rerun(task);
+  }
+
+  /** Runs the task's stage again, from where it stopped. */
+  private async rerun(task: Task) {
+    const { id, stage } = task;
     const owed = this.unfinished.get(id);
     if (stage === "spec") {
       const said = owed && "reply" in owed ? owed : undefined;
@@ -2917,6 +2930,30 @@ export class Engine {
     this.unwatch();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     return this.reload.drain();
+  }
+
+  /**
+   * Cancels drain(): work starts again. A task that stopped at its next prompt while draining carries on from there, a
+   * retry that came due then runs, and the queue starts. Does nothing when Ratchet isn't draining.
+   */
+  async undrain(): Promise<void> {
+    if (!this.reload.resume()) return;
+    log("engine", "undrain", { paused: [...this.paused] });
+    this.unwatch = this.watchHeld();
+    const stopped = [...this.paused];
+    this.paused.clear();
+    const due = [...this.retryHeld];
+    this.retryHeld.clear();
+    for (const id of stopped) {
+      const task = await this.store.load(id);
+      if (!task || task.status !== "working") continue;
+      this.forgetStep(id);
+      this.threadLine(task, `Ratchet's restart was cancelled. This carried on from ${task.stage}.`);
+      log("engine", "carried_on", { stage: task.stage, step: task.step }, id);
+      await this.rerun(task);
+    }
+    for (const [id, stage] of due) void this.retry(id, stage).catch((e) => logError("engine", "outside_retry_failed", e, id));
+    await this.pump();
   }
 
   /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
