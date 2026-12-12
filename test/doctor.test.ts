@@ -207,3 +207,18 @@ test("doctor fails a bad autonomy naming its file, and prints no switches", asyn
   expect(bad[0]!.detail).toContain("~/.config/ratchet/config.json");
   expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge."))).toBe(false);
 });
+
+test("doctor fails an agent without MCP over http, warns for one without stdio, and passes one with both", async () => {
+  const dir = await tempRepo();
+  const line = async (mcp: { http: boolean; stdio: boolean }) => {
+    const p = async (agent: string) => ({ options: (await probe(agent)) as never[], images: false, mcp });
+    return (await doctor(dir, undefined, p as never, undefined, join(dir, "home"))).find((c) => c.label === "MCP (claude)");
+  };
+  try {
+    expect(await line({ http: false, stdio: true })).toMatchObject({ ok: false, group: "Agents" });
+    expect(await line({ http: true, stdio: false })).toMatchObject({ ok: "warn", group: "Agents" });
+    expect(await line({ http: true, stdio: true })).toMatchObject({ ok: true, group: "Agents" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

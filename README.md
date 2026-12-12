@@ -76,6 +76,10 @@ Each repo needs a remote named `origin` that's on GitHub. Without it, Ratchet re
 ratchet doctor
 ```
 
+Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Ratchet's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
+
+A start that takes more than 2 minutes fails. A turn where the agent sends nothing for 30 minutes is stopped, and the task blocks with that reason. A turn that ends with `refusal`, `max_tokens` or `max_turn_requests` fails and names the reason. When an agent crashes, the error carries the end of its stderr, and `log.jsonl` has it too.
+
 Under Config, doctor also prints your autonomy level and where it came from (`.ratchet/config.json`, your personal `config.json` or the default). Then it prints each switch the level sets, such as `merge.maxRisk` or `spec advance`, with its value and its source: the level, or the file that wrote it.
 
 Ratchet never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Today Ratchet runs Claude Code and Codex. Coming: Gemini.

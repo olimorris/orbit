@@ -9,6 +9,11 @@ const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
 // FAKE_IMAGES=1 advertises capabilities.session.prompt.image. The "blocks" prompt says the content blocks the last prompt held.
 const takesImages = process.env.FAKE_IMAGES === "1";
 const refuseSystemPrompt = process.env.FAKE_REFUSE_SYSTEM_PROMPT === "1";
+// FAKE_MCP lists the MCP transports capabilities.session.mcp advertises (both by default, none when empty).
+const mcpTransports = (process.env.FAKE_MCP ?? "http,stdio").split(",").filter(Boolean);
+// FAKE_HANG_INIT=1 never answers initialize. FAKE_DIE_INIT=<text> writes it to stderr and exits instead of answering.
+const hangInit = process.env.FAKE_HANG_INIT === "1";
+const dieInit = process.env.FAKE_DIE_INIT;
 let nextId = 1000;
 let nextMessage = 1;
 let sessionParams: unknown;
@@ -37,6 +42,15 @@ const say = (id: string, text: string) => update(id, { sessionUpdate: "agent_mes
 /** What a prompt does after the agent has accepted it: the echo, the response, then the turn. */
 async function prompt(rpcId: number, sessionId: string, text: string) {
   const messageId = "m" + nextMessage++;
+  // An idle that carries an error, with no update before it and no echo of the prompt.
+  if (text === "error-bare") { send({ id: rpcId, result: { messageId } }); return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "no good" } }); }
+  // An idle left over from an earlier turn arrives first. The prompt's own message, and its real turn, come later.
+  if (text === "stale") {
+    send({ id: rpcId, result: { messageId } });
+    running(sessionId);
+    idle(sessionId, { stopReason: "end_turn" });
+    return setTimeout(() => { update(sessionId, { sessionUpdate: "user_message", messageId, content: [{ type: "text", text }] }); running(sessionId); say(sessionId, "real"); idle(sessionId); }, 300);
+  }
   if (text === "fail") return send({ id: rpcId, error: { code: -32000, message: "boom" } });
   update(sessionId, { sessionUpdate: "user_message", messageId, content: [{ type: "text", text }] });
   // An idle that arrives before the response to the prompt that started the turn.
@@ -63,6 +77,10 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     return idle(sessionId);
   }
   if (text === "hang") return;
+  // "crash" writes to stderr and exits. "chatty" keeps sending text for a while, then ends. "stop:<reason>" ends the turn with that stop reason.
+  if (text === "crash") { process.stderr.write("adapter exploded: not logged in\n"); return process.exit(1); }
+  if (text === "chatty") { let n = 0; const t = setInterval(() => { say(sessionId, "."); if (++n === 12) { clearInterval(t); idle(sessionId); } }, 50); return; }
+  if (text.startsWith("stop:")) return idle(sessionId, { stopReason: text.slice(5) });
   if (text === "quota") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "Quota exceeded. Check your plan and billing details." } });
   if (text.startsWith("reply:")) { say(sessionId, text.slice(6)); return idle(sessionId); }
   if (text === "fail-idle") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "model overloaded" } });
@@ -104,7 +122,9 @@ async function handle(m: any) {
     return;
   }
   if (m.method === "initialize") {
-    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { prompt: takesImages ? { image: {} } : {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
+    if (hangInit) return;
+    if (dieInit) { process.stderr.write(dieInit + "\n"); process.exit(1); }
+    return send({ id: m.id, result: { protocolVersion: 2, info: { name: "fake-agent", version: "0" }, capabilities: { session: { mcp: Object.fromEntries(mcpTransports.map((t) => [t, {}])), prompt: takesImages ? { image: {} } : {}, ...(noSystemPrompt ? {} : { systemPrompt: {} }) } }, authMethods: [] } });
   }
   if (m.method === "session/new") {
     if (m.params.systemPrompt && refuseSystemPrompt) return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });

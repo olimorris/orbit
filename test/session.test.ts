@@ -8,6 +8,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import { decidePermission, headlessEnv, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
@@ -486,4 +487,101 @@ test("HTTP and stdio MCP servers both reach the agent's session", async () => {
     { type: "stdio", name: "files", command: Bun.which("bun"), args: ["server.ts"], env: [{ name: "KEY", value: "v" }] },
     { type: "stdio", name: "bare", command: "/bin/server", args: [], env: [] },
   ]);
+});
+
+const events_of = async (path: string) => (await Bun.file(path).text().catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+test("an agent that never answers initialize fails the start within the start timeout, and its process is killed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const marker = join(dir, "pid");
+  const wrapped = ["sh", "-c", `echo $$ > ${marker}; exec "$@"`, "sh", ...fake];
+  const began = Date.now();
+  const err = await startAgent({ cwd: dir, command: wrapped, env: { FAKE_HANG_INIT: "1" }, startTimeoutMs: 400, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
+  expect(err?.message).toContain("didn't start within");
+  expect(Date.now() - began).toBeLessThan(5000);
+  const pid = Number((await Bun.file(marker).text()).trim());
+  await Bun.sleep(300);
+  expect(() => process.kill(pid, 0)).toThrow();
+});
+
+test("a turn where the agent goes quiet fails after the stall limit, cancels and closes the session", async () => {
+  const { session, events } = await start({ stallMs: 300 });
+  const err = await session.prompt("hang").then(() => undefined, (e: Error) => e);
+  expect(err?.message).toContain("sent nothing for");
+  expect(err?.message).toContain("stopped the turn");
+  expect(events.some((e) => e.kind === "error")).toBe(true);
+  // The session is closed, so a new prompt can't use it.
+  await expect(session.prompt("hi")).rejects.toThrow("connection closed");
+});
+
+test("a turn that keeps getting updates isn't stopped, even past the stall limit", async () => {
+  const { session, text } = await start({ stallMs: 300 });
+  await session.prompt("chatty");
+  expect(text().length).toBe(12);
+});
+
+test("a crashing agent's stderr goes in the connection-closed error and the log", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  const { session } = await start({ task: "T-stderr" });
+  const err = await session.prompt("crash").then(() => undefined, (e: Error) => e);
+  expect(err?.message.startsWith("The agent's connection closed.")).toBe(true);
+  expect(err?.message).toContain("adapter exploded: not logged in");
+  await Bun.sleep(100);
+  flushLog(); stopLog();
+  const lines = await events_of(file);
+  expect(JSON.stringify(lines.filter((l) => l.task === "T-stderr" && l.event === "stderr"))).toContain("adapter exploded");
+});
+
+test("a failed start, from startAgent and from probeAgent, carries the stderr tail", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const env = { FAKE_DIE_INIT: "no login found" };
+  const a = await startAgent({ cwd: dir, command: fake, env, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
+  expect(a?.message).toContain("no login found");
+  const b = await probeAgent("claude", dir, ["env", "FAKE_DIE_INIT=no login found", ...fake]).then(() => undefined, (e: Error) => e);
+  expect(b?.message).toContain("no login found");
+});
+
+test("an agent without the MCP transport a server needs refuses to start, naming the transport and the server", async () => {
+  const http = { name: "ratchet", url: "http://127.0.0.1:1/mcp" };
+  const stdio = { name: "files", command: "bun" };
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const tryStart = (FAKE_MCP: string, mcp: SessionOptions["mcp"]) => startAgent({ cwd: dir, command: fake, env: { FAKE_MCP }, mcp, onEvent: () => {} }).then((s) => { open.push(s); return undefined; }, (e: Error) => e);
+  const noHttp = await tryStart("stdio", [http]);
+  expect(noHttp?.message).toContain("http");
+  expect(noHttp?.message).toContain('"ratchet"');
+  const noStdio = await tryStart("http", [stdio]);
+  expect(noStdio?.message).toContain("stdio");
+  expect(noStdio?.message).toContain('"files"');
+  expect(await tryStart("http,stdio", [http, stdio])).toBeUndefined();
+  expect(await tryStart("", [])).toBeUndefined();
+});
+
+test("probeAgent returns which MCP transports the agent takes", async () => {
+  expect((await probeAgent("claude", tmpdir(), fake)).mcp).toEqual({ http: true, stdio: true });
+  expect((await probeAgent("claude", tmpdir(), ["env", "FAKE_MCP=http", ...fake])).mcp).toEqual({ http: true, stdio: false });
+});
+
+test("an idle before the prompt's own user message doesn't end the turn", async () => {
+  const { session, text } = await start();
+  const began = Date.now();
+  await session.prompt("stale");
+  expect(Date.now() - began).toBeGreaterThanOrEqual(250);
+  expect(text()).toBe("real");
+});
+
+test("an idle with an error and nothing before it rejects the turn instead of hanging", async () => {
+  const { session } = await start();
+  await expect(session.prompt("error-bare")).rejects.toThrow("no good");
+});
+
+test("refusal, max_tokens and max_turn_requests fail the turn naming the reason, end_turn and cancelled succeed", async () => {
+  const { session, events } = await start();
+  await expect(session.prompt("stop:refusal")).rejects.toThrow("(refusal)");
+  await expect(session.prompt("stop:max_tokens")).rejects.toThrow("output token limit (max_tokens)");
+  await expect(session.prompt("stop:max_turn_requests")).rejects.toThrow("(max_turn_requests)");
+  await session.prompt("stop:end_turn");
+  await session.prompt("stop:cancelled");
+  expect(events).toContainEqual({ kind: "done", stopReason: "max_tokens" });
 });
