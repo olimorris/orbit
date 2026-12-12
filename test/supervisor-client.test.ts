@@ -236,3 +236,11 @@ test("open and revoke call the callbacks", () => {
   grant.close();
   expect(paths).toEqual([`/stage/${grant.token}`, `/stage/${grant.token}`]);
 });
+
+test("start passes a session to resume, and the session reports the agent's ID and whether it resumed", async () => {
+  const sup = fake({ answer: (m) => { if (m.kind === "session.start") { sup.send({ kind: "ok", req: m.req, images: true, sessionId: "acp-9", resumed: false, resumeFailed: "gone" }); return true; } } });
+  const client = await join(sup.path);
+  const session = await client.start({ cwd: "/w", role: "implement", task: "T1", resume: "acp-1", onEvent: () => {} });
+  expect(sup.of("session.start")[0]!.options.resume).toBe("acp-1");
+  expect(session).toMatchObject({ sessionId: "acp-9", resumed: false, resumeFailed: "gone" });
+});

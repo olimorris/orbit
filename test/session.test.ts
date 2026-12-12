@@ -613,3 +613,44 @@ test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1"
   // The same agent over the v2 path fails at initialize, which is why the registry's protocol field matters.
   await expect(probeAgent("codex", tmpdir(), v1)).rejects.toThrow();
 });
+
+test("a saved session ID is resumed with the current options, and the session says so", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  const { session, events, text, until } = await start({ resume: "s7", task: "T-resume", role: "worker", model: "fake-large", mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/stage/new" }] });
+  expect(session.resumed).toBe(true);
+  expect(session.sessionId).toBe("s7");
+  expect(session.resumeFailed).toBeUndefined();
+  await session.prompt("params");
+  await until(() => events.some((e) => e.kind === "done"));
+  const said = JSON.parse(text());
+  expect(said.session).toMatchObject({ sessionId: "s7", mcpServers: [{ name: "ratchet", url: "http://127.0.0.1:1/stage/new" }] });
+  expect(said.model).toBe("fake-large");
+  flushLog(); stopLog();
+  const lines = await events_of(file);
+  expect(JSON.stringify(lines.filter((l) => l.task === "T-resume" && l.event === "session_resumed"))).toContain('"sessionId":"s7"');
+});
+
+test("a session with no resume ID reports the agent's session ID and isn't resumed", async () => {
+  const { session } = await start();
+  expect(session.sessionId).toBe("s1");
+  expect(session.resumed).toBe(false);
+});
+
+test("an agent that doesn't advertise session support starts a fresh session, and says why", async () => {
+  const { session } = await start({ resume: "s7", env: { FAKE_NO_SESSION: "1" } });
+  expect(session.resumed).toBe(false);
+  expect(session.sessionId).toBe("s1");
+  expect(session.resumeFailed).toContain("can't resume");
+});
+
+test("a session/resume that errors starts a fresh session, and says why", async () => {
+  const { session, events, text, until } = await start({ resume: "s7", env: { FAKE_RESUME_FAIL: "Session s7 not found" } });
+  expect(session.resumed).toBe(false);
+  expect(session.sessionId).toBe("s1");
+  expect(session.resumeFailed).toContain("Session s7 not found");
+  await session.prompt("ok");
+  await until(() => events.some((e) => e.kind === "done"));
+  expect(text()).toContain("hello world");
+});

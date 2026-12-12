@@ -42,6 +42,26 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 
+### What survives a restart
+
+A restart, a crash or `/restart` takes the supervisor too, and with it every agent process. What's left is plain files, and the agents' own saved sessions:
+
+| What | Where it's kept |
+|---|---|
+| A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
+| The orchestrator's ACP session ID | `.ratchet/state/orchestrator-session.json` |
+| The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
+
+`session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and runtime write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new`) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
+
+On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs (the rest of `step.json` is cleared as before) and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. The runtime does the same for the orchestrator, when the saved agent is the configured one.
+
+`launch()` then sends `session/resume` instead of `session/new`, with the options a new session gets: cwd, MCP servers (the new `/stage/<token>` link and port), system prompt, model, effort and mode. Resume is a baseline method of ACP v2, so an agent that advertises session capabilities has it, and `session.ts` is the only code that reads capabilities. The SDK has no helper, so it sends the request and attaches the session with `ClientContext.attachSession`. History isn't replayed.
+
+If the agent advertises no session support, or `session/resume` fails, a fresh session starts, with `AgentSession.resumeFailed` saying why. The engine puts one line in the task's thread ("Couldn't resume the worker's session: <reason>. Started a fresh one.") and the runtime one in the chat for the orchestrator, whose old chat is then unloaded. Both are logged too (`engine` `session_resume_failed`, `orchestrator_resume_failed`). A resume that worked logs `acp` `session_resumed` with the ID.
+
+A seat whose turn the restart cut off gets one prompt in the resumed session: "Ratchet restarted during your last turn. Carry on from where you were.", then what the step would send anyway. The step runs as usual, so its hand-in, checks and review follow. A seat with no turn running gets just the step's prompt. A reload takes live sessions over and resumes nothing.
+
 ## How work reaches an agent
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
@@ -169,7 +189,7 @@ An agent's turn has no time limit. A turn that never ends keeps its task working
 
 Every block goes through `Engine.blocked`, the merge stage's included. `src/tasks/outside.ts` reads the error's text and says whether it came from the network, the agent or GitHub. If so, the engine runs the stage again after a wait instead of blocking. What the failed turn was asked, such as a send-back's note or a fix round's findings, goes out again. The count and the timer are in memory.
 
-At start, `Engine.resume` carries on each task still saved as working, the same way it does one parked by a reload. So a restart during a wait starts the stage again, with a new count.
+At start, `Engine.resume` carries on each task still saved as working, the same way it does one parked by a reload. So a restart during a wait starts the stage again, with a new count. The stage's agent session is resumed when its saved ID allows (see "What survives a restart"), and starts fresh, with a line in the thread, when not.
 
 ## Named workflow runs
 

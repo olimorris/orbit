@@ -118,10 +118,23 @@ function readQueue(repo: string): Saved {
 /** The chat, and the supervisor session of the orchestrator it was with. */
 const chatFile = (repo: string) => join(repo, ".ratchet/state/chat.json");
 
-function readChat(repo: string, session: string): SavedChat | undefined {
+/** The agent's own ID for the orchestrator's session, and which agent it is. It survives a full restart, so the session can be resumed. */
+const sessionFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-session.json");
+
+function readSessionId(repo: string): { sessionId: string; agent?: string } | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(sessionFile(repo), "utf8"));
+    return typeof saved.sessionId === "string" ? saved : undefined;
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_session", e);
+  }
+}
+
+/** The saved chat, when it was with this supervisor session (a reload) or with this agent session (a resume after a restart). */
+function readChat(repo: string, session: string, acp = false): SavedChat | undefined {
   try {
     const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
-    return saved.session === session && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0 } : undefined;
+    return (acp ? saved.acp === session : saved.session === session) && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0 } : undefined;
   } catch (e) {
     if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
   }
@@ -208,7 +221,10 @@ export async function startRuntime(opts: {
     stopStalls = watchStalls();
   }
   // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
-  const restored = held && readChat(opts.cwd, held.session);
+  // With no session kept, a saved agent session ID is resumed, so its chat comes back too.
+  const resumeFrom = !held && !opts.demo ? readSessionId(opts.cwd) : undefined;
+  const resuming = resumeFrom && resumeFrom.agent === settings.orchestrator.agent ? resumeFrom.sessionId : undefined;
+  const restored = held ? readChat(opts.cwd, held.session) : resuming ? readChat(opts.cwd, resuming, true) : undefined;
   let restoredItems = restored?.items.length ?? 0;
   if (restored) model.loadChat(restored, rejoining);
   const restart = restartNotice(supervisor?.welcome.changed ?? []);
@@ -266,13 +282,15 @@ export async function startRuntime(opts: {
   };
   // The supervisor's ID for the orchestrator's session. Unset without a supervisor, or while there's no session.
   let chatSession: string | undefined;
+  // The agent's own ID for the orchestrator's session, saved with the chat so a resume finds it again.
+  let chatAcp: string | undefined;
   let chatTimer: ReturnType<typeof setTimeout> | undefined;
   const saveChat = () => {
     chunks.flush();
     clearTimeout(chatTimer);
     chatTimer = undefined;
     if (!chatSession) return;
-    try { writeState(chatFile(opts.cwd), { session: chatSession, ...model.chat() }); }
+    try { writeState(chatFile(opts.cwd), { session: chatSession, acp: chatAcp, ...model.chat() }); }
     catch (e) { logError("engine", "save_chat", e); }
   };
   // Streamed text changes the chat many times a second, so changes are saved together. A reload saves at once.
@@ -538,7 +556,8 @@ export async function startRuntime(opts: {
     // The client acks what it delivers, so what arrives after the last save is saved at once.
     if (stopped && reloading) saveChat();
   };
-  const startOrchestrator = () => (startError = undefined, chatSession = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+  const startOrchestrator = (resume?: string) => (startError = undefined, chatSession = undefined, chatAcp = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+    resume,
     cwd: opts.cwd,
     agent: settings.orchestrator.agent,
     model: settings.orchestrator.model,
@@ -557,6 +576,20 @@ export async function startRuntime(opts: {
   }).then(async (s) => {
     if (stopped) return s.close();
     orchestrator = s;
+    chatAcp = s.sessionId;
+    if (s.sessionId) {
+      try { writeState(sessionFile(opts.cwd), { sessionId: s.sessionId, agent: settings.orchestrator.agent }); }
+      catch (e) { logError("engine", "save_orchestrator_session", e); }
+    }
+    if (resume && s.resumed) log("engine", "orchestrator_resumed", { sessionId: s.sessionId });
+    else if (resume) {
+      const why = s.resumeFailed ?? "the agent started a new session";
+      log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
+      // The chat was with the session that couldn't be resumed.
+      model.unloadChat(restoredItems);
+      restoredItems = 0;
+      model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
+    }
     if (!supervisor) return;
     // Replaces the last session's saved chat.
     const id = (s as Partial<ClientSession>).id;
@@ -592,7 +625,8 @@ export async function startRuntime(opts: {
   };
   // Only one is the orchestrator. An unattached session would be resent forever, so close any other.
   for (const s of adopted) supervisor!.attach(s.session, () => {}).close();
-  let ready = held ? adopt(held) : startOrchestrator();
+  // A saved session of another agent can't be resumed, and its chat isn't shown (readChat found none for it).
+  let ready = held ? adopt(held) : startOrchestrator(resuming);
 
   /** A stage session the supervisor kept, for the engine to take over. */
   const liveSession = ({ session: id, meta, turn: running }: SessionInfo): LiveSession => ({
@@ -705,6 +739,8 @@ export async function startRuntime(opts: {
     ready = ready.then(async () => {
       orchestrator?.close();
       orchestrator = undefined;
+      // A new conversation: the old session isn't resumed later, even if this start fails.
+      try { rmSync(sessionFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_session", e); }
       if (!stopped) await startOrchestrator();
     });
   };

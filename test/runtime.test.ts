@@ -44,14 +44,20 @@ function agent() {
 }
 
 /** A fake supervisor client. replay is what it kept: sent on attach, as the client does with held messages. */
-function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: string })[] = []) {
+/** acp: the agent gives each session this ID, and resumes it unless fails says why not. */
+function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: string })[] = [], acp?: { id: string; fails?: string }) {
   const a = agent();
   const starts: SessionOptions[] = [];
   let onEvent: (e: ClientEvent) => void = () => {};
   let onEnd: (turn: string, error: string | undefined) => void = () => {};
   const client: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> = {
     welcome: { protocol: 1, mcp: "", changed: [], sessions },
-    async start(o) { starts.push(o); onEvent = o.onEvent; return { id: "new", ...a.session }; },
+    async start(o) {
+      starts.push(o);
+      onEvent = o.onEvent;
+      const resumed = !!acp && !!o.resume && !acp.fails;
+      return { id: "new", ...a.session, ...(acp ? { sessionId: resumed ? o.resume : acp.id, resumed, ...(o.resume && !resumed ? { resumeFailed: acp.fails ?? "no such session" } : {}) } : {}) };
+    },
     attach(id, event, end) {
       onEvent = event;
       onEnd = end ?? onEnd;
@@ -616,4 +622,56 @@ test("cancelling a restart lets a held turn go, and says so; with none waiting i
   a.end();
   void r.say("two");
   await until(() => a.prompts.length === 2);
+});
+
+test("after a full restart the orchestrator's saved session is resumed, and its chat shows", async () => {
+  const dir = await repo();
+  const first = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, first);
+  expect(first.starts[0]!.resume).toBeUndefined();
+  a.model.notice("Before the restart.");
+  await a.reload();
+  a.stop();
+  running.splice(0);
+  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
+
+  // The supervisor went too: no session is kept.
+  const second = supervisor([], [], { id: "acp-2" });
+  const b = await start(dir, second);
+  expect(second.starts[0]!.resume).toBe("acp-1");
+  expect(items(b).some((i: { kind: string; text?: string }) => i.kind === "notice" && i.text === "Before the restart.")).toBe(true);
+  expect(items(b).some((i: { kind: string; text?: string }) => i.text?.includes("Couldn't resume"))).toBe(false);
+});
+
+test("an orchestrator session that can't be resumed starts fresh, with a line in the chat", async () => {
+  const dir = await repo();
+  const first = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, first);
+  a.model.notice("Before the restart.");
+  await a.reload();
+  a.stop();
+  running.splice(0);
+
+  const second = supervisor([], [], { id: "acp-2", fails: "session not found" });
+  const b = await start(dir, second);
+  expect(second.starts[0]!.resume).toBe("acp-1");
+  const texts = items(b).map((i: { text?: string }) => i.text);
+  expect(texts).toContain("Couldn't resume the orchestrator's session: session not found. Started a fresh one.");
+  // The old chat was with the session that's gone.
+  expect(texts).not.toContain("Before the restart.");
+  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-2" });
+});
+
+test("/new forgets the saved session, so a restart doesn't resume the old conversation", async () => {
+  const dir = await repo();
+  const sup = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, sup);
+  const saved = join(dir, ".ratchet/state/orchestrator-session.json");
+  expect(existsSync(saved)).toBe(true);
+  // The new session fails to start, so nothing writes the file again.
+  sup.client.start = async () => { throw new Error("no agent"); };
+  a.newCommand();
+  await a.ready;
+  expect(existsSync(saved)).toBe(false);
 });

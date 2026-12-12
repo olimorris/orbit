@@ -93,7 +93,7 @@ export function sessionStore(opts: {
       kind: "welcome",
       protocol: PROTOCOL,
       ...(opts.welcome?.() ?? { mcp: "", changed: [] }),
-      sessions: [...sessions.values()].map((s) => ({ session: s.id, meta: s.meta, turn: s.turn, images: s.agent?.images, commands: s.commands })),
+      sessions: [...sessions.values()].map((s) => ({ session: s.id, meta: s.meta, turn: s.turn, images: s.agent?.images, commands: s.commands, sessionId: s.agent?.sessionId })),
     });
     const kept = [...sessions.values()].flatMap((s) => s.buffer).sort((a, b) => a.message.seq - b.message.seq);
     for (const e of kept) {
@@ -129,7 +129,7 @@ export function sessionStore(opts: {
       s.agent.close();
       throw new Error("The session was closed while it was starting.");
     }
-    return { images: s.agent.images };
+    return { images: s.agent.images, sessionId: s.agent.sessionId, resumed: s.agent.resumed, resumeFailed: s.agent.resumeFailed };
   }
 
   async function runTurn(s: Session, m: Extract<ClientMessage, { kind: "session.prompt" }>) {
@@ -159,7 +159,7 @@ export function sessionStore(opts: {
     if (!("req" in m)) return;
     // Only to the client that asked: a later one numbers its own requests.
     const reply = (message: SupervisorMessage) => { if (client === from) from.send(message); };
-    const ok = (more: { images?: boolean } = {}) => reply({ kind: "ok", req: m.req, ...more });
+    const ok = (more: Omit<Extract<SupervisorMessage, { kind: "ok" }>, "kind" | "req"> = {}) => reply({ kind: "ok", req: m.req, ...more });
     try {
       switch (m.kind) {
         case "session.start":
