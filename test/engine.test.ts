@@ -2965,7 +2965,7 @@ test("a fix after a later review stage reruns the first, without building the st
 });
 
 // Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
-async function atLevel(level: "hands-off" | "balanced", extra: Partial<Task> = {}) {
+async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}) {
   const repo = await tempRepo();
   const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
   const was = process.env.HOME;
@@ -3001,17 +3001,19 @@ for (const [name, move, word] of moves) {
     expect(h.lines()[0]).toContain(d.reason);
   });
 
-  test(`${name} at balanced writes no Decided for you record`, async () => {
-    const h = await atLevel("balanced");
+  for (const level of ["balanced", "hands-on"] as const) {
+  test(`${name} at ${level} writes no Decided for you record`, async () => {
+    const h = await atLevel(level);
     await move(h);
     expect(h.lines()).toEqual([]);
     expect(h.notices.some((n) => n.includes("Decided for you"))).toBe(false);
     expect(await h.decided()).toEqual([]);
   });
+  }
 }
 
 test("overrule at hands-off records the decision, at balanced it doesn't", async () => {
-  for (const level of ["hands-off", "balanced"] as const) {
+  for (const level of ["hands-off", "balanced", "hands-on"] as const) {
     const h = await atLevel(level, { stage: "review", status: "needs-you" });
     await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] }]));
     await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
