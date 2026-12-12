@@ -14,13 +14,14 @@ One screen shows the whole run, in your terminal's colours.
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, close the cost view, or go back |
+| `esc` | Stop a reply, close the cost view or the review, or go back |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
 | `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
+| `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |

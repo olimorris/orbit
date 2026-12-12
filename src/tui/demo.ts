@@ -67,7 +67,10 @@ export function loadDemo(m: Model) {
   m.addThread("T1", { kind: "brief", at: at(95), text: "Parse .ratchet/workflow.yaml into typed stages, with defaults for anything left out." });
   past("T1", { id: "T1-spec-a", stage: "spec", from: "Spec agent", title: "T1 Parse workflow.yaml - approve the spec", ago: 92, answer: ["yes", "approved"],
     summary: "## What to build\nRead `workflow.yaml` and return typed stages.\n\n## Acceptance criteria\n1. Missing stages fall back to the defaults.\n2. A bad key names the line it is on.\n\nOwned paths you approve: src/config/workflow.ts" });
-  move("T1", "build", 91); move("T1", "review", 70); move("T1", "merge", 62);
+  move("T1", "build", 91); move("T1", "review", 70);
+  m.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "approve", risk: "medium", at: at(66),
+    text: "Meets the spec. Medium risk: per-task spec queue, stale-copy checks.\n\n- src/config/workflow.ts:42 returns the defaults before the keys are checked, so a bad key can slip past.\n- A missing `stages:` key falls back quietly (src/config/workflow.ts:57-61) and the user never hears of it.\n- The error for a bad key has no line number in test/workflow.test.ts:12." });
+  move("T1", "merge", 62);
   m.addThread("T1", { kind: "move", stage: "merge", text: "Done", at: at(58) });
 
   // T3: a spec revised with the spec agent, built, and now in review.
@@ -84,8 +87,8 @@ export function loadDemo(m: Model) {
     text: "# ACP session wrapper\n\n## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process, also when `initialize` fails.\n3. A test starts a fake agent and checks both.\n\n## Owned paths\n- `src/acp/session.ts`\n- `test/session.test.ts`\n\n## Out of scope\n- The orchestrator's prompts.\n" });
   move("T3", "build", 73);
   move("T3", "review", 9);
-  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "pass", risk: "low", at: at(5), text: "Looks right." });
-  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (sonnet)", verdict: "pass", risk: "low", at: at(5), text: "One nit: the session leaks its process if initialize fails." });
+  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "pass", risk: "low", at: at(5), text: "Looks right. The session starts, streams and closes as the spec says, and the tests cover each step.\n\n- src/acp/session.ts:88 closes the process twice when the agent exits first." });
+  m.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude (sonnet)", verdict: "pass", risk: "low", at: at(5), text: "One nit: the session leaks its process if initialize fails.\n\n- src/acp/session.ts:31-40 never kills the child when initialize throws.\n- A note with no file reference sits in an empty column." });
   m.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 ACP session wrapper - review ready", actions: ["approve", "reject"], at: at(4),
     summary: "Both reviewers pass. Sonnet flags one nit: the session leaks its process if initialize fails. Opus agrees, low risk." });
 
@@ -222,7 +225,7 @@ export function loadHeavyDemo(m: Model) {
   // T2: a build round, a review that asks for changes, a fix round and a second review, with long reviewer names.
   const now = Date.now();
   const done = (stage: "build" | "review", role: "research" | "design" | "implement", k: number) => m.addThread("T2", { kind: "result", stage, role, at: now + k, text: "Done." });
-  const review = (reviewer: string, verdict: string, k: number) => m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", at: now + k, text: "Reviewed." });
+  const review = (reviewer: string, verdict: string, k: number) => m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", at: now + k, text: k < 10 ? "Reviewed." : "Reviewed. " + long + "\n\n- " + "src/tui/" + "deeply/nested/".repeat(4) + "file.ts:120-148 " + long });
   m.addThread("T2", { kind: "move", stage: "spec", text: "Moved to spec", at: now });
   m.addThread("T2", { kind: "move", stage: "build", text: "Moved to build", at: now + 1 });
   done("build", "research", 2); done("build", "design", 3); done("build", "implement", 4);
@@ -238,7 +241,7 @@ export function loadHeavyDemo(m: Model) {
   m.addThread("T2", { kind: "progress", stage: "review", role: "review", text: long + " " + long });
   // T16 through its written stages, with a review ask open at the second-last.
   writtenStages.forEach((stage, i) => m.addThread("T16", { kind: "move", stage, text: "Moved to " + stage, at: now + i }));
-  m.addThread("T16", { kind: "result", stage: "security", role: "review", reviewer: "codex/gpt-6.2-codex-max", verdict: "changes", risk: "medium", at: now + 10, text: long });
+  m.addThread("T16", { kind: "result", stage: "security", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", at: now + 10, text: long + "\n\n- src/tui/thread.tsx:10 " + long + "\n- " + long + "\n- test/" + "deeply/nested/".repeat(6) + "file.test.ts:9 " + long });
   m.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress", toolKind: "edit", locations: [{ path: "src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts" }] });
   m.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });

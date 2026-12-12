@@ -42,10 +42,90 @@ export type ThreadItem =
   /** How a stage ended without moving on: "Merged by Ratchet, as you approved." or a drop. */
   | { kind: "outcome"; text: string; at: number; dropped: boolean }
   /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
-  | { kind: "result"; label: string; text: string; review?: { who: string; verdict: string; risk: string } }
+  | { kind: "result"; label: string; text: string; review?: ReviewShown }
   | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string };
+
+/**
+ * A review's hand-in in the thread. `solo` is the only review in its section, so the section's heading says its
+ * verdict. `last` is the section's last review, which ends with the hint.
+ */
+export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean };
+
+/** One finding of a review: the `file:line` it holds, and its words. */
+export type ReviewNote = { ref: string; text: string };
+
+const REF = /[\w.@\/-]+:\d+(?:-\d+)?/;
+
+/**
+ * A review's text: the summary, then `- finding` lines (src/tasks/stages.ts). A note's `file:line` is the first `path:N`
+ * or `path:N-M` in it, and it leaves the words when they start with it.
+ */
+export function parseReview(text: string): { summary: string; notes: ReviewNote[] } {
+  const summary: string[] = [];
+  const notes: string[] = [];
+  for (const line of text.split("\n")) {
+    if (/^- /.test(line)) notes.push(line.slice(2));
+    else if (notes.length) { if (line.trim()) notes[notes.length - 1] += " " + line.trim(); }
+    else summary.push(line);
+  }
+  return {
+    summary: summary.join("\n").trim(),
+    notes: notes.map((n) => {
+      const hit = REF.exec(n);
+      const ref = hit?.[0] ?? "";
+      // Words that start with the reference lose it, as the column holds it.
+      const bare = hit && /^[`(]*$/.test(n.slice(0, hit.index)) ? n.slice(hit.index + ref.length).replace(/^[`)]*\s*[:,;–-]?\s*/, "") : n;
+      return { ref, text: (bare || n).trim() };
+    }),
+  };
+}
+
+/** `3 notes`, `1 note`, and nothing for none. */
+const notesWord = (n: number) => (n ? n + (n === 1 ? " note" : " notes") : "");
+
+/** Words wrapped to `width`, at most `max` lines. When there's more, the last line is cut with `…`. */
+export function wrapLines(text: string, width: number, max: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (line && Bun.stringWidth(line + " " + word) > width) { lines.push(line); line = word; }
+    else line = line ? line + " " + word : word;
+  }
+  if (line) lines.push(line);
+  return lines.length > max ? [...lines.slice(0, max - 1), clip(lines.slice(max - 1).join(" "), width)] : lines.map((l) => clip(l, width));
+}
+
+/** A review's verdict line without the reviewer: `approve · medium risk · 3 notes`. */
+const reviewFacts = (r: Pick<ReviewShown, "verdict" | "risk" | "notes">) => [r.verdict, r.risk && r.risk + " risk", notesWord(r.notes)].filter(Boolean);
+
+/** Marks which review is alone in its section and which is last in it, so a folded section has one hint. */
+function markReviews(items: ThreadItem[]): ThreadItem[] {
+  const out = items.slice();
+  let start = -1;
+  const flush = (end: number) => {
+    const at = out.map((x, i) => [x, i] as const).filter(([x, i]) => i > start && i < end && x.kind === "result" && x.review).map(([, i]) => i);
+    at.forEach((i, n) => {
+      const x = out[i] as Extract<ThreadItem, { kind: "result" }>;
+      out[i] = { ...x, review: { ...x.review!, solo: start >= 0 && at.length === 1, last: n === at.length - 1 } };
+    });
+  };
+  items.forEach((x, i) => { if (x.kind === "stage") { flush(i); start = i; } });
+  flush(items.length);
+  return out;
+}
+
+/** The reviews of the latest review section: the last run of review results, back to the heading above them. */
+export function latestReviews(items: ThreadItem[]): Extract<ThreadItem, { kind: "result" }>[] {
+  const got: Extract<ThreadItem, { kind: "result" }>[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const x = items[i]!;
+    if (x.kind === "result" && x.review) got.unshift(x);
+    else if (x.kind === "stage" && got.length) break;
+  }
+  return got;
+}
 
 /**
  * One version of a task's spec. Only the latest is drawn in full, with what changed since the version before. An
@@ -71,6 +151,10 @@ export type SpecItem = {
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
  */
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: Pick<Task, "lifecycle">): ThreadItem[] {
+  return markReviews(buildItems(events, messages, feed, since, showTools, tokens, quiet, task));
+}
+
+function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since: number | undefined, showTools: boolean, tokens: Task["tokens"] | undefined, quiet: boolean, task?: Pick<Task, "lifecycle">): ThreadItem[] {
   const out: ThreadItem[] = [];
   const lines = stageLines(events, tokens, task);
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
@@ -102,7 +186,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "" } } : {}) });
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length } } : {}) });
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && /^Switched to \S+$/.test(e.text)) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
@@ -167,9 +251,16 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"], task?
       const steps = BUILD_STEPS.filter((s) => stretch.some((r) => r.role === s));
       if (steps.length) parts.push(steps.join(", "));
     } else if (kind === "review") {
-      // Each review leads with its own verdict, so the heading only counts them.
-      const n = stretch.filter((r) => r.role === "review").length;
-      if (n) parts.push(n + (n === 1 ? " reviewer" : " reviewers"));
+      // One review's verdict is in the heading. Several each have a line, so the heading only counts them.
+      const reviews = stretch.filter((r) => r.role === "review");
+      const n = reviews.length;
+      if (n === 1) {
+        const r = reviews[0]!;
+        const verdict = r.verdict ?? "";
+        parts.push((r.reviewer ?? "reviewer") + " " + (passes(verdict) ? "✓" : "✗") + (verdict ? " " + verdict : ""));
+        const facts = reviewFacts({ verdict: "", risk: r.risk ?? "", notes: parseReview(r.text).notes.length });
+        parts.push(...facts);
+      } else if (n) parts.push(n + " reviewers");
     }
     if (round > 1) parts.push("round " + round);
     // The stage's last round. A Done or Dropped move stays in the round, so it doesn't count as a later one.
@@ -330,6 +421,51 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
       {/* An open ask is in the dock, so the header doesn't say it again. */}
       <Show when={!(props.message && !props.message.answer)}><text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text></Show>
     </>
+  );
+}
+
+/** A reviewer's verdict line: `✓ claude/opus · approve · medium risk · 3 notes`. It never wraps. */
+function ReviewLine(props: { review: ReviewShown; width: number }) {
+  const pass = () => passes(props.review.verdict);
+  return (
+    <text fg={colour.dim} wrapMode="none">
+      <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{(pass() ? "✓" : "✗") + " "}</span>
+      <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, props.width - 2)}</span>
+      {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, props.width - 2 - Bun.stringWidth(props.review.who)))}
+    </text>
+  );
+}
+
+/** The latest review in full, in place of the thread: each reviewer's verdict line, their whole summary, then their notes by `file:line`. */
+export function ReviewView(props: { items: ThreadItem[]; width: number }) {
+  const reviews = () => latestReviews(props.items);
+  return (
+    <scrollbox flexGrow={1} flexShrink={1} minHeight={0} marginTop={1} verticalScrollbarOptions={{ visible: false }}>
+      <Index each={reviews()}>
+        {(r, n) => {
+          const parsed = () => parseReview(r().text);
+          const refs = () => Math.min(Math.floor(props.width / 3), Math.max(0, ...parsed().notes.map((x) => Bun.stringWidth(x.ref))));
+          return (
+            <box flexDirection="column" marginTop={n ? 1 : 0}>
+              <ReviewLine review={r().review!} width={props.width} />
+              <Show when={parsed().summary}><box marginTop={1}><Md text={parsed().summary} width={props.width} /></box></Show>
+              <Show when={parsed().notes.length}>
+                <box flexDirection="column" marginTop={1}>
+                  <Index each={parsed().notes}>
+                    {(note) => (
+                      <box flexDirection="row">
+                        <box width={refs() + 2} flexShrink={0}><text fg={colour.dim} wrapMode="none">{clip(note().ref, refs())}</text></box>
+                        <box flexGrow={1} flexShrink={1}><text id="note-text" fg={colour.text} wrapMode="word">{note().text}</text></box>
+                      </box>
+                    )}
+                  </Index>
+                </box>
+              </Show>
+            </box>
+          );
+        }}
+      </Index>
+    </scrollbox>
   );
 }
 
@@ -569,20 +705,22 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "result" && props.item}>
         {(it) => {
           const r = () => it() as Extract<ThreadItem, { kind: "result" }>;
-          // A review leads with its verdict: ✓ approve or pass, ✗ anything else. Its words sit under it.
-          const pass = () => passes(r().review?.verdict ?? "");
+          // A review folds: its verdict line (unless the heading holds it), up to 2 lines of its summary, then the hint.
+          const summary = () => wrapLines(parseReview(r().text).summary, props.width - (r().review?.solo ? 0 : 2), 2);
           return (
             <box id={id()} flexDirection="column">
               <Show when={r().review} fallback={<Show when={r().label !== "Build summary"}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
                 {(v) => (
-                  <text fg={colour.dim} wrapMode="none">
-                    <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{(pass() ? "✓" : "✗") + " "}</span>
-                    <span style={{ fg: colour.text, bold: true }}>{clip(v().who, props.width - 2)}</span>
-                    {clip([v().verdict, v().risk && v().risk + " risk"].filter(Boolean).map((x) => " · " + x).join(""), Math.max(0, props.width - 2 - Bun.stringWidth(v().who)))}
-                  </text>
+                  <>
+                    <Show when={!v().solo}><ReviewLine review={v()} width={props.width} /></Show>
+                    <box flexDirection="column" paddingLeft={v().solo ? 0 : 2} marginTop={v().solo ? 1 : 0}>
+                      <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
+                    </box>
+                    <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>o</span>{" open the review"}</text></Show>
+                  </>
                 )}
               </Show>
-              <box paddingLeft={r().review ? 2 : 0}><Md text={r().text} width={props.width - (r().review ? 2 : 0)} /></box>
+              <Show when={!r().review}><Md text={r().text} width={props.width} /></Show>
             </box>
           );
         }}

@@ -21,7 +21,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { AnswerKeys, Breakdown, Dock, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
@@ -1000,6 +1000,7 @@ export function App(props: AppProps) {
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
       { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
+      { key: "o", cmd: () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); }, desc: "open the latest review", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
@@ -1008,7 +1009,7 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1102,16 +1103,17 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
-                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown} ref={(el) => (threadScroll = el)} />
+                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
+                      <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
                     </>
                   )}
                 </Show>
               </box>
               <Show when={openedTask()}>
                 {(t) => (
-                  <Show when={!s.breakdown}>
+                  <Show when={!s.breakdown && !s.reviewing}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} />
                       {/* Quiet leaves out the file being edited. */}

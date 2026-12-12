@@ -111,6 +111,8 @@ export type State = {
   showDone: boolean;
   /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
   breakdown: boolean;
+  /** The latest review in full, in place of the thread. */
+  reviewing: boolean;
   /** The repo's lifecycles:, set at launch. Unset in a repo without them. */
   lifecycles?: LifecycleChoice[];
   /** The task whose lifecycle picker is open, by ID. Not saved. */
@@ -174,7 +176,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -208,7 +210,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => { set("breakdown", false); set("reviewing", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -286,13 +288,14 @@ export function createModel(init: Partial<State> = {}) {
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
     typing() { return state.screen === "chat" ? state.focus === "input" : state.replying; },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("picking", null); } },
+    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("picking", null); } },
     setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("picking", id); set("breakdown", false); },
+    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); },
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
-    toggleBreakdown() { set("breakdown", !state.breakdown); },
+    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); },
+    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
