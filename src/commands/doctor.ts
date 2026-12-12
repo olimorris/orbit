@@ -6,6 +6,8 @@ import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem } from "../tasks/git.ts";
 import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
+import { autonomyOf, isAutonomy } from "../config/autonomy.ts";
+import { isKind } from "../config/lifecycle.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
@@ -193,7 +195,61 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }
     catch (e) { add(false, "Settings", ".ratchet/config.json isn't valid JSON", String(e instanceof Error ? e.message : e)); }
   }
+  // A bad autonomy or lifecycle is a ✗ line above. The switches below would only guess at a level that didn't load.
+  if (!invalid && !problems.lifecycle.length) await autonomyLines(repo, home, y, add);
   return checks;
+}
+
+const TEAM_CONFIG = ".ratchet/config.json", MY_CONFIG = "~/.config/ratchet/config.json";
+
+/** The autonomy level and where it came from, then each switch the level sets, with its value and its source (ADR 0024). */
+async function autonomyLines(repo: string, home: string, y: any, add: (ok: Check["ok"], label: string, detail: string, fix?: string) => void) {
+  const json = async (path: string): Promise<any> => { const t = await Bun.file(path).text().catch(() => ""); return t ? (JSON.parse(t) ?? {}) : {}; };
+  let team: any, mine: any, w: Workflow, settings: Settings;
+  try {
+    team = await json(join(repo, TEAM_CONFIG));
+    mine = await json(join(home, ".config/ratchet/config.json"));
+    w = await loadWorkflow(repo, home);
+    settings = await loadSettings(repo, home);
+  } catch { return; }
+  const raw = mine.autonomy ?? team.autonomy;
+  if (raw !== undefined && raw !== null && !isAutonomy(raw)) return;
+  const level = autonomyOf(team, mine);
+  const levelSource = `autonomy ${level}`;
+  const from = raw === undefined || raw === null ? "the default" : mine.autonomy !== undefined && mine.autonomy !== null ? MY_CONFIG : TEAM_CONFIG;
+  add(true, "Autonomy", `${level} · from ${from}`);
+  const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+  const line = (label: string, value: unknown, written: string | undefined) => {
+    const shown = Array.isArray(value) ? (value.length ? JSON.stringify(value) : "none") : value === undefined ? "no limit" : String(value);
+    add(true, label, `${shown} · ${written ?? levelSource}`);
+  };
+
+  // advance, one per stage. A written lifecycle: names advance on any stage. stages: names it on the spec only.
+  const written = Array.isArray(y.lifecycle) ? y.lifecycle.filter((s: any) => isKind(s?.kind)) : undefined;
+  w.lifecycle.forEach((s, i) => {
+    if (s.kind === "merge") return;
+    const own = written ? written[i]?.advance !== undefined : s.kind === "spec" && y.stages?.spec?.advance !== undefined;
+    line(`${s.name} advance`, s.advance ?? "approve", own ? ".ratchet/workflow.yaml" : undefined);
+  });
+
+  // merge, key by key.
+  if (w.merge.problem) add("warn", "merge", w.merge.problem, "Merging is off until this is fixed.");
+  else {
+    const entry = written ? written.find((s: any) => s.kind === "merge") : y.stages?.merge ?? y.merge;
+    const own = obj(entry);
+    for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required", "withoutChecks", "checkRetries"] as const) {
+      const value = key === "required" ? (w.merge.required ?? "GitHub's required checks") : w.merge[key];
+      // maxRisk written empty is none, the level's value never.
+      line(`merge.${key}`, value, key in own && (own[key] !== undefined || key === "maxRisk") ? ".ratchet/workflow.yaml" : undefined);
+    }
+  }
+
+  // orchestrator switches come from the config files, the personal one winning.
+  for (const key of ["foundIssues", "reviewNits"] as const) {
+    const file = mine.orchestrator?.[key] !== undefined ? MY_CONFIG : team.orchestrator?.[key] !== undefined ? TEAM_CONFIG : undefined;
+    line(`orchestrator.${key}`, settings.orchestrator[key], file);
+  }
+  line("owned.autoWiden", w.owned.autoWiden, y.owned?.autoWiden !== undefined ? ".ratchet/workflow.yaml" : undefined);
 }
 
 /** Prints like other CLIs' doctors: grouped checks, coloured marks, a fix under anything wrong, then a summary. */

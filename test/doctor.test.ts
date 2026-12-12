@@ -144,3 +144,67 @@ lifecycles:
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+/** The autonomy lines doctor prints, by label. */
+async function autonomyLines(files: { team?: unknown; mine?: unknown; workflow?: string }) {
+  const dir = await tempRepo();
+  try {
+    if (files.team) await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(files.team));
+    if (files.mine) await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify(files.mine));
+    if (files.workflow) await Bun.write(join(dir, ".ratchet/workflow.yaml"), files.workflow);
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const by = (label: string) => checks.find((c) => c.label === label)?.detail;
+    return { checks, by };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("doctor prints balanced from the default, and every switch sourced from the level", async () => {
+  const { by } = await autonomyLines({});
+  expect(by("Autonomy")).toBe("balanced · from the default");
+  expect(by("spec advance")).toBe("approve · autonomy balanced");
+  expect(by("build advance")).toBe("auto · autonomy balanced");
+  expect(by("review advance")).toBe("auto · autonomy balanced");
+  expect(by("merge.maxRisk")).toBe("none · autonomy balanced");
+  expect(by("merge.maxLines")).toBe("no limit · autonomy balanced");
+  expect(by("merge.perRun")).toBe("3 · autonomy balanced");
+  expect(by("merge.required")).toBe("GitHub's required checks · autonomy balanced");
+  expect(by("orchestrator.foundIssues")).toBe("roadmap · autonomy balanced");
+  expect(by("orchestrator.reviewNits")).toBe("roadmap · autonomy balanced");
+  expect(by("owned.autoWiden")).toBe("none · autonomy balanced");
+});
+
+test("doctor sources a written switch from its file and the rest from the level", async () => {
+  const { by } = await autonomyLines({ team: { autonomy: "hands-off", orchestrator: { reviewNits: "ignore" } }, workflow: "stages:\n  merge:\n    maxRisk: none\n" });
+  expect(by("Autonomy")).toBe("hands-off · from .ratchet/config.json");
+  expect(by("merge.maxRisk")).toBe("none · .ratchet/workflow.yaml");
+  expect(by("merge.maxLines")).toBe("400 · autonomy hands-off");
+  expect(by("spec advance")).toBe("delegate · autonomy hands-off");
+  expect(by("orchestrator.foundIssues")).toBe("task · autonomy hands-off");
+  expect(by("orchestrator.reviewNits")).toBe("ignore · .ratchet/config.json");
+  expect(by("owned.autoWiden")).toBe('["test/**","README.md"] · autonomy hands-off');
+});
+
+test("doctor names a written advance, per stage under a lifecycle", async () => {
+  const { by } = await autonomyLines({ workflow: "lifecycle:\n  - kind: spec\n    advance: auto\n  - kind: build\n  - kind: merge\n    maxLines: 9\n" });
+  expect(by("spec advance")).toBe("auto · .ratchet/workflow.yaml");
+  expect(by("build advance")).toBe("auto · autonomy balanced");
+  expect(by("merge.maxLines")).toBe("9 · .ratchet/workflow.yaml");
+  expect(by("merge.perRun")).toBe("3 · autonomy balanced");
+});
+
+test("doctor shows the personal autonomy and names it as the source", async () => {
+  const { by } = await autonomyLines({ team: { autonomy: "hands-off" }, mine: { autonomy: "hands-on" } });
+  expect(by("Autonomy")).toBe("hands-on · from ~/.config/ratchet/config.json");
+  expect(by("orchestrator.foundIssues")).toBe("ask · autonomy hands-on");
+  expect(by("build advance")).toBe("approve · autonomy hands-on");
+});
+
+test("doctor fails a bad autonomy naming its file, and prints no switches", async () => {
+  const { checks } = await autonomyLines({ team: { autonomy: "hands-on" }, mine: { autonomy: "loose" } });
+  const bad = checks.filter((c) => c.ok === false && c.detail.includes("autonomy"));
+  expect(bad).toHaveLength(1);
+  expect(bad[0]!.detail).toContain("~/.config/ratchet/config.json");
+  expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge."))).toBe(false);
+});

@@ -39,8 +39,8 @@ export function workflowYaml(checks: string[]): string {
   return `${head(checks, "Stages run in order: plan -> spec -> build -> review -> merge.")}
 stages:
   spec:
-    # approve: each spec waits for you on its card. auto: it goes straight to build.
-    advance: approve
+    # Unset, your autonomy level decides: each spec waits for you, or the orchestrator may approve it.
+    # advance: approve   # approve: each spec waits for you. auto: it goes straight to build
     # The spec agent drafts each spec from the orchestrator's brief. Defaults to defaultAgent (else claude) and its default model.
     # agent: claude
     # model: opus
@@ -82,8 +82,8 @@ export function lifecycleYaml(checks: string[]): string {
 # Each stage has a kind: spec, report, build, review or merge. A name defaults to the kind.
 lifecycle:
   - kind: spec
-    # approve: each spec waits for you on its card. auto: it goes straight to build.
-    advance: approve
+    # Unset, your autonomy level decides: each spec waits for you, or the orchestrator may approve it.
+    # advance: approve   # approve: each spec waits for you. auto: it goes straight to build
     # The spec agent drafts each spec from the orchestrator's brief. Defaults to defaultAgent (else claude) and its default model.
     # agent: claude
     # model: opus
