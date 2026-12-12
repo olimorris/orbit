@@ -117,7 +117,8 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 ### Thread history
 
 - Each stage move opens a **stage section**: a section heading with the stage name upper-cased in its kind's colour, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
-- A review leads with its verdict: `✓` or `✗`, the reviewer in bold, `· pass · low risk` dim, then the reviewer's words indented under it.
+- A review **folds**. Its stage heading carries the time, then the reviewer, `✓` or `✗`, the verdict, the risk and the note count: `REVIEW  17:09 · claude/opus ✓ approve · medium risk · 3 notes` (`1 note`, and no count at 0). The verdict isn't said again under it. Under the heading come the summary, at most 2 lines and cut with `…`, then a dim `o open the review` line that ends the section.
+- With several reviewers the heading keeps the time and the count (`2 reviewers`). Under it each reviewer has a verdict line, `✓ claude/opus · approve · medium risk · 3 notes`, with their summary (2 lines at most) under it. One `o open the review` line ends the section. A review folds the same in every review-kind stage, every round, and while a PR is held. The notes live in the review view.
 - A lifecycle switch is a line, `· Switched to bugfix  15:02`, after the line saying the old spec card was withdrawn. It shows in quiet too, even with an ask open.
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
@@ -217,6 +218,12 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 ### Cost view
 
 `c` shows the open task's tokens and models in place of its thread: a row for each stage that used tokens, in the task's order, named by stage and coloured by kind, then the total. Tokens under an old key (`research`, `design`, `implement`) still get a row. The name column is as wide as the longest name. The models are cut with `…` first.
+
+### Review view
+
+`o` shows the latest review section in place of the thread, with every reviewer in it, as `c` does for the cost view. `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls when it's longer than the screen.
+
+For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk · 3 notes`), a blank line, the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
 
 ### Live line
 

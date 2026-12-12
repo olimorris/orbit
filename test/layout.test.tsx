@@ -34,8 +34,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
   if (node.visible === false) return out;
   const name = node.constructor.name;
-  // What you said in the chat is prose too: its text's ID starts "said-".
-  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-/.test(node.id ?? "");
+  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line.
+  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$/.test(node.id ?? "");
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
@@ -79,6 +79,11 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // T16 is on a written lifecycle of 8 stages: its ladder, headings, ask and cost rows.
   written: { setup: (m) => { m.setQuiet(false); m.openThread("T16"); }, height: 54 },
   "written cost": { setup: (m) => m.openThread("T16"), press: "c" },
+  // T3 has two reviewers with notes, T16 one reviewer with a long name and long notes, T2 three of them.
+  "review folded": { setup: (m) => { m.setQuiet(false); m.openThread("T3"); } },
+  "review open": { setup: (m) => m.openThread("T3"), press: "o" },
+  "review open heavy": { setup: (m) => m.openThread("T16"), press: "o" },
+  "review open three": { setup: (m) => m.openThread("T2"), press: "o" },
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
@@ -147,7 +152,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         const f = lines.join("\n");
         // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
         expect(f).toMatch(/BUILD  \d\d:\d\d · implement · round 2 · 3\.4M tokens/);
-        expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers/);
+        expect(f).toMatch(/REVIEW  \d\d:\d\d · \d reviewers/);
         // Nothing follows a heading: no rule to the edge.
         for (const l of lines.filter((l) => /(BUILD|REVIEW)  \d\d:\d\d/.test(l))) expect(l.split("│")[0]).not.toContain("─");
         // A review leads with its verdict, then who gave it.
@@ -256,7 +261,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(ladder.match(/[✓◆·]/g)!.length).toBeGreaterThanOrEqual(8);
         expect(ladder).toContain("◆ security");
         expect(f).toMatch(/ACCESSIBILITY-NOTES  \d\d:\d\d/);
-        expect(f).toMatch(/SECURITY  \d\d:\d\d · 1 reviewer/);
+        expect(f).toMatch(/SECURITY  \d\d:\d\d · codex/);
       }
       if (name === "written cost") {
         const f = t.captureCharFrame();

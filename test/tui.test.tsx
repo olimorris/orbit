@@ -1977,11 +1977,12 @@ test("results and progress lines show under their round's stage heading", async 
     await t.renderOnce();
     const frame = t.captureCharFrame();
     t.renderer.destroy();
-    // The build's summary needs no label under BUILD. The review leads with its verdict, indented under REVIEW.
+    // The build's summary needs no label under BUILD. The review's verdict is in its heading, with its summary under it.
     expect(frame).not.toContain("Build summary");
     expect(frame).toMatch(/^ {3}Added the hook\./m);
-    expect(frame).toMatch(/^ {3}✗ codex · changes · medium risk/m);
-    expect(frame).toMatch(/^ {5}Close\./m);
+    expect(frame).toMatch(/^ REVIEW  \d\d:\d\d · codex ✗ changes · medium risk/m);
+    expect(frame).not.toMatch(/^ {3}✗ codex/m);
+    expect(frame).toMatch(/^ {3}Close\./m);
     expect(frame).not.toContain("**");
     const lines = frame.split("\n");
     const at = lines.findIndex((l) => l.includes("› Running the tests"));
@@ -3267,7 +3268,7 @@ test("a written stage's heading is its name in its kind's colour, and counts its
   expect(f).toMatch(/THREAT-MODEL  \d\d:\d\d/);
   // Research has its own heading, so the build's doesn't count its tokens again.
   expect(f).toMatch(/BUILD  \d\d:\d\d · 2k tokens/);
-  expect(f).toMatch(/SECURITY  \d\d:\d\d · 1 reviewer · 2k tokens/);
+  expect(f).toMatch(/SECURITY  \d\d:\d\d · codex ✓ pass · low risk · 2k tokens/);
   const spans = t.captureSpans().lines.flatMap((l) => l.spans);
   for (const [name, kind] of [["THREAT-MODEL", "report"], ["BUILD", "build"], ["SECURITY", "review"]] as const)
     expect(spans.find((s) => s.text.trim() === name)!.fg.toInts()).toEqual(RGBA.fromHex(stageColour[kind]).toInts());
@@ -3417,5 +3418,118 @@ test("a worker's reply is its own WORKER item in the build colour, and quiet kee
   expect(f).toContain("Done, it's a map now.");
   expect(f).not.toContain("ORCHESTRATOR");
   expect(f).toContain("use a map");
+  t.renderer.destroy();
+});
+
+const reviewText = (summary: string, ...notes: string[]) => summary + (notes.length ? "\n\n" + notes.map((n) => "- " + n).join("\n") : "");
+
+async function reviewThread(reviews: { reviewer: string; verdict: string; risk: string; text: string }[], width = 80) {
+  const model = createModel({ planning: false, quiet: false });
+  model.setTasks([{ id: "T1", title: "a", stage: "review", status: "working", owned: [] }]);
+  model.addThread("T1", { kind: "move", stage: "review", text: "Moved to review", at: 1 });
+  for (const r of reviews) model.addThread("T1", { kind: "result", stage: "review", role: "review", at: 2, ...r });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 30 });
+  await settle(t);
+  return { t, model };
+}
+
+test("a review parses into its summary and notes, with each note's file:line", async () => {
+  const { parseReview } = await import("../src/tui/thread.tsx");
+  expect(parseReview(reviewText("Fine.\n\nSecond paragraph.", "src/a.ts:12 leaks a handle.", "Wrong in `src/b.ts:3-9`, see there.", "No place."))).toEqual({
+    summary: "Fine.\n\nSecond paragraph.",
+    notes: [{ ref: "src/a.ts:12", text: "leaks a handle." }, { ref: "src/b.ts:3-9", text: "Wrong in `src/b.ts:3-9`, see there." }, { ref: "", text: "No place." }],
+  });
+  expect(parseReview("Just words.")).toEqual({ summary: "Just words.", notes: [] });
+});
+
+test("a folded review with one reviewer is a heading, a 2-line summary and the hint", async () => {
+  const long = "Meets the spec and nothing else, which is why this summary runs on for a good while so that it wraps. ".repeat(4);
+  const { t } = await reviewThread([{ reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText(long, "src/a.ts:1 one.", "src/b.ts:2 two.", "three.") }]);
+  const lines = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+  const at = lines.findIndex((l) => /REVIEW  \d\d:\d\d · claude\/opus ✓ approve · medium risk · 3 notes/.test(l));
+  expect(at).toBeGreaterThan(-1);
+  expect(lines[at + 1]).toBe("");
+  expect(lines[at + 2]).toMatch(/^ {3}Meets the spec/);
+  expect(lines[at + 3]).toMatch(/…$/);
+  expect(lines[at + 4]).toBe("");
+  expect(lines[at + 5]).toMatch(/^ {3}o open the review/);
+  // The verdict isn't said again, and the notes aren't listed.
+  expect(lines.filter((l) => l.includes("✓ claude/opus"))).toEqual([]);
+  expect(lines.join("\n")).not.toContain("src/a.ts:1");
+  t.renderer.destroy();
+});
+
+test("a review's heading says 1 note, and no notes when there are none", async () => {
+  const one = await reviewThread([{ reviewer: "codex", verdict: "changes", risk: "low", text: reviewText("Close.", "src/a.ts:1 one.") }]);
+  expect(one.t.captureCharFrame()).toMatch(/codex ✗ changes · low risk · 1 note {2,}/);
+  one.t.renderer.destroy();
+  const none = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }]);
+  expect(none.t.captureCharFrame()).toMatch(/codex ✓ pass · low risk\s{2,}/);
+  expect(none.t.captureCharFrame()).not.toContain("note");
+  none.t.renderer.destroy();
+});
+
+test("a folded review with several reviewers has a line each and one hint", async () => {
+  const { t } = await reviewThread([
+    { reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText("Good.", "src/a.ts:1 x.", "src/b.ts:2 y.") },
+    { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: "Not yet." },
+  ]);
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers/);
+  expect(f).toMatch(/^ {3}✓ claude\/opus · approve · medium risk · 2 notes/m);
+  expect(f).toMatch(/^ {3}✗ codex\/gpt · changes · low risk *$/m);
+  expect(f.match(/o open the review/g)?.length).toBe(1);
+  t.renderer.destroy();
+});
+
+test("o opens the latest review in full in place of the thread, and esc closes it", async () => {
+  const { t, model } = await reviewThread([
+    { reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText("Good.\n\nSecond paragraph of the summary.", "src/a.ts:12-14 the first note, which is long enough to wrap onto a second line of its own in this view, easily.", "no place for this one.") },
+    { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: reviewText("Not yet.", "test/b.test.ts:3 another.") },
+  ]);
+  t.mockInput.pressKey("o");
+  await settle(t);
+  expect(model.state.reviewing).toBe(true);
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/✓ claude\/opus · approve · medium risk · 2 notes *\n *\n\s*Good\./);
+  expect(f).toContain("Second paragraph of the summary.");
+  expect(f).toMatch(/src\/a\.ts:12-14 +the first note/);
+  expect(f).toMatch(/^ {12,}no place for this one/m);
+  expect(f).toMatch(/✗ codex\/gpt · changes · low risk · 1 note/);
+  expect(f).not.toContain("REVIEW  ");
+  expect(f).not.toContain("o open the review");
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  expect(model.state.reviewing).toBe(false);
+  expect(t.captureCharFrame()).toContain("o open the review");
+  t.renderer.destroy();
+});
+
+test("o does nothing without a review, and starting a reply closes the review view", async () => {
+  const model = createModel({ planning: false, quiet: false });
+  model.setTasks([{ id: "T1", title: "a", stage: "build", status: "working", owned: [] }]);
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+  await settle(t);
+  t.mockInput.pressKey("o");
+  await settle(t);
+  expect(model.state.reviewing).toBe(false);
+  model.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." });
+  t.mockInput.pressKey("o");
+  await settle(t);
+  expect(model.state.reviewing).toBe(true);
+  model.setReplying(true);
+  expect(model.state.reviewing).toBe(false);
+  t.mockInput.pressKey("?");
+  t.renderer.destroy();
+});
+
+test("the key list names o", async () => {
+  const { t } = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }], 130);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/o +open the latest review/);
   t.renderer.destroy();
 });
