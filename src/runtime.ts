@@ -29,6 +29,16 @@ import pkg from "../package.json";
 
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
 
+/** Whether a spec stage in the config has the orchestrator read the draft first. */
+const delegates = (w: Workflow) => w.spec.advance === "delegate" || Object.values(w.lifecycles ?? {}).some((l) => (l.stages[0] as { advance?: string } | undefined)?.advance === "delegate");
+
+/** What the orchestrator is told about specs when a spec stage has advance: delegate. */
+const delegatedSpecRule = `The user talks to the spec agent about a spec still waiting, so you never see those replies. A routine spec comes to you first, as an update with the whole draft and its owned paths. Read it, then do one of three things:
+  - Call \`approve_spec\` (task id and a one-line reason) when the spec is routine. It moves on as the user's approval does.
+  - Call \`revise_spec\` (task id, a note and a reason) to send it back to the spec agent, when it can be made routine with a change.
+  - End your turn with neither, and say why in one line, when it isn't routine. The spec goes to the user.
+  A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Ratchet refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
+
 const foundIssuesRule: Record<FoundIssues, string> = {
   ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task, and say what the issue is in the question. Do neither until they answer.",
   roadmap: "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
@@ -75,6 +85,7 @@ export async function fillOrchestratorPrompt(text: string, cwd: string, workflow
   return (await fitRepo(text, cwd, workflow.shared))
     .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
+    .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
 }
@@ -287,6 +298,8 @@ export async function startRuntime(opts: {
       return "";
     }
   };
+  /** The news's tasks whose spec the orchestrator still holds as its turn ends. */
+  const handBack = (news: News[]) => engine.specTurnEnded(news.flatMap((u) => (u.task ? [u.task] : []))).catch((e) => logError("engine", "spec_turn_ended", e));
   /** command: userText is one of the agent's slash commands. It goes alone, and news waits for the next turn. */
   const turn = (userText?: string, thread?: string, images?: Image[], command = false) => {
     pending++;
@@ -313,6 +326,8 @@ export async function startRuntime(opts: {
         if (!orchestrator) {
           leave();
           save();
+          // The news is gone with the turn, so a spec it held goes to the user.
+          void handBack(news);
           if (failed) model.notice(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
           setBusy(false);
           return "";
@@ -336,6 +351,8 @@ export async function startRuntime(opts: {
           .then(() => (metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run")), warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
+        // A spec this turn was told to read, and still holds, goes to the user.
+        await handBack(news);
         return endTurn();
       } finally { pending--; end(); checkIdle(); }
     }));

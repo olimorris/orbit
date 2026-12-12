@@ -1,0 +1,257 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore } from "../src/tasks/store.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { createServer, serveMcp } from "../src/mcp/server.ts";
+import { callTool, specMarkdown } from "./fixtures/stage.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
+
+setDefaultTimeout(30_000);
+skipOriginCheck();
+const servers: { stop(): void }[] = [];
+afterAll(() => { for (const s of servers) s.stop(); });
+const until = async (f: () => boolean, ms = 15_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(f()).toBe(true); };
+
+type Advance = "approve" | "auto" | "delegate";
+const flow = (advance: Advance, protect: string[] = []): Workflow =>
+  withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance }, merge: { ...defaultWorkflow.merge, protect } });
+
+async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protect: string[] = []) {
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  const store = new TaskStore(repo);
+  const woke: string[] = [];
+  const cards: Card[] = [];
+  const notices: string[] = [];
+  const reports: string[] = [];
+  /** What the spec agent was prompted with. */
+  const prompts: string[] = [];
+  let drafts = 0;
+  const agents: StartAgent = async (o) => ({
+    async prompt(text: string) {
+      if (o.instructions?.includes("You are a spec agent")) {
+        prompts.push(text);
+        await callTool(o, "submit_spec", { markdown: specMarkdown(owned, `DRAFT ${++drafts}`) });
+      }
+      // A worker never finishes: these tests stop at the spec.
+      else await new Promise(() => {});
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const listener = {
+    task: () => {}, card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
+    report: (_id: string, e: { kind: string }) => reports.push(e.kind),
+    update: (u: string, wake?: boolean) => { if (wake) woke.push(u); },
+  };
+  const make = (w: Workflow) => new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  const engine = make(flow(advance, protect));
+  servers.push(serveMcp(engine, store));
+  const server = createServer(engine, store);
+  let id = 0;
+  const call = async (name: string, args: object) => (await server.respond({ id: ++id, method: "tools/call", params: { name, arguments: args } })) as any;
+  const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
+  const refused = (r: any) => !!r.error || !!r.result?.isError;
+  const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
+  return { repo, store, engine, make, woke, cards, notices, reports, prompts, call, text, refused, create };
+}
+type H = Awaited<ReturnType<typeof setup>>;
+const stateOf = async (h: H) => (await h.store.load("T1"))!;
+const held = async (h: H) => { const h2 = h; await h2.create(); await until(() => h2.woke.length === 1); return h2; };
+
+test("a delegated draft wakes the orchestrator with the draft and owned paths, and the task isn't needs-you", async () => {
+  const h = await held(await setup());
+  expect(h.woke[0]).toContain("DRAFT 1");
+  expect(h.woke[0]).toContain("src/a.ts");
+  expect(h.woke[0]).toMatch(/approve_spec/);
+  expect(h.woke[0]).toMatch(/revise_spec/);
+  expect(h.woke[0]).toMatch(/end your turn/);
+  expect(h.reports).toContain("result");
+  const t = await stateOf(h);
+  expect(t.status).toBe("working");
+  expect(t.note).toMatch(/orchestrator is reading the spec/);
+});
+
+test("approve_spec moves the spec on as the user's approval does, and logs the reason", async () => {
+  const h = await held(await setup());
+  const r = await h.call("approve_spec", { id: "T1", reason: "routine job" });
+  expect(h.refused(r)).toBe(false);
+  expect((await stateOf(h)).stage).toBe("build");
+  expect(await h.store.read("T1", "spec.md")).toContain("DRAFT 1");
+  expect(h.notices.some((n) => /orchestrator approved T1's spec/.test(n))).toBe(true);
+  const events = (await h.store.read("T1", "events.jsonl")) ?? "";
+  expect(events).toContain('"approve_spec"');
+  expect(events).toContain("routine job");
+});
+
+test("revise_spec sends the note to the spec agent as the orchestrator's, and the new draft comes back", async () => {
+  const h = await held(await setup());
+  const r = await h.call("revise_spec", { id: "T1", note: "Drop the extra flag", reason: "scope" });
+  expect(h.refused(r)).toBe(false);
+  await until(() => h.woke.length === 2);
+  expect(h.woke[1]).toContain("DRAFT 2");
+  const sent = h.prompts.at(-1)!;
+  expect(sent).toContain("Drop the extra flag");
+  expect(sent).toMatch(/orchestrator wrote this note[^:]*not the user/);
+  expect((await stateOf(h)).stage).toBe("spec");
+  expect((await stateOf(h)).status).toBe("working");
+});
+
+for (const tool of ["approve_spec", "revise_spec"]) {
+  const args = tool === "revise_spec" ? { id: "T1", note: "n", reason: "r" } : { id: "T1", reason: "r" };
+
+  test(`${tool} is refused when the orchestrator isn't holding the draft`, async () => {
+    const h = await held(await setup());
+    await h.engine.specTurnEnded(["T1"]);
+    const r = await h.call(tool, args);
+    expect(h.refused(r)).toBe(true);
+    expect(h.text(r)).toMatch(/aren't holding/);
+    expect((await stateOf(h)).status).toBe("needs-you");
+  });
+
+  test(`${tool} is refused past spec`, async () => {
+    const h = await held(await setup());
+    await h.call("approve_spec", { id: "T1", reason: "r" });
+    const r = await h.call(tool, args);
+    expect(h.refused(r)).toBe(true);
+    expect(h.text(r)).toMatch(/not at spec/);
+  });
+
+  for (const advance of ["approve", "auto"] as const) {
+    test(`${tool} is refused with advance: ${advance}`, async () => {
+      const h = await setup(advance);
+      await h.create();
+      await until(() => h.cards.length > 0 || h.notices.length > 1);
+      const r = await h.call(tool, args);
+      expect(h.refused(r)).toBe(true);
+      expect(h.woke).toEqual([]);
+    });
+  }
+
+  test(`${tool} is refused once the config's level is turned down, and changes nothing`, async () => {
+    const h = await held(await setup());
+    (h.engine as any).workflow = flow("approve");
+    const r = await h.call(tool, args);
+    expect(h.refused(r)).toBe(true);
+    expect(h.text(r)).toMatch(/delegate/);
+    const t = await stateOf(h);
+    expect(t.stage).toBe("spec");
+    expect(t.status).toBe("working");
+  });
+
+  test(`${tool} is refused once the saved lifecycle isn't delegate`, async () => {
+    const h = await held(await setup());
+    const t = await stateOf(h);
+    await h.store.write("T1", "task.json", JSON.stringify({ ...t, lifecycle: flow("approve").lifecycle }));
+    expect(h.refused(await h.call(tool, args))).toBe(true);
+  });
+
+  for (const [what, line] of [
+    ["a say from you", { kind: "say", at: 1, from: "you", text: "hold on" }],
+    ["a reply", { kind: "answer", at: 1, id: "T1-question-1", answer: { kind: "reply", text: "b" } }],
+  ] as const) {
+    test(`${tool} is refused after ${what} in the thread`, async () => {
+      const h = await held(await setup());
+      await h.store.write("T1", "thread.jsonl", JSON.stringify(line) + "\n");
+      const r = await h.call(tool, args);
+      expect(h.refused(r)).toBe(true);
+      expect(h.text(r)).toMatch(/written in/);
+      expect((await stateOf(h)).stage).toBe("spec");
+    });
+  }
+
+  test(`${tool} isn't stopped by the orchestrator's own thread lines`, async () => {
+    const h = await held(await setup());
+    await h.store.write("T1", "thread.jsonl", JSON.stringify({ kind: "say", at: 1, from: "orchestrator", text: "hi" }) + "\n");
+    expect(h.refused(await h.call(tool, args))).toBe(false);
+  });
+}
+
+for (const [owned, ok] of [[[".github/"], false], [[".github/workflows/ci.yml"], false], [["src/"], true]] as const) {
+  test(`approve_spec with owned ${owned[0]} and protect .github/** is ${ok ? "allowed" : "refused"}`, async () => {
+    const h = await held(await setup("delegate", [...owned], [".github/**"]));
+    const r = await h.call("approve_spec", { id: "T1", reason: "r" });
+    expect(h.refused(r)).toBe(!ok);
+    if (!ok) {
+      expect(h.text(r)).toMatch(/protects/);
+      expect((await stateOf(h)).stage).toBe("spec");
+      // revising approves nothing, so it has no protect check.
+      expect(h.refused(await h.call("revise_spec", { id: "T1", note: "n", reason: "r" }))).toBe(false);
+    }
+  });
+}
+
+test("a turn that ends with neither call hands the spec to the user", async () => {
+  const h = await held(await setup());
+  await h.engine.specTurnEnded(["T1"]);
+  expect((await stateOf(h)).status).toBe("needs-you");
+  expect(h.cards.some((c) => c.taskId === "T1" && c.id.includes("-spec-"))).toBe(true);
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
+});
+
+test("a refused call still ends with the spec going to the user", async () => {
+  const h = await held(await setup("delegate", [".github/"], [".github/**"]));
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
+  await h.engine.specTurnEnded(["T1"]);
+  expect((await stateOf(h)).status).toBe("needs-you");
+});
+
+test("a turn that approved leaves the task alone when it ends", async () => {
+  const h = await held(await setup());
+  await h.call("approve_spec", { id: "T1", reason: "r" });
+  await h.engine.specTurnEnded(["T1"]);
+  expect((await stateOf(h)).stage).toBe("build");
+});
+
+test("a held spec goes to the user after a restart", async () => {
+  const h = await held(await setup());
+  await h.make(flow("delegate")).resume();
+  const t = await stateOf(h);
+  expect(t.stage).toBe("spec");
+  expect(t.status).toBe("needs-you");
+});
+
+test("your approval on the card wins over the orchestrator's hold", async () => {
+  const h = await held(await setup());
+  await h.engine.decide(h.cards.findLast((c) => c.id.includes("-spec-"))!.id, "approve");
+  expect((await stateOf(h)).stage).toBe("build");
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
+});
+
+test("your written reply goes to the spec agent, and the next draft is yours", async () => {
+  const h = await held(await setup());
+  expect(await h.engine.replySpec("T1", "Use a different name")).toBe(true);
+  await until(() => h.prompts.length === 2);
+  expect(h.prompts[1]).toContain("The user replied");
+  await until(() => h.cards.length === 2);
+  await h.engine.moves.next("T1", (t) => t.status === "needs-you");
+  expect(h.woke.length).toBe(1);
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
+});
+
+test("with approve nothing is held and the orchestrator isn't woken", async () => {
+  const h = await setup("approve");
+  await h.create();
+  await until(() => h.cards.length === 1);
+  await h.engine.moves.next("T1", (t) => t.status === "needs-you");
+  expect(h.woke).toEqual([]);
+});
+
+test("the orchestrator's prompt names the spec tools only when the spec stage is delegate", async () => {
+  const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
+  const { readFileSync } = await import("node:fs");
+  const { defaultSettings } = await import("../src/config/workflow.ts");
+  const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
+  const on = await fillOrchestratorPrompt(prompt, process.cwd(), flow("delegate"), defaultSettings);
+  expect(on).toContain("approve_spec");
+  expect(on).toContain("revise_spec");
+  expect(on).not.toContain("{{spec-approval}}");
+  const off = await fillOrchestratorPrompt(prompt, process.cwd(), flow("approve"), defaultSettings);
+  expect(off).toContain("Only the user approves a spec");
+  expect(off).not.toContain("approve_spec");
+});
