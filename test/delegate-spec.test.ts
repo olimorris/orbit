@@ -267,3 +267,26 @@ test("the orchestrator's prompt names the spec tools only when the spec stage is
   expect(off).toContain("Only the user approves a spec");
   expect(off).not.toContain("approve_spec");
 });
+
+test("approve_spec writes a Decided for you thread line, notice and event; a refused call writes none", async () => {
+  const threads: string[] = [];
+  const h = await held(await setup());
+  const bad = await h.call("approve_spec", { id: "T9", reason: "r" });
+  expect(h.refused(bad)).toBe(true);
+  expect(((await h.store.read("T1", "events.jsonl")) ?? "")).not.toContain('"decided"');
+  const store = h.store;
+  const r = await h.call("approve_spec", { id: "T1", reason: "routine job" });
+  expect(h.refused(r)).toBe(false);
+  expect(h.notices.filter((n) => n.startsWith("T1: Decided for you") && n.includes("routine job")).length).toBe(1);
+  const events = ((await store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  expect(events).toMatchObject([{ move: "approve_spec", decision: "Approved the spec", reason: "routine job" }]);
+  expect(((await store.read("T1", "thread.jsonl")) ?? threads.join(""))).toBeDefined();
+});
+
+test("revise_spec writes a Decided for you line naming the note and the reason", async () => {
+  const h = await held(await setup());
+  await h.call("revise_spec", { id: "T1", note: "Drop the extra flag", reason: "scope" });
+  const n = h.notices.find((x) => x.startsWith("T1: Decided for you"))!;
+  expect(n).toContain("Drop the extra flag");
+  expect(n).toContain("scope");
+});

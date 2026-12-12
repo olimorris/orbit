@@ -6,7 +6,10 @@ import { counted, lifecycleOf, spent, TaskStore, type Task, type Tokens } from "
 
 /** One PR (or finished branch) waiting for you to review. */
 export type Ready = { task: Task; risk?: Verdict["risk"]; /** Lines added plus removed. */ size?: number; stackedOn?: string };
-export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens; /** Orders the stages of a task that saved none of its own. */ workflow?: Pick<Workflow, "lifecycle"> };
+export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens; /** Calls the orchestrator made for you, oldest first. */ decided?: Decided[]; /** Orders the stages of a task that saved none of its own. */ workflow?: Pick<Workflow, "lifecycle"> };
+
+/** One call the orchestrator made for you, read from a task's events. */
+export type Decided = { task: Task; decision: string; reason: string };
 
 const RISK = { low: 0, medium: 1, high: 2 } as const;
 
@@ -58,7 +61,17 @@ export async function gather(repo: string, store = new TaskStore(repo)): Promise
   }
   // A workflow.yaml that won't read mustn't cost you the summary.
   const workflow = await loadWorkflow(repo).catch(() => defaultWorkflow);
-  return { ready, blocked, waiting, running, tasks, merged, orchestrator: await store.orchestratorTokens(), workflow };
+  const decided: Decided[] = [];
+  for (const t of tasks) {
+    const text = (await store.read(t.id, "events.jsonl").catch(() => undefined)) ?? "";
+    for (const line of text.split("\n")) {
+      try {
+        const e = line ? JSON.parse(line) : undefined;
+        if (e?.type === "decided") decided.push({ task: t, decision: String(e.decision), reason: String(e.reason ?? "") });
+      } catch { /* a line that won't parse is skipped */ }
+    }
+  }
+  return { ready, blocked, waiting, running, tasks, merged, decided, orchestrator: await store.orchestratorTokens(), workflow };
 }
 
 export const short = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, "") + "k" : (n / 1e6).toFixed(1) + "M");
@@ -93,6 +106,7 @@ export function renderSummary(s: SummaryInput, opts: { colour?: boolean } = {}):
   if (s.blocked.length) out.push("", bold("Blocked"), ...s.blocked.map((t) => `  ${t.id} ${t.title}: ${t.note ?? "no reason recorded"}`));
   if (s.waiting.length) out.push("", bold("Waiting on you"), ...s.waiting.map((t) => `  ${t.id} ${t.title}: ${t.note ?? t.stage}`));
   if (s.running.length) out.push("", bold("Still going"), ...s.running.map((t) => `  ${t.id} ${t.title}: ${t.stage}, ${t.status}`));
+  if (s.decided?.length) out.push("", bold("Decided for you"), ...s.decided.map((d) => `  ${d.task.id} ${d.task.title}: ${d.decision}${d.reason ? `. Reason: ${d.reason}` : ""}`));
   out.push("", bold("Tokens"));
   const rows = s.tasks.filter((t) => t.tokens && Object.keys(t.tokens).length);
   for (const t of rows) {

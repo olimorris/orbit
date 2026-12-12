@@ -2963,3 +2963,70 @@ test("a fix after a later review stage reruns the first, without building the st
   await h.reach("T1", "done");
   expect(h.said).toEqual(["worker", "security", "worker", "code", "worker", "security", "code"]);
 });
+
+// Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
+async function atLevel(level: "hands-off" | "balanced", extra: Partial<Task> = {}) {
+  const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  onTestFinished(() => { process.env.HOME = was; });
+  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ autonomy: level }));
+  const thread: string[] = [];
+  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });
+  await h.store.write("T1", "spec.md", "# Spec\n\n## Acceptance criteria\n1. It works\n");
+  const decided = async () => ((await h.store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  const lines = () => thread.filter((l) => l.includes("Decided for you"));
+  return { ...h, thread, decided, lines };
+}
+
+const moves: [string, (h: Awaited<ReturnType<typeof atLevel>>) => Promise<unknown>, string][] = [
+  ["send_back", (h) => h.engine.sendBack("T1", "Use tabs"), "Use tabs"],
+  ["add_owned_paths", (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"), "docs/x.md"],
+  ["waive", (h) => h.engine.waive("T1", "It works", "can't be checked here"), "It works"],
+  ["drop_task", (h) => h.engine.dropTask("T1", "no longer wanted"), "Dropped"],
+];
+
+for (const [name, move, word] of moves) {
+  test(`${name} at hands-off writes a Decided for you thread line, notice and event`, async () => {
+    const h = await atLevel("hands-off");
+    await move(h);
+    expect(h.lines().length).toBe(1);
+    expect(h.lines()[0]).toContain(word);
+    expect(h.notices.filter((n) => n.startsWith("T1: Decided for you")).length).toBe(1);
+    const [d] = await h.decided();
+    expect(d.decision).toContain(word);
+    expect(d.reason).toBeTruthy();
+    expect(h.lines()[0]).toContain(d.reason);
+  });
+
+  test(`${name} at balanced writes no Decided for you record`, async () => {
+    const h = await atLevel("balanced");
+    await move(h);
+    expect(h.lines()).toEqual([]);
+    expect(h.notices.some((n) => n.includes("Decided for you"))).toBe(false);
+    expect(await h.decided()).toEqual([]);
+  });
+}
+
+test("overrule at hands-off records the decision, at balanced it doesn't", async () => {
+  for (const level of ["hands-off", "balanced"] as const) {
+    const h = await atLevel(level, { stage: "review", status: "needs-you" });
+    await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] }]));
+    await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
+    expect(h.lines().length).toBe(level === "hands-off" ? 1 : 0);
+    expect((await h.decided()).length).toBe(level === "hands-off" ? 1 : 0);
+  }
+});
+
+test("a refused move at hands-off writes no record", async () => {
+  const h = await atLevel("hands-off");
+  await expect(h.engine.sendBack("T9", "x")).rejects.toThrow();
+  await expect(h.engine.addOwnedPaths("T1", ["/etc"], "x")).rejects.toThrow();
+  await expect(h.engine.waive("T1", "It works", " ")).rejects.toThrow();
+  await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow();
+  const w = await atLevel("hands-off", { sentBack: 99 });
+  await expect(w.engine.sendBack("T1", "x")).rejects.toThrow();
+  for (const x of [h, w]) { expect(x.lines()).toEqual([]); expect(x.notices.some((n) => n.includes("Decided for you"))).toBe(false); expect(await x.decided()).toEqual([]); }
+});
