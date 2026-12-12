@@ -195,3 +195,43 @@ test("ratchet and ratchet serve refuse an unknown agent with one line, before an
     expect((await new Response(run.stderr).text()).trim()).toBe('.ratchet/config.json: orchestrator names the agent "gemini". Ratchet runs claude or codex.');
   }
 });
+
+test("init --lifecycles writes two named lifecycles that load and pass checkConfig", async () => {
+  const dir = await repo();
+  expect((await init(dir, false, false, true)).ok).toBe(true);
+  const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const y = parse(text);
+  expect(Object.keys(y)).toEqual(["done", "defaultLifecycle", "lifecycles"]);
+  expect(y.defaultLifecycle).toBe("feature");
+  expect(Object.keys(y.lifecycles)).toEqual(["feature", "bugfix"]);
+  expect(y.lifecycles.feature.stages.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
+  expect(y.lifecycles.feature.stages[0].advance).toBe("approve");
+  expect(y.lifecycles.feature.stages[2].reviewers).toHaveLength(2);
+  expect(y.lifecycles.feature.stages[3].maxRisk).toBe("none");
+  expect(y.lifecycles.bugfix.stages.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
+  expect(y.lifecycles.bugfix.stages[2].reviewers).toHaveLength(1);
+  expect(y.lifecycles.feature.when).toBeTruthy();
+  expect(y.lifecycles.bugfix.when).toBeTruthy();
+  expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
+  for (const key of ["protect", "maxLines", "maxFiles", "perRun", "cooldown", "required"]) expect(text).toContain(`# ${key}:`);
+  const home = join(dir, "home");
+  expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  const wf = await loadWorkflow(dir, home);
+  expect(Object.keys(wf.lifecycles!)).toEqual(["feature", "bugfix"]);
+  expect(wf.defaultLifecycle).toBe("feature");
+});
+
+test("ratchet init --lifecycles won't overwrite without --force, and --help lists it", async () => {
+  const dir = await repo();
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  const run = (...args: string[]) => $`${process.execPath} ${cli} init ${args}`.cwd(dir).quiet().nothrow();
+  const yaml = () => Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  expect((await run()).exitCode).toBe(0);
+  const again = await run("--lifecycles");
+  expect(again.exitCode).toBe(1);
+  expect(again.stdout.toString()).toContain("ratchet init --lifecycles --force");
+  expect(await yaml()).toContain("\nstages:");
+  expect((await run("--lifecycles", "--force")).exitCode).toBe(0);
+  expect(await yaml()).toContain("\nlifecycles:");
+  expect((await $`${process.execPath} ${cli} --help`.quiet().text())).toContain("--lifecycles");
+});

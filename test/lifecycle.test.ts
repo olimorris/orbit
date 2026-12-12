@@ -370,3 +370,65 @@ lifecycles:
   expect("lifecycles" in plain || "defaultLifecycle" in plain).toBe(false);
   expect(plain.lifecycle).toEqual(defaultWorkflow.lifecycle);
 });
+
+const twoLifecycles = `defaultLifecycle: feature
+lifecycles:
+  feature:
+    when: New behaviour.
+    stages:
+      - { kind: spec, advance: auto }
+      - { name: design, kind: report }
+      - { kind: build, model: big }
+      - { kind: review, reviewers: [{ agent: claude, model: judge }] }
+      - { kind: merge, maxRisk: none }
+  bugfix:
+    when: A fix.
+    stages:
+      - { kind: spec, advance: auto }
+      - { kind: build, model: small }
+      - { kind: review, reviewers: [{ agent: claude, model: judge }] }
+      - { kind: merge, maxRisk: low, required: [ci] }
+`;
+
+test("two lifecycles run end to end: a task with no name gets the default, and each merges on its own policy", async () => {
+  const repo = await tempRepo();
+  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  await $`git init -q --bare -b main`.cwd(origin).quiet();
+  await githubOrigin(repo, origin);
+  await $`git ${"push"} -q origin main`.cwd(repo).quiet();
+  await Bun.write(join(repo, ".ratchet/workflow.yaml"), twoLifecycles);
+  await $`git add .ratchet && git ${"commit"} -qm workflow && git ${"push"} -q origin main`.cwd(repo).quiet();
+  const home = join(repo, "home");
+  expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  const workflow = await loadWorkflow(repo, home);
+
+  let merges = 0;
+  const h = harness(repo, workflow.lifecycle, {}, {
+    workflow,
+    risk: () => "low",
+    forge: {
+      ...forge,
+      open: async () => "https://example.test/pr/1",
+      view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
+      merge: async () => { merges++; return undefined; },
+    },
+  });
+  const load = async (id: string) => (await h.store.load(id))!;
+
+  // No lifecycle: the default's stages, with its design report. maxRisk none holds the PR for the user.
+  await h.create();
+  await h.status("needs-you");
+  expect(h.tools).toContain("design agent: submit_report");
+  expect(await load("T1")).toMatchObject({ lifecycleName: "feature", stage: "merge" });
+  expect(merges).toBe(0);
+  const before = h.prompts.length;
+
+  // lifecycle: bugfix: its own stages, no design, and maxRisk low lets the gate merge it.
+  await h.engine.createTask({ title: "Fix b", brief: "Fix b", owned: ["*.txt"], lifecycle: "bugfix" });
+  await until(() => merges === 1);
+  const second = await load("T2");
+  expect(second).toMatchObject({ lifecycleName: "bugfix" });
+  expect(second.lifecycle!.map((s) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
+  expect(h.prompts.slice(before).map((p) => p.who)).toEqual(["worker", "claude/judge"]);
+  expect(h.prompts.slice(before)[0]!.model).toBe("small");
+});

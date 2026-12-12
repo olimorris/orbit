@@ -2740,7 +2740,7 @@ test("a run_checks after one finished runs the checks afresh", async () => {
   expect(h.runs()).toBe(2);
 });
 
-// Several review stages, or none (ADR 0022). A written lifecycle: is still refused at load, so each test sets its own list.
+// Several review stages, or none (ADR 0022). Each test sets its own list.
 const reviewStage = (name: string, maxReviews = 3): LifecycleStage => ({ kind: "review", name, reviewers: [{ agent: "claude", model: name }], maxReviews, checks: [], advance: "auto" });
 const lifecycle = (...reviews: LifecycleStage[]): LifecycleStage[] => [{ ...defaultWorkflow.lifecycle[0]!, advance: "auto" } as LifecycleStage, defaultWorkflow.lifecycle.find((s) => s.kind === "build")!, ...reviews, defaultWorkflow.lifecycle.at(-1)!];
 

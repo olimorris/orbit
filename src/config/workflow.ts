@@ -53,7 +53,7 @@ export type Workflow = {
   commits?: CommitFormat;
   /** The stages in run order: the default built from the fields above, the written lifecycle: (ADR 0022), or the default one of lifecycles:. */
   lifecycle: Stage[];
-  /** The lifecycles: block, by name, and the name tasks get. Set only when lifecycles: is written. Ratchet doesn't launch with it yet (ADR 0025). */
+  /** The lifecycles: block, by name, and the name tasks get. Set only when lifecycles: is written. */
   lifecycles?: Record<string, NamedLifecycle>;
   defaultLifecycle?: string;
   /** The workflows: block, by name. Nothing runs one yet (ADR 0022). */
@@ -450,7 +450,6 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   broken.push(...namedLifecycleProblems(y.lifecycles, y.defaultLifecycle));
   if (y.lifecycles !== undefined) {
     clashes("lifecycles", ["lifecycle", "stages", "merge"]);
-    broken.push("lifecycles: isn't supported yet. Use one lifecycle: for now.");
   }
   broken.push(...workflowProblems(y.workflows));
   found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));

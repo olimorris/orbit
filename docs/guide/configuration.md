@@ -129,6 +129,7 @@ The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of the
 | `hooks.worktreeSetup`, `hooks.postMerge`, `hooks.taskDone`, `hooks.taskBlocked` | A command or a list. See [Hooks](#hooks) | Unset. `postMerge` has a built-in default |
 | `stages` | The default lifecycle's stages, below | |
 | `lifecycle` | [Your own lifecycle](#your-own-lifecycle), instead of `stages` | Unset |
+| `lifecycles`, `defaultLifecycle` | [Several lifecycles](#several-lifecycles), instead of `lifecycle` | Unset |
 | `workflows` | [Named workflows](named-workflows.md) | None |
 
 The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `model` and `effort` to the agent's own.
@@ -261,7 +262,7 @@ Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command 
 
 ## Your own lifecycle
 
-`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `ratchet init --lifecycle` writes a starting one. Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
+`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `ratchet init --lifecycle` writes a starting one. For several, see [Several lifecycles](#several-lifecycles). Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
 
 Each stage has a kind, which fixes what it may do and how its agent hands in:
 
@@ -343,6 +344,41 @@ How it runs:
 - Every review stage must pass, and the task's risk is the highest any reviewer gave.
 - With no `review` stage, there's no verdict, so you merge every PR.
 - A task keeps the stage list it started with, so a change reaches only new tasks. The merge policy is read as it is now.
+
+## Several lifecycles
+
+A bug fix and a big feature don't want the same stages. Name more than one lifecycle under `lifecycles:`, and each task runs one. `ratchet init --lifecycles` writes a starting file with `feature` and `bugfix`.
+
+```yaml
+defaultLifecycle: feature
+
+lifecycles:
+  feature:
+    when: New behaviour or a larger change. Gets a reviewed spec and two reviewers.
+    stages:
+      - { kind: spec, advance: approve }
+      - kind: build
+      - kind: review
+        reviewers: [{ agent: claude, model: opus }, { agent: claude, model: sonnet }]
+      - { kind: merge, maxRisk: none }
+
+  bugfix:
+    when: A small fix for something broken. One reviewer.
+    stages:
+      - kind: spec
+      - kind: build
+      - { kind: review, reviewers: [{ agent: claude, model: opus }] }
+      - { kind: merge, maxRisk: low }
+```
+
+- **The key.** Each name is a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters, and not `plan`. It takes `when` and `stages`. `when` says what the lifecycle is for, and the orchestrator reads it to choose. `stages` is a list like [`lifecycle:`](#your-own-lifecycle), with the same keys and order rules, checked for each lifecycle.
+- **The default.** `defaultLifecycle` names the lifecycle a task gets when none is picked. It's required with `lifecycles:`, and refused without it.
+- **Who picks.** The orchestrator picks when it makes the task, and you can tell it which in the chat. While the task is at its spec stage, you can switch it in the task's thread, or headless with `ratchet lifecycle <task> <name>`. The spec is drafted again under the new lifecycle's spec stage. Once the spec passes, the choice is fixed. After that, a different lifecycle means a new task.
+- **Where you see it.** The spec approval, the task's thread, `ratchet status` and the orchestrator's `list_tasks` name the lifecycle. They show it only in a repo with `lifecycles:`.
+- **The merge policy.** Each lifecycle has its own `merge` stage, and a task merges on its own lifecycle's. A rule you want everywhere, such as `protect`, goes on every one.
+- **A name that's gone.** A task keeps its lifecycle's name and stages. If you rename or remove the lifecycle, the task still runs its saved stages, but its PR waits for you, and Ratchet says why. It never merges on another lifecycle's policy. The same holds when a repo moves between `lifecycle:` and `lifecycles:` with tasks in flight.
+- **What stops Ratchet launching.** `lifecycles:` together with `lifecycle:`, `stages:` or a top-level `merge:`. A missing `defaultLifecycle`, or one that names no lifecycle. `defaultLifecycle` without `lifecycles:`. An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or an unknown key. And any lifecycle that breaks the rules of [`lifecycle:`](#your-own-lifecycle). `ratchet doctor` says which. It also checks the agents of every lifecycle.
+- **`ratchet run`.** A lifecycle isn't a [workflow](named-workflows.md). `ratchet run bugfix 12` with only a lifecycle of that name stops and says so, and lists the workflows there are. A name in both runs the workflow.
 
 ## Ratchet's own setup
 

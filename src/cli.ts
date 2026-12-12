@@ -26,6 +26,7 @@ Usage:
                      The header in a state that stops work. Add heavy for the worst case
   ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites).
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
+                     --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
   ratchet doctor     Check git, gh, Claude's login and the config
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
   ratchet budget reset
@@ -58,7 +59,7 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
 
 if (cmd === "init") {
   const { init } = await import("./commands/init.ts");
-  const r = await init(process.cwd(), rest.includes("--force"), rest.includes("--lifecycle"));
+  const r = await init(process.cwd(), rest.includes("--force"), rest.includes("--lifecycle"), rest.includes("--lifecycles"));
   console.log(r.lines.join("\n"));
   process.exit(r.ok ? 0 : 1);
 }

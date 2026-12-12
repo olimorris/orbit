@@ -47,7 +47,7 @@ type Setup = {
   unconflict?: (task: Task) => Promise<string | undefined>;
 };
 
-/** Built by hand: loading lifecycles: is still refused. */
+/** The workflow as loaded, built by hand. */
 function workflowFor(o: Setup): Workflow {
   const merge: MergeConfig = { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge };
   if (!o.lifecycles) return { ...defaultWorkflow, merge };

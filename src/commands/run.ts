@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAgent, type AgentSession } from "../acp/session.ts";
-import { checkConfig, loadSettings, loadWorkflow, type AgentRef, type NamedWorkflow, type Settings, type WorkflowStep } from "../config/workflow.ts";
+import { checkConfig, loadSettings, loadWorkflow, type AgentRef, type NamedWorkflow, type Settings, type Workflow, type WorkflowStep } from "../config/workflow.ts";
 import { guardSettings } from "../guard/owned.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { initLog, log, logError } from "../log.ts";
@@ -78,12 +78,14 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
   const [name, target, ...more] = args;
   if (!name || !target || more.length) throw new Stop(USAGE);
   if (!PR.test(target)) throw new Stop(`"${target}" isn't a PR number or a GitHub PR URL. ${USAGE}`);
-  let workflows: Record<string, NamedWorkflow>, settings: Settings;
+  let workflows: Record<string, NamedWorkflow>, settings: Settings, lifecycles: Workflow["lifecycles"];
   try {
     const problems = await checkConfig(repo, home);
     const stops = [...problems.unknownAgents, ...problems.lifecycle];
     if (stops.length) throw new Stop(stops.map((p) => p.message).join(" "));
-    workflows = (await loadWorkflow(repo, home)).workflows;
+    const loaded = await loadWorkflow(repo, home);
+    workflows = loaded.workflows;
+    lifecycles = loaded.lifecycles;
     settings = await loadSettings(repo, home);
   } catch (e) {
     if (e instanceof Stop) throw e;
@@ -94,6 +96,9 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
   const workflow = Object.hasOwn(workflows, name) ? workflows[name] : undefined;
   if (!workflow) {
     const names = Object.keys(workflows);
+    if (lifecycles && Object.hasOwn(lifecycles, name)) {
+      throw new Stop(`"${name}" is a lifecycle, not a workflow. ratchet run runs only the workflows: in .ratchet/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
+    }
     throw new Stop(`There's no workflow "${name}" in .ratchet/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
   }
   const empty = workflow.steps.find((s) => s.kind === "review" && !s.reviewers.length);

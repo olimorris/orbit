@@ -1,4 +1,4 @@
-// A task's lifecycle in a repo with lifecycles: (ADR 0025). The Workflow is built by hand: loading lifecycles: is still refused.
+// A task's lifecycle in a repo with lifecycles: (ADR 0025).
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";

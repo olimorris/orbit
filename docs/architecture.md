@@ -57,6 +57,8 @@ A prompt is plain text that the engine writes. It carries all the agent needs:
 
 A task saves its **Lifecycle** when it's created (`task.lifecycle`), and the engine runs from that list, not from `workflow.yaml`. `task.step` names the stage it's on. `task.stage` is the coarse one: `spec`, `build`, `review` or `merge`, with a report shown as `build`. The merge policy is the exception: it's read from the config as it is now.
 
+A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task runs one. `create_task` and `recreate_task` take an optional `lifecycle`. Code refuses a name that isn't there, and with none given the task gets `defaultLifecycle`. The task saves the name (`task.lifecycleName`) with its stage list. A switch at the spec stage, by the user in the thread or `ratchet lifecycle`, saves the new name and list and drafts the spec again. After the spec passes, it's fixed. The engine still walks `task.lifecycle`. The merge gate and the per-task views read the roles and merge policy of the lifecycle named by `task.lifecycleName` (`taskLifecycle`). "As it is now" means that lifecycle's `merge` stage in the config. If no lifecycle has the name, the gate holds the PR for the user and says why. A repo without `lifecycles:` has one lifecycle and saves no name.
+
 | Kind | What runs | Passes when | A failure goes |
 |---|---|---|---|
 | `spec` | The spec agent, which hands in with `submit_spec` | The spec fits the template and the stage's checks pass | Back to the spec agent |

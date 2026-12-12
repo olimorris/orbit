@@ -27,7 +27,7 @@ Principles:
 The core model:
 
 - **Lifecycle:** the ordered stages every task goes through, after planning. Each stage has a kind: `spec`, `report`, `build`, `review` or `merge`. `spec` is first, `merge` is last and there's at least one `build`.
-- **Default lifecycle:** `spec -> research -> design -> build -> review -> merge`, with research and design only when set. A written `lifecycle:` in `workflow.yaml` replaces it (ADR 0022). The engine walks each task's saved stage list, and a task's coarse `stage` still reads `build` during research and design.
+- **Default lifecycle:** `spec -> research -> design -> build -> review -> merge`, with research and design only when set. A written `lifecycle:` in `workflow.yaml` replaces it (ADR 0022). A repo can instead name several lifecycles under `lifecycles:`, with a `defaultLifecycle`, and each task runs one (ADR 0025). The engine walks each task's saved stage list, and a task's coarse `stage` still reads `build` during research and design.
 - **Roles:** the orchestrator plans with the user. A spec agent writes each task's spec. A worker implements it. Reviewers judge it side by side.
 - **Owned paths:** each task's spec lists the paths its worker may edit. Ratchet blocks or reverts any other edit.
 - **Merge gate:** Ratchet's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
