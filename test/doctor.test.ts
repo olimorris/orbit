@@ -238,7 +238,7 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
   }
 });
 
-test("doctor fails the adapter line when the installed version isn't the pin, and says Gemini can't be kept in bounds", async () => {
+test("doctor fails the adapter line when the installed version isn't the pin, and says Gemini can run no role yet", async () => {
   const dir = await tempRepo();
   const root = await mkdtemp(join(tmpdir(), "ratchet-pins-"));
   const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
@@ -253,7 +253,8 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
     await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
     const gemini = (await doctor(dir, undefined, async () => { throw new Error("protocol v1"); }, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Implement");
     expect(gemini).toMatchObject({ ok: false });
-    expect(gemini!.fix).toContain("can't keep it in bounds");
+    expect(gemini!.fix).toContain("can run no role yet");
+    expect(gemini!.fix).toContain("verified live");
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });

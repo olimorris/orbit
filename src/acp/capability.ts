@@ -94,7 +94,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
       else if (!modes.includes(needs.access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${needs.access}.`);
     } else {
       kept = "nothing";
-      unguarded = `${a.label} has no hook or sandbox mode, so Ratchet can't keep it in bounds and refuses to start it.`;
+      unguarded = `${a.label} can run no role yet: no guard for it has been verified live, so Ratchet can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
       problems.push(unguarded);
     }
     const models = values("model");

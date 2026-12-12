@@ -49,11 +49,23 @@ Live checks with claude-agent-acp 0.114.0 through `probeAgent` and a real `start
 
 Gemini CLI 0.72.0, started with `gemini --acp`. Checked by hand over stdio.
 
-- **It speaks ACP protocol v1.** `initialize` with `protocolVersion: 1` answers `protocolVersion: 1`, with `agentInfo` (not `info`) and `agentCapabilities`: `loadSession`, images, audio, embedded context, MCP over `http` and `sse` (no `stdio` listed). Ratchet's v2 SDK sends `info` and the reply fails to parse, so `probeAgent` with `gemini --acp` fails at `initialize`. There's no v1 path here.
+- **It speaks ACP protocol v1.** `initialize` with `protocolVersion: 1` answers `protocolVersion: 1`, with `agentInfo` (not `info`) and `agentCapabilities`: `loadSession`, images, audio, embedded context, MCP over `http` and `sse` (no `stdio` listed). Ratchet's v2 SDK sends `info` and the reply fails to parse, so `probeAgent` with `gemini --acp` failed at `initialize`. (T205 added a v1 path.)
 - **`session/new` needs a login first.** With no API key it answers "Gemini API key is missing or not configured." So the config options of a session weren't read live. Not checked: whether it offers a `mode` option (its CLI has `--approval-mode`, with a `plan` choice that's read-only) or hooks Ratchet could set.
 - **A folder it doesn't trust loses its project hooks.** stderr says "Project hooks disabled because the folder is not trusted." A hook guard would need the folder trusted.
 - **No sandbox mode in ACP that holds a worker to its owned paths.** So Gemini's registry guard is `none`: a session on it never starts, and doctor fails each role that names it. Making it run a role needs a v1 path and a verified mode or hook. Follow-up.
 - **No adapter package.** Gemini is started from PATH, so there's no pin. Doctor reports `gemini --version`.
+
+## Gemini (T205, 12 Dec 2026)
+
+**Not checked live.** Gemini had no login in the agent's env: `~/.gemini/settings.json` selects `gemini-api-key`, there's no `oauth_creds.json` and no `GEMINI_API_KEY`. `gemini --acp` (0.72.0) answers `initialize` over v1, then `session/new` fails with "Gemini API key is missing or not configured." The task was shipped without a login by decision (the live test was waived).
+
+- **Built:** a v1 path in `src/acp/`. The registry field `protocol: 1` makes `probeAgent` use the SDK's v1 client (`@agentclientprotocol/sdk/unstable`): `initialize` with `clientInfo` and `clientCapabilities`, the reply's `agentInfo` and `agentCapabilities` (images under `promptCapabilities`, MCP under `mcpCapabilities`), config options from the `session/new` reply. Tested with a fake v1 agent (`test/fixtures/fake-agent-v1.ts`), not the real Gemini.
+- **Not built:** turns over v1 (prompt, updates, permissions). `startSession` on a v1 agent fails closed.
+- **Guard stays `none`.** Every Gemini role fails closed, in `startSession` and in doctor, and doctor says it can run no role yet.
+- **Seen live, before the login:** v1 `initialize` works and lists auth methods (`oauth-personal`, `gemini-api-key`, `vertex-ai`, `gateway`). stderr says "Project hooks disabled because the folder is not trusted."
+- **Skipped:** the live headless run (Claude builds, Gemini reviews), any config option or mode, sandbox and hook check, Codex and Gemini as worker.
+
+To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `session/new`'s config options, for a `mode` or approval-mode such as `plan`; (2) start a session in that mode and have it try to edit a file and run a command, and see the guard stop it; (3) check whether a trusted folder keeps project hooks; (4) set `guard` in `src/acp/agents.ts` (add a guard kind if none fits), build v1 turns, and gate roles by what the guard covers; (5) run the headless test in `docs/guide/adding-an-agent.md` and record it here.
 
 ## Build steps
 
