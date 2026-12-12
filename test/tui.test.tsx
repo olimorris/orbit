@@ -3281,13 +3281,22 @@ test("the rail puts the series prefix beside the track and the rest of the title
     const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
     const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
     // 1: prefix on the ID line beside the track, the rest alone below.
-    expect(rail[at("T184")]).toMatch(/^▸ T184 Lifecycles 5: +━▸··/);
+    expect(rail[at("T184")]).toMatch(/^▸ T184 Lifecycles 5 +━▸··/);
     expect(rail[at("T184") + 1]!.trimEnd()).toBe("  Turn on lifecycles");
+    // Line 2 is italic, with and without a series.
+    await t.renderOnce();
+    const italic = (row: number, text: string) => {
+      const sp = t.captureSpans().lines[row]!.spans.find((x) => x.text.includes(text))!;
+      return (sp.attributes & TextAttributes.ITALIC) !== 0;
+    };
+    expect(italic(at("T184") + 1, "Turn on")).toBe(true);
+    expect(italic(at("T185") + 1, "No series")).toBe(true);
+    expect(italic(at("T184"), "Lifecycles 5")).toBe(false);
     // 2: no prefix, the ID and track on line 1 and the whole title below, capitalised.
     expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌··/);
     expect(rail[at("T185") + 1]).toMatch(/^  No series here, just a title|^  No series here/);
     // 3: a long title ends in …, and the ID and track stay whole.
-    expect(rail[at("T186")]).toMatch(/^▸ T186 Series 2: +━▸··/);
+    expect(rail[at("T186")]).toMatch(/^▸ T186 Series 2 +━▸··/);
     expect(rail[at("T186") + 1]).toMatch(/^  Xxxx|^  xxx/);
     expect(rail[at("T186") + 1]).toContain("…");
     // 4: the status line is line 3, only on the wide rail.
