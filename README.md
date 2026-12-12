@@ -99,7 +99,7 @@ ratchet           # open the TUI
 2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
 3. Walk away. Ratchet builds and reviews each approved task, then opens a PR.
 4. Answer what's under "Needs you".
-5. Run `ratchet summary` in the morning.
+5. Run `ratchet summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.
 
 To look around first, with sample tasks and nothing running, use `ratchet --demo`. [First run](docs/guide/getting-started.md) says more.
 

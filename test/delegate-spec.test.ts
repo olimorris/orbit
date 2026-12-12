@@ -31,6 +31,8 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const cards: Card[] = [];
   const notices: string[] = [];
   const reports: string[] = [];
+  /** What the engine put in threads, in order. */
+  const thread: string[] = [];
   /** What the spec agent was prompted with. */
   const prompts: string[] = [];
   let drafts = 0;
@@ -47,7 +49,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
     async cancel() {}, close() {},
   });
   const listener = {
-    task: () => {}, card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
+    task: () => {}, thread: (id: string, text: string) => thread.push(`${id}: ${text}`), card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
     update: (u: string, wake?: boolean, _id?: string, hold?: string) => { if (wake) { woke.push(u); holds.push(hold!); } },
   };
@@ -60,7 +62,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
   const refused = (r: any) => !!r.error || !!r.result?.isError;
   const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
-  return { repo, store, engine, make, woke, holds, cards, notices, reports, prompts, call, text, refused, create };
+  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, prompts, call, text, refused, create };
 }
 type H = Awaited<ReturnType<typeof setup>>;
 const stateOf = async (h: H) => (await h.store.load("T1"))!;
@@ -266,4 +268,32 @@ test("the orchestrator's prompt names the spec tools only when the spec stage is
   const off = await fillOrchestratorPrompt(prompt, process.cwd(), flow("approve"), defaultSettings);
   expect(off).toContain("Only the user approves a spec");
   expect(off).not.toContain("approve_spec");
+});
+
+test("approve_spec writes a Decided for you thread line, notice and event; a refused call writes none", async () => {
+  const h = await held(await setup());
+  const bad = await h.call("approve_spec", { id: "T9", reason: "r" });
+  expect(h.refused(bad)).toBe(true);
+  expect(((await h.store.read("T1", "events.jsonl")) ?? "")).not.toContain('"decided"');
+  const store = h.store;
+  const r = await h.call("approve_spec", { id: "T1", reason: "routine job" });
+  expect(h.refused(r)).toBe(false);
+  expect(h.notices.filter((n) => n.startsWith("T1: Decided for you") && n.includes("routine job")).length).toBe(1);
+  const events = ((await store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  expect(events).toMatchObject([{ move: "approve_spec", decision: "Approved the spec", reason: "routine job" }]);
+  const at = h.thread.findIndex((l) => l.startsWith("T1: Decided for you"));
+  expect(at).toBeGreaterThan(-1);
+  expect(h.thread[at]).toBe("T1: Decided for you: Approved the spec. Reason: routine job");
+  expect(h.thread.filter((l) => l.includes("Decided for you")).length).toBe(1);
+});
+
+test("revise_spec writes a Decided for you line naming the note and the reason", async () => {
+  const h = await held(await setup());
+  await h.call("revise_spec", { id: "T1", note: "Drop the extra flag", reason: "scope" });
+  const n = h.notices.find((x) => x.startsWith("T1: Decided for you"))!;
+  expect(n).toContain("Drop the extra flag");
+  expect(n).toContain("scope");
+  const line = h.thread.find((l) => l.startsWith("T1: Decided for you"))!;
+  expect(line).toContain("Drop the extra flag");
+  expect(line).toContain("scope");
 });

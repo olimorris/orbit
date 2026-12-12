@@ -95,3 +95,22 @@ test("the orchestrator is its own row, counted in the run total and its cache re
   expect(text).not.toContain("aren't saved");
   expect(renderSummary({ ...input(), orchestrator: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })).not.toContain("Orchestrator 0");
 });
+
+test("the summary lists decisions made for you, and leaves the heading out when there are none", () => {
+  const base = { ready: [], blocked: [], waiting: [], running: [], tasks: [] };
+  const text = renderSummary({ ...base, decided: [{ task: task("T3"), decision: "Approved the spec", reason: "routine job" }] });
+  expect(text).toContain("Decided for you\n  T3 Task T3: Approved the spec. Reason: routine job");
+  expect(renderSummary({ ...base, decided: [] })).not.toContain("Decided for you");
+  expect(renderSummary(base)).not.toContain("Decided for you");
+});
+
+test("gather reads saved decided events back", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const store = new TaskStore(repo);
+  await store.save(task("T1", { status: "working", stage: "build", pr: undefined }));
+  await store.event("T1", { type: "choice", move: "waive", text: "x" });
+  await store.event("T1", { type: "decided", move: "waive", decision: "Waived \"a\"", reason: "why" });
+  const s = await gather(repo, store);
+  expect(s.decided).toMatchObject([{ decision: "Waived \"a\"", reason: "why" }]);
+  expect(s.decided![0]!.task.id).toBe("T1");
+});

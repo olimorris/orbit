@@ -1,8 +1,10 @@
 import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
+import { autonomyOf } from "../config/autonomy.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -728,8 +730,10 @@ export class Engine {
         ? `${id} has been sent back ${MAX_ROUNDS} times and the reviewers still want changes. Overrule a reviewer with a reason, ask the user, or drop it.`
         : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
     }
+    const delegated = await this.delegates(task);
     await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
+    if (delegated) await this.recordDecided(task, "send_back", `Sent it back to the worker with the note: ${note.trim()}`, note);
     this.on.answered?.(id, "sent back: " + note);
     this.forgetRetries(id);
     this.feedback.set(id, note);
@@ -820,6 +824,7 @@ export class Engine {
     const outside = asked.filter((p) => p.startsWith("/") || p.split("/").includes(".."));
     if (outside.length) throw new Error(`paths must be relative to the repo root and stay inside it, not ${outside.join(", ")}.`);
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
+    const delegated = await this.delegates(task);
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
     // Reviewers judge against spec.md, so the paths and the reason go there.
@@ -829,6 +834,7 @@ export class Engine {
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
+    if (delegated) await this.recordDecided(task, "add_owned_paths", added.length ? `Added owned paths ${added.join(", ")}` : "Widened owned paths, but it already had them", reason);
     // A task waiting on the user keeps its message, since widening paths doesn't answer it.
     if (task.status === "blocked") this.on.answered?.(id, text);
     else if (hadQuestion) {
@@ -865,12 +871,37 @@ export class Engine {
       }
       if (!criterion.trim()) throw new Error("A waiver needs the criterion it waives.");
       if (!reason.trim()) throw new Error("A waiver needs a written reason.");
+      const delegated = await this.delegates(task);
       await this.store.write(id, "spec.md", addWaiver((await this.store.read(id, "spec.md")) ?? "", { criterion, reason }));
       await this.choice(task, "waive", reason, { criterion });
+      if (delegated) await this.recordDecided(task, "waive", `Waived "${criterion.trim()}"`, reason);
       // A plain line, not `answered`: a waiting message, such as a held PR, still needs its answer.
       this.threadLine(task, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
       return task;
     });
+  }
+
+  /**
+   * Whether the orchestrator's move on this task is a call made for you: the level is hands-off now, and the task
+   * stopped past its spec. Read from the config as it is when the move is made.
+   */
+  private async delegates(task: Task): Promise<boolean> {
+    if (task.stage === "spec" || (task.status !== "blocked" && task.status !== "needs-you")) return false;
+    const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
+    const level = autonomyOf(read(join(this.repo, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+    return level === "hands-off";
+  }
+
+  /**
+   * Records a call the orchestrator made for you: a `decided` event Ratchet's summary reads back, a thread line and a
+   * chat notice. Built from the tool call's own arguments, never from the orchestrator's text.
+   */
+  private async recordDecided(task: Task, move: string, decision: string, reason: string) {
+    const why = reason.trim();
+    const line = `Decided for you: ${decision}${why ? `. Reason: ${why}` : ""}`;
+    await this.store.event(task.id, { type: "decided", move, decision, reason: why });
+    this.threadLine(task, line);
+    this.on.notice(`${task.id}: ${line}`);
   }
 
   /** A line in the task's thread, under the stage it's at. */
@@ -904,9 +935,11 @@ export class Engine {
     const v = verdicts.find((x) => x.reviewer === reviewer);
     if (!v) throw new Error(`${id} has no reviewer called ${reviewer}. Its reviewers are ${verdicts.map((x) => x.reviewer).join(", ") || "none yet"}.`);
     if (v.verdict !== "changes") throw new Error(`${reviewer} approved ${id}, so there's nothing to overrule.`);
+    const delegated = await this.delegates(task);
     const overruledReviewers = { ...task.overruledReviewers, [reviewer]: reason };
     const left = verdicts.filter((x) => x.verdict === "changes" && !(x.reviewer in overruledReviewers));
     await this.choice(task, "overrule", reason, { reviewer });
+    if (delegated) await this.recordDecided(task, "overrule", `Overruled ${reviewer}`, reason);
     this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
     const held = Object.entries(overruledReviewers).filter(([r]) => verdicts.some((x) => x.reviewer === r)).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
     await this.saveReview(task, stage.name, { held });
@@ -996,7 +1029,9 @@ export class Engine {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(task, "drop_task")) throw new Error(`${id} is already ${task.status}.`);
+    const delegated = await this.delegates(task);
     await this.choice(task, "drop", reason);
+    if (delegated) await this.recordDecided(task, "drop_task", "Dropped the task", reason);
     // The orchestrator made this move itself, so it needs no news of it.
     await this.moves.drop(task, "The orchestrator dropped it: " + reason, { answered: "dropped: " + reason, notice: `The orchestrator dropped ${id}: ${reason}` });
     return task;
@@ -1229,6 +1264,7 @@ export class Engine {
       const hit = task.owned.filter((p) => isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])));
       if (hit.length) throw new Error(`${id} owns ${hit.join(", ")}, which the merge policy protects (${protect.join(", ")}), so the user approves its spec. approve_spec is refused.`);
       await this.choice(task, "approve_spec", reason);
+      await this.recordDecided(task, "approve_spec", "Approved the spec", reason);
       await this.store.write(id, HELD, "");
       const shown = this.drafts.get(id);
       if (shown !== undefined) await this.store.write(id, "spec.md", shown);
@@ -1243,6 +1279,7 @@ export class Engine {
     return this.inSpecTurn(id, async () => {
       const task = await this.heldSpec(id, "revise_spec");
       await this.choice(task, "revise_spec", reason, { note });
+      await this.recordDecided(task, "revise_spec", `Sent the spec back with the note: ${note.trim()}`, reason);
       await this.store.write(id, HELD, "");
       this.threadLine(task, `The orchestrator sent the spec back: ${reason}`);
       void this.draftSpec(task, note, undefined, undefined, undefined, true);
