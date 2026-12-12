@@ -11,6 +11,7 @@ import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
 import { UnknownAgentError, loadWorkflow, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
+import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
 import { RELOAD_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { DemoState } from "./demo.ts";
@@ -52,11 +53,14 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     // The supervisor starts a new Ratchet on RELOAD_EXIT, and stops its agents on any other.
     process.exit(reload ? RELOAD_EXIT : 0);
   };
+  let readDraft: (() => Draft | undefined) | undefined;
+  const gate = reloadGate({ hasText: () => !!readDraft?.(), notice: (t) => model.notice(t), start: () => void reload() });
   /** /reload: start again on the code on disk. Agents keep working, and the new Ratchet picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
     reloading = true;
     log("tui", "reload");
+    saveDraft(opts.cwd, readDraft?.());
     model.notice("Reloading. Agents keep working.");
     await rt.reload();
     await quit(true);
@@ -73,11 +77,14 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "summary") return model.shell("ratchet summary", await summary(opts.cwd).catch((e) => String(e)), 0);
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => void quit());
-  rt.onReload(() => void reload());
+  rt.onReload(() => gate.request());
 
   await render(() => (
     <App
       model={model}
+      draft={opts.demo ? undefined : takeDraft(opts.cwd)}
+      onDraftReader={(read) => (readDraft = read)}
+      onDraftChange={() => gate.changed()}
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}

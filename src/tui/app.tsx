@@ -6,6 +6,7 @@ import { TextAttributes } from "@opentui/core";
 import { runShell } from "./shell.ts";
 import { log } from "../log.ts";
 import type { Image } from "../acp/session.ts";
+import type { Draft } from "./draft.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
@@ -53,6 +54,12 @@ export type AppProps = {
   prompts?: Prompts;
   /** The terminal's colours from before a reload, for when it's slow to say them again. */
   colours?: ColourStore;
+  /** The draft the last Ratchet left in the input, put back when this one starts. */
+  draft?: Draft;
+  /** Gets a reader for the draft now, once the input exists. */
+  onDraftReader?: (read: () => Draft | undefined) => void;
+  /** The input changed: sent, cleared or edited. */
+  onDraftChange?: () => void;
 };
 
 /** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
@@ -593,7 +600,7 @@ export function App(props: AppProps) {
   let draft = 0;
   // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
   let longPastes: string[] = [];
-  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = []; longPastes = []; };
+  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = []; longPastes = []; props.onDraftChange?.(); };
   /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
   const pastesIn = (text: string) => text.replace(/\[Pasted Text #(\d+)\]/g, (all, n) => longPastes[Number(n) - 1] ?? all);
   /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
@@ -700,6 +707,7 @@ export function App(props: AppProps) {
   const onEdit = () => {
     if (!input?.plainText) { pasted = []; longPastes = []; draft++; }
     if (input?.plainText !== recalled()?.text) setRecalled(undefined);
+    props.onDraftChange?.();
     setMoved(0);
     measureInput();
   };
@@ -741,6 +749,15 @@ export function App(props: AppProps) {
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
+    props.onDraftReader?.(() => (input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted], longPastes: [...longPastes] } : undefined));
+    const d = props.draft;
+    if (d && input) {
+      input.setText(d.text);
+      pasted = [...d.images];
+      longPastes = [...d.longPastes];
+      input.cursorOffset = Math.min(d.cursor, d.text.length);
+      measureInput();
+    }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
     // The reply can be late or missing, so the last colours the terminal gave stand in.
     let last = props.colours?.load();
