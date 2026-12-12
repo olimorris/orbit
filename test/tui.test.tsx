@@ -3310,3 +3310,96 @@ test("the rail puts the series prefix beside the track and the rest of the title
     t.renderer.destroy();
   }
 });
+
+// A reply's recipient (ADR 0024): the rule and key row say the worker at hands-on on a build stage.
+import type { Autonomy } from "../src/config/autonomy.ts";
+import { recipientOf } from "../src/tui/recipient.ts";
+
+async function openAt(autonomy: Autonomy | undefined, patch: Partial<Task>, width = 130, question = false) {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "working", owned: [], ...patch });
+  if (question) model.message({ id: "T3-question-a", taskId: "T3", stage: "build", from: "Orchestrator", title: "T3 Add a - question", summary: "Which?\na) one\nb) two" });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => autonomy} />, { width, height: 30 });
+  await settle(t);
+  return { model, ...t };
+}
+
+test("at hands-on on a build stage, the rule and key row say the worker", async () => {
+  const t = await openAt("hands-on", {});
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/─ reply to T3's worker ─/);
+  expect(f).toContain("i reply to the worker");
+  t.renderer.destroy();
+});
+
+test("the key row shortens to i reply when short of room, and the rule's label is never cut", async () => {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "needs-you", owned: [] });
+  model.message({ id: "T3-build-a", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "x", actions: ["approve with a long label", "reject with a long label"] });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: 60, height: 30 });
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).not.toContain("reply to the worker");
+  expect(f).toMatch(/i reply\s*$/m);
+  expect(f).toContain("reply to T3's worker");
+  t.renderer.destroy();
+});
+
+for (const [name, autonomy, patch, question, label, keys] of [
+  ["a spec stage", "hands-on", { stage: "spec", step: "spec" }, false, "reply to T3 ", "i reply to the spec agent"],
+  ["a review stage", "hands-on", { stage: "review", step: "review" }, false, "reply to T3 ", "i reply to the orchestrator"],
+  ["balanced", "balanced", {}, false, "reply to T3 ", "i reply to the orchestrator"],
+  ["hands-off", "hands-off", {}, false, "reply to T3 ", "i reply to the orchestrator"],
+  ["a halted task", "hands-on", { halted: true }, false, "reply to T3 ", "i reply to the orchestrator"],
+  ["an open orchestrator question", "hands-on", {}, true, "reply to T3 ", "i reply to the orchestrator"],
+] as [string, Autonomy, Partial<Task>, boolean, string, string][]) {
+  test(`${name} keeps the recipient as it was`, async () => {
+    const t = await openAt(autonomy, patch, 130, question);
+    const f = t.captureCharFrame();
+    expect(f).toContain("─ " + label + "─");
+    expect(f).toContain(keys);
+    expect(f).not.toContain("worker");
+    t.renderer.destroy();
+  });
+}
+
+test("recipientOf picks one recipient for the rule and the key row", () => {
+  const task = { stage: "build", step: "build", status: "working", halted: false } as Task;
+  expect(recipientOf(task, "hands-on")).toBe("worker");
+  expect(recipientOf(task, undefined)).toBe("orchestrator");
+  expect(recipientOf(task, "hands-on", true)).toBe("orchestrator");
+  expect(recipientOf({ ...task, status: "done" }, "hands-on")).toBe("orchestrator");
+  expect(recipientOf({ ...task, stage: "spec" }, "hands-on", true)).toBe("spec agent");
+});
+
+test("a worker's reply is its own WORKER item in the build colour, and quiet keeps it", async () => {
+  const { stageColour } = await import("../src/tui/theme.ts");
+  const events: ThreadEvent[] = [
+    { kind: "brief", at: 1, text: "Build it" },
+    { kind: "move", at: 2, stage: "build", text: "Moved to build" },
+    { kind: "say", at: 3, from: "you", text: "use a map" },
+    { kind: "say", at: 4, from: "worker", text: "Done, it's a map now." },
+  ];
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  expect(threadItems(events, [], [], undefined, true, undefined, false).map((i) => i.kind)).toContain("worker");
+  expect(threadItems(events, [], [], undefined, true, undefined, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
+  // Kept with an ask open too.
+  const ask = { id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "x", summary: "y" } as never;
+  const withAsk = [...events.slice(0, 2), { kind: "message", at: 5, message: ask } as ThreadEvent, ...events.slice(2)];
+  expect(threadItems(withAsk, [ask], [], undefined, true, undefined, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
+
+  const t = await openAt("hands-on", {});
+  for (const e of events.slice(2)) t.model.addThread("T3", e as never);
+  await settle(t);
+  const spans = t.captureSpans().lines.flatMap((l) => l.spans);
+  const label = spans.find((s) => s.text.includes("WORKER"));
+  expect(label).toBeDefined();
+  expect(label!.fg.toInts()).toEqual(RGBA.fromHex(stageColour.build).toInts());
+  const f = t.captureCharFrame();
+  expect(f).toContain("Done, it's a map now.");
+  expect(f).not.toContain("ORCHESTRATOR");
+  expect(f).toContain("use a map");
+  t.renderer.destroy();
+});

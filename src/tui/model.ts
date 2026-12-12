@@ -473,7 +473,7 @@ export function createModel(init: Partial<State> = {}) {
         if (e.kind === "brief") return ["Brief: " + e.text];
         if (e.kind === "message") return state.messages.some((x) => x.id === e.message.id) ? [when(e)] : [];
         if (e.kind === "answer") return [e.answer.kind === "reply" ? "You replied: " + e.answer.text : e.answer.kind === "handled" ? e.answer.text.replace(/^./, (c) => c.toUpperCase()) : "You " + e.answer.text];
-        if (e.kind === "say") return [(e.from === "you" ? "You" : "The orchestrator") + ": " + e.text];
+        if (e.kind === "say") return [(e.from === "you" ? "You" : e.from === "worker" ? "The worker" : "The orchestrator") + ": " + e.text];
         // Progress lines are for you to watch: they'd push what matters out of the orchestrator's history.
         if (e.kind === "progress") return [];
         if (e.kind === "result") return [resultLabel(e) + ":\n" + (e.text.length > 1500 ? e.text.slice(0, 1500) + "…" : e.text)];

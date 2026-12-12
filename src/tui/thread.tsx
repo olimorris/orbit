@@ -7,6 +7,8 @@ import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
 import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
+import type { Autonomy } from "../config/autonomy.ts";
+import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
@@ -31,6 +33,8 @@ export type ThreadItem =
   | ChatItem
   | ToolSummary
   | { kind: "brief"; text: string }
+  /** The worker's reply to your message to it (hands-on). */
+  | { kind: "worker"; text: string }
   | { kind: "stage"; stage: Stage; at: number; parts: string[] }
   /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. */
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
@@ -90,7 +94,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
       if (a.kind === "reply") add(e.at, { kind: "you", text: a.text });
       else if (lastAnswer.get(e.id) === e) add(e.at, { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + answerWords(a.text, e.id) });
     }
-    else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : "orchestrator", text: e.text });
+    else if (e.kind === "say") add(e.at, { kind: e.from === "you" ? "you" : e.from === "worker" ? "worker" : "orchestrator", text: e.text });
     else if (e.kind === "result" && e.role === "spec") {
       const version = specs.indexOf(e) + 1;
       const spec = parsedSpecs[version - 1]!;
@@ -125,7 +129,7 @@ export function threadItems(events: ThreadEvent[], messages: Message[], feed: Fe
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
   // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
-  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || (i.kind === "answered" && !!i.keep);
+  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep);
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
@@ -527,6 +531,14 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
           </box>
         )}
       </Match>
+      <Match when={props.item.kind === "worker" && props.item}>
+        {(it) => (
+          <box flexDirection="column" marginTop={1}>
+            <text fg={stageColour.build} attributes={TextAttributes.BOLD} wrapMode="none">WORKER</text>
+            <Md text={(it() as { text: string }).text} width={props.width} />
+          </box>
+        )}
+      </Match>
       <Match when={props.item.kind === "stage" && props.item}>
         {(it) => <StageLine id={id()} {...(it() as { stage: Stage; at: number; parts: string[] })} kind={kindOf(task(), (it() as { stage: Stage }).stage)} width={props.width} first={props.index === 0} />}
       </Match>
@@ -735,8 +747,8 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
 }
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
-export function AnswerKeys(props: { message?: Message; task?: Task; width?: number; lifecycle?: LifecycleView }) {
-  const to = () => (props.task?.stage === "spec" ? "the spec agent" : "the orchestrator");
+export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView }) {
+  const to = () => (props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator");
   /**
    * The keys that fit: with the full labels, then with "reply" alone, then with the plain a and r. A question's last
    * forms are its letters without their text.
@@ -747,8 +759,8 @@ export function AnswerKeys(props: { message?: Message; task?: Task; width?: numb
     const swap: [string, string][] = props.lifecycle?.others.length && !options.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
     const full: [string, string][] = props.message && !isQuestion(props.message)
       ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
-        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", "reply to " + to()]]
-      : [...options, ...swap, ["i", "reply to " + to()]];
+        ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to())]]
+      : [...options, ...swap, ["i", keyLabel(to())]];
     const room = props.width ?? Infinity;
     const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
     const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
