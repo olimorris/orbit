@@ -33,7 +33,7 @@ The bridge that lets an **Agent** without native ACP speak it, such as `claude-a
 
 ## Autonomy
 
-Settled by ADR 0024. Not built yet.
+Set by ADR 0024.
 
 **Autonomy**:
 How involved the **User** is, as one setting on a sliding scale: **Hands-on**, **Balanced** or **Hands-off**. It fills every switch the **User** left unset, such as each stage's approval and the **Merge policy**.
@@ -58,6 +58,10 @@ _Avoid_: autopilot, auto mode, full auto
 **Delegated decision**:
 A decision the **Orchestrator** makes through a tool where Ratchet would otherwise have waited for the **User**, such as approving a **Spec**. It shows as `Decided for you`. A merge is never one. `advance: delegate` lets the orchestrator approve a spec.
 _Avoid_: auto-approval (that's `advance: auto`, where nobody decides)
+
+**Worker message**:
+A reply the **User** sends to a **Worker** in its **Thread** at **Hands-on**. Ratchet's code saves it and sends it as a prompt in the worker's session. The **Orchestrator** reads it in its next updates.
+_Avoid_: direct message, nudge
 
 **Routine**:
 A **Spec** or **Task question** the **Orchestrator** may decide for the **User**: inside what was asked and possible to undo before merge.

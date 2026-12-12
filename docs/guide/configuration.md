@@ -109,7 +109,7 @@ The other merge keys are the same at every level.
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
-`delegate` lets the orchestrator approve a spec for you. It can't yet, so for now the spec waits for you, as with `approve`.
+`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. Each call shows as `Decided for you` in the thread, the chat and `ratchet summary`.
 
 A value that isn't one of the three, in either file, stops Ratchet launching, and `ratchet doctor` says which file holds it. `ratchet config` shows the level you're on.
 
@@ -136,7 +136,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you, and for now it waits for you | `approve` |
+| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |

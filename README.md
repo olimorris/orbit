@@ -42,15 +42,17 @@ No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Ra
 
 ## Choose your autonomy
 
-Coming: one setting, `autonomy`, that says how involved you are. It goes in `.ratchet/config.json`, and your personal `~/.config/ratchet/config.json` overrides it. A switch you've set yourself will win over the level. [ADR 0024](docs/adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the details.
+One setting, `autonomy`, says how involved you are. It goes in `.ratchet/config.json`, and your personal `~/.config/ratchet/config.json` overrides it. Unset, it's `balanced`. A value that isn't one of the three stops Ratchet launching, and `ratchet doctor` says which file holds it. The level only fills the switches you left unset: a switch you write in `workflow.yaml` or `config.json` wins, key by key. A list you write replaces the level's list. `ratchet config` shows the level and each switch it sets, with where each value came from. The full table of switches is in [Autonomy](docs/guide/configuration.md#autonomy). [ADR 0024](docs/adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the reasons.
 
 | Level | What it does for you |
 | --- | --- |
-| `hands-on` | Coming: you approve each spec, report and build. The orchestrator asks you about issues found along the way. You can message a worker while it builds |
+| `hands-on` | You approve each spec, report and build. The orchestrator asks you about issues found along the way. You can message a worker while it builds |
 | `balanced` (default) | You approve each spec and merge every PR. Issues found along the way go to the roadmap. This is how Ratchet behaves today |
-| `hands-off` | Coming: the orchestrator approves routine specs and answers routine task questions, and records what it decided. Low-risk PRs that pass the merge policy merge by themselves. Found issues become tasks |
+| `hands-off` | The orchestrator approves routine specs and answers routine task questions, and records what it decided. Low-risk PRs that pass the merge policy merge by themselves. Found issues become tasks |
 
 At every level, merging stays with code. The orchestrator never merges a held PR.
+
+**Delegated decisions.** At `hands-off`, `advance` on the spec is `delegate`. You can write `advance: delegate` at any level. A **delegated decision** is one the orchestrator makes through a tool where Ratchet would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `ratchet summary`. Ratchet writes it from the tool call, never from the orchestrator's words. The orchestrator can't approve a spec once you've written in its thread, or when an owned path is protected by the merge policy. If its turn ends without a call, the spec comes to you.
 
 **Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `ratchet reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Ratchet's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
 
