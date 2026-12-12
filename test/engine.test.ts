@@ -1493,6 +1493,38 @@ test("Ratchet commits the worker's changes with a message from the task title", 
   expect(h.updates.join("\n")).toContain("codex/gpt-6.2: approve, low risk. fine\n  - src/a.ts:1 nit");
 });
 
+const scoped = { format: "{type}({scope}): {subject}", types: ["feat", "fix"], scopes: ["tui"] };
+
+test("create_task refuses a type or scope the repo doesn't allow, naming the allowed ones, and saves the ones it takes", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, {}, offline, [], { commits: scoped });
+  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], type: "docs" })).rejects.toThrow("Allowed types: feat, fix");
+  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], scope: "api" })).rejects.toThrow("Allowed scopes: tui");
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src/T1.ts"], type: "fix", scope: "tui" });
+  expect(t).toMatchObject({ type: "fix", scope: "tui" });
+  expect(await new TaskStore(repo).load(t.id)).toMatchObject({ type: "fix", scope: "tui" });
+  expect((await h.specCard(t.id)) && h.cards[0]!.summary).toContain("Commit: fix(tui): add a");
+});
+
+test("a recreated task keeps the old task's type and scope unless given new ones", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, {}, offline, [], { commits: scoped });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src/T1.ts"], type: "fix", scope: "tui" });
+  const kept = await h.engine.recreateTask("T1", "again");
+  expect(kept.copy).toMatchObject({ type: "fix", scope: "tui" });
+  const changed = await h.engine.recreateTask(kept.copy.id, "again", { type: "feat" });
+  expect(changed.copy).toMatchObject({ type: "feat", scope: "tui" });
+});
+
+test("the commit takes the task's type and scope", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: [] })), 3, undefined, {}, offline, [], { ...twoReviewers, commits: scoped });
+  await h.engine.createTask({ title: "Series 3: Add truncate(s, n)", brief: "x", owned: ["src"], scope: "tui" });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "done");
+  expect((await $`git log --format=%s ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).split("\n")[0]).toBe("feat(tui): add truncate(s, n)");
+});
+
 test("changes outside owned paths are put back and never committed: the worker gets one prompt, then the task blocks", async () => {
   const repo = await tempRepo();
   const h = await approved(repo, noCommitAgents(["src/a.ts", "docs/b.md"], () => new Error("unused")));

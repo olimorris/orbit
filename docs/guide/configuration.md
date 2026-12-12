@@ -119,7 +119,7 @@ The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of the
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `commits` | `conventional` or `plain` | `conventional` |
+| `commits` | `conventional`, `plain` or a block | `conventional` |
 | `done.checks` | Commands | None |
 | `done.checkRetries` | A whole number, 0 or more | `1` |
 | `done.criteria` | Sentences the reviewers judge | None |
@@ -151,7 +151,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 A short `workflow.yaml`:
 
 ```yaml
-commits: conventional   # or plain
+commits: conventional   # or plain, or a block (see Commit messages)
 
 done:
   checks:               # must pass before review
@@ -194,7 +194,34 @@ Each time, the orchestrator and the task's thread hear the command, its failing 
 
 `done.docs` lists docs every task must keep in step. Ratchet adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
 
-`commits` sets the format of Ratchet's commit messages and PR titles. `conventional`, the default, turns the task title "Add truncate(s, n)" into `feat: add truncate(s, n)`. A first word with another capital in it, like README or OpenTUI, keeps its case. `plain` uses the title as written. Any other value counts as `conventional`.
+`commits` sets the format of Ratchet's commit messages and PR titles. Code fills it in. No model writes it.
+
+- `conventional`, the default and what a missing `commits` means, is the format `{type}({scope}): {subject}` with the types `feat fix chore docs refactor test perf build ci style` and any scope. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`, and "Add truncate(s, n)" as `feat: add truncate(s, n)`.
+- `plain` is `{title}`: the title as written.
+- A block sets all three:
+
+```yaml
+commits:
+  format: "{type}({scope}): {subject}"
+  types: [feat, fix, docs, refactor, test, chore]
+  scopes: [tui, engine, config]   # optional. Empty or missing allows any scope
+```
+
+Placeholders:
+
+| Placeholder | Is |
+|---|---|
+| `{type}` | The task's type |
+| `{scope}` | The task's scope, empty when it has none |
+| `{subject}` | The title without a series prefix like "Lifecycles 5: ". The first letter is lowercased, unless the first word has another capital in it, like README or OpenTUI |
+| `{id}` | The task ID, like `T195` |
+| `{title}` | The title as written |
+
+An empty placeholder drops with its brackets and the spacing around it: `{type}({scope}): {subject}` with no scope gives `feat: x`. A title already in conventional form, like `fix(x): ...`, is used as it is with the conventional format.
+
+The orchestrator sets `type` and `scope` when it creates or recreates a task. Ratchet refuses a type not in `types`, or a scope not in a non-empty `scopes`, and names the allowed values. Without a `type`, Ratchet picks one from the title: `fix`, `refactor`, `test`, `docs`, else `feat`. If your `types` lacks that one, the first of `types` is used. Without a `scope`, the scope is empty. The spec approval shows the message the task will get as `Commit:`. To change it, reject the spec or ask the orchestrator to recreate the task with another type or scope. A commit or PR that exists isn't rewritten.
+
+Ratchet won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `ratchet doctor` names the problem, and with a valid `commits` it prints a sample message.
 
 `owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 

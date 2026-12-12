@@ -235,3 +235,14 @@ test("ratchet init --lifecycles won't overwrite without --force, and --help list
   expect(await yaml()).toContain("\nlifecycles:");
   expect((await $`${process.execPath} ${cli} --help`.quiet().text())).toContain("--lifecycles");
 });
+
+test("doctor prints a sample commit message, and names a bad commits: line", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  await $`git init -q`.cwd(dir);
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
+  expect((await doctor(dir)).find((c) => c.label === "Commits")?.detail).toBe("e.g. feat(tui): add a --json flag");
+  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{oops}'\n");
+  const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
+  expect(bad).toContain("unknown placeholder {oops}");
+  expect((await doctor(dir)).some((c) => c.label === "Commits")).toBe(false);
+});

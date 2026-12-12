@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import type { McpServer } from "../acp/session.ts";
-import type { CommitFormat } from "../tasks/git.ts";
+import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
@@ -49,8 +49,8 @@ export type Workflow = {
   owned: { autoWiden: string[] };
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
-  /** How Ratchet writes its commit messages and PR titles. Unset means conventional. */
-  commits?: CommitFormat;
+  /** How Ratchet writes its commit messages and PR titles: commits: in workflow.yaml. */
+  commits: CommitFormat;
   /** The stages in run order: the default built from the fields above, the written lifecycle: (ADR 0022), or the default one of lifecycles:. */
   lifecycle: Stage[];
   /** The lifecycles: block, by name, and the name tasks get. Set only when lifecycles: is written. */
@@ -92,7 +92,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   shared: ["GLOSSARY.md"],
   owned: { autoWiden: [] },
   hooks: {},
-  commits: "conventional",
+  commits: conventional,
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
@@ -323,7 +323,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     // A written list replaces the level's, [] included. One that isn't a list is empty.
     owned: { autoWiden: textsOf([y.owned?.autoWiden ?? level.autoWiden].find(Array.isArray) ?? []) },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
-    commits: y.commits === "plain" ? "plain" : "conventional",
+    commits: commitsOf(y.commits),
     workflows: namedWorkflows(y.workflows, fallback),
   };
   const one = () => y.lifecycle === undefined
@@ -423,6 +423,38 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
 }
 
 export type ConfigProblem = { file: string; message: string };
+const wordList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
+
+/** commits: as a format. What commitsProblems reports is read as its default, so a broken one never reaches a commit. */
+export function commitsOf(raw: unknown): CommitFormat {
+  if (raw === "plain") return plain;
+  if (!isMap(raw)) return conventional;
+  const o = raw as Record<string, unknown>;
+  return {
+    format: typeof o.format === "string" && o.format.trim() ? o.format : conventional.format,
+    types: wordList(o.types) && o.types.length ? o.types.map((t) => t.trim()) : STANDARD_TYPES,
+    scopes: wordList(o.scopes) ? o.scopes.map((t) => t.trim()) : [],
+  };
+}
+
+/** What's wrong with commits:, each as one plain line. */
+export function commitsProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null || raw === "conventional" || raw === "plain") return [];
+  if (!isMap(raw)) return [`commits is ${JSON.stringify(raw)}. It must be conventional, plain, or a block with format, types and scopes.`];
+  const o = raw as Record<string, unknown>;
+  const out: string[] = [];
+  if (o.format !== undefined) {
+    if (typeof o.format !== "string" || !o.format.trim()) out.push("commits.format must be a line of text, like \"{type}({scope}): {subject}\".");
+    else {
+      const unknown = [...new Set([...o.format.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((n) => !PLACEHOLDERS.includes(n)))];
+      if (unknown.length) out.push(`commits.format has the unknown placeholder ${unknown.map((n) => `{${n}}`).join(", ")}. Use ${PLACEHOLDERS.map((n) => `{${n}}`).join(", ").replace(/, (?=[^,]*$)/, " or ")}.`);
+    }
+  }
+  if (o.types !== undefined && !(wordList(o.types) && o.types.length)) out.push("commits.types must be a list of one or more words, like [feat, fix].");
+  if (o.scopes !== undefined && !wordList(o.scopes)) out.push("commits.scopes must be a list of words, like [tui, engine].");
+  return out;
+}
+
 /** unknownAgents and lifecycle, which also holds the lifecycles:, workflows: and autonomy problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
 export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; lifecycle: ConfigProblem[]; skipped: ConfigProblem[] };
 
@@ -452,6 +484,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     clashes("lifecycles", ["lifecycle", "stages", "merge"]);
   }
   broken.push(...workflowProblems(y.workflows));
+  broken.push(...commitsProblems(y.commits));
   found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   const build = y.stages?.build;
   const reviewers = y.stages?.review?.reviewers;

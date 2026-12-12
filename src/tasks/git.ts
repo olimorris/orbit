@@ -244,23 +244,60 @@ export async function commitFiles(worktree: string, files: string[], message: st
 }
 
 const KINDS = /^(feat|fix|chore|docs|refactor|test|perf|build|ci|style)(\([^)]*\))?!?:/i;
-export type CommitFormat = "conventional" | "plain";
-/**
- * The commit message for a task title. conventional: "Add truncate(s, n)" becomes "feat: add truncate(s, n)".
- * A first word with another capital, like README or OpenTUI, keeps its case. plain: the title as written.
- */
-export function commitMessage(title: string, format: CommitFormat = "conventional"): string {
-  if (format === "plain") return title;
+
+/** How commit messages and PR titles are written: the format, and the types and scopes a task may use. Empty scopes allow any. */
+export type CommitFormat = { format: string; types: string[]; scopes: string[] };
+export const STANDARD_TYPES = ["feat", "fix", "chore", "docs", "refactor", "test", "perf", "build", "ci", "style"];
+export const CONVENTIONAL_FORMAT = "{type}({scope}): {subject}";
+export const conventional: CommitFormat = { format: CONVENTIONAL_FORMAT, types: STANDARD_TYPES, scopes: [] };
+export const plain: CommitFormat = { format: "{title}", types: STANDARD_TYPES, scopes: [] };
+export const PLACEHOLDERS = ["type", "scope", "subject", "id", "title"];
+
+/** The type today's word rules give a title. */
+export function inferType(title: string): string {
   const t = title.trim();
-  if (KINDS.test(t)) return t;
-  const kind = /^(fix|repair|resolve|correct|patch)\b/i.test(t) ? "fix"
+  return /^(fix|repair|resolve|correct|patch)\b/i.test(t) ? "fix"
     : /^(refactor|rename|move|extract|clean|simplify|restructure)\b/i.test(t) ? "refactor"
     : /^(test|cover)\b/i.test(t) ? "test"
     : /^(doc|document|readme)/i.test(t) ? "docs"
     : "feat";
+}
+
+/** The title without a leading series prefix like "Lifecycles 5: ", with its first letter lowercased unless the first word has another capital. */
+function subjectOf(title: string): string {
+  const t = title.trim().replace(/^[\p{L}][\p{L}\p{N}-]*(?:\s+[\p{L}][\p{L}\p{N}-]*)*\s+\d+:\s+/u, "");
   const [first = ""] = t.split(/\s/);
-  const subject = /\p{Lu}/u.test(first.slice(1)) ? t : `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
-  return `${kind}: ${subject}`;
+  return /\p{Lu}/u.test(first.slice(1)) ? t : `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+}
+
+/**
+ * Fills a format in. An empty placeholder drops with its brackets and the spacing around it: `feat(): x` becomes `feat: x`.
+ * A title already in conventional form is used as it is with the conventional format.
+ */
+export function commitMessage(title: string, commits: CommitFormat = conventional, parts: { type?: string; scope?: string; id?: string } = {}): string {
+  const t = title.trim();
+  if (commits.format === CONVENTIONAL_FORMAT && KINDS.test(t)) return t;
+  const values: Record<string, string> = { type: parts.type ?? inferType(t), scope: parts.scope ?? "", subject: subjectOf(t), id: parts.id ?? "", title: t };
+  const text = commits.format.replace(/(\s*)(?:([(\[<])\{(\w+)\}([)\]>])|\{(\w+)\})(\s*)/g, (_m, before: string, open: string | undefined, name: string | undefined, close: string | undefined, bare: string | undefined, after: string) => {
+    const v = values[name ?? bare ?? ""] ?? "";
+    if (v) return before + (open ?? "") + v + (close ?? "") + after;
+    return before && after ? " " : "";
+  });
+  return text.trim();
+}
+
+/** The message for a task: its saved type and scope, else the word rules' type and no scope. A type the format doesn't list gives way to its first one. */
+export function taskMessage(task: { id: string; title: string; type?: string; scope?: string }, commits: CommitFormat = conventional): string {
+  const guess = inferType(task.title);
+  const type = task.type ?? (commits.types.includes(guess) ? guess : commits.types[0] ?? guess);
+  return commitMessage(task.title, commits, { type, scope: task.scope, id: task.id });
+}
+
+/** The reason a type or scope isn't allowed, naming what is. Nothing when it's fine. */
+export function commitPartProblem(commits: CommitFormat, input: { type?: string; scope?: string }): string | undefined {
+  if (input.type !== undefined && !commits.types.includes(input.type)) return `type "${input.type}" isn't allowed in this repo. Allowed types: ${commits.types.join(", ")}.`;
+  if (input.scope !== undefined && input.scope !== "" && commits.scopes.length && !commits.scopes.includes(input.scope)) return `scope "${input.scope}" isn't allowed in this repo. Allowed scopes: ${commits.scopes.join(", ")}.`;
+  return undefined;
 }
 
 export async function diff(worktree: string, base: string): Promise<string> {
@@ -412,11 +449,11 @@ export async function push(worktree: string, branch: string): Promise<void> {
 }
 
 /** Pushes the branch and opens a draft PR with gh. Ratchet's code merges it once the gate allows. */
-export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string, format?: CommitFormat): Promise<string> {
+export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
   await push(worktree, branch);
   const base = baseBranch ? ["--base", baseBranch] : [];
-  // Squash-merge makes the PR title the commit subject, so it is the commit message.
-  const prTitle = commitMessage(title, format);
+  // Squash-merge makes the PR title the commit subject, so the caller passes the finished commit message.
+  const prTitle = title;
   const create = async (draft: string[]) => {
     const r = await logged(worktree, `gh pr create ${draft.join(" ")} --head ${branch} ${base.join(" ")} --title ${prTitle}`, $`gh pr create ${draft} --head ${branch} ${base} --title ${prTitle} --body ${body}`.cwd(worktree).quiet());
     return r.text().trim();

@@ -4,11 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { defaultBranch, originProblem } from "../tasks/git.ts";
+import { defaultBranch, originProblem, taskMessage } from "../tasks/git.ts";
 import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
 import { autonomyOf, isAutonomy } from "../config/autonomy.ts";
 import { isKind } from "../config/lifecycle.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { checkConfig, commitsOf, commitsProblems, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -190,6 +190,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Ratchet won't launch until this is fixed.");
   for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `Claude and Codex can do any job. Not ${p.agent}.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
+  if (!invalid && !commitsProblems(y.commits).length) {
+    const commits = commitsOf(y.commits);
+    add(true, "Commits", `e.g. ${taskMessage({ id: "T7", title: "Series 2: add a --json flag", ...(commits.scopes[0] ? { scope: commits.scopes[0] } : {}) }, commits)}`);
+  }
   const cfg = Bun.file(join(repo, ".ratchet/config.json"));
   if (await cfg.exists()) {
     try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }
