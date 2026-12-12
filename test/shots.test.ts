@@ -166,12 +166,12 @@ test("shots go to ratchet/shots under the task's folder, other tasks' shots stay
 });
 
 test("with no GitHub remote, or a push that fails, the body lists the names without images", async () => {
-  const { repo, bare } = await repoWithOrigin();
+  const { repo } = await repoWithOrigin();
   const dir = await tmp();
   const shots = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "thread folded", size: "130x36" }), await shot(dir, "b.png", { name: "dock" })]);
   const names = "## Screenshots\n\n- thread folded · 130x36\n- dock";
   expect(await shotsSection(repo, "T1", shots, undefined)).toBe(names);
-  await rm(bare, { recursive: true, force: true });
+  await $`git remote set-url --push origin ${join(await tmp(), "missing.git")}`.cwd(repo).quiet();
   expect(await shotsSection(repo, "T1", shots, "o/r")).toBe(names);
   expect(await shotsSection(repo, "T1", [], "o/r")).toBe("");
 });
