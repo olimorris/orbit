@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { decidePermission } from "../src/acp/session.ts";
@@ -89,4 +91,58 @@ test("an edit outside the owned paths is allowed when it matches owned.autoWiden
   const edit = (file_path: string) => preToolUse({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path } }, owned);
   expect(edit("/repo/wt/test/a.test.ts")).toBe("");
   expect(JSON.parse(edit("/repo/wt/docs/a.md")).hookSpecificOutput.permissionDecision).toBe("deny");
+});
+
+// A scratch repo for a live test: in the worker's task temp folder, with a local bare origin beside it.
+const made: string[] = [];
+const taskDir = () => { const d = mkdtempSync("/tmp/ratchet-abcdef12-t"); made.push(d); return d; };
+const sh = (cwd: string, ...a: string[]) => Bun.spawnSync(a, { cwd, stdout: "pipe", stderr: "pipe" });
+const scratch = (tmp: string, remote?: string) => {
+  const repo = join(tmp, "t");
+  mkdirSync(repo);
+  sh(repo, "git", "init", "-q", "-b", "main");
+  if (remote !== undefined) sh(repo, "git", "remote", "add", "origin", remote);
+  return repo;
+};
+afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+const withTmp = <T>(v: string | undefined, f: () => T): T => {
+  const old = process.env.TMPDIR;
+  if (v === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = v;
+  try { return f(); } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
+};
+const worker = (cmd: string, cwd: string) => forbiddenCommand(cmd, "agent", cwd);
+const CMDS = ["git commit -m x", "git push origin main", "git pull", "git merge x", "git rebase main"];
+
+test("a worker may run any git in a scratch repo in its own temp folder with local remotes", () => {
+  const tmp = taskDir();
+  const repo = scratch(tmp, join(tmp, "t.origin.git"));
+  withTmp(tmp, () => {
+    for (const c of CMDS) expect(worker(c, repo)).toBeUndefined();
+    expect(worker(`git -C ${repo} push origin main`, "/repo/wt")).toBeUndefined();
+    expect(forbiddenCommand("git commit -m x", "orchestrator", repo)).toContain("blocked");
+  });
+});
+
+test("a worker stays blocked in its worktree, with a URL or outside remote, in another task's folder or without TMPDIR", () => {
+  const tmp = taskDir(), other = taskDir();
+  const outside = mkdtempSync("/tmp/not-ratchet-"); made.push(outside);
+  const local = scratch(tmp, join(tmp, "o.git"));
+  withTmp(tmp, () => {
+    expect(worker("git push origin main", "/repo/wt")).toContain("blocked");
+    for (const url of ["https://github.com/o/r.git", "ssh://git@github.com/o/r.git", "git@github.com:o/r.git", outside]) {
+      sh(local, "git", "remote", "set-url", "origin", url);
+      for (const c of CMDS) expect(worker(c, local)).toBeDefined();
+    }
+    sh(local, "git", "remote", "set-url", "origin", join(tmp, "o.git"));
+    sh(local, "git", "remote", "add", "up", "https://example.com/r.git");
+    expect(worker("git push up main", local)).toBeDefined();
+    sh(local, "git", "remote", "remove", "up");
+    expect(worker("git push origin main", local)).toBeUndefined();
+    expect(worker("git push https://example.com/r.git main", local)).toBeDefined();
+    expect(worker("git -c remote.origin.url=https://x/y push origin", local)).toBeDefined();
+    const theirs = scratch(other, join(other, "o.git"));
+    for (const c of CMDS) expect(worker(c, theirs)).toBeDefined();
+    expect(worker(`git -C ${theirs} push origin main`, local)).toBeDefined();
+  });
+  for (const v of [undefined, tmp + "/t", "/tmp", outside, "/tmp/ratchet-xyz-t1"]) withTmp(v, () => expect(worker("git push origin main", local)).toBeDefined());
 });

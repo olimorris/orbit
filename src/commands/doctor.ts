@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
-import { defaultBranch, originProblem } from "../tasks/git.ts";
+import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
 import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
 import { checkAgent, type Capability, type Exec } from "../acp/capability.ts";
 import { keepsAgentMcp, type OfferedOption, type Probed } from "../acp/session.ts";
@@ -74,7 +74,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   const head = await exec(["git", "rev-parse", "HEAD"], repo);
   add(head.ok, "Git", head.ok ? "repo has commits" : "no commits yet", head.ok ? undefined : "Commit once, so tasks have something to branch from.");
   const origin = await originProblem(repo);
-  add(!origin, "Remote", origin?.problem ?? "origin is on GitHub", origin?.fix);
+  const scratch = !origin && await scratchOrigin(repo);
+  add(!origin, "Remote", origin?.problem ?? (scratch ? "origin is a local folder in the task temp folder (live test)" : "origin is on GitHub"), origin?.fix);
   const gh = await exec(["gh", "auth", "status"], repo);
   add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
 
@@ -156,7 +157,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   // Read as loadWorkflow does: stages.merge, else a top-level merge.
   const merge = y.stages?.merge ?? y.merge ?? {};
   // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
-  if (!origin && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
+  if (!origin && !scratch && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
     const base = await defaultBranch(repo).catch((e: Error) => e);
     const required = base instanceof Error ? undefined : await forge.required(repo, base);
     if (base instanceof Error) add("warn", "Required checks", "can't read GitHub's required checks", base.message);

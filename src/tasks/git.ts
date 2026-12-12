@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync,mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
 
@@ -425,6 +426,14 @@ export async function hasRemote(cwd: string) {
 
 const ON_GITHUB = /^(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?(?:ssh\.|www\.)?github\.com(?::\d+)?\/|(?:[^/@:]+@)?github\.com:)/i;
 
+/** True for a scratch repo: it lies in a task temp folder and its origin is a local path in that same folder (live tests). */
+export async function scratchOrigin(repo: string): Promise<boolean> {
+  const tmp = taskTmpOf(repo);
+  if (!tmp) return false;
+  const used = (await $`git remote get-url origin`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
+  return !!used && localIn(tmp, used);
+}
+
 /**
  * Why Ratchet can't push and open PRs here, and how to fix it, or undefined when origin is on GitHub. The URL counts
  * as written in git's config or as git rewrites it with url.<base>.insteadOf, so a shorthand like gh:o/r passes.
@@ -434,6 +443,7 @@ export async function originProblem(repo: string): Promise<{ problem: string; fi
   if (!url) return { problem: "This repo has no remote named origin.", fix: "Add one with `git remote add origin https://github.com/<owner>/<repo>.git`." };
   const used = (await $`git remote get-url origin`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
   if (ON_GITHUB.test(url) || ON_GITHUB.test(used)) return undefined;
+  if (await scratchOrigin(repo)) return undefined;
   return { problem: "The remote origin isn't on GitHub.", fix: "Point it at GitHub with `git remote set-url origin https://github.com/<owner>/<repo>.git`." };
 }
 

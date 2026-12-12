@@ -172,6 +172,24 @@ test("doctor fails a bad autonomy naming its file, and prints no switches", asyn
   }
 });
 
+test("doctor passes a scratch repo's local origin and skips GitHub's required checks", async () => {
+  const tmp = await mkdtemp("/tmp/ratchet-abcdef12-t");
+  const elsewhere = await mkdtemp("/tmp/not-ratchet-");
+  try {
+    for (const [dir, origin, ok] of [[join(tmp, "t"), join(tmp, "t.origin.git"), true], [join(elsewhere, "t"), join(elsewhere, "t.origin.git"), false]] as const) {
+      await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`.cwd(dir.startsWith(tmp) ? tmp : elsewhere).quiet();
+      await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n");
+      let asked = false;
+      const checks = await doctor(dir, { required: async () => { asked = true; return ["ci"]; } }, probe, undefined, join(dir, "home"));
+      expect(checks.find((c) => c.label === "Remote")?.ok).toBe(ok);
+      expect(asked).toBe(false);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  }
+});
+
 test("doctor prints one line when everything passes, and only the problems otherwise", () => {
   const ok = (label: string): Check => ({ ok: true, label, detail: "fine", group: "Repo" });
   const healthy = [ok("Git"), ok("Remote"), ok("gh")];

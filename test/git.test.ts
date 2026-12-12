@@ -483,3 +483,17 @@ test("worktreeTree counts untracked and edited files, not ignored ones or commit
   await $`echo changed > kept.log`.cwd(dir);
   expect(await worktreeTree(dir)).not.toBe(added);
 });
+
+test("a local origin counts only in a task temp folder, and only when it points inside that folder", async () => {
+  const tmp = await mkdtemp("/tmp/ratchet-abcdef12-t");
+  const elsewhere = await mkdtemp("/tmp/not-ratchet-");
+  dirs.push(tmp, elsewhere);
+  const dir = join(tmp, "t");
+  await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git remote add origin ${join(tmp, "t.origin.git")}`.cwd(tmp).quiet();
+  expect(await originProblem(dir)).toBeUndefined();
+  await $`git remote set-url origin ${join(elsewhere, "o.git")}`.cwd(dir).quiet();
+  expect((await originProblem(dir))?.problem).toContain("isn't on GitHub");
+  const plain = join(elsewhere, "r");
+  await $`mkdir ${plain} && cd ${plain} && git init -q -b main && git remote add origin ${join(elsewhere, "r.origin.git")}`.cwd(elsewhere).quiet();
+  expect((await originProblem(plain))?.problem).toContain("isn't on GitHub");
+});

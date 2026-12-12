@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { basename, relative, resolve } from "node:path";
+import { real, scratchRepo, taskTmpOf } from "./scratch.ts";
 
 /**
  * Which commands an agent session may run in Bash. Only Ratchet's own code merges, pushes, pulls, commits and approves,
@@ -71,7 +72,26 @@ const WHY = "Only Ratchet's own code merges, pushes, pulls, commits and approves
 const writesApi = (args: string[]) => args.some((a, i) => /^(-X|--method)$/.test(a) && !/^get$/i.test(args[i + 1] ?? "") || /^(-f|-F|--field|--raw-field|--input)$/.test(a) || /^--(method|field|raw-field|input)=/.test(a) && !/^--method=get$/i.test(a))
   || args.some((a) => /\/(merge|reviews?)(\/|\?|$)/.test(a));
 
-function git(args: string[], role: Role): string | undefined {
+/**
+ * A worker may run any git command in a scratch repo: one inside its own task temp folder (from TMPDIR) whose remotes
+ * are all local paths in that folder. The repo is reached by cwd or by -C. Anything else is checked as usual.
+ */
+function inScratchRepo(args: string[], cwd: string): boolean {
+  const tmp = taskTmpOf(process.env.TMPDIR, true);
+  if (!tmp) return false;
+  let dir = cwd;
+  for (let i = 0; i < args.length && args[i]!.startsWith("-"); i++) {
+    const a = args[i]!;
+    if (a === "-C") { if (!args[i + 1]) return false; dir = resolve(dir, args[++i]!); }
+    else if (a === "-c" || /^--(git-dir|work-tree|namespace|exec-path|config-env)/.test(a)) return false;
+  }
+  // A URL given as an argument bypasses the remotes the repo has.
+  if (args.some((a) => /:\/\/|^[^/\s]*@[^/\s]*:|^[\w.-]+:[^/]/.test(a))) return false;
+  return scratchRepo(dir, tmp);
+}
+
+function git(args: string[], role: Role, cwd: string): string | undefined {
+  if (role === "agent" && inScratchRepo(args, cwd)) return undefined;
   let i = 0, redirected = false;
   const valued = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
   for (; i < args.length && args[i]!.startsWith("-"); i++) {
@@ -129,7 +149,7 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   for (const raw of calls(command)) {
     for (const words of unwrap(raw)) {
       const name = basename(words[0]!);
-      const why = name === "git" ? git(words.slice(1), role) : name === "gh" ? gh(words.slice(1), role) : undefined;
+      const why = name === "git" ? git(words.slice(1), role, cwd) : name === "gh" ? gh(words.slice(1), role) : undefined;
       if (why) return why;
       const bad = writeTargets(words).filter((t) => (role === "orchestrator" ? !safe(t) : !inside(cwd, t)));
       if (bad.length) return role === "orchestrator"
