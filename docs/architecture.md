@@ -6,7 +6,7 @@ How Ratchet's parts talk to each other: who starts each **Agent**, how work reac
 
 Ratchet's code starts every agent and gives it work as prompt text. An agent answers only by calling Ratchet's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Ratchet to create a **Task**, and Ratchet runs the task. Nothing runs as a background job or an agent's own subagent.
 
-[ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) is accepted but not built, so this page leaves it out. It adds a route for your reply to reach a **Worker** at **Hands-on**, and orchestrator tools to approve and revise specs.
+[ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) adds two routes. At **Hands-on**, your reply reaches a **Worker** (see "Your message to a worker"). At **Hands-off**, or with `advance: delegate`, the orchestrator approves and revises specs (see "Delegated decisions").
 
 ```text
  User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Ratchet (engine)
@@ -122,6 +122,23 @@ What the agent says in its reply is never read as a result.
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
+
+### Delegated decisions
+
+On a spec stage with `advance: delegate`, a spec that passes its checks is held: the task is `working` with the note "The orchestrator is reading the spec", and the engine sends the draft as an update that wakes the orchestrator (`engine.ts`, `spec_held`). The orchestrator answers through MCP tools on `/mcp`. `approve_spec` moves the spec on as your approval does. `revise_spec` sends its note to the spec agent, as your reply would. Both call `heldSpec` first, and it throws, changing nothing, when the task isn't held, `advance` isn't `delegate` in the current config, or you've written in the task's thread. `approve_spec` also refuses when an owned path matches `merge.protect`. When the orchestrator's turn ends with neither call, the runtime calls `specTurnEnded` and the spec goes to you as an ordinary approval card.
+
+Moves on a stopped task (`send_back`, `waive` and the rest) are the tools the orchestrator already had. At `hands-off` they're delegated decisions too. The engine writes each one with `recordDecided`, from the tool call's arguments: a `decided` event in the task's file, a `Decided for you` line in the thread and a notice in the chat. `ratchet summary` reads the events back. A merge is never one.
+
+### Your message to a worker
+
+At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the worker. The runtime decides in `reply` (`runtime.ts`): it needs `hands-on` read from the config now, no open orchestrator question, no images, and `engine.canMessageWorker`. The engine's `messageWorker` saves the text first (`store.addWorkerMessage`, in the task's state folder), so a reload keeps it, then tells the orchestrator in its next updates without waking it. After that it depends on the task:
+
+- A worker mid-turn gets the message in the prompt that follows its turn, and hands in again. Ratchet sends one turn at a time.
+- A worker between turns gets it first in its next prompt.
+- A task stopped at build gets a turn of its own (`messageTurn`). If the worker changed no files, no hand-in is owed and the task stays as it was. If it did, the checks and flow run as usual.
+- With no worker session left, as after a restart, `startWorker` makes one and the first prompt holds the messages.
+
+The worker's reply is shown in the thread and never read as a result. The worker still ends with `submit_build` or `report_blocked`. Reviewers, later workers and the held PR's message include what you told the worker. A message uses no send-back and counts no round.
 
 A held PR at `hands-off` is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
 
