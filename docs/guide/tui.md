@@ -21,6 +21,7 @@ One screen shows the whole run, in your terminal's colours.
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
+| `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |

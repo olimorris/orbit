@@ -3623,3 +3623,122 @@ test("a folded dock is one line for a block and a question too, cut with … whe
   expect(b[0]).toContain("…");
   t.renderer.destroy();
 });
+
+// The dock's lead folds to 3 lines (x), and a folded review has one blank row before its hint.
+const LONG_NOTE = "The worker stopped because the build fails in a way it cannot fix alone, so it needs a decision from you before it goes on. " + "More detail follows here about the failing step and why it matters to this task. ".repeat(4);
+
+async function blockedLead(width: number, note = LONG_NOTE) {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "blocked", owned: [], note });
+  model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "x" });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
+  await settle(t);
+  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  return { model, press, ...t };
+}
+
+for (const width of [100, 60]) {
+  test(`a long block reason folds to 3 lines at ${width} columns, and x expands and folds it`, async () => {
+    const { wrapAll } = await import("../src/tui/dock.ts");
+    const t = await blockedLead(width);
+    const hidden = (n: number) => `+ ${n} more lines · x expand`;
+    const frame = () => t.captureCharFrame().split("\n").map((l) => l.trimEnd());
+    let f = frame();
+    const at = f.findIndex((l) => l.includes("· x expand"));
+    expect(at).toBeGreaterThan(3);
+    const n = Number(/\+ (\d+) more lines · x expand/.exec(f[at]!)![1]);
+    expect(f[at]).toContain(hidden(n));
+    // Three lead lines sit above the hint, each cut at a word.
+    const lead = f.slice(at - 3, at).map((l) => l.replace(/^\s*┃?\s*/, ""));
+    expect(lead[0]).toMatch(/^The worker stopped/);
+    for (const l of lead.slice(0, 2)) expect(l).toMatch(/\S$/);
+    expect(f[at - 4]).not.toMatch(/^\s*(Moved|The worker|More detail)/);
+    expect(n).toBeGreaterThan(0);
+    expect(wrapAll(LONG_NOTE, 40).length).toBeGreaterThan(3);
+    await t.press("x");
+    expect(t.model.state.leadOpen).toBe("T3-blocked-a");
+    f = frame();
+    expect(f.join("\n")).not.toContain("x expand");
+    expect(f.join("\n")).toContain("x fold");
+    expect(f.join("\n")).toContain("why it matters to this task.");
+    await t.press("x");
+    f = frame();
+    expect(f.join("\n")).toContain(hidden(n));
+    expect(f.join("\n")).not.toContain("x fold");
+    t.renderer.destroy();
+  });
+
+  test(`a lead of 3 lines or fewer has no hint, and x does nothing at ${width} columns`, async () => {
+    const t = await blockedLead(width, "Short reason.");
+    await t.press("x");
+    const f = t.captureCharFrame();
+    expect(f).toContain("Short reason.");
+    expect(f).not.toContain("x expand");
+    expect(f).not.toContain("x fold");
+    expect(t.model.state.leadOpen).toBeUndefined();
+    t.renderer.destroy();
+  });
+
+  test(`a new open message folds the lead again at ${width} columns`, async () => {
+    const t = await blockedLead(width);
+    await t.press("x");
+    expect(t.captureCharFrame()).toContain("x fold");
+    t.model.message({ id: "T3-blocked-b", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "y" });
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("x expand");
+    expect(t.captureCharFrame()).not.toContain("x fold");
+    t.renderer.destroy();
+  });
+}
+
+test("moving to another task starts the lead folded", async () => {
+  const t = await blockedLead(100);
+  t.model.upsertTask({ id: "T4", title: "Other", stage: "build", step: "build", status: "blocked", owned: [], note: LONG_NOTE });
+  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Ratchet", title: "T4 Other - blocked", summary: "x" });
+  await t.press("x");
+  expect(t.captureCharFrame()).toContain("x fold");
+  t.model.openThread("T4");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("x expand");
+  t.renderer.destroy();
+});
+
+test("a question's lead never folds, and x is not one of its letters", async () => {
+  const { NEVER_ANSWER, questionOptions } = await import("../src/tui/model.ts");
+  expect(NEVER_ANSWER).toContain("x");
+  const opts = Array.from({ length: 24 }, (_, i) => `option number ${i} with some words`);
+  const t = await openQuestion(opts, 60);
+  const f = t.captureCharFrame();
+  expect(f).not.toContain("x expand");
+  expect(f).toContain("a) option number 0");
+  await t.press("x");
+  expect(t.model.state.leadOpen).toBeUndefined();
+  expect(questionOptions(t.model.current()).map(([k]) => k)).not.toContain("x");
+  t.renderer.destroy();
+});
+
+test("the ? list shows x", async () => {
+  const t = await blockedLead(100);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/x\s+expand or fold dock text/);
+  t.renderer.destroy();
+});
+
+for (const width of [100, 60]) {
+  test(`a folded review has one blank row before its hint at ${width} columns`, async () => {
+    const summaries = ["Fine.", "Fine.\n\nSecond paragraph.\n\nThird.", "", "\n\n"];
+    for (const solo of [true, false]) for (const s of summaries) {
+      const reviews = [{ reviewer: "claude/opus", verdict: "approve", risk: "low", text: reviewText(s, "src/a.ts:1 one.") }];
+      if (!solo) reviews.push({ reviewer: "codex/gpt", verdict: "approve", risk: "low", text: s });
+      const { t } = await reviewThread(reviews, width);
+      const lines = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+      const hint = lines.findIndex((l) => /^\s*o open the review/.test(l));
+      expect(hint).toBeGreaterThan(1);
+      expect(lines[hint - 1]).toBe("");
+      expect(lines[hint - 2]).not.toBe("");
+      t.renderer.destroy();
+    }
+  });
+}

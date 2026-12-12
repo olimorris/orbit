@@ -13,7 +13,7 @@ import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, SWITCH_KEY, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, SWITCH_KEY, foldLead, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -706,9 +706,11 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
                 {(v) => (
                   <>
                     <Show when={!v().solo}><ReviewLine review={v()} width={props.width} /></Show>
-                    <box flexDirection="column" paddingLeft={v().solo ? 0 : 2} marginTop={v().solo ? 1 : 0}>
-                      <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
-                    </box>
+                    <Show when={summary().length}>
+                      <box flexDirection="column" paddingLeft={v().solo ? 0 : 2} marginTop={v().solo ? 1 : 0}>
+                        <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
+                      </box>
+                    </Show>
                     <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>o</span>{" open the review"}</text></Show>
                   </>
                 )}
@@ -952,7 +954,7 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
  * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
  */
-export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean }) {
+export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean; expanded?: boolean }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
   return (
     <Show when={dock()}>
@@ -966,7 +968,21 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
               <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
             </text>
-            <Show when={d().lead}>{(l) => <Md text={l()} width={props.width - 2} />}</Show>
+            <Show when={d().lead}>
+              {(l) => {
+                const fold = () => foldLead(l(), props.width - 2, d().foldable !== false);
+                return (
+                  <Show when={fold().hidden} fallback={<Md text={l()} width={props.width - 2} />}>
+                    <Show when={!props.expanded} fallback={<><Md text={l()} width={props.width - 2} /><text fg={colour.dim} wrapMode="none">{clip("x fold", props.width - 2)}</text></>}>
+                      <box flexDirection="column">
+                        <For each={fold().lines}>{(line) => <text fg={colour.text} wrapMode="none">{line}</text>}</For>
+                        <text fg={colour.dim} wrapMode="none">{clip(`+ ${fold().hidden} more lines · x expand`, props.width - 2)}</text>
+                      </box>
+                    </Show>
+                  </Show>
+                );
+              }}
+            </Show>
             <Index each={d().rows}>
               {(r) => (
                 <text fg={colour.dim} wrapMode="none">

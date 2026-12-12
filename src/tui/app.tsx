@@ -14,7 +14,7 @@ import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMAND
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
-import { SWITCH_KEY, shortTokens } from "./dock.ts";
+import { SWITCH_KEY, dockOf, foldLead, shortTokens } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -923,6 +923,14 @@ export function App(props: AppProps) {
     props.onDecide?.(msg.id, choice);
     m.advance(msg.taskId, before);
   };
+  /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
+  const toggleLead = () => {
+    const t = openedTask(), msg = m.current();
+    if (!t || !msg || s.breakdown || s.reviewing || picking()) return false;
+    const d = dockOf(t, msg, s.threads[t.id], lifecycle());
+    if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
+    m.toggleLead(msg.id);
+  };
   const reply = () => { if (!s.thread || listing()) return false; m.setReplying(true); };
   /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
   const sendReply = (id: string, text: string, images?: Image[]) => {
@@ -1003,6 +1011,7 @@ export function App(props: AppProps) {
       { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
       { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
       { key: "o", cmd: () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); }, desc: "open the latest review", group: "Tasks" },
+      { key: "x", cmd: toggleLead, desc: "expand or fold dock text", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
@@ -1117,7 +1126,7 @@ export function App(props: AppProps) {
                 {(t) => (
                   <Show when={!s.breakdown && !s.reviewing}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
-                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} folded={s.replying} />
+                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} />
                       {/* Quiet leaves out the file being edited. */}
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
                         <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
