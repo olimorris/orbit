@@ -255,18 +255,21 @@ export type Held = {
   waivers: Waiver[];
   /** The PR's commits no reviewer saw, as "<short sha> <subject>", oldest first. Unset, there's no reviewed commit to count from. */
   commits?: string[];
+  /** What the user told the worker directly. Unset, none. */
+  messages?: string[];
 };
 
 /**
  * The held-PR message, for the task's thread. Built only from what code holds. The sections and
  * their order never change: an empty one says so.
  */
-export function heldText({ reasons, checks, verdicts, overruled, waivers, commits }: Held): string {
+export function heldText({ reasons, checks, verdicts, overruled, waivers, commits, messages = [] }: Held): string {
   const list = (xs: string[]) => xs.map((x) => "- " + x.replace(/\n/g, "\n  ")).join("\n");
   const unreviewed = overruled ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`)) : [];
   const sections: [string, string][] = [
     ["Held because", list(reasons.map(reasonText)) || "None on record."],
     ["Not re-reviewed", list(unreviewed) || "None."],
+    ["Messages to the worker", list(messages) || "None."],
     ["Commits since review", commits ? list(commits) || "None." : "None on record."],
     ["Checks", list(checks.map((c) => `${c.name}: ${c.state}`)) || "None read by the gate."],
     ["Waivers", waiverList(waivers) || "None."],

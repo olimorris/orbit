@@ -171,6 +171,7 @@ test("a held PR's message has the six sections, from the facts", () => {
   expect(heldText(facts)).toBe([
     "### Held because", ...facts.reasons.map((r) => "- " + reasonText(r)), "",
     "### Not re-reviewed", "- claude: Tabs break", "  the layout", "- claude: No test", "",
+    "### Messages to the worker", "None.", "",
     "### Commits since review", "None on record.", "",
     "### Checks", "- ci: fail", "- e2e: pending", "- lint: pass", "",
     "### Waivers", "- 2. Emoji", "  Reason: Nobody types them", "",
@@ -185,6 +186,7 @@ test("a held PR's message has the six sections, from the facts", () => {
   // Overruled with no findings, no checks and no waivers: every section is still there.
   const bare = heldText({ reasons: [{ why: "user-merges" }], checks: [], verdicts: [], overruled: "x", waivers: [] });
   expect(heldText({ ...facts, commits: ["1234abc fix: a", "5678def fix: b"] })).toContain("### Commits since review\n- 1234abc fix: a\n- 5678def fix: b\n\n### Checks");
+  expect(heldText({ ...facts, messages: ["Use tabs", "Keep it short"] })).toContain("### Messages to the worker\n- Use tabs\n- Keep it short\n\n### Commits since review");
   expect(heldText({ ...facts, commits: [] })).toContain("### Commits since review\nNone.\n\n");
-  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
+  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Messages to the worker\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
 });

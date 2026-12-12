@@ -504,3 +504,61 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
   await r.ready;
   expect(questions(r)).toHaveLength(1);
 });
+
+/** A runtime on a repo with a task stopped at build (no worktree, so no worker turn starts) and the orchestrator's prompts. */
+async function replying(autonomy: string | undefined, task: Partial<import("../src/tasks/store.ts").Task> = {}) {
+  const dir = await repo();
+  if (autonomy) await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy }));
+  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"], ...task });
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const said = join(dir, ".ratchet/state/tasks/T1/worker-messages.json");
+  return { dir, r, a, said };
+}
+
+test("at hands-on, a reply on a build stage goes to the worker, not the orchestrator", async () => {
+  const { r, a, said } = await replying("hands-on");
+  const routed = await r.userReply("T1", "Use tabs");
+  expect(routed).toEqual({ to: "worker", sent: true, text: "" });
+  // Saved before it's sent, and in the thread.
+  expect(JSON.parse(readFileSync(said, "utf8"))[0]).toMatchObject({ text: "Use tabs" });
+  expect(r.model.state.threads.T1?.some((e) => e.kind === "say" && e.from === "you" && e.text === "Use tabs")).toBe(true);
+  await Bun.sleep(50);
+  expect(a.prompts).toEqual([]);
+  // The orchestrator reads it in its next updates, word for word, and wasn't woken.
+  void r.say("anything new?");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain("[Ratchet updates]");
+  expect(a.prompts[0]).toContain("Use tabs");
+});
+
+test("a reply goes to the orchestrator at balanced and hands-off, and when no autonomy is set", async () => {
+  for (const level of ["balanced", "hands-off", undefined]) {
+    const { r, a, said } = await replying(level);
+    const routed = r.userReply("T1", "hello");
+    await until(() => a.prompts.length === 1);
+    expect(a.prompts[0]).toContain("hello");
+    expect(existsSync(said)).toBe(false);
+    a.end();
+    expect((await routed).to).toBe("orchestrator");
+  }
+});
+
+test("at hands-on, a reply at a non-build stage goes to the orchestrator", async () => {
+  const { r, a, said } = await replying("hands-on", { stage: "review", step: "review", status: "needs-you" });
+  const routed = r.userReply("T1", "hello");
+  await until(() => a.prompts.length === 1);
+  expect(existsSync(said)).toBe(false);
+  a.end();
+  expect((await routed).to).toBe("orchestrator");
+});
+
+test("at hands-on, an open orchestrator question is still answered to the orchestrator", async () => {
+  const { r, a, said } = await replying("hands-on");
+  r.model.message({ id: "T1-question-1", taskId: "T1", stage: "build", from: "Orchestrator", title: "Which?", summary: "a or b" });
+  const routed = r.userReply("T1", "a");
+  await until(() => a.prompts.length === 1);
+  expect(existsSync(said)).toBe(false);
+  a.end();
+  expect((await routed).to).toBe("orchestrator");
+});

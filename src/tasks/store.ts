@@ -286,6 +286,23 @@ export class TaskStore {
     change(s);
     if (JSON.stringify(s) !== was) this.replace(id, "step.json", JSON.stringify(s));
   }
+  /** What the user told a task's worker directly (ADR 0024), oldest first. Saved before it's sent. */
+  workerMessages(id: string): WorkerMessage[] {
+    try { const m = JSON.parse(readFileSync(join(this.dir(id), WORKER_MESSAGES), "utf8")); return Array.isArray(m) ? m : []; } catch { return []; }
+  }
+  /** Saves a message for the worker, unsent. Synchronous, so it's on disk before anything sends it. */
+  addWorkerMessage(id: string, text: string): WorkerMessage {
+    const all = this.workerMessages(id);
+    const m: WorkerMessage = { id: `${id}-m${all.length + 1}`, at: Date.now(), text };
+    this.replace(id, WORKER_MESSAGES, JSON.stringify([...all, m], null, 2) + "\n");
+    return m;
+  }
+  /** Marks messages as sent to a worker. */
+  markWorkerMessagesSent(id: string, ids: string[]) {
+    const all = this.workerMessages(id);
+    if (!all.some((m) => ids.includes(m.id) && !m.sent)) return;
+    this.replace(id, WORKER_MESSAGES, JSON.stringify(all.map((m) => (ids.includes(m.id) ? { ...m, sent: true } : m)), null, 2) + "\n");
+  }
   /** Saves a task's token counts at once, leaving the rest of what's saved alone. */
   keepTokens(task: Task) {
     let saved: Task;
@@ -340,4 +357,13 @@ export class TaskStore {
     await mkdir(this.dir(id), { recursive: true });
     await appendFile(join(this.dir(id), "events.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...e }) + "\n");
   }
+}
+
+/** A task's messages to its worker, saved in this file under the task's folder. */
+export const WORKER_MESSAGES = "worker-messages.json";
+export type WorkerMessage = { id: string; at: number; text: string; /** The worker has been prompted with it. */ sent?: boolean };
+
+/** The messages as a prompt section under a heading, or "" when there are none. */
+export function workerMessagesSection(heading: string, messages: Pick<WorkerMessage, "text">[]): string {
+  return messages.length ? `\n\n## ${heading}\n${messages.map((m) => "- " + m.text.replace(/\n/g, "\n  ")).join("\n")}` : "";
 }

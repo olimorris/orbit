@@ -210,7 +210,7 @@ test("a held PR's card is rebuilt after a restart from the task's saved files", 
   await restarted.restore((await store.load("T1"))!);
   expect(cards[0]!.summary).toBe(h.cards[0]!.summary);
   expect(cards[0]!.actions).toEqual(["merge", "leave it"]);
-  expect(cards[0]!.summary).toContain("### Not re-reviewed\n- claude: No test\n\n### Commits since review\n- 1234abc fix: late\n\n### Checks\n- ci: fail\n\n### Waivers\n- 1. a\n  Reason: later\n\n### What to try\n- Rerun ci");
+  expect(cards[0]!.summary).toContain("### Not re-reviewed\n- claude: No test\n\n### Messages to the worker\nNone.\n\n### Commits since review\n- 1234abc fix: late\n\n### Checks\n- ci: fail\n\n### Waivers\n- 1. a\n  Reason: later\n\n### What to try\n- Rerun ci");
 });
 
 test("next resolves on the task's first saved state that matches, the current one included", async () => {
