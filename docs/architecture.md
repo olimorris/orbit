@@ -137,6 +137,17 @@ The steps:
 
 What the agent says in its reply is never read as a result.
 
+### Screenshots
+
+A worker on a TUI task (one that owns a path under `src/tui`) hands in screenshots. They travel like this:
+
+1. `bun run shot --name "<label>" --size 130x36 --out $TMPDIR/a.png` writes the PNG and a sidecar `a.png.json` with `{ name, size }`.
+2. The worker lists the PNG paths in `submit_build`'s `screenshots`. Ratchet refuses the hand-in, naming the path, when one is relative, missing or not a `.png`.
+3. When the turn ends, the engine copies each PNG and its sidecar into `.ratchet/state/tasks/<id>/shots/`. A hand-in with screenshots replaces the folder. One with none leaves it. A TUI task with none on record gets `No screenshots handed in.` added to its build summary.
+4. The build's `result` thread event carries `shots` (`name`, `size`, `path`). The thread shows a line for each, and a click opens the PNG with `openInBrowser`. The lines replay from `thread.jsonl`.
+5. The reviewers' first message has a `## Screenshots` section with each shot's name, size and absolute path, so they can open the files.
+6. When the merge stage opens or updates the PR, `src/merge/shots.ts` pushes the files to the `ratchet/shots` branch on origin, under `<task id>/`, with git plumbing (`hash-object`, `mktree`, `commit-tree`, `push`). It never touches the worktree, the task branch or `main`. The PR body's `## Screenshots` section links each as `https://github.com/<owner>/<repo>/blob/<commit sha>/<task id>/<file>?raw=true`. GitHub renders that for anyone who can see a private repo, and no image lands on `main`. With no remote, a non-GitHub remote or a failed push (logged), the body lists the names without images and the PR still opens.
+
 ### News for the orchestrator
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.

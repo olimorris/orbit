@@ -7,12 +7,13 @@
 //   bun run shot --keys "tab j a"                 press keys first (Rex key names: tab, enter, ctrl+c, left)
 //   bun run shot --keys "type:hello enter wait:2000"
 //   bun run shot --size 100x30 --light --out /tmp/x.png
+//   bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/a.png   also writes a.png.json: { name, size }
 //   bun run shot -- bin/ratchet                   run something else (the default is bin/ratchet --demo)
 //
 // Needs Rex and Google Chrome. Set CHROME to use another Chrome or Chromium binary.
 import { $ } from "bun";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
@@ -50,6 +51,8 @@ try {
   await Bun.write(page, `<html><body style="margin:0;padding:12px;background:${theme.background};color:${theme.foreground};font-size:14px;line-height:1.25">${screen.replace("font-family: monospace;", "font-family: Menlo, monospace;")}</body></html>`);
   const size = `${Math.ceil(columns * 8.45) + 24},${Math.ceil(rows * 17.5) + 24}`;
   await $`${chrome} --headless=new --disable-gpu --hide-scrollbars --window-size=${size} --screenshot=${out} file://${page}`.quiet();
+  // The sidecar names the shot for the thread and the PR. Without --name, the file's base name does.
+  await Bun.write(out + ".json", JSON.stringify({ name: flag("--name") ?? basename(out, ".png"), size: `${columns}x${rows}` }));
   console.log(out);
 } finally {
   await $`rex kill ${label}`.quiet().nothrow();

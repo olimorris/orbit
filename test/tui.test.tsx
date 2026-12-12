@@ -3742,3 +3742,31 @@ for (const width of [100, 60]) {
     }
   });
 }
+
+test("a build's screenshots are lines under its summary, a click opens the PNG, and they replay from thread.jsonl", async () => {
+  const saved: ThreadEvent[] = [];
+  const first = createModel();
+  first.onThread((_, e) => saved.push(JSON.parse(JSON.stringify(e))));
+  const shots = [{ name: "thread folded", size: "130x36", path: "/state/T1/shots/a.png" }, { name: "dock", path: "/state/T1/shots/b.png" }];
+  first.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
+  first.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots });
+  // What thread.jsonl holds, read back by a new Ratchet.
+  const model = createModel();
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: ["src/tui"] }]);
+  model.loadThreads({ T1: saved });
+  model.openThread("T1");
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 130, height: 40 });
+  await settle(t);
+  const rows = () => t.captureCharFrame().split("\n");
+  const at = rows().findIndex((l) => l.includes("thread folded · 130x36"));
+  expect(at).toBeGreaterThan(rows().findIndex((l) => l.includes("Built it.")));
+  expect(rows()[at + 1]).toContain("dock");
+  expect(rows()[at + 1]).not.toContain("·");
+  await t.mockMouse.click(rows()[at]!.indexOf("thread folded"), at);
+  await settle(t);
+  await t.mockMouse.click(rows()[at + 1]!.indexOf("dock"), at + 1);
+  await settle(t);
+  expect(opened).toEqual(["/state/T1/shots/a.png", "/state/T1/shots/b.png"]);
+  t.renderer.destroy();
+});

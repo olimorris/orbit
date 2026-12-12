@@ -48,7 +48,7 @@ export type ThreadEvent =
    * What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. A spec draft also
    * names its owned paths and the checks the build must pass.
    */
-  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string; owned?: string[]; checks?: string[] }
+  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string; owned?: string[]; checks?: string[]; /** A build's screenshots, in the task's state folder. */ shots?: { name: string; size?: string; path: string }[] }
   /** One line a stage agent posted while it worked. */
   | { kind: "progress"; at: number; stage: Stage; role: StageRole; reviewer?: string; text: string };
 

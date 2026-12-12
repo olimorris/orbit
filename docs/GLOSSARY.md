@@ -144,6 +144,9 @@ A command typed after `/` in the chat's input, such as `/reload`. It goes to Rat
 **Image**:
 A picture pasted into the chat's input or a thread reply, shown as `[Image N]` and sent to the **Orchestrator** or **Spec agent** as an ACP `image` block with the message. An **Agent** that doesn't advertise image support is sent nothing.
 
+**Shot**:
+A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots`. It's a PNG from `bun run shot`, with a sidecar `.json` holding its name and size. Ratchet keeps them in the task's `shots/` folder, lists them in the **Thread** and the PR, and gives their paths to **Reviewers**.
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

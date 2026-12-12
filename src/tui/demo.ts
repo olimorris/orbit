@@ -105,7 +105,7 @@ export function loadDemo(m: Model) {
   past("T2", { id: "T2-spec-a", stage: "spec", from: "Spec agent", title: "T2 Owned-paths hook - approve the spec", ago: 38, answer: ["yes", "approved"], summary: "## What to build\nA PreToolUse hook that denies edits outside the owned paths.\n\nOwned paths you approve: src/guard/owned.ts" });
   move("T2", "build", 37);
   m.addThread("T2", { kind: "progress", stage: "build", role: "implement", at: at(12), text: "Running the tests" });
-  m.addThread("T2", { kind: "result", stage: "build", role: "implement", at: at(4), text: "Added the hook in `src/guard/owned.ts`. All tests pass." });
+  m.addThread("T2", { kind: "result", stage: "build", role: "implement", at: at(4), text: "Added the hook in `src/guard/owned.ts`. All tests pass.", shots: [{ name: "hook denies an edit", size: "130x36", path: "/demo/shots/denied.png" }, { name: "thread folded", size: "80x24", path: "/demo/shots/folded.png" }] });
   move("T2", "review", 3);
   m.addThread("T2", { kind: "say", from: "orchestrator", at: at(2), text: "Both reviewers are on T2 now. I'll tell you when they've both answered." });
   m.feed("T2", { kind: "tool", id: "r1", title: "Review by claude (opus)", status: "in_progress" });

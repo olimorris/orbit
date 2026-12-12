@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
+import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, AgentLine, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
@@ -11,6 +11,8 @@ import { timed } from "../log.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
+import { shotLabel } from "../tasks/shots.ts";
+import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, SWITCH_KEY, foldLead, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
@@ -44,6 +46,8 @@ export type ThreadItem =
   | { kind: "outcome"; text: string; at: number; dropped: boolean }
   /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
   | { kind: "result"; label: string; text: string; review?: ReviewShown }
+  /** One screenshot a build handed in. A click opens its PNG. */
+  | { kind: "shot"; label: string; path: string }
   | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string };
@@ -187,7 +191,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length } } : {}) });
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && /^Switched to \S+$/.test(e.text)) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
@@ -218,7 +222,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
-  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "spec" || kept(i));
+  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i));
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -654,7 +658,7 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string }) {
   );
 }
 
-function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean }) {
+function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean; onOpenUrl?: (url: string) => void }) {
   const task = () => props.model.state.tasks.find((t) => t.id === props.taskId);
   const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
@@ -717,6 +721,17 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
               </Show>
               <Show when={!r().review}><Md text={r().text} width={props.width} /></Show>
             </box>
+          );
+        }}
+      </Match>
+      <Match when={props.item.kind === "shot" && props.item}>
+        {(it) => {
+          const x = () => it() as { label: string; path: string };
+          // Styled like the PR link in the rail: underlined in the stage's colour, and a click opens it.
+          return (
+            <text fg={stageColour.build} attributes={TextAttributes.UNDERLINE} wrapMode="none" onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.stopPropagation(); (props.onOpenUrl ?? openInBrowser)(x().path); }}>
+              {"  " + clip(x().label, props.width - 2)}
+            </text>
           );
         }}
       </Match>
@@ -799,7 +814,7 @@ function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; 
 }
 
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
-export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[] }) {
+export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[]; onOpenUrl?: (url: string) => void }) {
   const items = createMemo(() => (props.items ? props.items() : threadItemsOf(props.model, props.taskId)));
   const hasSpec = createMemo(() => items().some((x) => x.kind === "spec"));
   const groups = createMemo(() => { const kinds = items().map((x) => x.kind); return speakerGroups(groupItems(kinds), kinds); }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
@@ -811,7 +826,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
         {(g) => (
           <Gutter at={g().items[0]!} items={items()} width={props.width}>
             {(width) => (
-              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} />}>
+              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} onOpenUrl={props.onOpenUrl} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
                 </box>
@@ -883,7 +898,7 @@ export const moreLine = (more: number, width: number) => clip(`↓ ${more} more 
  * (`Spec v2 · lines 31–52 of 118`), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
  * always there, blank at the bottom, so the body never moves when it fills.
  */
-export function ThreadScroll(props: { model: Model; taskId: string; width: number; visible: boolean; ref?: (el: ScrollBoxRenderable) => void }) {
+export function ThreadScroll(props: { model: Model; taskId: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; ref?: (el: ScrollBoxRenderable) => void }) {
   const items = createMemo(() => threadItemsOf(props.model, props.taskId));
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
@@ -910,7 +925,7 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
         }}
         flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}
       >
-        <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} />
+        <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} onOpenUrl={props.onOpenUrl} />
       </scrollbox>
       <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
     </box>
