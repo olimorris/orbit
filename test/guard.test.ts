@@ -146,3 +146,19 @@ test("a worker stays blocked in its worktree, with a URL or outside remote, in a
   });
   for (const v of [undefined, tmp + "/t", "/tmp", outside, "/tmp/ratchet-xyz-t1"]) withTmp(v, () => expect(worker("git push origin main", local)).toBeDefined());
 });
+
+test("in a scratch repo, commit messages and refspecs pass but outside paths, cd and GIT_ variables don't", () => {
+  const tmp = taskDir();
+  const repo = scratch(tmp, join(tmp, "t.origin.git"));
+  const outside = mkdtempSync("/tmp/not-ratchet-"); made.push(outside);
+  withTmp(tmp, () => {
+    for (const c of ['git commit -m "fix: thing"', "git push origin HEAD:main", "git push origin HEAD:refs/heads/feature/x", "git show main:README.md", "git add src/a.ts && git commit -m x"])
+      expect(worker(c, repo)).toBeUndefined();
+    for (const c of [
+      "cd /repo/wt && git commit -am x", "pushd /repo/wt; git commit -am x",
+      `git push ${outside} HEAD:refs/heads/foo`, "git push ../../elsewhere main", "git push ~/r main",
+      `git remote add x ${outside} && git push x main`, "git remote add x host:path && git push x main",
+      "GIT_DIR=/repo/wt/.git git commit -m x", "env GIT_WORK_TREE=/repo/wt git commit -m x",
+    ]) expect(worker(c, repo)).toBeDefined();
+  });
+});
