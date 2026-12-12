@@ -15,6 +15,7 @@ These go in either `config.json`. Your personal file wins.
 
 | Setting | Values | Default |
 | --- | --- | --- |
+| `autonomy` | `"hands-on"`, `"balanced"` or `"hands-off"`. See [Autonomy](#autonomy) | `"balanced"` |
 | `defaultAgent` | `"claude"` or `"codex"` | `"claude"` |
 | `orchestrator.agent` | `"claude"` or `"codex"` | `defaultAgent` |
 | `orchestrator.model` | A model the agent offers | The agent's own |
@@ -22,7 +23,7 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.instructions` | [Instructions](#instructions) | None |
 | `orchestrator.mcpServers` | A list of MCP servers | None |
 | `orchestrator.agentMcpServers` | `true` or `false` | `false` |
-| `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | `"roadmap"` |
+| `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
 | `workers.max` | How many tasks are worked on at once | `3` |
 | `budget.task` | Tokens | No limit |
@@ -72,7 +73,7 @@ Workers run the checks with Ratchet's `run_checks` tool, so those runs use the s
 
 `adr` is the folder your repo keeps its ADRs in, relative to the repo root. It's unset by default. With it set, the spec agent, the design step and the reviewers read the ADRs that bear on a task before they go against one. A task that goes against an ADR, or makes a decision that needs one, gets a new ADR in its spec and design, and the worker writes it. Reviewers ask for changes when a change goes against an ADR and adds no new one.
 
-`orchestrator.foundIssues` sets what the orchestrator does when an agent reports an issue outside its task. The default is `roadmap`. Any other value counts as `roadmap`.
+`orchestrator.foundIssues` sets what the orchestrator does when an agent reports an issue outside its task. Unset, the [autonomy](#autonomy) level sets it: `roadmap` at `balanced`. Any other value counts as `roadmap`.
 
 - `ask`: it asks you in a plan question, in the chat, whether to add the issue to the roadmap or make it a task. It does neither until you answer.
 - `roadmap`: it adds the issue to the roadmap with `update_roadmap` and tells you in a line. It creates no task.
@@ -86,7 +87,35 @@ Workers run the checks with Ratchet's `run_checks` tool, so those runs use the s
 
 The orchestrator can recreate a task that needs a fresh start (`recreate_task`). The copy starts from main, its worker can read the old branch with git, and tasks waiting on the old task wait on the copy. The copy keeps the old title and `after` unless the orchestrator gives new ones.
 
+## Autonomy
+
+`autonomy` says how involved you are. It fills every switch below that you left unset:
+
+| Switch | `hands-on` | `balanced` (default) | `hands-off` |
+| --- | --- | --- | --- |
+| `advance` on `spec` | `approve` | `approve` | `delegate` |
+| `advance` on `report` and `build` stages, research and design included | `approve` | `auto` | `auto` |
+| `advance` on `review` | `auto` | `auto` | `auto` |
+| `merge.maxRisk` | `none` | `none` | `low` |
+| `merge.protect` | None | None | `[".github/**", ".ratchet/**"]` |
+| `merge.maxLines` | No limit | No limit | `400` |
+| `merge.maxFiles` | No limit | No limit | `15` |
+| `merge.perRun` | `3` | `3` | `10` |
+| `orchestrator.foundIssues` | `ask` | `roadmap` | `task` |
+| `orchestrator.reviewNits` | `roadmap` | `roadmap` | `roadmap` |
+| `owned.autoWiden` | None | None | `["test/**", "README.md"]` |
+
+The other merge keys are the same at every level.
+
+A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
+
+`delegate` lets the orchestrator approve a spec for you. It can't yet, so for now the spec waits for you, as with `approve`.
+
+A value that isn't one of the three, in either file, stops Ratchet launching, and `ratchet doctor` says which file holds it.
+
 ## `workflow.yaml`
+
+The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of them.
 
 | Key | Values | Default |
 | --- | --- | --- |
@@ -106,7 +135,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on | `approve` |
+| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you, and for now it waits for you | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |
@@ -288,13 +317,13 @@ The keys:
 | --- | --- |
 | Every stage | `kind`, and `name`. The name defaults to the kind. It's unique, at most 20 lowercase letters, digits and dashes, starts with a letter and isn't `plan` |
 | Every stage but `merge` | `agent`, `model`, `effort`, `instructions` (`skills`, `rules`, `prompt`), `checks` and `advance` |
-| `spec` | Nothing more. `advance` defaults to `approve`, and to `auto` on every other kind |
+| `spec` | Nothing more. `advance` can also be `delegate`. It defaults to `approve`, and to `auto` on every other kind, at `balanced` [autonomy](#autonomy) |
 | `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Ratchet uses for its own files |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
 | `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `perRun`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
 
-`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
+`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, or `delegate` on `spec` only, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
 
 The order rules:
 

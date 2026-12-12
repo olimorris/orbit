@@ -30,13 +30,17 @@ export type MergeConfig = {
 export const DEFAULT_PER_RUN = 3;
 export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun: DEFAULT_PER_RUN, cooldown: 0, withoutChecks: false, checkRetries: 1 };
 
-/** Reads the `merge:` block. A bad value turns merging off, so a typo never lets Ratchet merge. */
-export function parseMerge(raw: unknown): MergeConfig {
-  if (raw === undefined || raw === null) return defaultMerge;
+/**
+ * Reads the `merge:` block. A key left unset is filled from base, the autonomy level's policy. A bad value turns merging
+ * off, so a typo never lets Ratchet merge.
+ */
+export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): MergeConfig {
+  if (raw === undefined || raw === null) return base;
   const bad = (problem: string): MergeConfig => ({ ...defaultMerge, maxRisk: "none", problem });
   if (typeof raw !== "object" || Array.isArray(raw)) return bad("merge: must be a block of settings");
   const m = raw as Record<string, unknown>;
-  const maxRisk = m.maxRisk ?? "none";
+  // A maxRisk written empty is "none", never the level's.
+  const maxRisk = m.maxRisk === undefined ? base.maxRisk : m.maxRisk ?? "none";
   if (maxRisk !== "none" && !RISKS.includes(maxRisk as Risk)) return bad(`merge.maxRisk must be none, low, medium or high, not ${JSON.stringify(maxRisk)}`);
   const count = (key: string, min: number): number | undefined | Error => {
     const v = m[key];
@@ -44,7 +48,7 @@ export function parseMerge(raw: unknown): MergeConfig {
     return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
   };
   const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), perRun = count("perRun", 1), checkRetries = count("checkRetries", 0);
-  const cooldown = m.cooldown === undefined ? 0 : m.cooldown;
+  const cooldown = m.cooldown === undefined ? base.cooldown : m.cooldown;
   for (const v of [maxLines, maxFiles, perRun, checkRetries]) if (v instanceof Error) return bad(v.message);
   if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
   const list = (key: string): string[] | undefined | Error => {
@@ -55,15 +59,16 @@ export function parseMerge(raw: unknown): MergeConfig {
   const protect = list("protect"), required = list("required");
   for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
   return {
+    ...base,
     maxRisk: maxRisk as MaxRisk,
-    protect: (protect as string[] | undefined) ?? [],
+    protect: (protect as string[] | undefined) ?? base.protect,
     ...(maxLines !== undefined ? { maxLines: maxLines as number } : {}),
     ...(maxFiles !== undefined ? { maxFiles: maxFiles as number } : {}),
-    perRun: (perRun as number | undefined) ?? DEFAULT_PER_RUN,
+    perRun: (perRun as number | undefined) ?? base.perRun,
     cooldown,
     ...(required ? { required: required as string[] } : {}),
-    withoutChecks: m.withoutChecks === true,
-    checkRetries: (checkRetries as number | undefined) ?? 1,
+    withoutChecks: m.withoutChecks === undefined ? base.withoutChecks : m.withoutChecks === true,
+    checkRetries: (checkRetries as number | undefined) ?? base.checkRetries,
   };
 }
 

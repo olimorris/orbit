@@ -1,4 +1,5 @@
 import type { MergeConfig } from "../merge/gate.ts";
+import type { Advance } from "./autonomy.ts";
 import type { AgentRef } from "./workflow.ts";
 
 /** The lifecycle as an ordered stage list, and the rules a written one must follow (ADR 0022). */
@@ -6,7 +7,7 @@ export const stageKinds = ["spec", "report", "build", "review", "merge"] as cons
 export type StageKind = (typeof stageKinds)[number];
 
 /** What every stage but merge takes. */
-type Runs = { name: string; instructions?: string; checks: string[]; advance: "auto" | "approve" };
+type Runs = { name: string; instructions?: string; checks: string[]; advance: Advance };
 export type Stage =
   | (Runs & AgentRef & { kind: "spec" | "report" })
   /** escalate: the agent that runs the fix rounds once checks or a review have failed. */
@@ -70,8 +71,9 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
       broke(label, `a report stage can't be named ${name}: Ratchet keeps its own ${name}.md for each task.`);
     const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
-    if (keysOf[kind].includes("advance") && !unset(s.advance) && s.advance !== "auto" && s.advance !== "approve")
-      broke(label, "advance must be auto or approve.");
+    const advances: unknown[] = kind === "spec" ? ["auto", "approve", "delegate"] : ["auto", "approve"];
+    if (keysOf[kind].includes("advance") && !unset(s.advance) && !advances.includes(s.advance))
+      broke(label, kind === "spec" ? "advance must be auto, approve or delegate." : "advance must be auto or approve.");
   }
 
   const ofKind = (kind: StageKind) => stages.filter((s) => s.kind === kind);

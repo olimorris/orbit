@@ -275,6 +275,13 @@ for (const advance of ["approve", "auto"] as const) {
   });
 }
 
+test("with advance: delegate, a spec waits for you as with approve", async () => {
+  const h = harness(await tempRepo(), specSays(specMarkdown(["src/a.ts"]), { write: ["src/a.ts"] }), 3, undefined, { advance: "delegate" });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.cards.length > 0);
+  expect((await h.store.load("T1"))?.stage).toBe("spec");
+});
+
 test("a spec draft that fails its checks never reaches the thread", async () => {
   const repo = await tempRepo();
   const h = harness(repo, specSays(specMarkdown(["src/a.ts"]), { write: [] }), 3, undefined, { advance: "approve", checks: ["false"] });
