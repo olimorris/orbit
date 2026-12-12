@@ -118,6 +118,10 @@ What the agent says in its reply is never read as a result.
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
 
+At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
+
+A held PR at `hands-off` is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
+
 Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Ratchet couldn't see begin or end.
 
 ## How Ratchet waits

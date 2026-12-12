@@ -6,6 +6,7 @@ import type { Stage } from "../tui/theme.ts";
 import type { Forge } from "../merge/forge.ts";
 import { heldText } from "../merge/gate.ts";
 import { parseWaivers } from "./spec.ts";
+import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import type { GateEvidence, Task, TaskStore } from "./store.ts";
 
@@ -73,6 +74,12 @@ export function movesText(task: Task): string {
   return ` Moves: ${moves.join(", ") || "none"}. Send-backs left: ${sendBacksLeft}.`;
 }
 
+/**
+ * What the orchestrator is told when a stopped task comes to it first, at hands-off (ADR 0024). The routine test is the
+ * ADR's. A task it neither moves nor asks about goes to the user as the card it would have been.
+ */
+export const DECIDES = `This one comes to you first, and you decide it for the user. It's routine when a move you have answers it, the answer stays inside the approved spec and brief, and it can be undone before merge. Then make the move. If it isn't routine, call ask_user. If you do neither, it goes to the user.`;
+
 type Deps = {
   repo: string;
   store: TaskStore;
@@ -80,7 +87,13 @@ type Deps = {
   forge: Forge;
   /** Frees what a finished task holds: its sessions, worker slot and worktree. */
   cleanUp: (task: Task) => Promise<unknown>;
+  /** The autonomy level now, read each time. Unset, balanced. */
+  level?: () => Autonomy;
 };
+
+/** A stopped task the orchestrator has first: where it stopped, and the card it gets if the orchestrator's turn leaves it there. */
+type Handed = { token: string; stage: Stage; status: Task["status"]; post: () => void };
+let handing = 0;
 
 type Waiter = { id: string; test: (t: Task) => boolean; resolve: (t: Task) => void };
 
@@ -94,6 +107,8 @@ export class Moves {
   /** Set by park(): a task saved as working from then on is marked parked too. */
   private parkedAll = false;
   private waiters = new Set<Waiter>();
+  /** The stopped tasks the orchestrator has first, at hands-off, by task. */
+  private handed = new Map<string, Handed>();
   /** Copies a lifecycle switch left behind. */
   private stale = new WeakSet<Task>();
 
@@ -166,24 +181,61 @@ export class Moves {
    * whose note was already told is only saved. quiet saves it and tells nobody, as while Ratchet closes.
    * Returns whether it was told.
    */
-  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean } = {}): Promise<boolean> {
+  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean; final?: boolean } = {}): Promise<boolean> {
     const again = task.note === note && task.status === "blocked";
     const unchanged = this.announced.get(task.id) === note;
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     await this.update(task, { status: "blocked", note });
     if (unchanged || o.quiet) return false;
-    this.blockedCard(task, again);
-    this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
-    this.d.on.update?.(`${task.id} is blocked at ${task.stage}: ${note}`, o.wake ?? true, task.id);
+    const post = () => {
+      this.blockedCard(task, again);
+      this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
+    };
+    this.stopped(task, post, `${task.id} is blocked at ${task.stage}: ${note}`, o.wake ?? true, o.final);
     return true;
+  }
+
+  /**
+   * A task stopped: its card goes up and the orchestrator hears. At hands-off the orchestrator has it first instead, when
+   * some move can clear it (final says none can). The card is kept for if its turn leaves the task where it was.
+   */
+  private stopped(task: Task, post: () => void, news: string, wake: boolean, final = false) {
+    if (this.level() !== "hands-off" || final || !allows(task, "send_back")) {
+      post();
+      this.d.on.update?.(news, wake, task.id);
+      return;
+    }
+    const token = `${Date.now().toString(36)}${(handing++).toString(36)}`;
+    this.handed.set(task.id, { token, stage: task.stage, status: task.status, post });
+    log("engine", "handed_to_orchestrator", { stage: task.stage, status: task.status }, task.id);
+    this.d.on.delegated?.(task.id, true);
+    this.d.on.update?.(`${news}\n\n${DECIDES}`, wake, task.id, undefined, token);
+  }
+
+  private level = (): Autonomy => this.d.level?.() ?? "balanced";
+
+  /**
+   * The orchestrator's turn ended: each stopped task it was handed that is still stopped where it was, with no open
+   * question, gets the card it would have had, as Now. A task it moved on, dropped or asked about gets none.
+   */
+  async handBack(told: { id: string; stopped: string }[]) {
+    for (const { id, stopped } of told) {
+      const held = this.handed.get(id);
+      if (!held || held.token !== stopped) continue;
+      this.handed.delete(id);
+      this.d.on.delegated?.(id, false);
+      const task = await this.d.store.load(id);
+      if (!task || task.stage !== held.stage || task.status !== held.status || task.question) continue;
+      log("engine", "handed_back", { stage: task.stage, status: task.status }, id);
+      held.post();
+    }
   }
 
   /** Needs you: the task waits at stage for you to open its PR anyway or stop it. news is what the orchestrator hears. */
   async needsYou(task: Task, stage: Stage, title: string, summary: string, news: string) {
     await this.update(task, { stage, status: "needs-you", note: title });
-    this.reviewCard(task, stage, title, summary);
-    this.d.on.update?.(news, true, task.id);
+    this.stopped(task, () => this.reviewCard(task, stage, title, summary), news, true);
   }
 
   /** A stage passed and its advance is approve: the task waits for you with its result. */
@@ -318,8 +370,9 @@ export class Moves {
   }
 
   private heldCard(task: Task, text: string) {
+    // At hands-off it waits in Needs you, with no signal while other work runs.
     this.card("merge", task, { stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"] });
+      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"], ...(this.level() === "hands-off" ? { waits: true } : {}) });
   }
 
   /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */

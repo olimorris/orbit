@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import type { Autonomy } from "../config/autonomy.ts";
 import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { guardSettings, isOwned } from "../guard/owned.ts";
@@ -34,7 +35,8 @@ import type { LiveEvent, LiveSession, ReviewFlow, SpecFlow, StageSession, StageS
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
-export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions };
+/** waits: it joins Needs you with no signal while other work runs (a held PR at hands-off). */
+export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions; waits?: boolean };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 /** An ask_user call's question with its options lettered a), b), c) under it. Throws on one with too little to ask. */
 function questionText(question: string, options: string[]): string {
@@ -66,9 +68,12 @@ export type Listener = {
    * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
    * the task the news is about, so the orchestrator's answer can go in that task's thread. hold names the spec hold the
-   * news hands over, so the turn that hears it hands back only that hold.
+   * news hands over, so the turn that hears it hands back only that hold. stopped names a stopped task handed to the
+   * orchestrator first, so the turn that hears it posts the card if the task is still stopped.
    */
-  update?(text: string, wake?: boolean, taskId?: string, hold?: string): void;
+  update?(text: string, wake?: boolean, taskId?: string, hold?: string, stopped?: string): void;
+  /** At hands-off, the orchestrator has a stopped task first (on) until its turn ends (off). The task isn't in Needs you meanwhile. */
+  delegated?(taskId: string, on: boolean): void;
 };
 export type StartAgent = (opts: SessionOptions) => Promise<AgentSession>;
 
@@ -128,6 +133,10 @@ const checkText = (r: CheckResult) => `\`${r.cmd}\` ${r.ok ? "passed" : "failed"
 
 /** A task or the run hit its token budget. */
 export class BudgetError extends Error {}
+/** worktreeSetup failed. */
+export class SetupError extends Error {}
+/** An error no move can clear, so the task's card goes to you at once at every level: a spent budget, a usage limit, a failed worktreeSetup. */
+const unclearable = (e: unknown) => e instanceof BudgetError || e instanceof SetupError || limitOf(e) !== undefined;
 
 export { MAX_ROUNDS };
 
@@ -238,6 +247,8 @@ export class Engine {
   readonly stages = new Stages();
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
   readonly moves: Moves;
+  /** The autonomy level now. The runtime reads the config each time. Unset, balanced. */
+  autonomy: () => Autonomy = () => "balanced";
 
   constructor(
     private repo: string,
@@ -256,7 +267,7 @@ export class Engine {
     readonly reload: Reload = new Reload(),
   ) {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS);
-    this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t) });
+    this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
     this.rebases = new Rebase({
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),
@@ -682,7 +693,7 @@ export class Engine {
         }
         const deps = (task.after ?? []).map((d) => byId.get(d));
         const over = this.overTask(task, budget.task);
-        if (over) { await this.blocked(task, over); continue; }
+        if (over) { await this.blocked(task, over, true); continue; }
         const dropped = deps.find((d) => !d || d.status === "dropped");
         if (dropped) {
           await this.blocked(task, `${dropped?.id ?? "A task it builds on"} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`);
@@ -1169,7 +1180,7 @@ export class Engine {
       logError("engine", "spec_failed", e, task.id);
       if (await this.pastSpec(task.id)) return;
       if (reply !== undefined) this.unfinished.set(task.id, { reply, images });
-      await this.blocked(task, String(e instanceof Error ? e.message : e));
+      await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
     } finally { checked?.(true); end(); }
   }
 
@@ -1850,7 +1861,7 @@ export class Engine {
     const failures: string[] = [];
     const vars: HookVars = { task: task.id, title: task.title, branch: task.branch };
     await runHooks(task.worktree, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], vars, (text) => failures.push(text));
-    if (failures.length) throw new Error(failures.join("\n\n"));
+    if (failures.length) throw new SetupError(failures.join("\n\n"));
     await this.store.write(task.id, SETUP, "");
   }
 
@@ -2030,11 +2041,14 @@ export class Engine {
     if (e instanceof Paused) { log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
-    await this.blocked(task, String(e instanceof Error ? e.message : e));
+    await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
   }
 
+  /** The orchestrator's turn ended: each stopped task it was handed that's still stopped gets its card. */
+  stoppedTurnEnded(told: { id: string; stopped: string }[]) { return this.moves.handBack(told); }
+
   /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
-  private async blocked(task: Task, note: string) {
+  private async blocked(task: Task, note: string, final = false) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     const rebasing = this.rebasingBuild.delete(task.id);
     if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Ratchet is closing"))) return;
@@ -2055,12 +2069,13 @@ export class Engine {
       const tries = this.retries.get(task.id)?.tries ?? 0;
       if (tries < waits.length) return this.retryLater(task, outside, note, tries + 1, waits);
       note += `\n\nRatchet tried again ${tries} times before blocking.`;
+      final = true;
     }
     this.forgetRetries(task.id);
     this.release(task.id);
     this.forgetStep(task.id);
     // While closing there's nobody to tell. The next Ratchet puts the card back.
-    if (await this.moves.block(task, note, { quiet: this.reload.closing })) void this.hook("taskBlocked", task);
+    if (await this.moves.block(task, note, { quiet: this.reload.closing, final })) void this.hook("taskBlocked", task);
   }
 
   /**

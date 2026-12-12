@@ -9,6 +9,8 @@ import type { LifecycleChoice } from "./stages.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
+/** A message waiting on you. waits: it's in Needs you with no signal while other work runs (a held PR at hands-off). */
+export type Waiting = Message & { waits?: boolean };
 
 /** A slash command / offers in the chat's input: Ratchet's own, or one of the orchestrator agent's. */
 export type SlashCommand = { name: string; desc: string };
@@ -69,6 +71,8 @@ export type State = {
   context?: number;
   /** ratchet halt is on: nothing starts or merges. */
   halted: boolean;
+  /** Tasks the orchestrator has first, at hands-off: stopped, but not yet yours, so not in Needs you. Not saved. */
+  delegated: string[];
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
   /** Ratchet is handing over to a new one. Not saved. */
@@ -169,11 +173,12 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
-  const waiting = () => state.messages.filter((x) => !x.answer).sort((a, b) => a.at - b.at);
+  const waiting = (): Waiting[] => state.messages.filter((x) => !x.answer).sort((a, b) => a.at - b.at);
+
   /** The tasks waiting on you: the count in the header. */
   const waitingTasks = () => [...new Set(waiting().map((x) => x.taskId))];
   /**
@@ -184,7 +189,7 @@ export function createModel(init: Partial<State> = {}) {
     // Tasks with an open message, then tasks whose status says they need you, so a blocked task never sits under Running.
     const asks = waitingTasks();
     const paused = (t: Task) => t.status === "blocked" && !!t.halted;
-    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !paused(t) && !asks.includes(t.id)).map((t) => t.id)];
+    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !paused(t) && !asks.includes(t.id) && !state.delegated.includes(t.id)).map((t) => t.id)];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
     return {
       waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
@@ -292,6 +297,11 @@ export function createModel(init: Partial<State> = {}) {
     setTokens(n: number) { set("tokens", n); },
     setContext(percent: number) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
+    /** At hands-off the orchestrator has a stopped task first (on), until its turn ends (off). */
+    delegate(taskId: string, on: boolean) {
+      if (on === state.delegated.includes(taskId)) return;
+      set("delegated", (ids) => (on ? [...ids, taskId] : ids.filter((id) => id !== taskId)));
+    },
     /** The run's tokens and budget, for the header. */
     setRun(tokens: number, budget?: number) { set("run", { tokens, ...(budget ? { budget } : {}) }); },
     setReloading(b: boolean) { set("reloading", b); },
