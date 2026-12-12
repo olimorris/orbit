@@ -46,6 +46,8 @@ type Setup = {
   main?: () => "pass" | "fail";
   view?: (pr: string) => Partial<PrView>;
   unconflict?: (task: Task) => Promise<string | undefined>;
+  /** The PR's body as the forge reads it, edited since it opened. */
+  prBody?: string;
 };
 
 /** The workflow as loaded, built by hand. */
@@ -73,6 +75,7 @@ async function setup(o: Setup = {}) {
   const forge: Forge = {
     open: async (_c, _b, _t, body) => { calls.opened++; calls.bodies.push(body); return PR; },
     describe: async (_c, _pr, body) => { calls.described.push(body); return undefined; },
+    body: async () => o.prBody ?? "",
     view: async (_c, pr) => ({ state: calls.merged.includes(pr) ? "MERGED" : "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }], ...o.view?.(pr) }),
     required: async () => ["ci"],
     merge: async (_c, pr) => { calls.merged.push(pr); return undefined; },
@@ -373,6 +376,25 @@ test("an updated PR gets its body again, with the shots", async () => {
   await h.stage.run(h.task);
   expect(h.calls.opened).toBe(0);
   expect(h.calls.described[0]).toContain("## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/");
+});
+
+test("an updated PR replaces only its Screenshots section, so a hand-edited body survives", async () => {
+  const edited = "My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![old](https://example.com/old.png)\n\n## Test plan\nAlso keep this.";
+  const h = await setup({ prBody: edited });
+  await handedShots(h);
+  await h.stage.run(h.task);
+  expect(h.calls.opened).toBe(0);
+  const sent = h.calls.described[0]!;
+  expect(sent).toStartWith("My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/");
+  expect(sent).toEndWith("\n\n## Test plan\nAlso keep this.");
+  expect(sent).not.toContain("old.png");
+});
+
+test("an updated PR with no Screenshots section gets one added to the end of its edited body", async () => {
+  const h = await setup({ prBody: "Edited by hand." });
+  await handedShots(h);
+  await h.stage.run(h.task);
+  expect(h.calls.described[0]).toStartWith("Edited by hand.\n\n## Screenshots\n\n![thread folded");
 });
 
 test("when the shots fail to push, the PR still opens and its body lists the names", async () => {

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { testRender as render } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
+import { restarter } from "../src/tui/run.tsx";
+import { RESTART_EXIT } from "../src/reload.ts";
 import { RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
 import { createModel } from "../src/tui/model.ts";
 
@@ -99,4 +101,40 @@ test("a restored draft sends its images and long pastes", async () => {
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent).toEqual([{ text: "see [Image 1] and l1\nl2\nl3", images: [{ data: "ZGF0YQ", mimeType: "image/png" }] }]);
+});
+
+test("a committed /restart saves the draft typed while it waited, then exits with RESTART_EXIT", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "ratchet-restart-"));
+  const done = Promise.withResolvers<boolean>();
+  let typed: Draft | undefined;
+  const calls: string[] = [];
+  const exits: number[] = [];
+  const restart = restarter({
+    demo: false, notice: () => {}, isReloading: () => false,
+    rt: { restart: () => ({ waitingFor: 1, done: done.promise }), cancelRestart: () => false },
+    saveDraft: () => { calls.push("save"); saveDraft(repo, typed); },
+    quit: async (code) => { calls.push("quit"); exits.push(code); },
+  });
+  const pending = restart(false);
+  // Typed while the restart waited.
+  typed = { text: "half a thought", cursor: 14, images: [], longPastes: [] };
+  expect(exits).toEqual([]);
+  done.resolve(true);
+  await pending;
+  expect(exits).toEqual([RESTART_EXIT]);
+  expect(calls).toEqual(["save", "quit"]);
+  expect(takeDraft(repo)?.text).toBe("half a thought");
+});
+
+test("a cancelled /restart wait neither saves the draft nor exits", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "ratchet-restart-"));
+  const exits: number[] = [];
+  const restart = restarter({
+    demo: false, notice: () => {}, isReloading: () => false,
+    rt: { restart: () => ({ waitingFor: 0, done: Promise.resolve(false) }), cancelRestart: () => true },
+    saveDraft: () => { throw new Error("saved"); },
+    quit: async (code) => { exits.push(code); },
+  });
+  await restart(false);
+  expect(exits).toEqual([]);
 });

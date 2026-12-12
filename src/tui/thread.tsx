@@ -1,7 +1,7 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, AgentLine, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
-import { TOOLS_SHOWN, clock } from "./tools.ts";
+import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
@@ -15,7 +15,7 @@ import { shotLabel } from "../tasks/shots.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, SWITCH_KEY, foldLead, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -782,29 +782,64 @@ const voiceName: Record<Voice, string> = { you: "YOU", orchestrator: "ORCHESTRAT
 const voiceColour = (v: Voice) => (v === "you" ? stageColour.spec : v === "orchestrator" ? stageColour.review : stageColour.build);
 const voiceOf = (k: string): Voice | undefined => (k === "you" || k === "orchestrator" || k === "worker" ? k : undefined);
 
-/** Item groups, with a run of one speaker's conversation items merged into one group that carries its speaker. */
-export function speakerGroups(groups: { activity: boolean; items: number[] }[], kinds: string[] = []): { activity: boolean; items: number[]; voice?: Voice }[] {
-  const out: { activity: boolean; items: number[]; voice?: Voice }[] = [];
+/**
+ * Item groups, with a run of one speaker's conversation items merged into one group that carries its speaker. The
+ * "new" marker doesn't end a run: what follows it is its own group, since it has the unread bar, but `continued`
+ * marks it so the run keeps its one heading.
+ */
+export function speakerGroups(groups: { activity: boolean; items: number[] }[], kinds: string[] = []): { activity: boolean; items: number[]; voice?: Voice; continued?: boolean }[] {
+  const out: { activity: boolean; items: number[]; voice?: Voice; continued?: boolean }[] = [];
+  const end = (g: { items: number[] } | undefined) => g?.items[g.items.length - 1];
   for (const g of groups) {
     const voice = g.activity ? undefined : voiceOf(kinds[g.items[0]!] ?? "");
     const last = out[out.length - 1];
-    if (voice && last?.voice === voice && last.items[last.items.length - 1] === g.items[0]! - 1) last.items.push(...g.items);
+    const marker = last && !last.activity && !last.voice && last.items.length === 1 && kinds[last.items[0]!] === "new";
+    const before = marker ? out[out.length - 2] : undefined;
+    if (voice && last?.voice === voice && end(last) === g.items[0]! - 1) last.items.push(...g.items);
+    else if (voice && marker && before?.voice === voice && end(before) === last.items[0]! - 1 && last.items[0] === g.items[0]! - 1) out.push({ ...g, voice, continued: true });
     else out.push({ ...g, voice });
   }
   return out;
 }
 
+/** Inline Markdown as the chat draws it: the marks are concealed. */
+const concealed = (text: string) => text.replace(/(\*\*|__|~~|`|\*|_)(?=\S)([^\n]*?\S)\1/g, "$2").replace(/^(\s*)#{1,6}\s+/gm, "$1");
+
+/**
+ * The rows a lead takes drawn as Markdown, as the expanded lead shows it: marks concealed, each source line kept and
+ * wrapped, a blank row between blocks, and a code block's lines as the chat draws them.
+ */
+export function mdRows(lead: string, width: number): string[] {
+  const out: string[] = [];
+  for (const b of mdBlocks(lead)) {
+    if (out.length) out.push("");
+    if (b.kind === "code") {
+      const { rows, more } = codeRows(b.lines, width - 2);
+      out.push(...rows.map((r) => "│ " + r), ...(more ? ["│ … " + more + " more lines"] : []));
+    } else out.push(...wrapAll(concealed(b.text.replace(/^(\s*\n)+/, "")), width));
+  }
+  while (out.length && !out.at(-1)) out.pop();
+  return out;
+}
+
+/** A lead folded: its first lines, and how many more rows the expanded Markdown lead shows, so "+ N more lines" matches what x reveals. */
+export function foldedLead(lead: string, width: number, foldable = true): { lines: string[]; hidden: number } {
+  const rows = mdRows(lead, width).length;
+  const plain = foldLead(lead, width, foldable);
+  return foldable && rows > LEAD_LINES ? { lines: wrapAll(lead, width).slice(0, LEAD_LINES), hidden: rows - LEAD_LINES } : { lines: plain.lines, hidden: 0 };
+}
+
 /** A run of one speaker's conversation in a thread: the chat's heading, then its lines as the chat draws them. */
-function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; model: Model; width: number; first: boolean }) {
+function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; model: Model; width: number; first: boolean; continued?: boolean }) {
   return (
     <>
-      <SectionLine name={voiceName[props.voice]} fg={voiceColour(props.voice)} parts={[]} width={props.width} first={props.first} />
+      <Show when={!props.continued}><SectionLine name={voiceName[props.voice]} fg={voiceColour(props.voice)} parts={[]} width={props.width} first={props.first} /></Show>
       <Index each={props.at}>
         {(i, n) => {
           const it = () => props.items[i()] as { text: string };
           return (
-            <Show when={props.voice === "you"} fallback={<AgentLine text={it().text} width={props.width} marginTop={n > 0 ? 1 : 0} streaming={i() === props.items.length - 1 && props.model.state.busy} />}>
-              <YouLine text={it().text} marginTop={n > 0 ? 1 : 0} />
+            <Show when={props.voice === "you"} fallback={<AgentLine text={it().text} width={props.width} marginTop={n > 0 || props.continued ? 1 : 0} streaming={i() === props.items.length - 1 && props.model.state.busy} />}>
+              <YouLine text={it().text} marginTop={n > 0 || props.continued ? 1 : 0} />
             </Show>
           );
         }}
@@ -831,7 +866,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
                 </box>
               </Show>}>
-                {(v) => <Conversation voice={v()} items={items()} at={g().items} model={props.model} width={width} first={g().items[0] === 0} />}
+                {(v) => <Conversation voice={v()} items={items()} at={g().items} model={props.model} width={width} first={g().items[0] === 0} continued={g().continued} />}
               </Show>
             )}
           </Gutter>
@@ -985,7 +1020,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
             </text>
             <Show when={d().lead}>
               {(l) => {
-                const fold = () => foldLead(l(), props.width - 2, d().foldable !== false);
+                const fold = () => foldedLead(l(), props.width - 2, d().foldable !== false);
                 return (
                   <Show when={fold().hidden} fallback={<Md text={l()} width={props.width - 2} />}>
                     <Show when={!props.expanded} fallback={<><Md text={l()} width={props.width - 2} /><text fg={colour.dim} wrapMode="none">{clip("x fold", props.width - 2)}</text></>}>
@@ -1033,14 +1068,17 @@ function FoldedDock(props: { dock: DockView; task: Task; message?: Message; auto
     }
     const k = text(keys);
     const full = head + (k ? " · " + k : "");
-    return { mk, shown: clip(full, room), head, k };
+    const shown = clip(full, room);
+    // The `…` of an ask cut short isn't part of its bold.
+    const askCut = shown !== full && shown.length <= head.length && shown.endsWith("…");
+    return { mk, shown, head, k, askCut };
   };
   return (
     <box flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={props.bar} paddingLeft={1}>
       <text fg={colour.dim} wrapMode="none">
         <span style={{ fg: props.bar }}>{line().shown.slice(0, 1)}</span>
-        <span style={{ fg: colour.text, bold: true }}>{line().shown.slice(1, line().head.length)}</span>
-        {line().shown.slice(line().head.length)}
+        <span style={{ fg: colour.text, bold: true }}>{line().askCut ? line().shown.slice(1, -1) : line().shown.slice(1, line().head.length)}</span>
+        {line().askCut ? "…" : line().shown.slice(line().head.length)}
       </text>
     </box>
   );

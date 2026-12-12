@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { configReport } from "../src/commands/config.ts";
 import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
 import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import * as gitModule from "../src/tasks/git.ts";
 
 // Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
 setDefaultTimeout(30_000);
@@ -97,6 +98,9 @@ const offline: Exec = async (cmd, cwd) => {
 
 test("doctor warns when GitHub's required checks can't be read, and says what the gate does", async () => {
   const dir = await repo();
+  // Inside a worker's task temp folder the insteadOf rewrite makes origin a local path there, which doctor takes for a
+  // live-test scratch repo and skips this check for. This test is about a GitHub origin, so it isn't one.
+  const scratch = spyOn(gitModule, "scratchOrigin").mockResolvedValue(false);
   // origin's default branch is trunk, while the checkout is on another.
   const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
   await $`git init -q --bare -b trunk`.cwd(bare).quiet();
@@ -115,6 +119,7 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   expect(await find(["ci"])).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: low\n  required: [ci]\n")).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: none\n")).toBeUndefined();
+  scratch.mockRestore();
 });
 
 test("doctor fails without an origin on GitHub, and says how to fix it", async () => {

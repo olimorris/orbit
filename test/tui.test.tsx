@@ -3770,3 +3770,90 @@ test("a build's screenshots are lines under its summary, a click opens the PNG, 
   expect(opened).toEqual(["/state/T1/shots/a.png", "/state/T1/shots/b.png"]);
   t.renderer.destroy();
 });
+
+test("a folded dock's … is not bold when the ask is cut, and the ask's own words are", async () => {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ ...base, status: "blocked", failure: { cmd: "bun test", lines: ["boom"] } } as never);
+  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 40 });
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  const row = t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("blocked")))!;
+  const cut = row.spans.find((s) => s.text.includes("…"))!;
+  expect(cut.text).toBe("…");
+  expect(cut.attributes & 1).toBe(0);
+  const ask = row.spans.find((s) => s.text.includes("blocked"))!;
+  expect(ask.attributes & 1).toBe(1);
+  t.renderer.destroy();
+});
+
+test("opening another thread folds the lead again when you come back", async () => {
+  const t = await blockedLead(100);
+  t.model.upsertTask({ id: "T4", title: "Other", stage: "build", step: "build", status: "blocked", owned: [], note: LONG_NOTE });
+  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Ratchet", title: "T4 Other - blocked", summary: "x" });
+  await t.press("x");
+  expect(t.model.state.leadOpen).toBe("T3-blocked-a");
+  t.model.openThread("T4");
+  expect(t.model.state.leadOpen).toBeUndefined();
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("x expand");
+  expect(t.captureCharFrame()).not.toContain("x fold");
+  t.renderer.destroy();
+});
+
+test("+ N more lines counts the rows the expanded Markdown lead shows, not plain wrapped text", async () => {
+  const { mdRows, foldedLead } = await import("../src/tui/thread.tsx");
+  const { wrapAll } = await import("../src/tui/dock.ts");
+  // A code block's fences aren't drawn, so Markdown takes fewer rows than the plain lines.
+  const lead = "The **worker** stopped because\nthe build fails in a way it\ncannot fix alone, so it\nneeds a `decision` from you.\n\n```\nbun test\nfailed: 2\n```\n\nBefore it goes on.";
+  const width = 78;
+  expect(wrapAll(lead, width).length).toBeGreaterThan(mdRows(lead, width).length);
+  expect(foldedLead(lead, width).hidden).toBe(mdRows(lead, width).length - 3);
+
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
+  model.message({ id: "T3-note-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - needs a look", summary: lead });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: width + 2, height: 40 });
+  await settle(t);
+  const rows = () => t.captureCharFrame().split("\n").map((l) => l.trimEnd());
+  const hint = rows().find((l) => l.includes("more lines · x expand"));
+  expect(hint).toBeDefined();
+  const n = Number(/\+ (\d+) more lines/.exec(hint!)![1]);
+  t.mockInput.pressKey("x");
+  await settle(t);
+  const after = rows();
+  const start = after.findLastIndex((l) => l.includes("The worker stopped"));
+  const end = after.findIndex((l) => l.includes("x fold"));
+  expect(start).toBeGreaterThan(-1);
+  expect(end - start).toBe(3 + n);
+  t.renderer.destroy();
+});
+
+test("a speaker's run keeps one heading across the unread marker, and the lines after it keep their bar", async () => {
+  const { speakerGroups } = await import("../src/tui/thread.tsx");
+  const kinds = ["move", "orchestrator", "new", "orchestrator", "you"];
+  const groups = speakerGroups([{ activity: true, items: [0] }, { activity: false, items: [1] }, { activity: false, items: [2] }, { activity: false, items: [3] }, { activity: false, items: [4] }], kinds);
+  expect(groups.filter((g) => g.voice === "orchestrator").map((g) => !!g.continued)).toEqual([false, true]);
+  expect(groups.filter((g) => g.voice === "you").map((g) => !!g.continued)).toEqual([false]);
+
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
+  model.addThread("T3", { kind: "move", stage: "build", text: "Moved to build", at: 1 });
+  model.addThread("T3", { kind: "say", at: 2, from: "orchestrator", text: "Seen before." });
+  model.addThread("T3", { kind: "say", at: 3, from: "orchestrator", text: "Unread after." });
+  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - PR held for you", summary: "held" });
+  // The thread was last open after the first line.
+  model.loadSeen({ T3: 2 });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: 100, height: 40 });
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("Seen before.");
+  expect(f).toContain("Unread after.");
+  expect(f.match(/ORCHESTRATOR/g)).toHaveLength(1);
+  t.renderer.destroy();
+});

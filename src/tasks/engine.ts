@@ -277,7 +277,9 @@ export class Engine {
     readonly reload: Reload = new Reload(),
   ) {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS);
-    this.moves = new Moves({ repo, store, on, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
+    // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Ratchet is quitting.
+    const forgetSeats = (t: Task) => { if (t.status === "done" || t.status === "dropped") store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; }); };
+    this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetSeats(t); on.task(t); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
     this.rebases = new Rebase({
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),
@@ -2172,7 +2174,7 @@ export class Engine {
     if (!live.length) for (const t of await this.store.list()) {
       const kept: Record<string, SeatRecord> = {};
       for (const [label, seat] of Object.entries(this.store.state(t.id).seats ?? {})) {
-        if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...(seat.turn || seat.cutOff ? { cutOff: true } : {}) };
+        if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...((seat.turn || seat.cutOff) && t.status === "working" ? { cutOff: true } : {}) };
       }
       if (Object.keys(kept).length) this.resumable.set(t.id, new Map(Object.entries(kept)));
       this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
@@ -2942,6 +2944,8 @@ export class Engine {
     await this.mergeStage.idle();
     // Hooks the merge queued.
     await this.reload.idle("hook");
+    // Tasks stopped at their next prompt, by a drain or by this handover. The next engine carries them on, so a later undrain() mustn't.
+    this.paused.clear();
   }
 
   /**
@@ -2950,6 +2954,7 @@ export class Engine {
    */
   drain(): Promise<void> {
     this.unwatch();
+    this.paused.clear();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     return this.reload.drain();
   }

@@ -899,6 +899,8 @@ export async function startRuntime(opts: {
     },
     /** True while a restart waits for running turns to end. */
     get restarting() { return !!restarting; },
+    /** True once a restart is past cancelling: every turn has ended and it's parking. */
+    get restartCommitted() { return !!restarting?.committed; },
     /**
      * Asks for a restart in full. From now on no task, session or prompt starts, and running turns finish. Resolves
      * `done` to true once every turn has ended, tasks are parked and the chat has said so: the caller exits with

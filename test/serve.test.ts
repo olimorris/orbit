@@ -401,3 +401,30 @@ test("ratchet restart --cancel ends the wait, and a task that stopped at its nex
   g.ends[1]!();
   await until(() => s.runtime.model.state.tasks.every((t) => t.status === "needs-you"));
 });
+
+test("ratchet reload while a restart waits refuses, and ratchet restart --cancel after it committed says it's too late", async () => {
+  const g = gated();
+  const { dir, s } = await start(g.agent);
+  await task(s);
+  await until(() => g.ends.length === 1);
+  await remote(dir, "restart", []);
+  const r = await remote(dir, "reload", []);
+  expect(r.out).toContain("waiting to restart, so it won't reload");
+  expect(r.out).not.toContain("Reloading.");
+  expect(r.code).not.toBe(0);
+  expect(s.reloaded()).toBe(false);
+  // Hold the parking, so the restart has committed but the server still answers.
+  const hold = Promise.withResolvers<void>();
+  const park = s.runtime.engine.park.bind(s.runtime.engine);
+  s.runtime.engine.park = async () => { await hold.promise; return park(); };
+  g.ends[0]!();
+  await until(() => s.runtime.restartCommitted);
+  const c = await remote(dir, "restart", ["--cancel"]);
+  expect(c.out).toContain("already restarting");
+  expect(c.out).not.toContain("nothing to cancel");
+  expect(c.code).not.toBe(0);
+  expect(s.runtime.restarting).toBe(true);
+  hold.resolve();
+  await s.stopped;
+  expect(s.restarted()).toBe(true);
+});

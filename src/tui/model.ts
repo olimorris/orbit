@@ -393,7 +393,7 @@ export function createModel(init: Partial<State> = {}) {
     /** Opens a task's thread in the Tasks tab, reading. */
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
-      if (!same) leave();
+      if (!same) { leave(); set("leadOpen", undefined); }
       set("listed", false);
       set("thread", id);
       set("screen", "tasks");

@@ -152,3 +152,44 @@ test("a reload takes live sessions over and resumes nothing", async () => {
   await next.engine.resume([{ meta: { task: "T1", role: "implement", label: "worker", grant: undefined as never }, attach: () => ({ session: { prompt: () => new Promise<void>(() => {}), cancel: async () => {}, close: () => { first.closed = true; } } }) }]);
   expect(a.of("implement").filter((s) => s.o.resume)).toEqual([]);
 });
+
+test("a handover forgets the tasks a drain stopped, so a later undrain acts on none of them", async () => {
+  const repo = await tempRepo();
+  const a = agents();
+  const old = await toWorker(repo, a);
+  const paused = (old.engine as unknown as { paused: Set<string> }).paused;
+  void old.engine.drain();
+  paused.add("T1");
+  await old.engine.handOver();
+  expect(paused.size).toBe(0);
+  await old.engine.undrain();
+  expect(old.lines.filter((l) => l.includes("restart was cancelled"))).toEqual([]);
+});
+
+test("a session whose task wasn't mid-turn isn't told its turn was cut off, and one that was still is", async () => {
+  const repo = await tempRepo();
+  const a = agents();
+  const old = await toWorker(repo, a);
+  const first = a.of("implement")[0]!;
+  // The task waits on you now, but its seat still has the cut-off mark from an earlier quit.
+  old.store.patchState("T1", (s) => { s.seats!.worker!.cutOff = true; });
+  old.engine.closeAll();
+  const t = (await old.store.load("T1"))!;
+  await old.store.save({ ...t, status: "needs-you", parked: undefined });
+  const next = engineOn(repo, (o) => a.start(o));
+  await next.engine.resume([]);
+  expect(next.store.state("T1").seats?.worker?.sessionId).toBe(first.id);
+  expect(next.store.state("T1").seats?.worker?.cutOff).toBeUndefined();
+  expect((next.engine as unknown as { resumable: Map<string, Map<string, { cutOff?: boolean }>> }).resumable.get("T1")?.get("worker")?.cutOff).toBeUndefined();
+});
+
+test("a done or dropped task's step.json holds no saved session IDs, even when Ratchet quit first", async () => {
+  const repo = await tempRepo();
+  const a = agents();
+  const old = await toWorker(repo, a);
+  old.engine.closeAll();
+  expect(new TaskStore(repo).state("T1").seats?.worker?.sessionId).toBeDefined();
+  await old.engine.dropTask("T1", "not needed");
+  const seats = new TaskStore(repo).state("T1").seats ?? {};
+  expect(Object.values(seats).filter((s) => s.sessionId)).toEqual([]);
+});

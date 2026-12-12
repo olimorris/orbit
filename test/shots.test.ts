@@ -10,7 +10,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { validate, type StageEvent } from "../src/tasks/stages.ts";
 import { NO_SHOTS, isTuiTask, readShots, saveShots } from "../src/tasks/shots.ts";
-import { githubSlug, shotsSection, SHOTS_BRANCH } from "../src/merge/shots.ts";
+import { githubSlug, shotsSection, withShotsSection, SHOTS_BRANCH } from "../src/merge/shots.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -174,4 +174,26 @@ test("with no GitHub remote, or a push that fails, the body lists the names with
   await $`git remote set-url --push origin ${join(await tmp(), "missing.git")}`.cwd(repo).quiet();
   expect(await shotsSection(repo, "T1", shots, "o/r")).toBe(names);
   expect(await shotsSection(repo, "T1", [], "o/r")).toBe("");
+});
+
+test("a shot named with ] and a newline is valid image markdown with the name intact as alt text", async () => {
+  const { repo } = await repoWithOrigin();
+  const dir = await tmp();
+  const shots = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "list[0]\nback\\slash]", size: "80x24" })]);
+  const body = await shotsSection(repo, "T1", shots, "o/r");
+  // One line, with the ] and the backslash escaped, so the alt text ends only at the real closing bracket.
+  expect(body).toMatch(/^## Screenshots\n\n!\[list\[0\\\] back\\\\slash\\\] · 80x24\]\(https:\/\/github\.com\/o\/r\/blob\/[0-9a-f]+\/T1\/a\.png\?raw=true\)$/);
+  // The names list stays one line a shot too.
+  expect(await shotsSection(repo, "T1", shots, undefined)).toBe("## Screenshots\n\n- list[0] back\\slash] · 80x24");
+});
+
+test("withShotsSection replaces only the Screenshots section, or adds one", () => {
+  const section = "## Screenshots\n\nNEW";
+  expect(withShotsSection("Intro\n\n## Screenshots\n\nOLD\n\n## Plan\nkeep", section)).toBe("Intro\n\n## Screenshots\n\nNEW\n\n## Plan\nkeep");
+  expect(withShotsSection("Intro\n\n## Screenshots\n\nOLD", section)).toBe("Intro\n\n## Screenshots\n\nNEW");
+  expect(withShotsSection("## Screenshots\nOLD\n## Plan", section)).toBe("## Screenshots\n\nNEW\n## Plan");
+  expect(withShotsSection("Intro\n", section)).toBe("Intro\n\n## Screenshots\n\nNEW");
+  expect(withShotsSection("", section)).toBe(section);
+  // A heading that only starts with the word isn't the section.
+  expect(withShotsSection("## Screenshots of old\ntext", section)).toBe("## Screenshots of old\ntext\n\n" + section);
 });
