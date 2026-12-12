@@ -144,6 +144,11 @@ export function dockOf(task: Task, message: Message | undefined, events: ThreadE
   return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), rows };
 }
 
+/** The PR's number from its link (`…/pull/222` is 222), when the task has one. */
+export function prNumber(task: Pick<Task, "pr">): string | undefined {
+  return task.pr?.match(/\/pull\/(\d+)/)?.[1] ?? task.pr?.match(/#(\d+)/)?.[1];
+}
+
 /** A reason as a sentence: a capital, unless it starts with a name like merge.maxRisk, and a full stop. */
 const sentence = (s: string) => {
   const t = s.trim().replace(/\s+/g, " ");

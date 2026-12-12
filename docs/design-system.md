@@ -18,7 +18,7 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 - **Foreground, bold** is for what the user must read: IDs, titles, the ask, your messages, keys that act now.
 - **Foreground** is for prose: the orchestrator's words, message bodies, spec criteria.
 - **Dim (8)** is for what supports it: times, labels, tool calls, stage headings, counts, hints.
-- **The band** (a background, `colour.band`) marks the selection and your messages in a thread. Inverse text vanishes on some themes.
+- **The band** (a background, `colour.band`) marks the selection. Inverse text vanishes on some themes.
 - **A section heading** opens each part of a thread or the chat: its name bold in its colour, the time, what's worth saying. What's under it is indented 2. Blank lines go between sections, not inside them.
 
 | Meaning | ANSI | Used for |
@@ -123,7 +123,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
 - Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them.
-- Your messages wrap inside the band.
+- **Conversation** is drawn as the chat's (see Chat). A run of one speaker's `you`, orchestrator or worker items sits under one `YOU`, `ORCHESTRATOR` or `WORKER` heading (spec, review and build colours): your text plain and unbanded, theirs as Markdown, a blank line between items. This reverses the earlier decision that a thread reply looks different from the chat.
 - A notice from Ratchet is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
 - **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage section, `Spec vN` or `Brief`. The section is cut with `…` first.
@@ -137,7 +137,7 @@ The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colo
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.
 
-**The worker's reply** in a thread (hands-on, after your message to it) is its own item: a `WORKER` label in the build colour, bold, then its words drawn as the orchestrator's are. Your message to it stays on the band as yours. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
+**The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `WORKER` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `YOU`, as in the chat. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
 
 **The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the whole question with its lettered options and recommendation. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `answer the plan question`. Your next message answers it, and shows under it as your message. The rail turns faint and the `◆` goes. The Tasks tab, the strip and `Tasks ◆ N` leave it out.
 
@@ -197,6 +197,7 @@ A halt is your own call, so it never asks you anything: a task it stops waits un
 - Spec: in a repo with `lifecycles:`, first a `lifecycle` row with the task's lifecycle name and the switch key (`bugfix · s to switch`, the name alone when there's no other). Then its size, then the changes since the last version (`+N −M lines` and the first changed lines), or `first version`. The spec itself stays in the thread.
 - Lists stop at 3, then `+ N more · l for the full log`. The `l` key isn't built yet, so the hint stands for a log viewer to come.
 - The dock is hidden while the cost breakdown shows.
+- **Folded while you reply.** While the reply input is open, every dock shows one line in place of its full form, with the same `┃` bar in the ask's colour: the mark (`◆` needs you, `■` blocked) in that colour, the ask, `· #N` when the task has a PR, then the ask's keys without `i` (`◆ PR held for you · #222 · a merge   r leave it`). The keys shorten as the key row's do. The line is cut with `…` and never wraps. It's display only: the full dock returns on `esc` or send.
 
 ### Lifecycle switch
 

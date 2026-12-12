@@ -353,6 +353,16 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
   );
 }
 
+/** Your words in a section: plain wrapped text, no band. The chat and a thread draw them the same. */
+export function YouLine(props: { text: string; marginTop: number; id?: string }) {
+  return <text id={props.id} fg={colour.text} marginTop={props.marginTop}>{props.text}</text>;
+}
+
+/** An agent's words in a section, as Markdown. The chat and a thread draw them the same. */
+export function AgentLine(props: { text: string; width: number; marginTop: number; streaming?: boolean }) {
+  return <Md text={props.text} width={props.width} marginTop={props.marginTop} streaming={props.streaming} />;
+}
+
 /** One thing said in a chat section. */
 function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number }) {
   const s = props.model.state;
@@ -366,7 +376,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
         </box>
       </Match>
       <Match when={item().kind === "you" && (item() as { text: string })}>
-        {(it) => <text id={"said-" + props.entry.at} fg={colour.text} marginTop={gap()}>{it().text}</text>}
+        {(it) => <YouLine id={"said-" + props.entry.at} text={it().text} marginTop={gap()} />}
       </Match>
       <Match when={item().kind === "shell" && (item() as Extract<ChatItem, { kind: "shell" }>)}>
         {(it) => (
@@ -377,7 +387,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
         )}
       </Match>
       <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
-        {(it) => <Md text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} />}
+        {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} />}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
         {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} />}
@@ -540,17 +550,9 @@ function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; widt
   );
 }
 
-export function Item(props: { item: ChatItem; model: Model; youBg?: string; last: boolean; width: number }) {
+export function Item(props: { item: ChatItem; model: Model; last: boolean; width: number }) {
   return (
     <Switch>
-      <Match when={props.item.kind === "you" && props.item}>
-        {(it) => (
-          <box flexDirection="row" marginTop={1} backgroundColor={props.youBg} paddingLeft={1} paddingRight={1}>
-            <text fg={colour.text} attributes={TextAttributes.BOLD} flexShrink={0}>{"› "}</text>
-            <text fg={colour.text} attributes={TextAttributes.BOLD} flexGrow={1} flexShrink={1}>{it().text}</text>
-          </box>
-        )}
-      </Match>
       <Match when={props.item.kind === "orchestrator" && props.item}>
         {(it) => <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />}
       </Match>
@@ -1115,7 +1117,7 @@ export function App(props: AppProps) {
                 {(t) => (
                   <Show when={!s.breakdown && !s.reviewing}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
-                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} />
+                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} folded={s.replying} />
                       {/* Quiet leaves out the file being edited. */}
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
                         <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
