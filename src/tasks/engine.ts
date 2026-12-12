@@ -63,9 +63,10 @@ export type Listener = {
   /**
    * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
-   * the task the news is about, so the orchestrator's answer can go in that task's thread.
+   * the task the news is about, so the orchestrator's answer can go in that task's thread. hold names the spec hold the
+   * news hands over, so the turn that hears it hands back only that hold.
    */
-  update?(text: string, wake?: boolean, taskId?: string): void;
+  update?(text: string, wake?: boolean, taskId?: string, hold?: string): void;
 };
 export type StartAgent = (opts: SessionOptions) => Promise<AgentSession>;
 
@@ -161,6 +162,7 @@ const SETUP = "setup-pending";
 const SWITCHED = "switched.json";
 /** The task file that says the orchestrator holds the spec draft, to approve it or send it back. Empty once it doesn't. */
 const HELD = "spec-held";
+let holds = 0;
 /** The task file there once the user has replied about the spec: from then on the spec is theirs. */
 const SPEC_USER = "spec-user";
 type Switched = { draft?: string; reply?: string };
@@ -1174,20 +1176,21 @@ export class Engine {
 
   /** The orchestrator reads the draft first. It's told, and the task isn't waiting on you. */
   private async holdSpec(task: Task, text: string, revised: boolean) {
-    await this.store.write(task.id, HELD, "1");
+    const hold = `${Date.now().toString(36)}${(holds++).toString(36)}`;
+    await this.store.write(task.id, HELD, hold);
     // Its card is up, so your a and r still work and win. The task only waits on you once the orchestrator hands it over.
     this.postSpec(task, text, revised);
     await this.moves.update(task, { status: "working", note: "The orchestrator is reading the spec." });
     log("engine", "spec_held", {}, task.id);
-    this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either to hand it to the user.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id);
+    this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either to hand it to the user.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id, hold);
   }
 
-  /** The orchestrator's turn ended for these tasks: any spec it still holds goes to the user. */
-  async specTurnEnded(ids: string[]) {
-    for (const id of new Set(ids)) {
+  /** The orchestrator's turn ended: each spec hold it was told of, and still has, goes to the user. A newer hold is left for its own turn. */
+  async specTurnEnded(told: { id: string; hold: string }[]) {
+    for (const { id, hold } of told) {
       await this.inSpecTurn(id, async () => {
         const task = await this.store.load(id);
-        if (!task || task.stage !== "spec" || !(await this.store.read(id, HELD))) return;
+        if (!task || task.stage !== "spec" || (await this.store.read(id, HELD)) !== hold) return;
         const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
         log("engine", "spec_to_user", { why: "the orchestrator's turn ended without approve_spec or revise_spec" }, id);
         const card = this.specCards.get(id);

@@ -26,6 +26,8 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const woke: string[] = [];
+  /** The hold each wake-up handed over. */
+  const holds: string[] = [];
   const cards: Card[] = [];
   const notices: string[] = [];
   const reports: string[] = [];
@@ -47,7 +49,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const listener = {
     task: () => {}, card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
-    update: (u: string, wake?: boolean) => { if (wake) woke.push(u); },
+    update: (u: string, wake?: boolean, _id?: string, hold?: string) => { if (wake) { woke.push(u); holds.push(hold!); } },
   };
   const make = (w: Workflow) => new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
   const engine = make(flow(advance, protect));
@@ -58,7 +60,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
   const refused = (r: any) => !!r.error || !!r.result?.isError;
   const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
-  return { repo, store, engine, make, woke, cards, notices, reports, prompts, call, text, refused, create };
+  return { repo, store, engine, make, woke, holds, cards, notices, reports, prompts, call, text, refused, create };
 }
 type H = Awaited<ReturnType<typeof setup>>;
 const stateOf = async (h: H) => (await h.store.load("T1"))!;
@@ -107,7 +109,7 @@ for (const tool of ["approve_spec", "revise_spec"]) {
 
   test(`${tool} is refused when the orchestrator isn't holding the draft`, async () => {
     const h = await held(await setup());
-    await h.engine.specTurnEnded(["T1"]);
+    await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
     const r = await h.call(tool, args);
     expect(h.refused(r)).toBe(true);
     expect(h.text(r)).toMatch(/aren't holding/);
@@ -188,7 +190,7 @@ for (const [owned, ok] of [[[".github/"], false], [[".github/workflows/ci.yml"],
 
 test("a turn that ends with neither call hands the spec to the user", async () => {
   const h = await held(await setup());
-  await h.engine.specTurnEnded(["T1"]);
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
   expect((await stateOf(h)).status).toBe("needs-you");
   expect(h.cards.some((c) => c.taskId === "T1" && c.id.includes("-spec-"))).toBe(true);
   expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
@@ -197,14 +199,24 @@ test("a turn that ends with neither call hands the spec to the user", async () =
 test("a refused call still ends with the spec going to the user", async () => {
   const h = await held(await setup("delegate", [".github/"], [".github/**"]));
   expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
-  await h.engine.specTurnEnded(["T1"]);
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
   expect((await stateOf(h)).status).toBe("needs-you");
+});
+
+test("a revised draft that lands before the revising turn ends goes to the orchestrator, not the user", async () => {
+  const h = await held(await setup());
+  await h.call("revise_spec", { id: "T1", note: "n", reason: "r" });
+  await until(() => h.woke.length === 2);
+  // The first turn ends now, holding only the first draft's news.
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
+  expect((await stateOf(h)).status).toBe("working");
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(false);
 });
 
 test("a turn that approved leaves the task alone when it ends", async () => {
   const h = await held(await setup());
   await h.call("approve_spec", { id: "T1", reason: "r" });
-  await h.engine.specTurnEnded(["T1"]);
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
   expect((await stateOf(h)).stage).toBe("build");
 });
 
