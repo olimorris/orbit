@@ -31,6 +31,8 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const cards: Card[] = [];
   const notices: string[] = [];
   const reports: string[] = [];
+  /** What the answered hook shows, worded as the runtime does: the orchestrator's moves have no `by`, so it prefixes them. */
+  const answers: string[] = [];
   /** What the engine put in threads, in order. */
   const thread: string[] = [];
   /** What the spec agent was prompted with. */
@@ -51,6 +53,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const listener = {
     task: () => {}, thread: (id: string, text: string) => thread.push(`${id}: ${text}`), card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
+    answered: (_id: string, t: string, by?: string) => answers.push(by ? t : "the orchestrator " + t),
     update: (u: string, wake?: boolean, _id?: string, hold?: string) => { if (wake) { woke.push(u); holds.push(hold!); } },
   };
   const make = (w: Workflow) => new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
@@ -62,7 +65,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
   const refused = (r: any) => !!r.error || !!r.result?.isError;
   const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
-  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, prompts, call, text, refused, create };
+  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, answers, prompts, call, text, refused, create };
 }
 type H = Awaited<ReturnType<typeof setup>>;
 const stateOf = async (h: H) => (await h.store.load("T1"))!;
@@ -88,6 +91,8 @@ test("approve_spec moves the spec on as the user's approval does, and logs the r
   expect((await stateOf(h)).stage).toBe("build");
   expect(await h.store.read("T1", "spec.md")).toContain("DRAFT 1");
   expect(h.notices.some((n) => /orchestrator approved T1's spec/.test(n))).toBe(true);
+  // The thread's answer line reads "the orchestrator approved", not "the orchestrator approved by the orchestrator".
+  expect(h.answers).toEqual(["the orchestrator approved"]);
   const events = (await h.store.read("T1", "events.jsonl")) ?? "";
   expect(events).toContain('"approve_spec"');
   expect(events).toContain("routine job");

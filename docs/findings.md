@@ -348,3 +348,26 @@ The TUI's input sometimes stalled while agents streamed. Every run now logs each
 - **Cause:** every streamed chunk was applied to the model at once. Each `threadStream`/`feed` call re-ran what reads the thread (all the items rebuilt, the list diffed) inside the call, 30-100ms with a long thread. It showed as `during: feed` and `threadStream`. It grows with thread length: 200 events had no stalls, 3000 had 25-45 stalls of up to 1s.
 - **Fix:** `src/tui/coalesce.ts`. `runtime.ts` applies a text chunk at once, but if that took over 8ms, the chunks after it wait up to 50ms and are applied together. Replayed chunks are never held. Anything that isn't a text chunk (a tool call, a notice, a thread event, the end of a turn, a chat save, a stop) flushes first, so order holds. Measured on a loaded machine (load average 14-18), so noisy; five paired runs of the repro, 1000 events, 8s: before 9, 8, 6, 35 and 9 stalls (worst 78-171ms, 355-2933ms in all); after 3, 3, 1, 6 and 3 stalls (worst 58-168ms, 58-346ms in all). The stalls left are mostly frames.
 - **Not changed, measured and small:** the 2s watcher (usage, baseline, halt file) took under 7ms cold on a repo with 207 tasks. `ThreadScroll`'s 100ms read never showed as a stall cause. The spinners and the sync store calls didn't either. The sync store writes are small files.
+
+## Autonomy levels, live (12 Dec 2026, T209)
+
+Each level ran headless with live Claude (sonnet orchestrator, spec agent, worker and one reviewer) in a scratch repo from `bun run scaffold --new`, with a one-line README task. Lifecycle `spec -> build -> review -> merge`, so no `report` stage. The scaffold's `full` fixture needed its `advance: approve`, merge keys and Codex lines removed first. Codex and the other agents were not run.
+
+- **hands-on:** spec waited, then build waited ("Approve the build stage"), review advanced by itself. `ratchet reply` at build went to the worker as a prompt (`prompt` with "The user sent you a message directly" in the log) and its answer showed in `ratchet thread`.
+- **balanced:** spec waited, build and review advanced by themselves, same as before autonomy.
+- **hands-off:** the orchestrator called `approve_spec` in about 3s. `Decided for you` showed in the thread, in the chat (as a `notice`) and in `ratchet summary`.
+- **`ratchet config`:** checked at all three levels. Each row's source was `autonomy <level>` unless a file wrote it. `cooldown` says `the default` at every level because the levels all set 0.
+- **Guard:** the hook refused the scratch repo's commits and pushes when run after a `cd`, or with a shell variable in the path. They passed with the repo's literal absolute path and no `cd`, one command per call. It also refuses a command whose text only mentions a commit, such as a heredoc.
+
+Bugs found and fixed:
+
+- **A worker's answer showed only after a reload.** `Engine.handoff` wrote it to `thread.jsonl` and never told the model, so the TUI and `ratchet thread` missed it until the next launch. It now goes through a `said` hook that adds it to the live thread, which saves it.
+- **`ratchet reply` at hands-on printed `(The orchestrator said nothing.)`.** `POST /reply` treated every non-spec reply as an orchestrator turn. A worker reply now returns at once, with "Sent to T1's worker".
+- **`ratchet wait` returned for a spec the orchestrator was still reading (hands-off).** The spec's card is up so `a` and `r` win, which put it in `waiting`, and `needsYou` counted it. A delegated task's cards no longer signal.
+- **The thread said `the orchestrator approved by the orchestrator`.** `answered` adds its own prefix.
+
+Not seen live:
+
+- **A held PR at any level.** Opening a PR needs GitHub, so every run stopped at `Couldn't open a PR`. At hands-off the orchestrator then asked a question about the missing remote, which was Now, as ADR 0024 says for an outside error. The held PR (hands-on not merged, hands-off Needs you with no signal until nothing is running) is covered by `test/interrupt.test.ts` and `test/autonomy.test.ts`, with fakes.
+- **A reply while a worker is mid-turn, and a hand-in set aside.** Covered by `test/worker-messages.test.ts` only. The run's turns were too short to land a reply inside one.
+- **A `report` stage**, which the scratch lifecycle didn't have.

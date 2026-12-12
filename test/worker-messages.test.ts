@@ -59,15 +59,17 @@ const hand = (o: StageSessionOptions, summary: string) => callTool(o, "submit_bu
 function harness(repo: string, agents: StartAgent) {
   const updates: { text: string; wake?: boolean; task?: string }[] = [];
   const answered: string[] = [];
+  /** What the said hook was given, as the runtime's does: it shows the worker's answer live, and saves it. */
+  const shown: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }), store, agents,
-    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, answered: (id, t) => answered.push(`${id} ${t}`), update: (text, wake, task) => updates.push({ text, wake, task }) },
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, answered: (id, t) => answered.push(`${id} ${t}`), said: (id, text) => { shown.push(text); void store.thread(id, { kind: "say", at: Date.now(), from: "worker", text }); }, update: (text, wake, task) => updates.push({ text, wake, task }) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, offline);
   servers.push(serveMcp(engine, store));
   const reach = (id: string, status: TaskStatus) => engine.moves.next(id, (t) => t.status === status);
   const said = async (id: string) => ((await store.read(id, "thread.jsonl")) ?? "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === "say");
-  return { engine, store, tasks, updates, answered, reach, said };
+  return { engine, store, tasks, updates, answered, shown, reach, said };
 }
 
 /** A task whose worker blocked on its first prompt, so it's stopped at build. */
@@ -136,6 +138,8 @@ test("a message on a task stopped at build runs a turn, and a turn that changes 
   expect(after.note).toBe(before.note);
   expect(after.rounds ?? 0).toBe(0);
   expect((await h.said(h.id)).filter((e) => e.from === "worker").map((e) => e.text)).toEqual(["Because of X."]);
+  // The runtime's hook puts it in the live thread too, or ratchet thread and the TUI show it only after a reload.
+  expect(h.shown).toEqual(["Because of X."]);
 });
 
 test("a message on a stopped task whose turn changes files gets the usual hand-in and flow", async () => {
