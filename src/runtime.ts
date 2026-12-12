@@ -99,7 +99,7 @@ const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["
 
 /** An orchestrator turn that hasn't started. No text: a wake-up, which only carries news. */
 type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean };
-type News = { text: string; task?: string; hold?: string };
+type News = { text: string; task?: string; hold?: string; stopped?: string };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
 type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string } };
 
@@ -300,7 +300,11 @@ export async function startRuntime(opts: {
     }
   };
   /** The news's tasks whose spec the orchestrator still holds as its turn ends. */
-  const handBack = (news: News[]) => engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : []))).catch((e) => logError("engine", "spec_turn_ended", e));
+  const handBack = (news: News[]) => Promise.all([
+    engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : []))).catch((e) => logError("engine", "spec_turn_ended", e)),
+    // A stopped task it was handed, and left where it was, gets its card.
+    engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
+  ]);
   /** command: userText is one of the agent's slash commands. It goes alone, and news waits for the next turn. */
   const turn = (userText?: string, thread?: string, images?: Image[], command = false) => {
     pending++;
@@ -401,8 +405,16 @@ export async function startRuntime(opts: {
     feed: (id, item) => model.feed(id, item),
     notice: (text, tone) => model.notice(text, tone),
     reload: () => { reloadWanted = true; reloader?.(); },
-    update: (text, wake, taskId, hold) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}) }); if (wake) void turn(); else save(); },
+    delegated: (id, on) => model.delegate(id, on),
+    update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
   }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency }, undefined, undefined, inFlight);
+  // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
+  engine.autonomy = () => {
+    try {
+      const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
+      return autonomyOf(read(join(opts.cwd, ".ratchet/config.json")), read(join(home, ".config/ratchet/config.json")));
+    } catch { return "balanced"; }
+  };
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.

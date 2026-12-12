@@ -54,6 +54,17 @@ At every level, merging stays with code. The orchestrator never merges a held PR
 
 **Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `ratchet reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Ratchet's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
 
+### What interrupts you
+
+When something needs you, Ratchet puts it in Needs you, tells your terminal that Ratchet is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `ratchet wait` return. At `hands-on` and `balanced` every card does that.
+
+At `hands-off` two things change:
+
+- **A stopped task goes to the orchestrator first.** A blocked task, reviewers who still want changes and checks that still fail don't become a card at once. The orchestrator is told it decides this one for you, if it's routine: it has a move that answers it, the answer stays inside the approved spec and brief, and you can undo it before merge. If it isn't routine, it asks you. If its turn ends and the task is still stopped where it was, the card comes to you then. While the orchestrator has the task, it's not in Needs you.
+- **A held PR waits.** It's in Needs you at once, but sends no signal while other work runs. Once nothing is left running (no task being worked and the orchestrator idle), Ratchet signals once for everything that waits, and `ratchet wait` returns.
+
+These come to you at once at every level: a block no move can clear (a spent task budget, a usage limit, an outside error past its retries, a failed `worktreeSetup`, no send-backs left), the orchestrator's question, a plan question, a stage you approve, a spec that reaches you, and a spent run budget, a halt or a broken config. Hooks run as they do at any level.
+
 Today you can get part of the way with these switches:
 
 - **Fewer stops.** [`advance: auto`](docs/guide/configuration.md#workflowyaml) on the spec sends it straight on, with nobody approving it. A [merge policy](docs/guide/merging.md#merge-policy), such as `maxRisk: low`, lets some PRs merge by themselves.

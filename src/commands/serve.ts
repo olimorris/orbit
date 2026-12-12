@@ -42,6 +42,7 @@ export function status(rt: Runtime): Status {
   const waitingTasks = new Set(waiting.map((m) => m.taskId));
   const tasks = model.state.tasks.map((t): TaskView => ({ id: t.id, title: t.title, stage: t.stage, status: t.status, step: t.step, note: t.note, pr: t.pr, lifecycleName: t.lifecycleName, waiting: waitingTasks.has(t.id) }));
   const idle = rt.isIdle();
+  const quiet = idle && !model.state.tasks.some((t) => t.status === "working" && t.stage !== "spec");
   // A message you've replied to still waits, but it's old news to `wait`: the next new one is what you're after.
   const replied = (m: Message) => {
     const events = model.state.threads[m.taskId] ?? [];
@@ -56,7 +57,8 @@ export function status(rt: Runtime): Status {
     waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: cardKind(m.id) ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: isQuestion(m) ? [] : [...choicesOf(m)], at: m.at })),
     orchestrator: idle ? "idle" : "busy",
     halted: model.state.halted,
-    needsYou: waiting.some((m) => !replied(m)),
+    // What waits with no signal (a held PR at hands-off) counts only once nothing is running.
+    needsYou: waiting.some((m) => !replied(m) && (!m.waits || quiet)),
     settled: waiting.length === 0 && idle && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
   };
 }
