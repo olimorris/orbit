@@ -157,7 +157,7 @@ _Avoid_: exit criteria, DoD
 ## Lifecycle
 
 **Lifecycle**:
-An ordered list of **Stages** a **Task** goes through, defined by the **User** (ADR 0022). A **Written lifecycle** replaces the **Default lifecycle**. A **Task** keeps the list it started with. Planning happens before it, in the **Chat**. A repo has one today. ADR 0025 allows several **Named lifecycles**, not built yet.
+An ordered list of **Stages** a **Task** goes through, defined by the **User** (ADR 0022). A **Written lifecycle** replaces the **Default lifecycle**. A **Task** keeps the list it started with. Planning happens before it, in the **Chat**. A repo has one, or several **Named lifecycles** (ADR 0025).
 _Avoid_: pipeline, workflow (that's a **Named workflow**)
 
 **Default lifecycle**:
@@ -168,7 +168,7 @@ The **Lifecycle** a **User** lists under `lifecycle:` in `workflow.yaml`.
 _Avoid_: custom lifecycle, custom pipeline
 
 **Named lifecycle**:
-One of several **Lifecycles** in a repo, with a name such as `bugfix` and a line saying when to use it. Each **Task** runs one. The **Orchestrator** picks it and the **User** can switch it until the spec passes. Decided in ADR 0025. Ratchet doesn't read `lifecycles:` yet.
+One of several **Lifecycles** in a repo, with a name such as `bugfix` and a line saying when to use it. Each **Task** runs one. The **Orchestrator** picks it and the **User** can switch it until the spec passes. It's written under `lifecycles:` in `workflow.yaml` (ADR 0025). The one `defaultLifecycle` names is the repo's default lifecycle among them, and a **Task** with none picked gets it. That isn't the **Default lifecycle** above.
 _Avoid_: profile, template, track (that's the rail's), workflow
 
 **Stage**:

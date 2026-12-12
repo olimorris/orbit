@@ -34,7 +34,7 @@ That's a factory, and you're its owner. The orchestrator is your floor manager. 
 - **Code** runs your checks. A stage passes only when they do.
 - **The merge gate** is code too. It merges a PR only when your merge policy allows it. Otherwise the PR waits for you. By default, you merge every PR.
 
-Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. Add research, design or stages of your own in [`workflow.yaml`](docs/guide/configuration.md#your-own-lifecycle). Coming: [several lifecycles in one repo](docs/adr/0025-name-several-lifecycles.md), such as `bugfix` and `feature`.
+Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. Add research, design or stages of your own in [`workflow.yaml`](docs/guide/configuration.md#your-own-lifecycle). Name [several lifecycles](docs/guide/configuration.md#several-lifecycles) in one repo, such as `bugfix` and `feature`. Each task runs one.
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Ratchet's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 

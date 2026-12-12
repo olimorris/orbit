@@ -176,11 +176,11 @@ ADR 0024 designs the autonomy setting. This ADR doesn't. They meet here, and 002
 - Code that reads one set of roles or one merge policy from the config has to read them from the task's lifecycle. `ratchet doctor` checks the agents of every lifecycle.
 - This extends 0022. Its stage kinds, order rules, limit of 8 and guarantees are unchanged and apply to each lifecycle. Its "the merge policy is always read as it is now" now means the policy of the task's own lifecycle. No part of 0022 is superseded.
 - 0010's thread shows one more fact about a task. 0006 still holds: you switch a lifecycle in the thread, where you already decide.
-- Until the build tasks ship, `lifecycles:` isn't read.
+- `lifecycles:` is read and launches. The build tasks have shipped.
 
 ## Build tasks
 
-1. **Load named lifecycles.** Read and validate `lifecycles:` and `defaultLifecycle`, check every lifecycle's agents, and keep `lifecycle:` and the default as they are. `lifecycles:` is refused as not supported yet until task 5. Touches `src/config/workflow.ts`, `src/config/lifecycle.ts`, `src/commands/doctor.ts`. Depends on: nothing.
+1. **Load named lifecycles.** Read and validate `lifecycles:` and `defaultLifecycle`, check every lifecycle's agents, and keep `lifecycle:` and the default as they are. Touches `src/config/workflow.ts`, `src/config/lifecycle.ts`, `src/commands/doctor.ts`. Depends on: nothing.
 2. **Give a task its lifecycle.** Add `lifecycle` to `create_task` and `recreate_task`, refuse unknown names, save the name with the task, list the choices in the orchestrator's prompt, and show the name in `list_tasks` and `ratchet status`. Touches `src/tasks/engine.ts`, `store.ts`, `src/mcp/server.ts`, `src/commands/summary.ts`, `prompts/orchestrator.md`. Depends on: 1.
 3. **Merge on the task's policy.** The merge gate and the per-task views read the roles and policy of the task's lifecycle, and hold the PR when its name is gone. `perRun` and `cooldown` count every merge. Touches `src/merge/`, `src/runtime.ts`, `src/config/workflow.ts`. Depends on: 2.
 4. **Show it and switch it.** Name the lifecycle in the spec approval and the thread, switch it at the spec stage with a new spec draft, and add `ratchet lifecycle <task> <name>`. Touches `src/tui/`, `src/tasks/engine.ts`, `moves.ts`, `src/cli.ts`, `src/commands/`, `docs/design-system.md`. Depends on: 2.

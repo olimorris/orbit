@@ -512,7 +512,6 @@ test("an unknown agent in a workflow stops the launch, naming the workflow and s
   }
 });
 
-const unsupported = ".ratchet/workflow.yaml: lifecycles: isn't supported yet. Use one lifecycle: for now.";
 const three = [{ kind: "spec" }, { kind: "build" }, { kind: "merge" }];
 const good = { when: "A fix.", stages: three };
 const nameBroken = "name must be a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters.";
@@ -522,13 +521,12 @@ const lifecycleMessages = async (workflow: object) => {
   const { repo, home } = await setup({ workflow: JSON.stringify(workflow) });
   return (await checkConfig(repo, home)).lifecycle.map((p) => p.message.replace(".ratchet/workflow.yaml: ", ""));
 };
-const notYet = unsupported.replace(".ratchet/workflow.yaml: ", "");
 const noDefault = "defaultLifecycle is missing. Name one of the lifecycles.";
 const noMap = "lifecycles: must be a map of name to lifecycle, with at least one.";
 
-test("lifecycles: that breaks no rule is still refused, and so ratchet doesn't launch", async () => {
+test("lifecycles: that breaks no rule has no problems, so ratchet launches", async () => {
   const { repo, home } = await setup({ workflow: JSON.stringify({ defaultLifecycle: "bugfix", lifecycles: { bugfix: good } }) });
-  expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [{ file: ".ratchet/workflow.yaml", message: unsupported }], skipped: [] });
+  expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
 });
 
 test("lifecycles: and defaultLifecycle report every refusal in ADR 0025", async () => {
@@ -536,23 +534,23 @@ test("lifecycles: and defaultLifecycle report every refusal in ADR 0025", async 
   const cases: [object, string[]][] = [
     ...(["lifecycle", "stages", "merge"] as const).map((key): [object, string[]] => [
       { ...named({ bugfix: good }), [key]: key === "lifecycle" ? three : {} },
-      [`has both lifecycles: and ${key}:. Keep only one.`, notYet],
+      [`has both lifecycles: and ${key}:. Keep only one.`],
     ]),
-    [{ lifecycles: { bugfix: good } }, [noDefault, notYet]],
-    [named({ bugfix: good }, "feature"), [`defaultLifecycle names "feature", and there's no lifecycle by that name.`, notYet]],
+    [{ lifecycles: { bugfix: good } }, [noDefault]],
+    [named({ bugfix: good }, "feature"), [`defaultLifecycle names "feature", and there's no lifecycle by that name.`]],
     [{ defaultLifecycle: "bugfix" }, ["defaultLifecycle is written without lifecycles:."]],
-    [{ lifecycles: {} }, [noMap, noDefault, notYet]],
-    [{ lifecycles: null }, [noMap, noDefault, notYet]],
-    [{ lifecycles: [good] }, [noMap, noDefault, notYet]],
-    [named({ Bug: good }, "Bug"), [`lifecycle "Bug": ${nameBroken}`, notYet]],
-    [named({ ["a".repeat(21)]: good }, "a".repeat(21)), [`lifecycle "${"a".repeat(21)}": ${nameBroken}`, notYet]],
-    [named({ plan: good }, "plan"), [`lifecycle "plan": name can't be plan.`, notYet]],
-    [named({ bugfix: { stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`, notYet]],
-    [named({ bugfix: { when: "  ", stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`, notYet]],
-    [named({ bugfix: { when: 3, stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`, notYet]],
-    [named({ bugfix: { when: "A fix." } }), [`lifecycle "bugfix": has no stages.`, notYet]],
-    [named({ bugfix: { ...good, autonomy: "balanced" } }), [`lifecycle "bugfix": a lifecycle takes when and stages, not autonomy.`, notYet]],
-    [named({ bugfix: { when: "A fix.", stages: {} } }), [`lifecycle "bugfix": stages must be a list of stages.`, notYet]],
+    [{ lifecycles: {} }, [noMap, noDefault]],
+    [{ lifecycles: null }, [noMap, noDefault]],
+    [{ lifecycles: [good] }, [noMap, noDefault]],
+    [named({ Bug: good }, "Bug"), [`lifecycle "Bug": ${nameBroken}`]],
+    [named({ ["a".repeat(21)]: good }, "a".repeat(21)), [`lifecycle "${"a".repeat(21)}": ${nameBroken}`]],
+    [named({ plan: good }, "plan"), [`lifecycle "plan": name can't be plan.`]],
+    [named({ bugfix: { stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`]],
+    [named({ bugfix: { when: "  ", stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`]],
+    [named({ bugfix: { when: 3, stages: three } }), [`lifecycle "bugfix": when must say what the lifecycle is for.`]],
+    [named({ bugfix: { when: "A fix." } }), [`lifecycle "bugfix": has no stages.`]],
+    [named({ bugfix: { ...good, autonomy: "balanced" } }), [`lifecycle "bugfix": a lifecycle takes when and stages, not autonomy.`]],
+    [named({ bugfix: { when: "A fix.", stages: {} } }), [`lifecycle "bugfix": stages must be a list of stages.`]],
   ];
   for (const [workflow, expected] of cases) expect(await lifecycleMessages(workflow)).toEqual(expected);
 });
@@ -573,7 +571,6 @@ test("each named lifecycle's stages follow the rules of lifecycle:, and each mes
   expect(messages).toEqual([
     `lifecycle "bugfix" stage "review": advance must be auto or approve.`,
     `lifecycle "feature" has no spec stage: there must be exactly one spec stage, and it comes first.`,
-    notYet,
   ]);
 });
 

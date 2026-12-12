@@ -104,7 +104,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
   }
 });
 
-test("doctor probes every stage of every named lifecycle, and says lifecycles: isn't supported yet", async () => {
+test("doctor probes every stage of every named lifecycle, and passes a valid lifecycles:", async () => {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), `defaultLifecycle: feature
 lifecycles:
@@ -138,7 +138,6 @@ lifecycles:
     expect(checks.some((c) => c.label === "Spec agent" || c.label === "Implement")).toBe(false);
     expect(checks.filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail])).toEqual([
       [false, `.ratchet/workflow.yaml: lifecycle "bugfix" stage "review": advance must be auto or approve.`],
-      [false, ".ratchet/workflow.yaml: lifecycles: isn't supported yet. Use one lifecycle: for now."],
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -247,6 +247,13 @@ test("a bad command, workflow, PR or config is one line and starts no agent", as
   expect(await refused(["pr"])).toContain("Usage: ratchet run");
   expect(await refused(["pr", "abc"])).toContain("isn't a PR number");
   expect(await refused(["nope", "7"])).toBe(`There's no workflow "nope" in .ratchet/workflow.yaml. It defines: pr.`);
+  const lifecycles = await setup(`${WORKFLOW}defaultLifecycle: bugfix
+lifecycles:
+  bugfix:
+    when: A fix.
+    stages: [{ kind: spec }, { kind: build }, { kind: merge }]
+`);
+  expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(`"bugfix" is a lifecycle, not a workflow. ratchet run runs only the workflows: in .ratchet/workflow.yaml. It defines: pr.`);
   expect(await refused(["pr", "99"], null)).toContain("Couldn't read PR 99");
   const bad = await setup("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: build\n");
   expect(await refused(["pr", "7"], {}, bad)).toContain("only report and review steps");
@@ -386,4 +393,17 @@ test("ratchet --help lists run, and a missing argument exits 1 with one line", a
   const r = await $`${process.execPath} ${cli} run pr`.cwd(ctx.repo).quiet().nothrow();
   expect(r.exitCode).toBe(1);
   expect(r.stderr.toString()).toBe("Usage: ratchet run <name> <PR number or URL>\n");
+});
+
+test("a name that is both a workflow and a lifecycle runs the workflow", async () => {
+  const ctx = await setup(`${WORKFLOW}defaultLifecycle: pr
+lifecycles:
+  pr:
+    when: A fix.
+    stages: [{ kind: spec }, { kind: build }, { kind: merge }]
+`);
+  const r = await go(ctx);
+  expect(r.code).toBe(0);
+  expect(r.err).not.toContain("is a lifecycle");
+  expect(saved(ctx).workflow).toBe("pr");
 });
