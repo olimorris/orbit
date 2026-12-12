@@ -4,6 +4,7 @@ import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
+import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
@@ -90,8 +91,8 @@ export async function fillOrchestratorPrompt(text: string, cwd: string, workflow
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
 }
 
-/** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent. */
-export type Routed = { to: "spec agent" | "orchestrator"; sent: boolean; text: string };
+/** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent and the worker (its answer lands in the thread later). */
+export type Routed = { to: "spec agent" | "orchestrator" | "worker"; sent: boolean; text: string };
 
 /** The words of a command line. Quotes keep a word with spaces together. */
 const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["'])+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a ?? b));
@@ -614,6 +615,14 @@ export async function startRuntime(opts: {
     return turn(model.withShell(text), undefined, images);
   };
 
+  /** The autonomy level now, from the config files, so a change takes effect on the next reply. */
+  const autonomyNow = (): Autonomy => {
+    const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
+    return autonomyOf(read(join(opts.cwd, ".ratchet/config.json")), read(join(home, ".config/ratchet/config.json")));
+  };
+  /** Whether the orchestrator has a question open on the task, which a reply answers. */
+  const openQuestion = (taskId: string) => { const m = model.waiting().filter((x) => x.taskId === taskId).at(-1); return !!m && isQuestion(m); };
+
   /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
   const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
@@ -628,7 +637,14 @@ export async function startRuntime(opts: {
       if (sent === false) model.notice(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
       return { to: "spec agent", sent: sent === true, text: "" };
     }
-    // You never talk to a worker. Any other reply goes to the orchestrator with the thread's recent history, and its answer lands in the thread.
+    // At hands-on you can talk to a worker (ADR 0024): a reply on a build stage goes to it, unless the orchestrator's question is open. Ratchet's code sends it, so the orchestrator hears of it only in its next updates.
+    if (!opts.demo && !images?.length && autonomyNow() === "hands-on" && !openQuestion(taskId) && (await engine.canMessageWorker(taskId))) {
+      const about = record();
+      log("tui", "thread_route", { to: "worker", message: about?.id }, taskId);
+      const sent = await engine.messageWorker(taskId, text);
+      return { to: "worker", sent, text: "" };
+    }
+    // Otherwise you never talk to a worker. Any other reply goes to the orchestrator with the thread's recent history, and its answer lands in the thread.
     // Checked before the reply is recorded, so a refused one leaves the thread as it was.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return { to: "orchestrator", sent: false, text: "" }; }
     const about = record();

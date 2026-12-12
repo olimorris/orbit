@@ -203,7 +203,7 @@ export class Moves {
   /** The message for a held PR, from what the gate saw and the task's saved files, so a restart rebuilds the same one. */
   async heldMessage(task: Task, gate: GateEvidence | undefined = task.gate): Promise<string> {
     return heldText({
-      reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], overruled: task.overruled, commits: gate?.commits,
+      reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], overruled: task.overruled, commits: gate?.commits, messages: this.d.store.workerMessages(task.id).map((m) => m.text),
       verdicts: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]"),
       waivers: parseWaivers((await this.d.store.read(task.id, "spec.md")) ?? ""),
     });

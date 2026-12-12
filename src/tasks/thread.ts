@@ -41,8 +41,8 @@ export type ThreadEvent =
   | { kind: "brief"; at: number; text: string }
   | { kind: "message"; at: number; message: Omit<Message, "answer"> }
   | { kind: "answer"; at: number; id: string; answer: Answer }
-  /** Your words outside an answer, or the orchestrator's reply to them. */
-  | { kind: "say"; at: number; from: "you" | "orchestrator"; text: string }
+  /** Your words outside an answer, or the orchestrator's or (at hands-on) the worker's reply to them. */
+  | { kind: "say"; at: number; from: "you" | "orchestrator" | "worker"; text: string }
   | { kind: "move"; at: number; stage: Stage; text: string }
   /**
    * What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. A spec draft also

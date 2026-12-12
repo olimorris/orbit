@@ -153,6 +153,7 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   const message = [
     "### Held because", '- merge.maxRisk is "none", so you merge every PR', "",
     "### Not re-reviewed", "None.", "",
+    "### Messages to the worker", "None.", "",
     "### Commits since review", "None on record.", "",
     "### Checks", "None read by the gate.", "",
     "### Waivers", "None.", "",

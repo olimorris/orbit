@@ -16,7 +16,7 @@ import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERD
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { outsideError, type Outside } from "./outside.ts";
-import { lifecycleOf, spent, type Task, type TaskStore } from "./store.ts";
+import { lifecycleOf, spent, workerMessagesSection, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -99,10 +99,12 @@ const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
 
 /** A session Ratchet prompts for a stage. watch is set for a read-only one: Ratchet checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
 type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+/** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. */
+type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean> };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
 type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
 /** stage: the build stage this worker runs. */
-type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: string[] };
+type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: string[]; /** The turn in progress carries the user's messages, so the worker's text is its answer. */ answers?: boolean };
 /** A task whose step was part way through at a reload, and how to carry it on. */
 type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
@@ -220,6 +222,10 @@ export class Engine {
   private withdrawn = new Set<string>();
   /** What's in line to move each task on from spec, so a switch and an approval never cross. */
   private specTurns = new Map<string, Promise<unknown>>();
+  /** Tasks whose worker is in a turn Ratchet sent, which delivers a message that arrives meanwhile when it ends. */
+  private turning = new Set<string>();
+  /** Tasks a message to the worker is starting a turn for. */
+  private messaging = new Set<string>();
   /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
   private reviewers = new Map<string, Map<string, Reviewer>>();
   /** Reviewers that hit a usage limit and were handed to the fallback agent, as "<task> <reviewer>". */
@@ -1315,6 +1321,120 @@ export class Engine {
    * A rejoined turn is given the flow it was saved with, and its message isn't sent again.
    */
   private async turn(task: Task, text: string, flow: WorkerFlow, extra: string[] = []): Promise<string> {
+    return (await this.turnOf(task, text, flow, extra))!;
+  }
+
+  /** What the user told the worker that no prompt has carried yet. */
+  private unsentMessages(id: string): WorkerMessage[] {
+    return this.store.workerMessages(id).filter((m) => !m.sent);
+  }
+
+  /** The messages as the worker reads them, for a prompt. */
+  private heardText(messages: WorkerMessage[], when: "first" | "mid" | "idle"): string {
+    const list = messages.map((m) => "- " + m.text.replace(/\n/g, "\n  ")).join("\n");
+    const many = messages.length > 1;
+    const sent = `The user sent you ${many ? "messages" : "a message"} directly${when === "mid" ? " while you worked" : ""}:\n${list}\n\nAnswer ${many ? "them" : "it"} in your reply.`;
+    return when === "first" ? sent + " Then go on with your task.\n\n" : when === "idle" ? sent + " Call submit_build only if you changed files." : sent;
+  }
+
+  /** Whether a reply in the task's thread can go to its worker: the task is on a build stage and still in play. */
+  private canMessage(task: Task): boolean {
+    if (task.stage !== "build" || task.halted || !(["working", "queued", "needs-you", "blocked"] as string[]).includes(task.status)) return false;
+    return this.stagesOf(task).find((s) => s.name === task.step)?.kind === "build";
+  }
+
+  async canMessageWorker(id: string): Promise<boolean> {
+    const task = await this.store.load(id);
+    return !!task && this.canMessage(task);
+  }
+
+  /**
+   * The user's words for a task's worker (ADR 0024, hands-on). Saved first, so a reload keeps it, and told to the
+   * orchestrator in its next updates without waking it. A worker mid-turn gets it when the turn ends. One between
+   * turns gets it in its next prompt. A task stopped at build gets a turn for it. Returns false, saving nothing, when the
+   * task isn't on a build stage.
+   */
+  async messageWorker(id: string, text: string): Promise<boolean> {
+    const task = await this.store.load(id);
+    if (!task || !this.canMessage(task)) return false;
+    const saved = this.store.addWorkerMessage(id, text);
+    log("engine", "worker_message", { message: saved.id, text, status: task.status }, id);
+    this.on.update?.(`The user messaged ${id}'s worker directly. Their words:\n${text}`, false, id);
+    if (this.turning.has(id) || this.messaging.has(id) || task.status === "working" || task.status === "queued") return true;
+    void this.messageTurn(id);
+    return true;
+  }
+
+  /**
+   * A turn for the user's messages, on a task stopped at build. A turn that changes no files owes no hand-in: the task
+   * stays as it was. One that changes files hands in as usual, and the checks and the flow after them follow.
+   */
+  private async messageTurn(id: string) {
+    this.messaging.add(id);
+    const end = this.reload.begin("flow", id);
+    let task = await this.store.load(id);
+    try {
+      // With no worktree, there's nothing for a worker to run in. The messages go in its first prompt.
+      if (!task?.worktree || !this.canMessage(task) || !(await Bun.file(task.worktree + "/.git").exists())) return;
+      const stage = this.buildStageOf(task);
+      const open = this.workers.get(id);
+      let text: string;
+      if (open?.stage === stage.name) text = this.heardText(this.unsentMessages(id), "idle");
+      else {
+        // No worker left, as after a restart: a new one gets the usual prompt, which holds the messages.
+        if (open) { open.session.close(); this.workers.delete(id); }
+        await this.startWorker(task, stage);
+        text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
+      }
+      this.base.set(id, task.base!);
+      const reply = await this.turnOf(task, text, { then: "build" }, [], await this.marks(task));
+      if (reply === undefined) { log("engine", "worker_message_answered", { changed: false }, id); return; }
+      this.active.add(id);
+      await this.moves.update(task, { status: "working", note: undefined });
+      this.on.answered?.(id, "The worker changed files after your message, so Ratchet runs the checks again.", "ratchet");
+      await this.afterBuild(task, reply);
+    } catch (e) {
+      if (task) await this.failed(task, e);
+      else logError("engine", "worker_message", e, id);
+    } finally {
+      this.messaging.delete(id);
+      end();
+    }
+  }
+
+  /**
+   * What a worker's turn leaves in its worktree, as one string: the commit and each uncommitted file's contents. A turn
+   * that changes none of it leaves this the same.
+   */
+  private async marks(task: Task): Promise<string> {
+    const wt = task.worktree!;
+    const dirty = (await git.dirtyFiles(wt)).sort();
+    return JSON.stringify([await git.headSha(wt), await git.readContents(wt, dirty)]);
+  }
+
+  /**
+   * A worker's turn that may hand in nothing. With `optional`, a turn whose files are the same as before it (marks) owes no
+   * hand-in, and this returns undefined. Otherwise it's turn(). Messages from the user that no prompt has carried go
+   * first in the prompt.
+   */
+  private async turnOf(task: Task, text: string, flow: WorkerFlow, extra: string[] = [], optional?: string): Promise<string | undefined> {
+    const w = this.workers.get(task.id)!;
+    if (!w.join) {
+      const owed = this.unsentMessages(task.id);
+      if (owed.length) {
+        // A prompt that holds them already, like a new worker's, isn't given them twice.
+        const fresh = owed.filter((m) => !text.includes(m.text));
+        if (fresh.length) text = this.heardText(fresh, "first") + text;
+        this.store.markWorkerMessagesSent(task.id, owed.map((m) => m.id));
+        w.answers = true;
+      }
+    }
+    this.turning.add(task.id);
+    try { return await this.runTurn(task, text, flow, extra, optional); }
+    finally { this.turning.delete(task.id); }
+  }
+
+  private async runTurn(task: Task, text: string, flow: WorkerFlow, extra: string[], optional?: string): Promise<string | undefined> {
     const w = this.workers.get(task.id)!;
     w.task = task;
     const joined = w.join ? flow : undefined;
@@ -1326,7 +1446,13 @@ export class Engine {
     let reply: string;
     let held = await this.beforeTurn(task, extra);
     if (!joined?.putBack) {
-      reply = String((await this.submission(task, "worker", w, text)).summary);
+      const got = await this.handoff(task, "worker", w, text, undefined, { deliver: true, unchanged: optional === undefined ? undefined : async () => (await this.marks(task)) === optional });
+      if (got === undefined) return undefined;
+      if (got.kind === "blocked") {
+        log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
+        throw new StageBlocked(`The worker can't go on: ${trim(got.reason, 1000)}`);
+      }
+      reply = String(got.value.summary);
       if (before) await git.unmoved(task.worktree!, task.branch!, before, task.id);
       const outside = await this.revertOutside(task, extra, held);
       if (!outside.length) return reply;
@@ -1603,7 +1729,12 @@ export class Engine {
   }
 
   private async taskPrompt(task: Task, i: number): Promise<string> {
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}` + (await this.handed(task, i));
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}` + (await this.handed(task, i)) + this.messagesToWorker(task.id);
+  }
+
+  /** What the user told the task's worker directly, under its heading. Empty when there's nothing. */
+  private messagesToWorker(id: string): string {
+    return workerMessagesSection("The user's messages to the worker", this.store.workerMessages(id));
   }
 
   /** A report stage. One already written is kept, so a retry doesn't run it again. */
@@ -1806,6 +1937,11 @@ export class Engine {
           if (judged.onBase) broken.push(cmd);
           return judged;
         }, stage.checks);
+        // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
+        if (this.unsentMessages(task.id).length && this.workers.get(task.id)?.stage === stage.name) {
+          reply = await this.turn(task, "Finish with submit_build.", { then: "build" });
+          continue;
+        }
         if (problems.length === 0) {
           await this.store.write(task.id, BROKEN, JSON.stringify(broken));
           await this.commitRound(task);
@@ -2003,6 +2139,11 @@ export class Engine {
     const left = [...restarted.map((t) => `${t.id} carried on at ${t.stage}`), ...open.map((t) => `${t.id} is ${t.status} at ${t.stage}`)];
     if (left.length) this.on.update?.(`Picked up from the last run: ${left.join("; ")}.`);
     await this.sweep();
+    // A message to a worker that no prompt carried before Ratchet closed. One on a task that goes on to work goes in its next prompt.
+    for (const t of await this.store.list()) {
+      if (rejoining.has(t.id) || (t.status !== "needs-you" && t.status !== "blocked") || !this.canMessage(t) || !this.unsentMessages(t.id).length) continue;
+      void this.messageTurn(t.id);
+    }
     // The copies their steps carry on with, so the next save doesn't mark one parked again.
     const joined = [...rejoining.values()].map((r) => r.task);
     // Their slots are taken before anything queued can start.
@@ -2411,6 +2552,7 @@ export class Engine {
     const stages = this.stagesOf(task);
     const built = stages.findIndex((s) => s.kind === "build");
     const reports = (await this.handed(task, i)).slice((await this.handed(task, built)).length);
+    const workerSaid = this.messagesToWorker(task.id);
     const excused = broken.length ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}` : "";
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
     const runs = stage.reviewers.map(async (r, n) => {
@@ -2418,7 +2560,7 @@ export class Engine {
       const name = prefix + (earlier ? `${names[n]}#${earlier + 1}` : names[n]!);
       const judged = saved?.done[name];
       if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = stage.fallback;
       const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
@@ -2438,7 +2580,7 @@ export class Engine {
           seat.task = task;
           const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
           prompt = since === undefined ? full
-            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
           const holder = { task, stage: stage.name } as Reviewer;
@@ -2755,7 +2897,9 @@ export class Engine {
    * without calling it gets one reminder in the same session. Past that, this throws. What the agent says is never read
    * as a result. `who` names it in messages.
    */
-  private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Handoff> {
+  private async handoff(task: Task, who: string, w: Seat, prompt: string, images: Image[] | undefined, opts: HandoffOptions & { unchanged: () => Promise<boolean> }): Promise<Handoff | undefined>;
+  private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[], opts?: HandoffOptions): Promise<Handoff>;
+  private async handoff(task: Task, who: string, w: Seat, prompt: string, images?: Image[], opts: HandoffOptions = {}): Promise<Handoff | undefined> {
     let join = w.join;
     w.join = undefined;
     // A flow that stood down leaves the record alone: the session that replaced it has the same name.
@@ -2812,7 +2956,27 @@ export class Engine {
         throw e;
       }
       at(() => undefined);
+      if (opts.deliver) {
+        if ((w as Worker).answers) {
+          (w as Worker).answers = false;
+          const said = w.text.trim();
+          if (said) void this.store.thread(task.id, { kind: "say", at: Date.now(), from: "worker", text: said }).catch((e) => logError("engine", "save_thread_event", e, task.id));
+        }
+        // The user wrote while the worker was in this turn. Its hand-in, if it made one, is set aside: the worker answers, and the task goes on from the hand-in after that.
+        const owed = this.moves.retired(task) ? [] : this.unsentMessages(task.id);
+        if (owed.length) {
+          this.store.markWorkerMessagesSent(task.id, owed.map((m) => m.id));
+          (w as Worker).answers = true;
+          log("engine", "worker_message_delivered", { messages: owed.map((m) => m.id), setAside: got?.kind }, task.id);
+          prompt = this.heardText(owed, "mid") + (opts.unchanged ? " If you changed files, finish with submit_build. If you changed none, just answer." : ` Ratchet set aside your last hand-in. ${got ? "Make what the user asks for if it fits your task, then " : ""}call submit_build again.`);
+          images = undefined;
+          attempt = -1;
+          continue;
+        }
+      }
       if (got) return got;
+      // A turn that owes no hand-in, because it changed no files, ends here.
+      if (opts.unchanged && !this.moves.retired(task) && (await opts.unchanged())) return undefined;
       // No reminder for a session that's been replaced.
       if (this.moves.retired(task)) break;
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
