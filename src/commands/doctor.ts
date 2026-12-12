@@ -5,14 +5,16 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem } from "../tasks/git.ts";
-import { keepsAgentMcp, type AgentKind, type OfferedOption, type Probed } from "../acp/session.ts";
+import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
+import { checkAgent, type Capability, type Exec } from "../acp/capability.ts";
+import { keepsAgentMcp, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
 
 /** Runs a command and returns whether it passed and what it printed. Tests pass a fake, so doctor needn't reach GitHub or Anthropic. */
-export type Exec = (cmd: string[], cwd: string) => Promise<{ ok: boolean; out: string }>;
+export type { Exec };
 
 const run: Exec = async (cmd, cwd) => {
   const r = await $`${cmd}`.cwd(cwd).quiet().nothrow();
@@ -62,7 +64,7 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
 }
 
 /** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake()): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
@@ -87,32 +89,18 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     keepAwake = settings.keepAwake;
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
-  const claude = await exec(["claude", "auth", "status"], repo);
-  let auth: { loggedIn?: boolean; authMethod?: string } = {};
-  try { auth = JSON.parse(claude.out); } catch {}
-  // Claude only fails the check when a role uses it, or when the config didn't read and nobody can tell.
-  const usesClaude = !roles.length || roles.some((r) => r.ref.agent === "claude");
-  add(auth.loggedIn ? true : usesClaude ? false : "warn", "Claude", auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in", auth.loggedIn ? undefined : "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.");
-
-  const deps = (await Bun.file(new URL("../../package.json", import.meta.url)).json()).dependencies;
-  const adapter = Bun.file(new URL("../../node_modules/@agentclientprotocol/claude-agent-acp/package.json", import.meta.url));
-  if (await adapter.exists()) add(true, "ACP adapter", `claude-agent-acp ${(await adapter.json()).version} (wants ${deps["@agentclientprotocol/claude-agent-acp"]})`);
-  else add(false, "adapter", "claude-agent-acp isn't installed. Run `bun install` in Ratchet's folder.");
-
-  // Codex is optional, so a missing adapter or login only fails the check when the workflow uses it.
-  const usesCodex = roles.some((r) => r.ref.agent === "codex") || /agent:\s*["']?codex\b/.test((await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => "")));
-  const codexPin = deps["@agentclientprotocol/codex-acp"];
-  const codexAdapter = Bun.file(new URL("../../node_modules/@agentclientprotocol/codex-acp/package.json", import.meta.url));
-  const missing = usesCodex ? false : "warn";
-  if (!codexPin) add(missing, "Codex adapter", "codex-acp isn't pinned in Ratchet's package.json", "Run `bun add @agentclientprotocol/codex-acp` in Ratchet's folder.");
-  else if (!(await codexAdapter.exists())) add(missing, "Codex adapter", "codex-acp isn't installed", "Run `bun install` in Ratchet's folder.");
-  else {
-    const loggedIn = !!(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) || (await Bun.file(join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json")).exists());
-    add(loggedIn ? true : missing, "Codex", `codex-acp ${(await codexAdapter.json()).version} (wants ${codexPin}) · ${loggedIn ? "login found" : "no login found"}`,
-      loggedIn ? undefined : "Run `codex login` or set CODEX_API_KEY. Ratchet never signs in for you.");
+  // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
+  const yaml = await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => "");
+  const used = (kind: AgentKind) => (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || new RegExp(`agent:\\s*["']?${kind}\\b`).test(yaml);
+  const capabilities = new Map<AgentKind, Capability>();
+  // An adapter bundled with Ratchet is always checked. An agent started from PATH only when a role uses it.
+  for (const kind of agentNames.filter((k) => used(k) || spec(k).package)) {
+    const cap = await checkAgent(kind, { exec, repo, used: used(kind), root });
+    capabilities.set(kind, cap);
+    for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
   }
 
-  // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for Codex, the model and the effort.
+  // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for a sandbox agent, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
   if (roles.length) {
@@ -130,24 +118,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
       const offered = found.get(ref.agent);
       // Which agent, model and effort a role has is `ratchet config`'s. Here a role is a probe that passes or fails.
+      const cap = capabilities.get(ref.agent)!;
+      // An agent with no guard can't run the role, whatever a probe finds.
+      const { unguarded } = cap.role({ access });
+      if (unguarded) { add(false, label, shown, unguarded); continue; }
       if (!probe) continue;
       if (offered instanceof Error) { add("warn", label, `${shown} · couldn't start ${ref.agent} to check it`, offered.message.split("\n")[0]); continue; }
-      const values = (id: string) => offered?.find((o) => o.id === id)?.values;
-      const problems: string[] = [];
-      const modes = values("mode");
-      // Claude is kept in bounds by Ratchet's hook. Codex has only its sandbox mode, so a Codex without the mode can't run the role at all.
-      if (ref.agent === "codex") {
-        if (!modes) problems.push("It offers no mode option, so Ratchet can't make it read-only or keep it in its worktree, and refuses to start it.");
-        else if (!modes.includes(access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${access}.`);
-      }
-      const models = values("model");
-      if (ref.model && models && !models.includes(ref.model)) problems.push(`It doesn't offer the model ${ref.model}. Its models: ${models.join(", ")}.`);
-      if (ref.effort) {
-        const efforts = values(ref.agent === "codex" ? "reasoning_effort" : "effort");
-        if (!efforts) problems.push("It offers no effort option.");
-        else if (!efforts.includes(ref.effort)) problems.push(`It doesn't offer the effort ${ref.effort}. Its efforts: ${efforts.join(", ")}.`);
-      }
-      const kept = ref.agent === "codex" ? `sandbox mode ${access}` : "Ratchet's hook";
+      const { problems, kept } = cap.role({ access, model: ref.model, effort: ref.effort }, offered);
       add(!problems.length, label, problems.length ? shown : `${ref.agent} starts and offers what the role needs · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
     }
     // Whether the orchestrator keeps its agent's own MCP servers. An agent that can't never starts with the setting on.
@@ -192,7 +169,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
   else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".ratchet/workflow.yaml");
   for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Ratchet won't launch until this is fixed.");
-  for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `Claude and Codex can do any job. Not ${p.agent}.`);
+  for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `${agentList()} can do any job. Not ${p.agent}.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
   const cfg = Bun.file(join(repo, ".ratchet/config.json"));
   if (await cfg.exists()) {

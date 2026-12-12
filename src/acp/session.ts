@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
+import { guardSettings } from "../guard/owned.ts";
+import { agentCommand, DEFAULT_AGENT, isAgent, spec, type AgentKind } from "./agents.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
 
@@ -24,10 +26,10 @@ export type AgentEvent =
 /** A slash command an agent offers: its name, without the /, and what it does. */
 export type AgentCommand = { name: string; desc: string };
 
-export type AgentKind = "claude" | "codex";
+export type { AgentKind };
 
 /** Whether this agent can keep its own MCP servers in a session Ratchet starts. */
-export const keepsAgentMcp = (kind: AgentKind) => kind === "claude" || kind === "codex";
+export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
 export type McpServer =
@@ -52,18 +54,21 @@ function acpServer(s: McpServer, cwd: string, path?: string) {
 
 export type SessionOptions = {
   cwd: string;
-  /** Which adapter runs the session. Defaults to claude. */
+  /** Which adapter runs the session. Defaults to the registry's default agent. */
   agent?: AgentKind;
   /** The session can't edit: every permission request that would change a file or run a command is denied. A Codex session with access "read-only" is this too. */
   readOnly?: boolean;
   /**
-   * What the session may do to the filesystem. Codex has no hooks, so Ratchet sets its "mode" config option: its sandbox
-   * enforces it. Claude is kept in bounds by the PreToolUse hook in `settings` and ignores this. A Codex session that
-   * asks for an access its adapter doesn't offer never starts.
+   * What the session may do to the filesystem. An agent with a sandbox guard (Codex) gets its "mode" config option set to
+   * this, and never starts if its adapter doesn't offer it. A hook agent (Claude) ignores it: its hook keeps it to `owned`.
    */
   access?: "read-only" | "workspace-write";
+  /** The paths the session may edit, relative to cwd. A hook agent's guard enforces them. Defaults to none. */
+  owned?: string[];
+  /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
+  guardRole?: Role;
   model?: string;
-  /** How hard the agent thinks, set through its effort config option ("effort" for Claude, "reasoning_effort" for Codex). A value the agent doesn't offer fails the start. */
+  /** How hard the agent thinks, set through its effort config option (its ID is in the registry). A value the agent doesn't offer fails the start. */
   effort?: string;
   /** What the session is for, such as orchestrator, implement or review. Only the debug log uses it. */
   role?: string;
@@ -71,8 +76,6 @@ export type SessionOptions = {
   task?: string;
   /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
   instructions?: string;
-  /** Claude Code settings, such as hooks. Only Claude reads them. */
-  settings?: Record<string, unknown>;
   /**
    * Start with only the user's rules and skills, and Ratchet's own MCP servers (ADR 0017). Claude leaves out the user's
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
@@ -177,7 +180,6 @@ function stopProblem(stopReason: string): string | undefined {
 }
 
 /** Whether the agent echoes the prompt's user message back as an update, so a turn can be tied to its prompt. An agent that doesn't ends its turn at the first idle after its prompt is accepted. */
-const echoesPrompt: Record<AgentKind, boolean> = { claude: true, codex: false };
 
 /** Tool kinds a read-only session may use. Everything else (edit, delete, move, execute, ...) could change files, so it's denied. */
 const harmless = new Set(["read", "search", "fetch", "think"]);
@@ -223,10 +225,8 @@ export function tokensOf(u: Usage) {
   return { input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
 }
 
-/** Starts a Claude session through claude-agent-acp. */
-export const startClaude = (opts: SessionOptions) => launch("claude", opts);
 /** Starts a session on the adapter for `opts.agent`. */
-export const startAgent = (opts: SessionOptions) => launch(opts.agent ?? "claude", opts);
+export const startAgent = (opts: SessionOptions) => launch(opts.agent ?? DEFAULT_AGENT, opts);
 
 /** The values a select config option offers, flattened out of its groups. */
 function offered(option: object): string[] {
@@ -250,26 +250,28 @@ async function choose(session: acp.ActiveSession, what: Choice, value: string, m
 /** Sets the session's model through its "model" config option, the same way for every agent. */
 const chooseModel = (session: acp.ActiveSession, model: string) => choose(session, MODEL, model);
 
-/** Sets a Codex session's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
+/** Sets a sandbox agent's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
 const chooseMode = (session: acp.ActiveSession, mode: string) =>
   choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Ratchet can't make it "${mode}" and won't start it without that.`);
 
-/** The effort option's ID differs by agent: Claude's is "effort", Codex's is "reasoning_effort". */
+/** The effort option's ID differs by agent, so it comes from the registry. */
 const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: string) =>
-  choose(session, { id: kind === "codex" ? "reasoning_effort" : "effort", noun: "effort", plural: "efforts" }, effort);
+  choose(session, { id: spec(kind).effortId, noun: "effort", plural: "efforts" }, effort);
 
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
   if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
+  if (!isAgent(kind)) throw new Error(`Ratchet doesn't run the agent "${kind}".`);
+  const agent = spec(kind);
+  // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
+  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: it has no hook and no sandbox mode Ratchet can set, so Ratchet won't start it.`);
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
-  // A Codex session that must not edit is also denied every permission request that would, behind its sandbox.
-  const readOnly = opts.readOnly || (kind === "codex" && opts.access === "read-only");
-  // The packages export only their library, so run the bin installed beside Ratchet, whatever the cwd.
-  const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
-  // A lean Claude session leaves out the claude.ai connectors too, unless it keeps the agent's own MCP servers.
-  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp && kind === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...opts.env };
-  const proc = Bun.spawn(opts.command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
+  // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
+  const readOnly = opts.readOnly || (agent.guard === "sandbox" && opts.access === "read-only");
+  // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
+  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env };
+  const proc = Bun.spawn(opts.command ?? agentCommand(kind), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
@@ -308,10 +310,11 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     }
     const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
-    if (kind === "claude") {
-      // Claude's adapter reads its own system prompt and options from _meta, so Claude Code's prompt stays and the instructions are appended.
+    if (agent.meta) {
+      // The adapter reads its own system prompt and options from _meta, so the agent's prompt stays and the instructions are appended.
       const options: Record<string, unknown> = {};
-      const settings = { ...opts.settings };
+      // A hook agent's guard: the hook runs for every edit and command, and holds the session to its owned paths.
+      const settings: Record<string, unknown> = agent.guard === "hook" ? guardSettings(opts.owned ?? [], opts.guardRole ?? "agent") : {};
       if (opts.lean ?? true) {
         if (!opts.agentMcp) options.strictMcpConfig = true;
         const off = await userPlugins();
@@ -334,7 +337,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       session = await start(request);
     }
     // The mode comes first: a session that can't be made safe never gets as far as its model.
-    if (kind === "codex" && opts.access) await chooseMode(session, opts.access);
+    if (agent.guard === "sandbox" && opts.access) await chooseMode(session, opts.access);
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
   };
@@ -348,7 +351,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
   } finally { clearTimeout(timer); }
 
-  log("acp", "session_start", { ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: kind === "claude" ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  log("acp", "session_start", { ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
   let said = "";
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };
@@ -386,7 +389,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (!turn) return;
     // An idle before the prompt's own message is an older turn's. An error ends the turn whatever came before it.
     // An agent that doesn't echo messages ends its turn at the first idle after its prompt is accepted.
-    if (stopReason !== "error" && echoesPrompt[kind] && !turn.echoed) return;
+    if (stopReason !== "error" && spec(kind).echoesPrompt && !turn.echoed) return;
     // The idle can arrive before the reply to the prompt that started the turn. It counts once the prompt is accepted.
     if (!turn.accepted) turn.early = { error };
     else turn.end(error);
@@ -493,7 +496,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         await ended;
         flushText();
         // Claude sends no error for a limit: its turn ends normally, and the whole reply is the limit message.
-        const limit = kind === "claude" ? usageLimit(mine.reply) : undefined;
+        const limit = agent.limitInReply ? usageLimit(mine.reply) : undefined;
         if (limit) throw new UsageLimitError(kind, limit);
       } catch (e) {
         if (turn === mine) turn = undefined;
@@ -525,8 +528,7 @@ export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: 
  * agent can't start, such as when it isn't logged in.
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<Probed> {
-  const bin = new URL(`../../node_modules/.bin/${kind === "codex" ? "codex-acp" : "claude-agent-acp"}`, import.meta.url).pathname;
-  const proc = Bun.spawn(command ?? [bin], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
+  const proc = Bun.spawn(command ?? agentCommand(kind), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { agent: kind, probe: true });

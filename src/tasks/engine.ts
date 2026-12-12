@@ -6,7 +6,7 @@ import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "
 import type { Autonomy } from "../config/autonomy.ts";
 import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
-import { guardSettings, isOwned } from "../guard/owned.ts";
+import { isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
@@ -1362,8 +1362,8 @@ export class Engine {
    * PreToolUse hook (the owned paths, or none for a read-only role). Codex has no hooks, so its sandbox mode does it,
    * and Ratchet checks what every agent left after each of its turns.
    */
-  private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "model" | "effort" | "access" | "settings"> & { agent: AgentKind } {
-    return { agent: ref.agent, model: ref.model, effort: ref.effort, access, ...(ref.agent === "claude" ? { settings: guardSettings(owned) } : {}) };
+  private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "model" | "effort" | "access" | "owned"> & { agent: AgentKind } {
+    return { agent: ref.agent, model: ref.model, effort: ref.effort, access, owned };
   }
 
   /**

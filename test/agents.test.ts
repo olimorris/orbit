@@ -98,9 +98,10 @@ test("every role starts on its own agent: Codex read-only or workspace-write, Cl
   expect(by("implement")).toMatchObject({ agent: "codex", effort: "medium", access: "workspace-write" });
   expect(by("review", "codex")).toMatchObject({ access: "read-only" });
   expect(by("review", "claude")).toMatchObject({ access: "read-only" });
-  // The hook is Claude's. A Codex session gets none, since only its sandbox mode keeps it in bounds.
-  for (const s of h.starts) expect(JSON.stringify(s.settings ?? {}).includes("PreToolUse")).toBe(s.agent === "claude");
-  expect(JSON.stringify(by("implement").settings)).toBeUndefined();
+  // Every session gets its owned paths and access. The session picks its guard from the registry.
+  for (const s of h.starts) expect(s.owned).toBeDefined();
+  expect(by("implement").owned).toEqual(["src"]);
+  for (const s of h.starts) expect("settings" in s).toBe(false);
 });
 
 test("a worker's edit outside its owned paths is put back, and it gets one prompt naming the files and its owned paths", async () => {
@@ -253,9 +254,8 @@ test("the orchestrator starts on its configured agent, read-only, with its effor
     running.push(await serve(dir, { agents: { orchestrator: spy } }));
     await until(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ ...expected, role: "orchestrator", access: "read-only" });
-    // The hook, for Claude, allows no edit at all: the roadmap goes through update_roadmap.
-    expect(JSON.stringify(seen[0]!.settings)).toContain('--owned \\"\\"');
-    expect(JSON.stringify(seen[0]!.settings)).toContain("--role orchestrator");
+    // The guard allows no edit at all: the roadmap goes through update_roadmap.
+    expect(seen[0]).toMatchObject({ owned: [], guardRole: "orchestrator" });
   }
 });
 

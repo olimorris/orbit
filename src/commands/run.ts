@@ -5,7 +5,6 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAgent, type AgentSession } from "../acp/session.ts";
 import { checkConfig, loadSettings, loadWorkflow, type AgentRef, type NamedWorkflow, type Settings, type Workflow, type WorkflowStep } from "../config/workflow.ts";
-import { guardSettings } from "../guard/owned.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { initLog, log, logError } from "../log.ts";
 import { serveStages } from "../mcp/server.ts";
@@ -274,7 +273,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
       let metered = false;
       const starting = start({
         cwd: repo, agent: ref.agent, model: ref.model, effort: ref.effort, readOnly: true, access: "read-only", headless: true,
-        ...(ref.agent === "claude" ? { settings: guardSettings([]) } : {}),
+        owned: [],
         role: step.kind, task: id, instructions: SYSTEM[step.kind], mcp: [{ name: "ratchet", url: grant.url }],
         onEvent: (e) => {
           if (e.kind !== "tokens") return;

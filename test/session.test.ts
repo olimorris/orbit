@@ -210,12 +210,18 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = home;
   try {
-    const { session, text, until } = await start({ instructions: "BE BRIEF", settings: { hooks: {} }, mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }] });
+    const { session, text, until } = await start({ instructions: "BE BRIEF", owned: ["a.ts"], mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }] });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
     expect(seen.session.mcpServers).toEqual([{ type: "http", name: "ratchet", url: "http://127.0.0.1:1/mcp", headers: [] }]);
-    expect(seen.session._meta).toEqual({ systemPrompt: { append: "BE BRIEF" }, claudeCode: { options: { strictMcpConfig: true, settings: { hooks: {}, enabledPlugins: { "a@m": false } } } } });
+    const { settings, ...rest } = seen.session._meta.claudeCode.options;
+    expect(seen.session._meta).toMatchObject({ systemPrompt: { append: "BE BRIEF" } });
+    expect(rest).toEqual({ strictMcpConfig: true });
+    expect(settings.enabledPlugins).toEqual({ "a@m": false });
+    // The registry says Claude's guard is the hook, so the session builds it from the owned paths.
+    expect(JSON.stringify(settings.hooks)).toContain("PreToolUse");
+    expect(JSON.stringify(settings.hooks)).toContain('--owned \\"a.ts\\"');
     expect(seen.env.connectors).toBe("false");
     // Claude keeps its own system prompt, so ACP's systemPrompt is left out and the first prompt is untouched.
     expect(seen.session.systemPrompt).toBeUndefined();
@@ -234,7 +240,8 @@ test("agentMcp keeps the agent's own MCP servers and connectors, with plugins st
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
     expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["ratchet", "docs"]);
-    expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { enabledPlugins: { "a@m": false } } } } });
+    expect(seen.session._meta.claudeCode.options.settings.enabledPlugins).toEqual({ "a@m": false });
+    expect(seen.session._meta.claudeCode.options.strictMcpConfig).toBeUndefined();
     expect(seen.env.connectors).toBeUndefined();
   } finally {
     for (const [key, value] of [["CLAUDE_CONFIG_DIR", before.dir], ["ENABLE_CLAUDEAI_MCP_SERVERS", before.connectors]] as const) {
@@ -253,11 +260,12 @@ test("a session that isn't lean keeps the user's whole setup", async () => {
   const before = process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   try {
-    const { session, text, until } = await start({ lean: false, settings: { hooks: {} } });
+    const { session, text, until } = await start({ lean: false });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
-    expect(seen.session._meta).toEqual({ claudeCode: { options: { settings: { hooks: {} } } } });
+    expect(Object.keys(seen.session._meta.claudeCode.options)).toEqual(["settings"]);
+    expect(Object.keys(seen.session._meta.claudeCode.options.settings)).toEqual(["hooks"]);
     expect(seen.env.connectors).toBeUndefined();
   } finally { if (before !== undefined) process.env.ENABLE_CLAUDEAI_MCP_SERVERS = before; }
 });
@@ -584,4 +592,13 @@ test("refusal, max_tokens and max_turn_requests fail the turn naming the reason,
   await session.prompt("stop:end_turn");
   await session.prompt("stop:cancelled");
   expect(events).toContainEqual({ kind: "done", stopReason: "max_tokens" });
+});
+
+test("an agent whose registry entry has no guard never starts: no process is spawned and the error names the agent", async () => {
+  // Gemini has neither a hook nor a sandbox mode. The command would write a marker file if it ran.
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-noguard-"));
+  const marker = join(dir, "ran");
+  const err = await start({ agent: "gemini", access: "workspace-write", owned: ["a.ts"], command: ["touch", marker] }).then(() => "", (e: Error) => e.message);
+  expect(err).toContain("Gemini can't be kept in bounds");
+  expect(await Bun.file(marker).exists()).toBe(false);
 });

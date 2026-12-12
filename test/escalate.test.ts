@@ -87,7 +87,7 @@ test("failed checks move the next round to a new session on the escalate agent",
   expect(h.started).toHaveLength(2);
   expect(h.started[0]).toMatchObject({ agent: "claude", model: "sonnet" });
   expect(h.started[1]).toMatchObject({ agent: "claude", model: "opus", effort: "high", access: "workspace-write" });
-  expect(h.started[1]!.settings).toBeDefined();
+  expect(h.started[1]!.owned).toBeDefined();
   expect(h.prompts[1]!.text).toContain("checks failed");
   expect(h.prompts[1]!.text).toContain("Add a");
   expect(h.prompts[1]!.text).toContain("You own: a.txt, ok.txt");
@@ -121,7 +121,7 @@ test("a Codex escalate ref on a Claude base gets the Codex turn checks", async (
   // The fake commits in its turn, which moves the branch: no worker may.
   await until(() => h.tasks.get("T1")?.status === "blocked");
   expect(h.started[1]).toMatchObject({ agent: "codex", model: "gpt-6.2", access: "workspace-write" });
-  expect(h.started[1]!.settings).toBeUndefined();
+  expect(h.started[1]!.owned).toBeDefined();
   expect(h.tasks.get("T1")?.note).toContain("moved");
 });
 

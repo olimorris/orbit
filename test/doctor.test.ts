@@ -97,8 +97,8 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
       failed(`workflow "pr": on must be pr.`),
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
-    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: gemini }\n")).toEqual([
-      failed(`workflows.pr.report names the agent "gemini". Ratchet runs claude or codex.`),
+    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
+      failed(`workflows.pr.report names the agent "aider". Ratchet runs claude, codex or gemini.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".ratchet/workflow.yaml"]]);
   } finally {
@@ -217,5 +217,34 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
     expect(await line({ http: true, stdio: true })).toMatchObject({ ok: true, group: "Agents" });
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor fails the adapter line when the installed version isn't the pin, and says Gemini can't be kept in bounds", async () => {
+  const dir = await tempRepo();
+  const root = await mkdtemp(join(tmpdir(), "ratchet-pins-"));
+  const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": "1.2.3" } }));
+  const line = async () => (await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Claude adapter");
+  try {
+    await adapter("1.2.3");
+    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 (pinned 1.2.3)" });
+    await adapter("1.2.4");
+    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.4 is installed, but Ratchet pins 1.2.3" });
+
+    await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
+    const gemini = (await doctor(dir, undefined, async () => { throw new Error("protocol v1"); }, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Implement");
+    expect(gemini).toMatchObject({ ok: false });
+    expect(gemini!.fix).toContain("can't keep it in bounds");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("no agent is named in doctor, session or the config outside the registry", async () => {
+  for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
+    const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
+    expect(text.match(/["'](claude|codex|gemini)["']/g) ?? []).toEqual([]);
   }
 });
