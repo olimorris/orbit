@@ -1,6 +1,6 @@
 import { $ } from "bun";
 import { log } from "../log.ts";
-import { openPr, type CommitFormat } from "../tasks/git.ts";
+import { openPr } from "../tasks/git.ts";
 import type { Check } from "./gate.ts";
 
 /** What a PR looks like on GitHub right now. */
@@ -13,7 +13,7 @@ export type PrInfo = { number: number; url: string; title: string; sha: string; 
 /** Ratchet's only way to open, ready, merge and comment on a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
-  open(cwd: string, branch: string, title: string, body: string, base?: string, commits?: CommitFormat): Promise<string>;
+  open(cwd: string, branch: string, title: string, body: string, base?: string): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
   /** Reads a PR by number or URL, for `ratchet run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;

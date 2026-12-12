@@ -38,6 +38,9 @@ export type Task = {
   owned: string[];
   /** Tasks this one builds on. It starts once they're done, from their branches. */
   after?: string[];
+  /** The commit type and scope the orchestrator set, checked against commits: in workflow.yaml. Missing type falls back to the word rules, missing scope is empty. */
+  type?: string;
+  scope?: string;
   branch?: string;
   /** The branch its PR targets. Set when the PR opens: the task it builds on while that one's PR is still open, else the repo's base branch. */
   prBase?: string;

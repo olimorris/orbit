@@ -5,7 +5,7 @@ import { getPriority, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
+import { commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Ratchet's own.
@@ -34,8 +34,31 @@ test("slugs and conventional commit messages", () => {
   expect(commitMessage("fix(core)!: stop it")).toBe("fix(core)!: stop it");
 });
 
+test("a series prefix is dropped from the subject", () => {
+  expect(commitMessage("Lifecycles 5: turn on lifecycles")).toBe("feat: turn on lifecycles");
+});
+
+test("a format renders all five placeholders and drops empty ones with their brackets", () => {
+  const f = { format: "[{id}] {type}({scope}): {subject} - {title}", types: ["feat"], scopes: [] };
+  expect(commitMessage("Series 2: Add x", f, { type: "feat", scope: "tui", id: "T9" })).toBe("[T9] feat(tui): add x - Series 2: Add x");
+  expect(commitMessage("Add x", f, { type: "feat" })).toBe("feat: add x - Add x");
+  const c = { format: "{type}({scope}): {subject}", types: ["feat"], scopes: [] };
+  expect(commitMessage("Add x", c, { type: "feat" })).toBe("feat: add x");
+  expect(commitMessage("Add x", c, { type: "fix", scope: "tui" })).toBe("fix(tui): add x");
+});
+
+test("a task's message uses its type and scope, else the word rules", () => {
+  const c = { format: "{type}({scope}): {subject}", types: ["chore", "fix"], scopes: ["tui"] };
+  expect(taskMessage({ id: "T1", title: "Fix a", type: "chore", scope: "tui" }, c)).toBe("chore(tui): fix a");
+  expect(taskMessage({ id: "T1", title: "Fix a" }, c)).toBe("fix: fix a");
+  expect(taskMessage({ id: "T1", title: "Add a" }, c)).toBe("chore: add a");
+  expect(commitPartProblem(c, { type: "feat" })).toContain("Allowed types: chore, fix");
+  expect(commitPartProblem(c, { scope: "x" })).toContain("Allowed scopes: tui");
+  expect(commitPartProblem({ ...c, scopes: [] }, { scope: "x" })).toBeUndefined();
+});
+
 test("commitMessage in the plain format is the title unchanged", () => {
-  expect(commitMessage("Add truncate(s, n)", "plain")).toBe("Add truncate(s, n)");
+  expect(commitMessage("Add truncate(s, n)", plain)).toBe("Add truncate(s, n)");
 });
 
 test("a task whose branch name is taken, here or on origin, gets the next free one", async () => {

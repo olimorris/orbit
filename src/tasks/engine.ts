@@ -454,7 +454,7 @@ export class Engine {
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string }, mark: Partial<Task> = {}): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -463,13 +463,15 @@ export class Engine {
       throw new Error(message);
     }
     const runs = this.lifecycleFor(input.lifecycle);
+    const wrong = git.commitPartProblem(this.workflow.commits, input);
+    if (wrong) throw new Error(`The ${wrong} Create the task again with one of them, or leave it out.`);
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
       const dep = await this.store.load(id);
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...runs, ...(after.length ? { after } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
@@ -999,7 +1001,7 @@ export class Engine {
    * `changes` gives the copy another title, `after` or lifecycle. Unchanged, it keeps its lifecycle's name, with the stages the config has now.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
-  async recreateTask(id: string, reason: string, changes: { title?: string; after?: string[]; lifecycle?: string } = {}): Promise<{ old: Task; copy: Task; waiting: string[] }> {
+  async recreateTask(id: string, reason: string, changes: { title?: string; after?: string[]; lifecycle?: string; type?: string; scope?: string } = {}): Promise<{ old: Task; copy: Task; waiting: string[] }> {
     const old = await this.store.load(id);
     if (!old) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(old, "recreate_task")) throw new Error(`${id} is already done, so it can't be recreated.`);
@@ -1015,7 +1017,7 @@ export class Engine {
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
     // A repo that has dropped lifecycles: has no names left to keep.
     const lifecycle = changes.lifecycle ?? (this.workflow.lifecycles ? old.lifecycleName : undefined);
-    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle });
+    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle, type: changes.type ?? old.type, scope: changes.scope ?? old.scope });
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {
@@ -1142,7 +1144,7 @@ export class Engine {
     const id = cardId(task.id, "spec");
     this.specCards.set(task.id, id);
     this.on.card({ id, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
-      summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", "), actions: ["approve", "reject"] });
+      summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", ") + "\n\nCommit: " + git.taskMessage(task, this.workflow.commits), actions: ["approve", "reject"] });
   }
 
   /** The spec goes to you: its card, and the task waits on you. A card already showing the draft stays as it is. */
@@ -2277,7 +2279,7 @@ export class Engine {
   private async commit(task: Task, extra: string[] = []) {
     const allowed = [...extra, ...(await this.rebases.resolvedOutside(task))];
     const files = (await git.dirtyFiles(task.worktree!)).filter((f) => isOwned(task.worktree!, f, task.owned) || allowed.includes(f));
-    const message = git.commitMessage(task.title, this.workflow.commits);
+    const message = git.taskMessage(task, this.workflow.commits);
     const committed = await git.commitFiles(task.worktree!, files, message);
     if (committed) log("engine", "commit", { message, files }, task.id);
     return committed;

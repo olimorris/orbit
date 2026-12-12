@@ -69,6 +69,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         summary: { type: "string", description: "One line saying what the task does, for its roadmap line" },
         section: { type: "string", description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'." },
         lifecycle: { type: "string", description: "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them." },
+        type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Ratchet guess it from the title." },
+        scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -76,7 +78,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined });
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Ratchet tells you when it stops.`;
       },
@@ -213,13 +215,15 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         summary: { type: "string", description: "One line saying what the copy does, for its roadmap line. Leave out to keep the old line's text." },
         section: { type: "string", description: "The roadmap's '##' heading for the copy's line, used only when the old task has no line in the plan" },
         lifecycle: { type: "string", description: "The name of the lifecycle the copy runs, in a repo with named lifecycles. Leave out to keep the old task's." },
+        type: { type: "string", description: "The copy's commit type, from the repo's allowed types. Leave out to keep the old task's." },
+        scope: { type: "string", description: "The copy's commit scope, from the repo's allowed scopes if it lists any. Leave out to keep the old task's." },
       },
       required: ["id", "reason"],
       async run(args) {
         // Dropping the old task moves its item to Done, so note where it was first.
         const path = join(store.repo, roadmap);
         const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined });
+        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined });
         const dropped = await store.load(old.id);
         const summary = args.summary as string | undefined;
         const line = editRoadmap(copy.id, (md) => {

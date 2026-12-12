@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { defaultWorkflow, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import * as git from "../src/tasks/git.ts";
+import { plain as plainFormat } from "../src/tasks/git.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
@@ -130,7 +131,7 @@ test("what a worker's turn creates, changes or deletes outside owned paths is pu
 });
 
 test("commits: plain commits with the task title unchanged", async () => {
-  const h = await start({ commits: "plain" }, async (cwd) => write(cwd, "a.txt", "a\n"));
+  const h = await start({ commits: plainFormat }, async (cwd) => write(cwd, "a.txt", "a\n"));
   await h.settled();
   expect((await $`git log -1 --format=%s ${h.task().branch!}`.cwd(h.repo).text()).trim()).toBe("Add a");
 });
@@ -138,9 +139,14 @@ test("commits: plain commits with the task title unchanged", async () => {
 test("workflow.yaml reads worktreeSetup and commits", async () => {
   const repo = await tempRepo();
   const load = async (yaml: string) => { await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml); return loadWorkflow(repo); };
-  expect(await load("hooks:\n  worktreeSetup: bun install\ncommits: plain\n")).toMatchObject({ commits: "plain", hooks: { worktreeSetup: ["bun install"] } });
-  expect((await load("commits: fancy\n")).commits).toBe("conventional");
-  expect((await load("done: {}\n")).commits).toBe("conventional");
+  expect(await load("hooks:\n  worktreeSetup: bun install\ncommits: plain\n")).toMatchObject({ commits: plainFormat, hooks: { worktreeSetup: ["bun install"] } });
+  expect((await load("done: {}\n")).commits.format).toBe("{type}({scope}): {subject}");
+  expect(await load("commits:\n  format: '{id} {subject}'\n  types: [a]\n  scopes: [s]\n")).toMatchObject({ commits: { format: "{id} {subject}", types: ["a"], scopes: ["s"] } });
+  const bad = async (yaml: string) => { await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml); return (await checkConfig(repo)).lifecycle.map((p) => p.message); };
+  expect(await bad("commits: fancy\n")).toEqual([expect.stringContaining("commits is \"fancy\"")]);
+  expect(await bad("commits:\n  format: '{nope}'\n")).toEqual([expect.stringContaining("unknown placeholder {nope}")]);
+  expect(await bad("commits:\n  types: []\n  scopes: [1]\n")).toHaveLength(2);
+  expect(await bad("commits:\n  format: '{type}: {title}'\n")).toEqual([]);
 });
 
 test("a rebase carries on past a tracked file a setup command changed, and puts the change back", async () => {

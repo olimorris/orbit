@@ -226,7 +226,7 @@ export class MergeStage {
           let base: string | undefined = target.branch;
           if (!target.rebase) await rebase.checks(task, joined);
           else if (!(await rebase.onto(task, this.onto(task.id, target.branch), joined))) base = undefined;
-          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, task.title, body, base, this.d.workflow.commits);
+          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), body, base);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
           await moves.update(task, { pr, prBase: base });
