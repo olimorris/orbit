@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { guardSettings } from "../guard/owned.ts";
@@ -264,7 +265,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (!isAgent(kind)) throw new Error(`Ratchet doesn't run the agent "${kind}".`);
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
-  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: it has no hook and no sandbox mode Ratchet can set, so Ratchet won't start it.`);
+  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Ratchet won't start it.`);
+  // Turns over ACP v1 aren't built: only the handshake and probe are (probeAgent). Fails closed rather than speaking v2 to a v1 agent.
+  if (agent.protocol === 1) throw new Error(`${agent.label} speaks ACP v1, and Ratchet can only probe it so far, so Ratchet won't start a session on it.`);
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
@@ -523,6 +526,20 @@ export type OfferedOption = { id: string; current?: string; values: string[] };
 export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean } };
 
 /**
+ * The v1 handshake: `initialize` at protocolVersion 1 (the reply has agentInfo and agentCapabilities, with MCP under
+ * mcpCapabilities), then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1.
+ */
+async function probeV1(conn: ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd: string): Promise<Probed> {
+  const init = await conn.agent.request("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: { name: "ratchet", version: pkg.version }, clientCapabilities: {} } as never) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
+  const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
+  const options = ((session.newSessionResponse.configOptions ?? []) as { type?: string; id?: string; currentValue?: string; options?: unknown }[])
+    .filter((o) => o.type === "select" && o.id).map((o) => ({ id: o.id!, current: o.currentValue, values: offered(o as never) }));
+  session.dispose();
+  const caps = init.agentCapabilities;
+  return { options, images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: false } };
+}
+
+/**
  * Starts an agent just far enough to read the config options it offers, then stops it. `ratchet doctor` uses it to
  * check an agent has what Ratchet needs (a mode option, the models and efforts a workflow names). Rejects when the
  * agent can't start, such as when it isn't logged in.
@@ -533,11 +550,15 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { agent: kind, probe: true });
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
-  const conn = acp.client({ name: "ratchet" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
+  const v1 = spec(kind).protocol === 1;
+  const conn = v1
+    ? (acp1.client({ name: "ratchet" }).connect(acp1.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>)) as unknown as ReturnType<ReturnType<typeof acp.client>["connect"]>)
+    : acp.client({ name: "ratchet" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       (async () => {
+        if (v1) return probeV1(conn as unknown as ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd);
         const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
         const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();

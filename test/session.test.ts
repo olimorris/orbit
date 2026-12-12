@@ -600,5 +600,16 @@ test("an agent whose registry entry has no guard never starts: no process is spa
   const marker = join(dir, "ran");
   const err = await start({ agent: "gemini", access: "workspace-write", owned: ["a.ts"], command: ["touch", marker] }).then(() => "", (e: Error) => e.message);
   expect(err).toContain("Gemini can't be kept in bounds");
+  expect(err).toContain("verified live");
   expect(await Bun.file(marker).exists()).toBe(false);
+});
+
+test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1", async () => {
+  const v1 = ["bun", join(import.meta.dir, "fixtures/fake-agent-v1.ts")];
+  const probed = await probeAgent("gemini", tmpdir(), ["env", "FAKE_MODES=plan,default", ...v1]);
+  expect(probed.options).toEqual([{ id: "mode", current: "plan", values: ["plan", "default"] }]);
+  expect(probed.images).toBe(true);
+  expect(probed.mcp).toEqual({ http: true, stdio: false });
+  // The same agent over the v2 path fails at initialize, which is why the registry's protocol field matters.
+  await expect(probeAgent("codex", tmpdir(), v1)).rejects.toThrow();
 });

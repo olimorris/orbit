@@ -14,6 +14,8 @@ export type AgentSpec = {
   /** The npm package of the adapter. Pinned exactly in package.json, and doctor fails when the installed version isn't the pin. None: the command comes from PATH. */
   package?: string;
   guard: Guard;
+  /** The ACP protocol version the agent speaks. Default 2. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). */
+  protocol?: 1 | 2;
   /** The config option ID that sets how hard the agent thinks. */
   effortId: string;
   /** Whether the agent echoes a prompt's user message back, so a turn can be tied to its prompt. */
@@ -39,9 +41,10 @@ export const AGENTS = {
     label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", guard: "sandbox", effortId: "reasoning_effort",
     echoesPrompt: false, keepsMcp: true, login: "codex",
   },
-  // Gemini CLI 0.72 speaks ACP protocol v1 with no config options, and has no hook Ratchet can set, so it can't be kept in bounds yet (docs/findings.md).
+  // Gemini CLI 0.72 speaks ACP v1. Its guard stays "none" until a logged-in live session shows a mode, sandbox or hook stops an edit
+  // (docs/findings.md, "Gemini (T205)"). Until then every Gemini role fails closed.
   gemini: {
-    label: "Gemini", command: ["gemini", "--acp"], guard: "none", effortId: "effort",
+    label: "Gemini", command: ["gemini", "--acp"], protocol: 1, guard: "none", effortId: "effort",
     echoesPrompt: false, keepsMcp: false, login: "gemini",
   },
 } as const satisfies Record<string, AgentSpec>;
