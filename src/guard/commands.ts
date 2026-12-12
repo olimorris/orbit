@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { basename, relative, resolve } from "node:path";
+import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
 
 /**
  * Which commands an agent session may run in Bash. Only Ratchet's own code merges, pushes, pulls, commits and approves,
@@ -71,7 +72,52 @@ const WHY = "Only Ratchet's own code merges, pushes, pulls, commits and approves
 const writesApi = (args: string[]) => args.some((a, i) => /^(-X|--method)$/.test(a) && !/^get$/i.test(args[i + 1] ?? "") || /^(-f|-F|--field|--raw-field|--input)$/.test(a) || /^--(method|field|raw-field|input)=/.test(a) && !/^--method=get$/i.test(a))
   || args.some((a) => /\/(merge|reviews?)(\/|\?|$)/.test(a));
 
-function git(args: string[], role: Role): string | undefined {
+/**
+ * A worker may run any git command in a scratch repo: one inside its own task temp folder (from TMPDIR) whose remotes
+ * are all local paths in that folder. The repo is reached by cwd or by -C. Anything else is checked as usual.
+ */
+const VALUE_OPTS = new Set(["-m", "--message", "-F", "--file", "--author", "--date", "-t", "--template", "--cleanup", "-S", "--gpg-sign"]);
+// Where an argument names a repository: `host:path` is a remote there, but HEAD:main is a refspec elsewhere.
+const REPO_SUBS = new Set(["push", "pull", "fetch", "clone", "ls-remote", "remote", "submodule"]);
+
+/** The repo dir a git call runs in (cwd, moved by -C), and whether its arguments stay inside `tmp`. Undefined when they don't. */
+function scratchTarget(args: string[], cwd: string, tmp: string): string | undefined {
+  let dir = cwd, i = 0;
+  for (; i < args.length && args[i]!.startsWith("-"); i++) {
+    const a = args[i]!;
+    if (a === "-C") { if (!args[i + 1]) return undefined; dir = resolve(dir, args[++i]!); }
+    else if (a === "-c" || /^--(git-dir|work-tree|namespace|exec-path|config-env)/.test(a)) return undefined;
+  }
+  const sub = args[i];
+  const rest = args.slice(i + 1);
+  let pos = 0;
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j]!;
+    if (a.startsWith("-")) { if (VALUE_OPTS.has(a)) j++; continue; }
+    // A URL, or a local path outside the temp folder, would send work somewhere the repo's own remotes don't.
+    const repoPos = sub === "remote" || sub === "submodule" || (REPO_SUBS.has(sub ?? "") && pos === 0);
+    pos++;
+    if (/:\/\/|^[^/\s]*@[^/\s]*:/.test(a) || (repoPos && /^[\w.-]+:[^/]/.test(a))) return undefined;
+    if (a.startsWith("~")) return undefined;
+    if (/[\/]|^\./.test(a) && !localIn(tmp, resolve(dir, a.split(":")[0]!))) return undefined;
+  }
+  return dir;
+}
+
+/** Whether the whole command may use the scratch exception: no cd that moves the call's directory, no GIT_* variable, and no argument pointing out of the temp folder. */
+function scratchAllowed(all: string[][], cwd: string): string | undefined {
+  const tmp = taskTmpOf(process.env.TMPDIR, true);
+  if (!tmp) return undefined;
+  if (all.some((w) => ["cd", "pushd", "popd"].includes(basename(w[0] ?? "")) || w.some((x) => /^GIT_[A-Z_]+=/.test(x)))) return undefined;
+  for (const w of all) if (basename(w[0] ?? "") === "git" && !scratchTarget(w.slice(1), cwd, tmp)) return undefined;
+  return tmp;
+}
+
+function git(args: string[], role: Role, cwd: string, tmp?: string): string | undefined {
+  if (role === "agent" && tmp) {
+    const dir = scratchTarget(args, cwd, tmp);
+    if (dir && scratchRepo(dir, tmp)) return undefined;
+  }
   let i = 0, redirected = false;
   const valued = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
   for (; i < args.length && args[i]!.startsWith("-"); i++) {
@@ -126,10 +172,12 @@ function writeTargets(words: string[]): string[] {
  */
 export function forbiddenCommand(command: string, role: Role = "agent", cwd = process.cwd()): string | undefined {
   const safe = (t: string) => SAFE_PLACES().some((p) => resolve(cwd, t) === p || resolve(cwd, t).startsWith(p + "/"));
-  for (const raw of calls(command)) {
+  const rawCalls = calls(command);
+  const tmp = role === "agent" ? scratchAllowed(rawCalls.flatMap((r) => [r, ...unwrap(r)]), cwd) : undefined;
+  for (const raw of rawCalls) {
     for (const words of unwrap(raw)) {
       const name = basename(words[0]!);
-      const why = name === "git" ? git(words.slice(1), role) : name === "gh" ? gh(words.slice(1), role) : undefined;
+      const why = name === "git" ? git(words.slice(1), role, cwd, tmp) : name === "gh" ? gh(words.slice(1), role) : undefined;
       if (why) return why;
       const bad = writeTargets(words).filter((t) => (role === "orchestrator" ? !safe(t) : !inside(cwd, t)));
       if (bad.length) return role === "orchestrator"

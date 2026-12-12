@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scaffold } from "../scripts/scaffold.ts";
+import { scaffold, scaffoldNew } from "../scripts/scaffold.ts";
 
 const sh = (cwd: string, cmd: string) => Bun.spawnSync(["sh", "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 
@@ -35,4 +35,19 @@ test("refuses a missing fixture and a folder that isn't a repo", async () => {
   mkdirSync(dir, { recursive: true });
   expect(scaffold(dir, "nope")).rejects.toThrow("No fixture");
   expect(scaffold(dir, "full")).rejects.toThrow("isn't a git repo");
+});
+
+test("--new builds a repo and a bare origin beside it, and refuses an existing path", async () => {
+  const base = mkdtempSync(join(tmpdir(), "ratchet-scaffold-"));
+  const repo = join(base, "t");
+  const lines = await scaffoldNew(repo, "full");
+  expect(lines.join("\n")).toContain("origin");
+  expect(sh(repo, "git branch --show-current")).toBe("main");
+  expect(sh(repo, "git remote get-url origin")).toBe(`${repo}.origin.git`);
+  expect(sh(repo, "git rev-list --count HEAD")).toBe("1");
+  expect(sh(`${repo}.origin.git`, "git rev-parse main")).toBe(sh(repo, "git rev-parse HEAD"));
+  expect(sh(repo, "git status --porcelain")).toBe("");
+  expect(await Bun.file(join(repo, ".ratchet/workflow.yaml")).text()).toContain("agent: codex");
+  expect(existsSync(join(repo, ".ratchet/config.json"))).toBe(true);
+  expect(scaffoldNew(repo)).rejects.toThrow("already exists");
 });

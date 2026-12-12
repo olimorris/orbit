@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * Resets the manual-test repo to a clean start. It only touches local state: worktrees, .ratchet/state, the local
@@ -48,9 +48,41 @@ export async function scaffold(dir: string, fixture = "full"): Promise<string[]>
   return lines;
 }
 
+/**
+ * Builds a fresh test repo at `path` with a bare origin beside it (`<path>.origin.git`), for a live test inside a task's
+ * temp folder. It has the fixture's config and one commit on main, pushed to that origin. It touches nothing else.
+ */
+export async function scaffoldNew(path: string, fixture = "full"): Promise<string[]> {
+  const dir = resolve(path);
+  const origin = `${dir}.origin.git`;
+  const from = join(ROOT, "scripts/fixtures", fixture);
+  if (!existsSync(join(from, "workflow.yaml")) || !existsSync(join(from, "config.json"))) throw new Error(`No fixture "${fixture}". Expected scripts/fixtures/${fixture}/workflow.yaml and config.json.`);
+  if (existsSync(dir) || existsSync(origin)) throw new Error(`${existsSync(dir) ? dir : origin} already exists. Pick a new path.`);
+  const run = async (cwd: string, ...args: string[]) => { const r = await git(cwd, ...args); if (r.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.err}`); };
+  await mkdir(dirname(dir), { recursive: true });
+  await mkdir(dir);
+  await run(dirname(dir), "init", "-q", "--bare", "-b", "main", origin);
+  await run(dir, "init", "-q", "-b", "main");
+  await run(dir, "config", "user.email", "ratchet@example.com");
+  await run(dir, "config", "user.name", "Ratchet test");
+  await run(dir, "remote", "add", "origin", origin);
+  await mkdir(join(dir, ".ratchet"), { recursive: true });
+  for (const f of ["workflow.yaml", "config.json"]) await cp(join(from, f), join(dir, ".ratchet", f));
+  await Bun.write(join(dir, "README.md"), "# Test repo\n");
+  await Bun.write(join(dir, ".gitignore"), ".ratchet/state/\n");
+  await run(dir, "add", ".");
+  await run(dir, "commit", "-q", "-m", "Initial commit");
+  await run(dir, "push", "-q", "-u", "origin", "main");
+  return [`Created ${dir} with fixture "${fixture}"`, `origin: ${origin}`, "Opening a PR still needs GitHub, so a live test stops there."];
+}
+
 if (import.meta.main) {
   try {
-    console.log((await scaffold(process.env.RATCHET_TEST_DIR || DEFAULT_DIR, Bun.argv[2] ?? "full")).join("\n"));
+    const args = Bun.argv.slice(2);
+    if (args[0] === "--new") {
+      if (!args[1]) throw new Error("Usage: bun run scaffold --new <path> [fixture]");
+      console.log((await scaffoldNew(args[1], args[2] ?? "full")).join("\n"));
+    } else console.log((await scaffold(process.env.RATCHET_TEST_DIR || DEFAULT_DIR, args[0] ?? "full")).join("\n"));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
     process.exit(1);
