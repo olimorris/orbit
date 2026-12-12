@@ -83,6 +83,8 @@ Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clip
 
 `/reload` and `ratchet reload` replace only that child, so a reload takes seconds. It doesn't wait for agent turns. Agents keep running with their context, and the new Ratchet picks up their turns. It does wait for Ratchet's own work in hand: git commands, checks, opening a PR and hooks. `ratchet serve`'s commands fail for the moment it's down.
 
+When a merge changes Ratchet's own code, it reloads by itself, but not while the input has text you haven't sent. The chat says `Ratchet will reload on new code once you send or clear your message.` once, and the reload starts when you send or clear the message. `/reload` always goes at once. Any reload keeps your unsent message: the new Ratchet puts it back in the input with the cursor where it was, and its `[Image N]` and `[Pasted Text #N]` placeholders still send their images and text. The draft is kept in `.ratchet/state/draft.json` only across the reload and removed once read, so a full restart starts with an empty input.
+
 The chat stays across a reload. A full restart, such as quitting and starting Ratchet again, starts with an empty chat.
 
 The orchestrator's session keeps the prompt and Ratchet tools it started with. When a reload changes either, the chat says so and points to `/new`, which starts a fresh conversation. Ratchet never starts one for this by itself.
