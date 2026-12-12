@@ -145,7 +145,9 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       const limit = seconds(600);
       const r = await call<{ to: string; sent: boolean; turn?: string }>(repo, "POST", "/reply", { task, text });
       if (!r.turn) {
-        const out = r.sent ? `Sent to ${task}'s ${r.to}. It revises the spec and posts a new message: run ratchet status.` : `${task}'s spec is no longer waiting, so the spec agent didn't get your reply.`;
+        const out = r.to === "worker"
+          ? (r.sent ? `Sent to ${task}'s worker. Its answer lands in the thread: run ratchet thread ${task}.` : `${task} isn't on a build stage any more, so the worker didn't get your reply.`)
+          : r.sent ? `Sent to ${task}'s ${r.to}. It revises the spec and posts a new message: run ratchet status.` : `${task}'s spec is no longer waiting, so the spec agent didn't get your reply.`;
         return { out: show(r, out), code: r.sent ? 0 : 1 };
       }
       const answer = await turnText(repo, r.turn, limit);

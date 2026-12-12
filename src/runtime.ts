@@ -436,6 +436,7 @@ export async function startRuntime(opts: {
     brief: (id, text) => { chunks.flush(); model.addThread(id, { kind: "brief", text }); },
     thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
+    said: (id, text) => { chunks.flush(); model.addThread(id, { kind: "say", from: "worker", text }); },
     answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
     feed: (id, item) => { if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text })); else { chunks.flush(); model.feed(id, item); } },
     notice: (text, tone) => { chunks.flush(); model.notice(text, tone); },
@@ -699,6 +700,9 @@ export async function startRuntime(opts: {
   /** Whether the orchestrator has a question open on the task, which a reply answers. */
   const openQuestion = (taskId: string) => { const m = model.waiting().filter((x) => x.taskId === taskId).at(-1); return !!m && isQuestion(m); };
 
+  /** Whether a reply in the task's thread would go to its worker now (ADR 0024): hands-on, a build stage, and no open question from the orchestrator. */
+  const toWorker = async (taskId: string) => !opts.demo && autonomyNow() === "hands-on" && !openQuestion(taskId) && (await engine.canMessageWorker(taskId));
+
   /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
   const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
@@ -714,7 +718,7 @@ export async function startRuntime(opts: {
       return { to: "spec agent", sent: sent === true, text: "" };
     }
     // At hands-on you can talk to a worker (ADR 0024): a reply on a build stage goes to it, unless the orchestrator's question is open. Ratchet's code sends it, so the orchestrator hears of it only in its next updates.
-    if (!opts.demo && !images?.length && autonomyNow() === "hands-on" && !openQuestion(taskId) && (await engine.canMessageWorker(taskId))) {
+    if (!images?.length && (await toWorker(taskId))) {
       const about = record();
       log("tui", "thread_route", { to: "worker", message: about?.id }, taskId);
       const sent = await engine.messageWorker(taskId, text);
@@ -851,6 +855,8 @@ export async function startRuntime(opts: {
      * Replies in a task's thread, for typing in it and for `ratchet reply` alike: the thread records it, then it goes
      * on to the spec agent or the orchestrator. A waiting message stays waiting. The recording happens before the first await.
      */
+    /** Whether a reply in the task's thread goes to its worker, which takes it at once. Ask before userReply: recording the reply closes an open question. */
+    toWorker,
     async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
       return reply(taskId, text, () => recordReply(model, taskId, text), images);
     },

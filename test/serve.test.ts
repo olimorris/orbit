@@ -175,6 +175,29 @@ test("a reply outside the spec stage waits for the orchestrator's answer", async
   expect((await remote(dir, "thread", ["T1"])).out).toContain("orchestrator: echo:");
 });
 
+test("at hands-on, a reply on a build stage goes to the worker at once, and the CLI says so", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-on" }));
+  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"] });
+  const s = await serve(dir, { agents: { start: drafts, orchestrator: echoes } });
+  running.push(s);
+  const r = await remote(dir, "reply", ["T1", "use", "tabs"]);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("Sent to T1's worker");
+  expect(r.out).not.toContain("orchestrator");
+  expect((await remote(dir, "thread", ["T1"])).out).toContain("you: use tabs");
+});
+
+test("a spec the orchestrator is reading first keeps its card but isn't something that needs you", async () => {
+  const { dir, s } = await start();
+  await task(s);
+  await until(() => s.runtime.model.waiting().length > 0);
+  s.runtime.model.delegate("T1", true);
+  expect(JSON.parse((await remote(dir, "status", ["--json"])).out).needsYou).toBe(false);
+  s.runtime.model.delegate("T1", false);
+  expect(JSON.parse((await remote(dir, "status", ["--json"])).out).needsYou).toBe(true);
+});
+
 test("serve clears a stale socket, and refuses while another serve is alive", async () => {
   const dir = await tempRepo();
   const { socket, info } = serveFiles(dir);

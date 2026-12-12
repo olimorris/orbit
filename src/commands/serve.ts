@@ -58,7 +58,8 @@ export function status(rt: Runtime): Status {
     orchestrator: idle ? "idle" : "busy",
     halted: model.state.halted,
     // What waits with no signal (a held PR at hands-off) counts only once nothing is running.
-    needsYou: waiting.some((m) => !replied(m) && (!m.waits || quiet)),
+    // A spec the orchestrator is reading first (hands-off) keeps its card, so a and r still win, but it isn't yours yet.
+    needsYou: waiting.some((m) => !replied(m) && !model.state.delegated.includes(m.taskId) && (!m.waits || quiet)),
     settled: waiting.length === 0 && idle && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
   };
 }
@@ -172,9 +173,10 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           const task = model.state.tasks.find((t) => t.id === taskId);
           if (!task) return fail(`There's no task ${taskId}.`, 404);
           if (!text) return fail("Reply with something.");
+          const worker = task.stage !== "spec" && (await rt.toWorker(taskId));
           const routed = rt.userReply(taskId, text);
-          // The spec agent takes it at once. The orchestrator answers when its turn ends.
-          if (task.stage === "spec") { const r = await routed; return Response.json({ to: r.to, sent: r.sent }); }
+          // The spec agent and the worker take it at once, and the worker's answer lands in the thread later. The orchestrator answers when its turn ends.
+          if (task.stage === "spec" || worker) { const r = await routed; return Response.json({ to: r.to, sent: r.sent }); }
           return Response.json({ to: "orchestrator", sent: true, turn: startTurn(routed.then((r) => r.text)) });
         }
         if (route === "POST /lifecycle") {

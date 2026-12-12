@@ -55,6 +55,8 @@ export type Listener = {
   thread?(taskId: string, text: string, stage: Stage): void;
   /** A stage agent's hand-in or progress line, for its task's thread. */
   report?(taskId: string, event: StageEvent): void;
+  /** The worker's answer to the user's message (hands-on), for the task's thread. The hook shows it and saves it. With none, the engine only saves it. */
+  said?(taskId: string, text: string): void;
   feed(taskId: string, item: FeedItem): void;
   /** The orchestrator's question about the plan, with no task: it waits in the chat until you answer it. */
   plan?(question: PlanQuestion): void;
@@ -1293,7 +1295,7 @@ export class Engine {
       await this.store.write(id, HELD, "");
       const shown = this.drafts.get(id);
       if (shown !== undefined) await this.store.write(id, "spec.md", shown);
-      this.on.answered?.(id, "approved by the orchestrator");
+      this.on.answered?.(id, "approved");
       await this.queue(task, `The orchestrator approved ${id}'s spec: ${reason}`);
       return task;
     });
@@ -3081,7 +3083,8 @@ export class Engine {
         if ((w as Worker).answers) {
           (w as Worker).answers = false;
           const said = w.text.trim();
-          if (said) void this.store.thread(task.id, { kind: "say", at: Date.now(), from: "worker", text: said }).catch((e) => logError("engine", "save_thread_event", e, task.id));
+          if (said && this.on.said) this.on.said(task.id, said);
+          else if (said) void this.store.thread(task.id, { kind: "say", at: Date.now(), from: "worker", text: said }).catch((e) => logError("engine", "save_thread_event", e, task.id));
         }
         // The user wrote while the worker was in this turn. Its hand-in, if it made one, is set aside: the worker answers, and the task goes on from the hand-in after that.
         const owed = this.moves.retired(task) ? [] : this.unsentMessages(task.id);
