@@ -6,7 +6,7 @@ import { testRender as render } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
 import { restarter } from "../src/tui/run.tsx";
 import { RESTART_EXIT } from "../src/reload.ts";
-import { RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
+import { RELOAD_QUIET_MS, RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
 import { createModel } from "../src/tui/model.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
@@ -16,11 +16,13 @@ const settle = async (t: { renderOnce(): Promise<void> }) => { for (let i = 0; i
 
 /** The app wired as run.tsx wires it, with fakes for the reload. */
 async function mount(repo: string, auto = true) {
+  const clock = fakeClock();
   const model = createModel();
   const sent: { text: string; images?: unknown[] }[] = [];
   let read: () => Draft | undefined = () => undefined;
   const events: string[] = [];
   const gate = reloadGate({
+    ...clock.opts,
     hasText: () => !!read(), notice: (t) => model.notice(t),
     start: () => { events.push("reload"); saveDraft(repo, read()); },
   });
@@ -29,11 +31,35 @@ async function mount(repo: string, auto = true) {
       onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })} />
   ), { width: 160, height: 24, exitOnCtrlC: false });
   await t.renderOnce();
-  return { model, sent, events, gate, read: () => read(), ...t };
+  return { model, sent, events, gate, clock, read: () => read(), ...t };
+}
+/** A controllable clock and timers for the gate. */
+function fakeClock() {
+  let t = 1_000_000;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  let id = 0;
+  const api = {
+    advance(ms: number) {
+      const end = t + ms;
+      for (;;) {
+        const next = [...timers.entries()].filter(([, v]) => v.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]); t = next[1].at; next[1].fn();
+      }
+      t = end;
+    },
+    pending: () => timers.size,
+    opts: {
+      now: () => t,
+      setTimer: (fn: () => void, ms: number) => { timers.set(++id, { at: t + ms, fn }); return id; },
+      clearTimer: (h: unknown) => void timers.delete(h as number),
+    },
+  };
+  return api;
 }
 const dir = () => mkdtempSync(join(tmpdir(), "draft-"));
 
-test("an automatic reload waits for unsent text, says so once, and goes when the input is sent", async () => {
+test("an automatic reload waits for unsent text, says so once, and goes a quiet spell after the send", async () => {
   const t = await mount(dir());
   await t.mockInput.typeText("half a thought");
   t.gate.request();
@@ -44,25 +70,86 @@ test("an automatic reload waits for unsent text, says so once, and goes when the
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent.map((s) => s.text)).toEqual(["half a thought"]);
+  // Not straight after the send.
+  expect(t.events).toEqual([]);
+  t.clock.advance(RELOAD_QUIET_MS - 1);
+  expect(t.events).toEqual([]);
+  t.clock.advance(1);
   expect(t.events).toEqual(["reload"]);
+  t.clock.advance(RELOAD_QUIET_MS * 3);
+  expect(t.events).toEqual(["reload"]);
+  expect(t.clock.pending()).toBe(0);
 });
 
-test("clearing the input starts the waiting reload", async () => {
+test("clearing the input starts the quiet spell, and a keystroke during it pushes the reload back", async () => {
   const t = await mount(dir());
   await t.mockInput.typeText("abc");
   t.gate.request();
   await settle(t);
+  t.mockInput.pressCtrlC();
+  await settle(t);
+  expect(t.events).toEqual([]);
+  t.clock.advance(RELOAD_QUIET_MS - 1000);
+  await t.mockInput.typeText("x");
+  await settle(t);
+  t.clock.advance(RELOAD_QUIET_MS * 2);
+  // Text in the input holds the reload however long it waits.
   expect(t.events).toEqual([]);
   t.mockInput.pressCtrlC();
   await settle(t);
+  t.clock.advance(RELOAD_QUIET_MS - 1);
+  expect(t.events).toEqual([]);
+  t.clock.advance(1);
   expect(t.events).toEqual(["reload"]);
 });
 
-test("an automatic reload with an empty input starts at once", async () => {
+test("a keystroke that leaves the input empty still pushes the reload back", () => {
+  let text = "";
+  const clock = fakeClock();
+  const events: string[] = [];
+  const gate = reloadGate({ ...clock.opts, hasText: () => !!text, notice: () => {}, start: () => events.push("reload") });
+  gate.changed();
+  gate.request();
+  clock.advance(RELOAD_QUIET_MS - 1);
+  gate.changed();
+  clock.advance(RELOAD_QUIET_MS - 1);
+  expect(events).toEqual([]);
+  clock.advance(1);
+  expect(events).toEqual(["reload"]);
+});
+
+test("a request with an empty input waits out the rest of the quiet spell since the last change", () => {
+  const clock = fakeClock();
+  const events: string[] = [];
+  const notes: string[] = [];
+  const gate = reloadGate({ ...clock.opts, hasText: () => false, notice: (x) => notes.push(x), start: () => events.push("reload") });
+  gate.changed();
+  clock.advance(4000);
+  gate.request();
+  gate.request();
+  expect(events).toEqual([]);
+  expect(notes).toEqual([RELOAD_WAITING]);
+  clock.advance(RELOAD_QUIET_MS - 4001);
+  expect(events).toEqual([]);
+  clock.advance(1);
+  expect(events).toEqual(["reload"]);
+});
+
+test("an automatic reload with an untouched empty input starts at once", async () => {
   const t = await mount(dir());
   t.gate.request();
   expect(t.events).toEqual(["reload"]);
-  expect(t.model.state.items.some((i) => JSON.stringify(i).includes("once you send or clear"))).toBe(false);
+  expect(t.model.state.items.some((i) => JSON.stringify(i).includes(RELOAD_WAITING))).toBe(false);
+});
+
+test("the input empty for at least the quiet spell starts at once", () => {
+  const clock = fakeClock();
+  const events: string[] = [];
+  const gate = reloadGate({ ...clock.opts, hasText: () => false, notice: () => {}, start: () => events.push("reload") });
+  gate.changed();
+  clock.advance(RELOAD_QUIET_MS);
+  gate.request();
+  expect(events).toEqual(["reload"]);
 });
 
 test("the waiting line shows in the chat", async () => {
@@ -71,7 +158,7 @@ test("the waiting line shows in the chat", async () => {
   t.gate.request();
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain(RELOAD_WAITING);
+  expect(f).toContain(RELOAD_WAITING.slice(0, 60));
 });
 
 test("the draft comes back with its text and cursor, and an empty input leaves no file", async () => {
