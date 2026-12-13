@@ -22,7 +22,7 @@ export async function fakeHome(dir: string): Promise<string> {
   const home = join(dir, "home");
   await mkdir(home, { recursive: true });
   const real = homedir();
-  for (const p of [".claude", ".claude.json", ".gitconfig", ".config/claude", ".local"]) {
+  for (const p of [".claude", ".claude.json", ".gitconfig", ".config/claude", ".local", "Library/Keychains"]) {
     if (!existsSync(join(real, p))) continue;
     await mkdir(join(home, p, ".."), { recursive: true });
     await symlink(join(real, p), join(home, p));
