@@ -106,7 +106,7 @@ Ratchet never signs you in. It uses the login each agent already has: `claude se
 In the repo you want to work on:
 
 ```sh
-ratchet init      # write .ratchet/workflow.yaml and .ratchet/config.json. It sets no advance, so your autonomy level decides
+ratchet init      # write .ratchet/workflow.yaml (a copy of ~/.config/ratchet/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .ratchet/config.json. It sets no advance, so your autonomy level decides
 ratchet           # open the TUI
 ```
 

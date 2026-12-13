@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** The package manager's run command, from the lockfile. */
@@ -187,10 +188,12 @@ lifecycles:
 
 export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
 
-/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. Returns lines to print. */
-export async function init(repo: string, force = false, lifecycle = false, lifecycles = false): Promise<{ ok: boolean; lines: string[] }> {
-  const checks = await detectChecks(repo);
-  const files = { "workflow.yaml": (lifecycles ? lifecyclesYaml : lifecycle ? lifecycleYaml : workflowYaml)(checks), "config.json": configJson };
+/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. With neither, <home>/.config/ratchet/workflow.yaml is copied when it exists. Returns lines to print. */
+export async function init(repo: string, force = false, lifecycle = false, lifecycles = false, home = homedir()): Promise<{ ok: boolean; lines: string[] }> {
+  const personal = Bun.file(join(home, ".config", "ratchet", "workflow.yaml"));
+  const copied = !lifecycle && !lifecycles && (await personal.exists());
+  const checks = copied ? [] : await detectChecks(repo);
+  const files = { "workflow.yaml": copied ? await personal.text() : (lifecycles ? lifecyclesYaml : lifecycle ? lifecycleYaml : workflowYaml)(checks), "config.json": configJson };
   const existing: string[] = [];
   for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".ratchet", name)).exists()) existing.push(".ratchet/" + name);
   if (existing.length && !force) {
@@ -199,9 +202,9 @@ export async function init(repo: string, force = false, lifecycle = false, lifec
   await mkdir(join(repo, ".ratchet"), { recursive: true });
   for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".ratchet", name), text);
   return { ok: true, lines: [
-    "Wrote .ratchet/workflow.yaml: the lifecycle and its gates.",
+    copied ? "Wrote .ratchet/workflow.yaml: a copy of ~/.config/ratchet/workflow.yaml." : "Wrote .ratchet/workflow.yaml from the built-in template: the lifecycle and its gates.",
     "Wrote .ratchet/config.json: the orchestrator's model and how many workers run at once.",
-    ...(checks.length ? [] : ["No checks found. Add them under `done.checks` in .ratchet/workflow.yaml."]),
+    ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .ratchet/workflow.yaml."]),
     "Commit both, then run `ratchet doctor`.",
   ] };
 }

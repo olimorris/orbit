@@ -2,7 +2,7 @@
 
 | File | Holds |
 | --- | --- |
-| `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](named-workflows.md) |
+| `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](named-workflows.md). `ratchet init` starts it as a copy of `~/.config/ratchet/workflow.yaml` when that exists, else a built-in template. Only init reads that personal file, never a run |
 | `.ratchet/config.json` | [Settings](#settings), such as agents, budgets and the most workers |
 | `~/.config/ratchet/config.json` | Your personal settings, which win over the team's |
 | `.ratchet/spec.md` | The template every spec follows. Optional. Else `~/.config/ratchet/spec.md`, else a built-in one |

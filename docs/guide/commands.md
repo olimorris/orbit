@@ -4,7 +4,7 @@
 | --- | --- |
 | `ratchet` | Open the TUI |
 | `ratchet --demo [heavy] [halted\|spent\|reloading\|outdated]` | Open the TUI with sample tasks. Nothing runs. See [First run](getting-started.md) |
-| `ratchet init` | Write a starting `workflow.yaml` and `config.json`. `--lifecycle` writes the stages as a [`lifecycle:`](configuration.md#your-own-lifecycle) list. `--lifecycles` writes two [named lifecycles](configuration.md#several-lifecycles), `feature` and `bugfix`. `--force` overwrites |
+| `ratchet init` | Write a starting `workflow.yaml` and `config.json`. `workflow.yaml` is a copy of `~/.config/ratchet/workflow.yaml` when it exists, else the built-in template. `--lifecycle` writes the stages as a [`lifecycle:`](configuration.md#your-own-lifecycle) list. `--lifecycles` writes two [named lifecycles](configuration.md#several-lifecycles), `feature` and `bugfix`. `--force` overwrites |
 | `ratchet doctor` | Check git, the remote, `gh`, your agents, adapter versions, logins and config. Prints only the warnings and failures, each with its fix. When all pass, one line: `✓ 14 checks passed`. Exits 1 on a failure. `--all` lists every check, passed ones too, grouped. See below |
 | `ratchet config` | Draw the lifecycle and say what it means. `--verbose` adds every setting and where it came from. Changes nothing. See below |
 | `ratchet halt` | Stop the run and turn merging off. Tasks it stops wait in Queued. `--lift` (or `--off`) undoes it, and they carry on |

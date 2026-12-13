@@ -14,6 +14,10 @@ import * as gitModule from "../src/tasks/git.ts";
 // Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
 setDefaultTimeout(30_000);
 
+async function temp() {
+  return mkdtemp(join(tmpdir(), "ratchet-home-"));
+}
+
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
   await $`git init -q`.cwd(dir);
@@ -24,7 +28,7 @@ async function repo() {
 
 test("init writes a workflow Ratchet can read, with checks from package.json", async () => {
   const dir = await repo();
-  const r = await init(dir);
+  const r = await init(dir, false, false, false, await temp());
   expect(r.ok).toBe(true);
   const y = parse(await Bun.file(join(dir, ".ratchet/workflow.yaml")).text());
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
@@ -35,18 +39,18 @@ test("init writes a workflow Ratchet can read, with checks from package.json", a
 
 test("init won't overwrite without --force", async () => {
   const dir = await repo();
-  await init(dir);
-  const again = await init(dir);
+  await init(dir, false, false, false, await temp());
+  const again = await init(dir, false, false, false, await temp());
   expect(again.ok).toBe(false);
   expect(again.lines[0]).toContain("--force");
-  expect((await init(dir, true)).ok).toBe(true);
+  expect((await init(dir, true, false, false, await temp())).ok).toBe(true);
 });
 
 test("init --lifecycle writes a lifecycle: with the same settings, and no stages: or merge:", async () => {
   const dir = await repo();
   const plain = await repo();
-  expect((await init(dir, false, true)).ok).toBe(true);
-  await init(plain);
+  expect((await init(dir, false, true, false, await temp())).ok).toBe(true);
+  await init(plain, false, false, false, await temp());
   const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
   const y = parse(text);
   expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
@@ -205,7 +209,7 @@ test("ratchet and ratchet serve refuse an unknown agent with one line, before an
 
 test("init --lifecycles writes two named lifecycles that load and pass checkConfig", async () => {
   const dir = await repo();
-  expect((await init(dir, false, false, true)).ok).toBe(true);
+  expect((await init(dir, false, false, true, await temp())).ok).toBe(true);
   const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
   const y = parse(text);
   expect(Object.keys(y)).toEqual(["done", "defaultLifecycle", "lifecycles"]);
@@ -253,4 +257,30 @@ test("config prints a sample commit message, and doctor names a bad commits: lin
   const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
   expect(bad).toContain("unknown placeholder {oops}");
   expect((await doctor(dir)).some((c) => c.label === "Commits")).toBe(false);
+});
+
+test("init copies ~/.config/ratchet/workflow.yaml byte for byte and names it", async () => {
+  const dir = await repo();
+  const home = await temp();
+  const text = "# mine\ndone:\n  checks: []\n";
+  await Bun.write(join(home, ".config/ratchet/workflow.yaml"), text);
+  const r = await init(dir, false, false, false, home);
+  expect(r.ok).toBe(true);
+  expect(await Bun.file(join(dir, ".ratchet/workflow.yaml")).text()).toBe(text);
+  expect(r.lines[0]).toContain("~/.config/ratchet/workflow.yaml");
+  expect(r.lines.join("\n")).not.toContain("No checks found");
+  expect(JSON.parse(await Bun.file(join(dir, ".ratchet/config.json")).text()).orchestrator.model).toBe("opus");
+});
+
+test("init uses the built-in template with no personal file, or with --lifecycle", async () => {
+  const home = await temp();
+  const none = await repo();
+  const r = await init(none, false, false, false, home);
+  expect(r.lines[0]).toContain("built-in template");
+  expect(parse(await Bun.file(join(none, ".ratchet/workflow.yaml")).text()).done.checks).toEqual(["bun run test", "bun run typecheck"]);
+  await Bun.write(join(home, ".config/ratchet/workflow.yaml"), "done:\n  checks: []\n");
+  const flag = await repo();
+  const f = await init(flag, false, true, false, home);
+  expect(f.lines[0]).toContain("built-in template");
+  expect(Object.keys(parse(await Bun.file(join(flag, ".ratchet/workflow.yaml")).text()))).toEqual(["done", "lifecycle"]);
 });
