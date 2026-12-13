@@ -240,6 +240,8 @@ export function createModel(init: Partial<State> = {}) {
   let turn = 0;
   // Images pasted this session, in the chat and in threads. The N in [Image N].
   let images = 0;
+  // The highest image number a restored draft holds. The count never falls below it, so a later paste can't take a number a draft image still has.
+  let held = 0;
   /** Commands you ran with !, for the orchestrator's next turn. */
   const ran: { command: string; output: string }[] = [];
   /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
@@ -303,16 +305,18 @@ export function createModel(init: Partial<State> = {}) {
     /** The number for the next pasted image. */
     nextImage() { images++; changed?.(); return images; },
     /** A restored draft holds image n: the next one comes after it. */
-    reachImage(n: number) { if (n > images) images = n; },
+    reachImage(n: number) { held = Math.max(held, n); if (n > images) images = n; },
+    /** A fresh conversation: the next image is 1 again (or after a draft's own images). */
+    resetImages() { images = held; changed?.(); },
     /** Puts a saved chat in front. rejoining: its last turn is still in hand, so the next setBusy(true) carries it on. */
     loadChat(chat: SavedChat, rejoining = false) {
       turn = rejoining ? chat.turn - 1 : chat.turn;
-      images = chat.images ?? 0;
+      images = Math.max(held, chat.images ?? 0);
       itemAt.unshift(...chat.items.map((i) => i.at ?? 0));
       set("items", (xs) => [...chat.items, ...xs]);
     },
     /** Takes the first n items out again: a loaded chat that turned out to belong to another session. */
-    unloadChat(n: number) { images = 0; itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); postPlan(); },
+    unloadChat(n: number) { images = held; itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); postPlan(); },
     onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
     /** Puts back when each thread was last open, as saved. */
     loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },

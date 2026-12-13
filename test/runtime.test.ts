@@ -396,6 +396,18 @@ test("the fingerprint changes with a tool's name, description or schema alone", 
     expect(fingerprint("prompt", [{ ...first!, ...changed }, ...rest])).not.toBe(same);
 });
 
+test("/new starts the image count again at 1", async () => {
+  const { r } = await adopted(outdated);
+  r.model.nextImage();
+  r.model.nextImage();
+  r.newCommand();
+  await r.ready;
+  expect(r.model.chat().images).toBe(0);
+  expect(r.model.nextImage()).toBe(1);
+  r.stop();
+  running.splice(0);
+});
+
 test("/new closes the kept session, starts a fresh one and saves its fingerprint", async () => {
   const { dir, r, sup } = await adopted(outdated);
   r.newCommand();

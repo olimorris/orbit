@@ -23,3 +23,18 @@ test("a restored draft's image number is reached, so the next image is numbered 
   m.reachImage(7);
   expect(m.nextImage()).toBe(8);
 });
+
+test("a fresh conversation and an unloaded chat reset the count, but not below a restored draft's images", () => {
+  const m = createModel();
+  m.nextImage();
+  m.nextImage();
+  m.resetImages();
+  expect(m.nextImage()).toBe(1);
+  const d = createModel();
+  d.reachImage(7);
+  d.loadChat({ items: [], turn: 0, images: 3 });
+  d.unloadChat(0);
+  expect(d.nextImage()).toBe(8);
+  d.resetImages();
+  expect(d.nextImage()).toBe(8);
+});
