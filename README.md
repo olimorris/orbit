@@ -131,3 +131,4 @@ To look around first, with sample tasks and nothing running, use `ratchet --demo
 - [Headless](docs/guide/headless.md) and `ratchet serve`
 - [Commands](docs/guide/commands.md)
 - [Adding an agent](docs/guide/adding-an-agent.md)
+- [Benchmark](docs/research/benchmark.md): plain Claude Code against Ratchet, `bun run bench`
