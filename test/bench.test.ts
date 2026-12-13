@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { answerFor, FIXED_REPLY } from "../bench/answers.ts";
+import { atPrStep } from "../bench/ratchet-arm.ts";
 import { claudeArgs } from "../bench/claude-arm.ts";
 import { BENCH } from "../bench/config.ts";
 import { dollars, PRICES, priceOf, tokenCap } from "../bench/pricing.ts";
@@ -190,4 +191,12 @@ test("a task list with a bad entry is refused", () => {
   expect(() => validateTasks([{ ...ok, tests: [] }], 1)).toThrow("tests");
   expect(() => validateTasks([{ ...ok, tests: ["src/a.ts"] }], 1)).toThrow("under test/");
   expect(() => validateTasks([ok, ok], 2)).toThrow("duplicate");
+});
+
+test("a task blocked at merge because the PR couldn't open is the end of a ratchet run, not a question", () => {
+  const note = "Couldn't open a PR. gh pr create failed: none of the git remotes point to a known GitHub host.";
+  expect(atPrStep([{ stage: "merge", status: "blocked", note }])).toBe(true);
+  expect(atPrStep([{ stage: "build", status: "blocked", note }])).toBe(false);
+  expect(atPrStep([{ stage: "merge", status: "blocked", note: "Merge conflict" }])).toBe(false);
+  expect(atPrStep([{ stage: "merge", status: "working" }])).toBe(false);
 });

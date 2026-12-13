@@ -58,6 +58,8 @@ export async function runRatchetArm(prompt: string, repo: string, dir: string): 
         try { s = JSON.parse(w.out); } catch { note = "ratchet wait gave no JSON: " + (w.out || w.err).slice(-300); exit = "error"; break; }
         if (s.reason === "settled") { exit = reachedPr(s) ? "pr" : "stopped"; note = s.tasks.map((t) => `${t.id} ${t.stage}/${t.status}${t.note ? ": " + t.note : ""}`).join("; "); break; }
         if (s.reason === "timeout") continue;
+        // The PR step with no GitHub: the branch is pushed and `gh pr create` can't open it. That is where the run ends.
+        if (atPrStep(s.tasks)) { exit = "pr"; note = s.tasks.map((t) => `${t.id} ${t.stage}/${t.status}${t.note ? ": " + t.note : ""}`).join("; "); break; }
         // Needs the user: answer each waiting message from the fixed policy.
         for (const m of s.waiting) {
           const n = (asked.get(m.title) ?? 0) + 1;
@@ -81,6 +83,11 @@ export async function runRatchetArm(prompt: string, repo: string, dir: string): 
   const log = await readFile(join(repo, ".ratchet/state/log.jsonl"), "utf8").catch(() => "");
   const { tokens, dollars } = ratchetUsage(log, BENCH.model);
   return { tokens, dollars, interventions, exit, note, tree: await branchTree(repo, dir) };
+}
+
+/** True when a task is blocked at merge only because the PR couldn't open, which a live test without GitHub always hits. */
+export function atPrStep(tasks: { stage: string; status: string; note?: string }[]): boolean {
+  return tasks.some((t) => t.stage === "merge" && t.status === "blocked" && /Couldn't open a PR/.test(t.note ?? ""));
 }
 
 /** Whether a task got as far as the PR step: its stage is merge, or it has a PR. */

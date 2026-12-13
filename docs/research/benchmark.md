@@ -63,15 +63,16 @@ Task `acronym-titles`, one run per arm, model `opus`.
 | arm | resolved | dollars | wall clock | interventions | exit |
 | --- | --- | --- | --- | --- | --- |
 | claude | yes (26 pass, 0 fail) | $0.32 | 175s | 0 | done |
-| ratchet | not recorded | - | - | - | - |
+| ratchet | yes (26 pass, 0 fail) | $0.80 | 268s | 5 | stuck (see below) |
 
-Claude's run is in `bench/results/2026-12-13T21-25-02/`. Claude also pushed its work to the local origin, which is harmless.
+Claude's run is in `bench/results/2026-12-13T21-25-02/`, ratchet's in `bench/results/2026-12-13T21-35-06/`. Claude also pushed its work to the local origin, which is harmless. Ratchet used about 1.1M tokens, nearly all cache reads, so pricing cache reads on their own matters: at the full input price the same run would cost several times more.
 
-**Ratchet arm: not completed when this was written.** What went wrong so far:
+**What went wrong in the ratchet run:**
 
 - The first attempt failed in 14s with `Authentication required`. The fake HOME had Claude's files but not `Library/Keychains`, which macOS uses for the login. Fixed by linking it. That result was discarded.
-- A second attempt was still running when this was written, so its outcome is unrecorded. Until a ratchet smoke run is recorded here, `bench/ratchet-arm.ts` is unchecked against a live agent. Run `bun run bench run --task acronym-titles --arm ratchet` and add the row.
-- Unchecked: that `error_max_budget_usd` is Claude's budget-stop subtype, and what the PR-step message looks like at hands-off with no GitHub. If a run loops, `MAX_INTERVENTIONS` (12) stops it as `stuck`.
+- The second attempt built and reviewed the fix and scored resolved, but its exit reason is `stuck`, not `pr`. The task reached the merge step and blocked there: `Couldn't open a PR. gh pr create failed: none of the git remotes point to a known GitHub host`. That is expected with a local origin. Ratchet then showed a `blocked` message with the choice `retry`. `bench/answers.ts` answers with `retry`, the retry blocked the same way, and the loop stopped after the same message came back 3 times (`bench/ratchet-arm.ts`). Those repeated answers were interventions that should not have counted: 5 in this run, and the real number is lower.
+- The answer policy had a gap: it had no rule for a blocked message that can never be cleared. Fixed after the smoke run by `atPrStep` in `bench/ratchet-arm.ts`: a task blocked at merge with `Couldn't open a PR` ends the run as `pr`, with no answer sent. It has a unit test, but the fix has not been run live, so the recorded smoke JSON still says `stuck`. Rerun the smoke task to see `pr`.
+- Unchecked: that `error_max_budget_usd` is Claude's budget-stop subtype. If a run loops for another reason, `MAX_INTERVENTIONS` (12) stops it as `stuck`.
 
 ## Running the pilot
 
@@ -84,7 +85,7 @@ bun run bench report                # latest results
 bun run bench report bench/results/<run-id>
 ```
 
-Cost estimate: the claude smoke run cost $0.32 on the smallest task. Allow roughly $0.30 to $1.50 per claude run and several times that per ratchet run, since the orchestrator, spec agent, worker and reviewer each use tokens. A guess for the pilot is tens of dollars to low hundreds. Each run is capped at $5 (`BENCH.budgetUsd`), so $300 is the ceiling for 60 runs. Expect hours of wall clock. Lower `budgetUsd` in `bench/config.ts` to cap harder.
+Cost estimate, from the smoke runs on the smallest task: claude $0.32, ratchet $0.80 (about 2.5x, for the spec, build and review passes). Harder tasks will cost more, so allow roughly $0.30 to $1.50 per claude run and $0.80 to $4 per ratchet run. For 30 runs per arm that is about $10 to $45 for claude and $25 to $120 for ratchet, so budget $35 to $165, and each run is capped at $5 (`BENCH.budgetUsd`), a hard ceiling of $300. Ratchet runs took about 4.5 minutes and claude's about 3 on this task, so expect several hours of wall clock for the pilot. Lower `budgetUsd` in `bench/config.ts` to cap harder.
 
 ## Reading the report
 
