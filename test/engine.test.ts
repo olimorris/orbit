@@ -366,10 +366,10 @@ test("an edit outside owned paths goes back to the worker, then to you", async (
 });
 
 for (const agent of ["claude", "codex"] as const) {
-  test(`owned.autoWiden keeps a ${agent} worker's edit to a matching file, owns that exact file and says so`, async () => {
+  test(`owned.alsoEditable keeps a ${agent} worker's edit to a matching file, owns that exact file and says so`, async () => {
     const repo = await tempRepo();
     const thread: string[] = [];
-    const workflow = { owned: { autoWiden: ["test/**"] }, implement: { agent } };
+    const workflow = { owned: { alsoEditable: ["test/**"] }, implement: { agent } };
     const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, thread, workflow);
     await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
     await h.engine.decide(await h.specCard("T1"), "approve");
@@ -378,13 +378,13 @@ for (const agent of ["claude", "codex"] as const) {
     expect(h.tasks.get("T1")?.status).not.toBe("blocked");
     expect(h.tasks.get("T1")?.owned).toEqual(["src", "test/b.test.ts"]);
     expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
-    const lines = thread.filter((l) => l.includes("owned.autoWiden"));
-    expect(lines).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
-    expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+    const lines = thread.filter((l) => l.includes("owned.alsoEditable"));
+    expect(lines).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
+    expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
   });
 }
 
-test("owned.autoWiden keeps a matching file the worker changes while resolving a rebase conflict", async () => {
+test("owned.alsoEditable keeps a matching file the worker changes while resolving a rebase conflict", async () => {
   const repo = await tempRepo();
   // A clone stands in for GitHub, so main can move there during the build.
   const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
@@ -402,19 +402,19 @@ test("owned.autoWiden keeps a matching file the worker changes while resolving a
   };
   const thread: string[] = [];
   const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
-  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { autoWiden: ["test/**"] } });
+  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { alsoEditable: ["test/**"] } });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
   await until(() => h.notices.some((n) => n.includes("draft PR opened")));
   expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
   expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
   expect((await $`git ls-tree -r --name-only ratchet/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
-  expect(thread.filter((l) => l.includes("owned.autoWiden"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.autoWiden."]);
-  expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"auto_widen"');
+  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
+  expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
 });
 
-test("owned.autoWiden leaves a file that matches nothing to be put back", async () => {
+test("owned.alsoEditable leaves a file that matches nothing to be put back", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { autoWiden: ["test/**"] } });
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { alsoEditable: ["test/**"] } });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);

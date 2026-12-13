@@ -130,7 +130,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     });
     for (const key of ["foundIssues", "reviewNits"] as const)
       autonomy.push(row(`orchestrator.${key}`, settings.orchestrator[key], fromFiles((c) => obj(c.orchestrator)[key], settings.orchestrator[key], byLevel)));
-    autonomy.push(row("owned.autoWiden", w.owned.autoWiden, y.owned?.autoWiden !== undefined ? REPO_WORKFLOW : byLevel));
+    autonomy.push(row("owned.alsoEditable", w.owned.alsoEditable, y.owned?.alsoEditable !== undefined ? REPO_WORKFLOW : byLevel));
 
     // Lifecycles, each stage by name in order.
     const lifecycles: Row[] = [];

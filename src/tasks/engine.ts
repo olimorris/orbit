@@ -1570,17 +1570,17 @@ export class Engine {
   }
 
   /**
-   * Keeps the files outside the owned paths that match owned.autoWiden: the task owns those exact files from now on.
+   * Keeps the files outside the owned paths that match owned.alsoEditable: the task owns those exact files from now on.
    * Returns the rest.
    */
   private async widen(task: Task, outside: string[]): Promise<string[]> {
-    const wide = this.workflow.owned.autoWiden;
+    const wide = this.workflow.owned.alsoEditable;
     const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
     if (!widened.length) return outside;
     await this.moves.update(task, { owned: [...task.owned, ...widened] });
-    this.threadLine(task, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.autoWiden.`);
-    await this.store.event(task.id, { type: "auto_widen", paths: widened });
-    log("engine", "auto_widen", { files: widened }, task.id);
+    this.threadLine(task, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.alsoEditable.`);
+    await this.store.event(task.id, { type: "also_editable", paths: widened });
+    log("engine", "also_editable", { files: widened }, task.id);
     return outside.filter((f) => !widened.includes(f));
   }
 
@@ -1911,7 +1911,7 @@ export class Engine {
 
   /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
   private ownLine(task: Task): string {
-    const wide = this.workflow.owned.autoWiden;
+    const wide = this.workflow.owned.alsoEditable;
     return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
   }
 
@@ -1922,7 +1922,7 @@ export class Engine {
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,
-      ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.autoWiden]),
+      ...this.role(ref, "workspace-write", [...task.owned, ...also, ...this.workflow.owned.alsoEditable]),
       instructions: [this.prompts.worker, stage.instructions].filter(Boolean).join("\n\n"),
       headless: true,
       onEvent: this.feed(task, stage.name, true),
