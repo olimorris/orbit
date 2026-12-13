@@ -282,6 +282,10 @@ _Avoid_: waiting on you, attention
 The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide from 120 columns, 28 from 90, and gone below.
 _Avoid_: task panel, sidebar, side panel
 
+**Orbit**:
+The view, opened with `l`, that draws the whole run as braille rings around the **Orchestrator**, one ring for each **Stage** kind in use. Each **Task** is its mark and ID on its kind's ring, placed by its time on the step. It replaces the main pane while it's open, and the **Rail** stays.
+_Avoid_: dashboard, factory, radar
+
 **Ladder**:
 Line 2 of the open **Thread**'s header: all five **Stages** in order, each with its glyph, joined by `──`, and the task's agent at the right end. Stages passed are `✓`, the task's own shows its status mark, and later ones are `·`.
 _Avoid_: progress bar, breadcrumb
