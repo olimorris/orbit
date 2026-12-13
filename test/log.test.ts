@@ -75,10 +75,13 @@ test("a blocked event loop logs a stall with its length and what was running", a
   const stop = watchStalls();
   await Bun.sleep(30);
   timed("busy step", () => { const end = performance.now() + 150; while (performance.now() < end); });
-  await Bun.sleep(60);
+  // Under load, the sleep timer can fire before the watcher's next tick, so wait for the busy step's stall line
+  // instead of a fixed time. Stalls that name no step come from load outside the step, so they are ignored.
+  const named = () => { flushLog(); return lines(file).filter((l) => l.event === "stall" && l.during === "busy step"); };
+  for (let i = 0; i < 100 && !named().length; i++) await Bun.sleep(20);
+  await Bun.sleep(60); // room for a wrongly repeated line to show up
   stop();
-  flushLog();
-  const stalls = lines(file).filter((l) => l.event === "stall");
+  const stalls = named();
   expect(stalls).toHaveLength(1);
   expect(stalls[0]).toMatchObject({ src: "tui", during: "busy step" });
   expect(stalls[0].ms).toBeGreaterThanOrEqual(100);
@@ -88,9 +91,21 @@ test("an idle loop logs no stall", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ratchet-log-"));
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
-  const stop = watchStalls();
-  await Bun.sleep(400);
-  stop();
+  // A fake clock and timer make this deterministic: a real 400ms wait can itself stall under parallel load.
+  const realNow = performance.now.bind(performance);
+  const realSetInterval = globalThis.setInterval;
+  let clock = 0;
+  let tick: () => void = () => {};
+  performance.now = () => clock;
+  globalThis.setInterval = ((fn: () => void) => { tick = fn; return 0; }) as unknown as typeof setInterval;
+  try {
+    const stop = watchStalls();
+    for (let i = 0; i < 20; i++) { clock += 20; tick(); }
+    stop();
+  } finally {
+    performance.now = realNow;
+    globalThis.setInterval = realSetInterval;
+  }
   flushLog();
   expect(lines(file).filter((l) => l.event === "stall")).toHaveLength(0);
 });
