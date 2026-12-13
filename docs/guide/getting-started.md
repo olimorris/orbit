@@ -16,7 +16,7 @@ ratchet           # open the TUI
 
 `ratchet init` writes:
 
-- `.ratchet/workflow.yaml`. If `~/.config/ratchet/workflow.yaml` exists, it is a copy of that file, and the rest of this bullet is the built-in template instead. `done.checks` holds the `test`, `typecheck` and `lint` scripts it finds in `package.json`. You approve each spec. The worker is Claude Sonnet, and two reviewers run, Claude Opus and Claude Sonnet. The merge policy is commented out, so you merge every PR.
+- `.ratchet/workflow.yaml`. If `~/.config/ratchet/workflow.yaml` exists, it is a copy of that file, and a run never reads it. Else it is the built-in template: `done.checks` holds the `test`, `typecheck` and `lint` scripts it finds in `package.json`. You approve each spec. The worker is Claude Sonnet, and two reviewers run, Claude Opus and Claude Sonnet. The merge policy is commented out, so you merge every PR.
 - `.ratchet/config.json`. The orchestrator is Claude Opus, 3 workers run at once and the token budgets are 2,000,000 per task and 20,000,000 per run.
 
 To look around with sample tasks and nothing running, use `ratchet --demo`. `ratchet --demo heavy` shows the worst case: 32 tasks, long titles and full threads. `ratchet --demo halted` (or `spent`, `reloading`, `outdated`) opens with the header in that state.
