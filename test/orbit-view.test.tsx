@@ -341,3 +341,13 @@ test("the heavy demo at 130x36 shows every waiting and running task's mark and I
   const f = text(orbitRows({ size: { cols: 130, rows: 36 - 5 }, groups: g, now: Date.now(), drift: Date.now(), doneAt: () => undefined })!);
   for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■] ${t.id}(?!\\d)`));
 });
+
+test("the real Orbit tab at 130x36 on the heavy demo shows every waiting and running ID whole, selected or not", async () => {
+  const { model, press, frame } = await start(loadHeavyDemo, 130, 36);
+  model.openOrbit();
+  await press("x");
+  const g = model.taskGroups();
+  const seen = (f: string) => { for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■] ${t.id}(?!\\d)`)); };
+  seen(frame());
+  for (const t of [...g.waiting, ...g.running]) { model.selectTask(t.id); await press("x"); seen(frame()); }
+});
