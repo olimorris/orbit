@@ -19,8 +19,12 @@ const TAIL_DEGREES = 30;
 const MOVE_MS = 1000;
 /** How far past the outer ring a leaving task drifts, in rows. It keeps inside the right margin. */
 const DRIFT_ROWS = 2;
-/** Where queued tasks sit around the centre, as rows and columns from the ◉, in the order they fill. The row under it is the model's. */
-const QUEUED_SLOTS: [row: number, col: number][] = [[-1, -4], [-1, 1], [-2, -2], [2, -2]];
+/** Where queued tasks can sit, as rows and columns from the ◉, nearest first. The row under it is the model's. */
+const QUEUED_SPOTS: [row: number, col: number][] = (() => {
+  const all: [number, number][] = [];
+  for (let r = -4; r <= 4; r++) for (let c = -12; c <= 8; c++) if (r !== 0 || Math.abs(c) > 1) all.push([r, c]);
+  return all.sort((a, b) => Math.hypot(a[0] * 2, a[1] + 1.5) - Math.hypot(b[0] * 2, b[1] + 1.5));
+})();
 export const TOO_SMALL = "Make the terminal larger to see the orbit";
 
 type Cell = { ch: string; fg?: string; bg?: string; bold?: boolean };
@@ -128,20 +132,50 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
   const free = (row: number, col: number, width: number) => Array.from({ length: width }, (_, i) => grid[row]?.[col + i]).every((c) => c && (c.ch === " " || (c.ch >= "\u2800" && c.ch <= "\u28ff")));
   const modelAt = centre.col - Math.floor(modelWidth / 2);
   if (free(centre.row + 1, modelAt, modelWidth)) write(centre.row + 1, modelAt, model, { fg: colour.dim });
-  // Every queued task is drawn, over whatever a crowded ring put there. Past the slots, the last one reads "◌ +N".
-  const queued = groups.queued;
-  const fitsAll = queued.length <= QUEUED_SLOTS.length;
-  const shown = fitsAll ? queued : queued.slice(0, QUEUED_SLOTS.length - 1);
-  const rest = queued.slice(shown.length);
-  const draw = (slot: [number, number], mark: string, id: string, selectedId: boolean) => {
-    const row = centre.row + slot[0], col = centre.col + slot[1];
-    clear(row, col, col + id.length + 2);
-    write(row, col, mark + " ", { fg: colour.dim });
-    write(row, col + 2, id, { fg: colour.dim, bold: true });
-    if (selectedId) select(mark + " " + id, row, col, input.selected ?? "");
+  // Queued tasks take the free spots nearest the centre, so no ring task's label is ever covered. When they don't all
+  // fit, the last spot reads "◌ +N" for the rest.
+  const taken: { row: number; from: number; to: number }[] = [];
+  const spotFor = (width: number) => {
+    for (const [dr, dc] of QUEUED_SPOTS) {
+      const row = centre.row + dr, col = centre.col + dc;
+      if (!free(row, col - 1, width + 2)) continue;
+      if (taken.some((t) => t.row === row && col - 1 < t.to && t.from < col + width + 1)) continue;
+      taken.push({ row, from: col, to: col + width });
+      return { row, col };
+    }
   };
-  shown.forEach((t, i) => draw(QUEUED_SLOTS[i]!, statusMark(t), t.id, t.id === input.selected));
-  if (rest.length) draw(QUEUED_SLOTS[shown.length]!, "◌", "+" + (rest.length), rest.some((t) => t.id === input.selected));
+  const queued = groups.queued;
+  const spots: ({ row: number; col: number } | undefined)[] = [];
+  for (const t of queued) spots.push(spotFor(t.id.length + 2));
+  let shown = spots.findIndex((x) => !x);
+  if (shown >= 0) {
+    // Not all fit: give the last placed one's spot to the "+N" instead, and check that one fits.
+    taken.length = 0;
+    spots.length = 0;
+    const count = (n: number) => queued.length - n;
+    for (let n = queued.length - 1; n >= 0; n--) {
+      taken.length = 0;
+      spots.length = 0;
+      for (const t of queued.slice(0, n)) spots.push(spotFor(t.id.length + 2));
+      if (spots.every(Boolean) && spotFor(String(count(n)).length + 3)) { shown = n; break; }
+      shown = 0;
+    }
+  } else shown = queued.length;
+  // The "+N" spot is the last one taken.
+  const markerSpot = shown < queued.length ? taken[taken.length - 1] : undefined;
+  queued.slice(0, shown).forEach((t, i) => {
+    const sp = spots[i];
+    if (!sp) return;
+    write(sp.row, sp.col, statusMark(t) + " ", { fg: colour.dim });
+    write(sp.row, sp.col + 2, t.id, { fg: colour.dim, bold: true });
+    select(statusMark(t) + " " + t.id, sp.row, sp.col, t.id);
+  });
+  if (markerSpot) {
+    const label = "◌ +" + (queued.length - shown);
+    write(markerSpot.row, markerSpot.from, label, { fg: colour.dim, bold: true });
+    if (queued.slice(shown).some((t) => t.id === input.selected))
+      for (let c = markerSpot.from - 1; c <= markerSpot.from + Bun.stringWidth(label); c++) { const cur = grid[markerSpot.row]?.[c]; if (cur) put(markerSpot.row, c, { ...cur, bg: colour.band ?? colour.faint }); }
+  }
 
   // Done tasks drift out past the outer ring on a short spiral, then fade.
   const outer = rings[rings.length - 1] ?? ringsFor(size, ["merge"])[0]!;

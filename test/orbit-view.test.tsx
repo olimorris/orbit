@@ -199,15 +199,21 @@ test("the demos have tasks on several rings and one in every state", () => {
   }
 });
 
-test("every queued task is drawn near the centre, or counted in ◌ +N, even past the slots and on a crowded ring", () => {
+test("queued tasks never cover a ring task's label: each is drawn in a free spot, or counted in ◌ +N", () => {
   const queued = (n: number) => Array.from({ length: n }, (_, i) => task("Q" + (i + 1), { status: "queued", stage: "spec" }));
-  const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", stepAt: 1_000_000 - 60_000 * (i + 1) }));
-  const four = text(frameOf(groups({ running: crowd, queued: queued(4) })));
-  for (const id of ["Q1", "Q2", "Q3", "Q4"]) expect(four).toContain("◌ " + id);
-  const six = frameOf(groups({ running: crowd, queued: queued(6) }), { selected: "Q6" });
-  const f = text(six);
-  for (const id of ["Q1", "Q2", "Q3"]) expect(f).toContain("◌ " + id);
-  expect(f).toContain("◌ +3");
-  // Q6 is in the "+3", and the band sits on it.
-  expect(six.flat().some((r) => r.bg && r.text.includes("+3"))).toBe(true);
+  const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", status: i % 2 ? "working" : "needs-you", stepAt: 1_000_000 - 60_000 * (i + 1) }));
+  const g = (n: number) => groups({ waiting: crowd.filter((t) => t.status === "needs-you"), running: crowd.filter((t) => t.status === "working"), queued: queued(n) });
+  for (const n of [2, 4, 6, 40]) {
+    const rows = frameOf(g(n), { selected: "Q" + n });
+    const f = text(rows);
+    // Every ring task's label is whole.
+    for (const t of crowd) expect(f).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
+    // Every queued task is drawn, or the rest are in "◌ +N".
+    const drawn = queued(n).filter((t) => f.includes("◌ " + t.id));
+    const more = /◌ \+(\d+)/.exec(f);
+    expect(drawn.length + (more ? Number(more[1]) : 0)).toBe(n);
+    // The selected queued task has the band: on its label or on the "+N".
+    expect(rows.flat().some((r) => r.bg && (r.text.includes("Q" + n) || r.text.includes("+")))).toBe(true);
+  }
+  expect(text(frameOf(g(2)))).not.toContain("◌ +");
 });
