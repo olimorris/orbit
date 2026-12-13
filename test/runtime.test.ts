@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -311,6 +311,20 @@ test("the chat comes back after a reload during a turn, with nothing shown twice
   expect(turns.get("c")).toBe(turns.get("a")! + 1);
 });
 
+test("the image count comes back with the chat, and starts again with a chat that doesn't", async () => {
+  const dir = await repo();
+  await reloadedChat(dir);
+  const file = join(dir, ".ratchet/state/chat.json");
+  writeFileSync(file, JSON.stringify({ ...chatFile(dir), images: 7 }));
+  const kept = await start(dir, supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed));
+  expect(kept.model.chat().images).toBe(7);
+  expect(kept.model.nextImage()).toBe(8);
+  kept.stop();
+  writeFileSync(file, JSON.stringify({ ...chatFile(dir), session: "other", images: 7 }));
+  const fresh = await start(dir, supervisor());
+  expect(fresh.model.nextImage()).toBe(1);
+});
+
 test("a saved chat isn't shown to a new orchestrator session, which replaces it", async () => {
   const dir = await repo();
   await reloadedChat(dir);
@@ -380,6 +394,18 @@ test("the fingerprint changes with a tool's name, description or schema alone", 
   expect(fingerprint("prompt", structuredClone(result.tools))).toBe(same);
   for (const changed of [{ name: "other" }, { description: "other" }, { inputSchema: { ...first!.inputSchema, required: [] } }])
     expect(fingerprint("prompt", [{ ...first!, ...changed }, ...rest])).not.toBe(same);
+});
+
+test("/new starts the image count again at 1", async () => {
+  const { r } = await adopted(outdated);
+  r.model.nextImage();
+  r.model.nextImage();
+  r.newCommand();
+  await r.ready;
+  expect(r.model.chat().images).toBe(0);
+  expect(r.model.nextImage()).toBe(1);
+  r.stop();
+  running.splice(0);
 });
 
 test("/new closes the kept session, starts a fresh one and saves its fingerprint", async () => {

@@ -591,7 +591,7 @@ export function App(props: AppProps) {
   const [line, setLine] = createSignal("");
   const prompts = props.prompts ?? memoryPrompts();
   /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
-  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Image[]; longPastes: string[] } }>();
+  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Map<number, Image>; longPastes: string[] } }>();
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands)));
@@ -603,25 +603,23 @@ export function App(props: AppProps) {
     return n ? (((picked(line(), slash()) + moved()) % n) + n) % n : 0;
   };
   // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
-  let pasted: Image[] = [];
+  let pasted = new Map<number, Image>();
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
   let draft = 0;
   // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
   let longPastes: string[] = [];
-  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = []; longPastes = []; props.onDraftChange?.(); };
+  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = new Map(); longPastes = []; props.onDraftChange?.(); };
   /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
   const pastesIn = (text: string) => text.replace(/\[Pasted Text #(\d+)\]/g, (all, n) => longPastes[Number(n) - 1] ?? all);
-  /** The images whose placeholders are still in the text, numbered again from 1 in the order they appear. A deleted placeholder drops its image. */
+  /** The images whose placeholders are still in the text, in the order they appear. The numbers stay as the user saw them. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
-    const used = new Map<number, number>();
+    const used = new Set<number>();
     const images: Image[] = [];
-    const renumbered = text.replace(/\[Image (\d+)\]/g, (all, n) => {
-      const image = pasted[Number(n) - 1];
-      if (!image) return all;
-      if (!used.has(Number(n))) { images.push(image); used.set(Number(n), images.length); }
-      return `[Image ${used.get(Number(n))}]`;
-    });
-    return { text: renumbered, images };
+    for (const [, n] of text.matchAll(/\[Image (\d+)\]/g)) {
+      const image = pasted.get(Number(n));
+      if (image && !used.has(Number(n))) { used.add(Number(n)); images.push(image); }
+    }
+    return { text, images };
   };
   /** A paste, or ctrl+v (no text): an image from the file it names or the clipboard goes in as [Image N]. Otherwise the text goes in as typed. */
   const pasteInto = async (text: string) => {
@@ -637,9 +635,10 @@ export function App(props: AppProps) {
     const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
     if (!input || input.isDestroyed || mine !== draft) return;
     if (!image) { if (text) insert(text); return; }
-    pasted.push(image);
-    log("tui", "paste_image", { n: pasted.length, mimeType: image.mimeType, bytes: image.data.length });
-    insert(`[Image ${pasted.length}]`);
+    const n = m.nextImage();
+    pasted.set(n, image);
+    log("tui", "paste_image", { n, mimeType: image.mimeType, bytes: image.data.length });
+    insert(`[Image ${n}]`);
   };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
     const text = new TextDecoder().decode(e.bytes);
@@ -716,7 +715,7 @@ export function App(props: AppProps) {
   let threadScroll: ScrollBoxRenderable | undefined;
   /** An input you emptied is a new draft. */
   const onEdit = () => {
-    if (!input?.plainText) { pasted = []; longPastes = []; draft++; }
+    if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
     if (input?.plainText !== recalled()?.text) setRecalled(undefined);
     props.onDraftChange?.();
     setMoved(0);
@@ -749,7 +748,7 @@ export function App(props: AppProps) {
     setRecalled(text === undefined ? undefined : { at, text, draft: kept });
     input.setText(text ?? kept.text);
     // A past prompt's placeholders are only text, so the draft's pastes wait with the draft.
-    pasted = text === undefined ? kept.pasted : [];
+    pasted = text === undefined ? kept.pasted : new Map();
     longPastes = text === undefined ? kept.longPastes : [];
     input.gotoBufferEnd();
     setMoved(0);
@@ -760,11 +759,13 @@ export function App(props: AppProps) {
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
-    props.onDraftReader?.(() => (input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted], longPastes: [...longPastes] } : undefined));
+    props.onDraftReader?.(() => (input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes] } : undefined));
     const d = props.draft;
     if (d && input) {
       input.setText(d.text);
-      pasted = [...d.images];
+      const nums = d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
+      pasted = new Map(d.images.map((img, i) => [nums[i]!, img]));
+      m.reachImage(Math.max(0, ...nums));
       longPastes = [...d.longPastes];
       input.cursorOffset = Math.min(d.cursor, d.text.length);
       measureInput();

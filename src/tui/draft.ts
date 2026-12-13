@@ -7,8 +7,9 @@ import { log } from "../log.ts";
 export type Draft = {
   text: string;
   cursor: number;
-  /** By the N in [Image N]. */
   images: Image[];
+  /** The N in each image's [Image N], in step with images. A draft saved before session numbers has none: its images are 1, 2, 3 in order. */
+  imageNumbers?: number[];
   /** By the N in [Pasted Text #N]. */
   longPastes: string[];
 };
@@ -40,9 +41,17 @@ export function takeDraft(repo: string): Draft | undefined {
   try {
     const d = JSON.parse(raw) as Partial<Draft>;
     if (typeof d.text !== "string" || !d.text) return undefined;
-    const images = Array.isArray(d.images) ? d.images.filter((i): i is Image => !!i && typeof i.data === "string" && typeof i.mimeType === "string") : [];
+    const ok = (i: unknown): i is Image => !!i && typeof (i as Image).data === "string" && typeof (i as Image).mimeType === "string";
+    const rawImages = Array.isArray(d.images) ? d.images : [];
+    const rawNums = Array.isArray(d.imageNumbers) && d.imageNumbers.length === rawImages.length ? d.imageNumbers : rawImages.map((_, i) => i + 1);
+    const images: Image[] = [];
+    const imageNumbers: number[] = [];
+    rawImages.forEach((i, at) => {
+      const n = rawNums[at];
+      if (ok(i) && typeof n === "number" && Number.isInteger(n) && n > 0) { images.push(i); imageNumbers.push(n); }
+    });
     const longPastes = Array.isArray(d.longPastes) ? d.longPastes.filter((p): p is string => typeof p === "string") : [];
-    return { text: d.text, cursor: typeof d.cursor === "number" ? d.cursor : d.text.length, images, longPastes };
+    return { text: d.text, cursor: typeof d.cursor === "number" ? d.cursor : d.text.length, images, imageNumbers, longPastes };
   } catch (e) {
     log("tui", "draft_unread", { error: String(e) });
     return undefined;

@@ -134,7 +134,7 @@ function readSessionId(repo: string): { sessionId: string; agent?: string } | un
 function readChat(repo: string, session: string, acp = false): SavedChat | undefined {
   try {
     const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
-    return (acp ? saved.acp === session : saved.session === session) && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0 } : undefined;
+    return (acp ? saved.acp === session : saved.session === session) && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0, images: typeof saved.images === "number" ? saved.images : 0 } : undefined;
   } catch (e) {
     if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
   }
@@ -757,6 +757,7 @@ export async function startRuntime(opts: {
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
     note("The orchestrator starts a fresh conversation.");
+    model.resetImages();
     restartOrchestrator();
   };
 

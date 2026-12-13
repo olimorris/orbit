@@ -116,6 +116,8 @@ ratchet           # open the TUI
 4. Answer what's under "Needs you". Press `tab` twice, or `l`, for the Orbit tab: the whole run as rings, one per stage kind, with each task on its ring. It fills the window, and what you type there goes to the orchestrator.
 5. Run `ratchet summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.
 
+Paste an image into the chat or a thread's input and it shows as `[Image N]`. N counts every image pasted this session, so it tells you roughly how much context you're sending. It carries on after `/reload` and starts again at 1 with `/new`.
+
 To look around first, with sample tasks and nothing running, use `ratchet --demo`. [First run](docs/guide/getting-started.md) says more.
 
 ## Docs
