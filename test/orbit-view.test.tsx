@@ -61,7 +61,9 @@ test("the Orbit tab fills the window: no rail, no strip, the header and the inpu
   expect(f).not.toContain("│");
   expect(f).toContain("Message the orchestrator");
   for (const kind of ["spec", "research", "design", "build", "review", "merge"]) expect(f).toContain(kind);
-  expect(f).toMatch(/◌ T8/);
+  expect(f).toMatch(/Queued/);
+  expect(f).toMatch(/T8 Orbit view/);
+  expect(f).not.toMatch(/◌ T8/);
   expect(f).toMatch(/▸ T4/);
   expect(f).toMatch(/◆ T3/);
   expect(f).toMatch(/■ T6/);
@@ -314,23 +316,88 @@ test("the demos have tasks on several rings and one in every state", () => {
   }
 });
 
-test("queued tasks never cover a ring task's label: each is drawn in a free spot, or counted in ◌ +N", () => {
-  const queued = (n: number) => Array.from({ length: n }, (_, i) => task("Q" + (i + 1), { status: "queued", stage: "spec" }));
-  const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", status: i % 2 ? "working" : "needs-you", stepAt: 1_000_000 - 60_000 * (i + 1) }));
-  const g = (n: number) => groups({ waiting: crowd.filter((t) => t.status === "needs-you"), running: crowd.filter((t) => t.status === "working"), queued: queued(n) });
-  for (const n of [2, 4, 6, 40]) {
-    const rows = frameOf(g(n), { selected: "Q" + n });
-    const f = text(rows);
-    // Every ring task's label is whole.
-    for (const t of crowd) expect(f).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
-    // Every queued task is drawn, or the rest are in "◌ +N".
-    const drawn = queued(n).filter((t) => f.includes("◌ " + t.id));
-    const more = /◌ \+(\d+)/.exec(f);
-    expect(drawn.length + (more ? Number(more[1]) : 0)).toBe(n);
-    // The selected queued task has the band: on its label or on the "+N".
-    expect(rows.flat().some((r) => r.bg && (r.text.includes("Q" + n) || r.text.includes("+")))).toBe(true);
+const queuedTasks = (n: number, title = (i: number) => "Queued job " + (i + 1)) => Array.from({ length: n }, (_, i) => task("Q" + (i + 1), { status: "queued", stage: "spec", title: title(i) }));
+const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", status: i % 2 ? "working" : "needs-you", stepAt: 1_000_000 - 60_000 * (i + 1) }));
+const crowded = (queued: Task[]) => groups({ waiting: crowd.filter((t) => t.status === "needs-you"), running: crowd.filter((t) => t.status === "working"), queued });
+const WIDE = { size: { cols: 130, rows: 31 } };
+const lines = (rows: ReturnType<typeof frameOf>) => text(rows).split("\n");
+const listCol = (rows: ReturnType<typeof frameOf>) => lines(rows)[0]!.indexOf("Queued");
+
+test("queued tasks are listed on the right, in order, and never drawn as ◌ among the rings", () => {
+  const rows = frameOf(crowded(queuedTasks(3)), WIDE);
+  const f = text(rows);
+  expect(f).not.toContain("◌");
+  for (const t of crowd) expect(f).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
+  const col = listCol(rows);
+  expect(col).toBeGreaterThan(40);
+  const ls = lines(rows);
+  expect(ls.slice(1, 4).map((l) => l.slice(col).trimEnd())).toEqual(["Q1 Queued job 1", "Q2 Queued job 2", "Q3 Queued job 3"]);
+  // The list sits right of everything else on its rows.
+  for (const l of ls.slice(0, 5)) expect(l.slice(0, col - 1).trim()).not.toContain("Q");
+  // The ID is bold, the title and heading dim.
+  const run = rows[1]!.find((r) => r.text.includes("Q1"))!;
+  expect(run.bold).toBe(true);
+  expect(run.fg).toBe(colour.dim);
+  expect(rows[0]!.find((r) => r.text.includes("Queued"))!.fg).toBe(colour.dim);
+});
+
+test("long titles end in …, and the ID is never cut", () => {
+  const rows = frameOf(crowded(queuedTasks(2, () => "A very long title that cannot possibly fit in the margin on the right of the rings")), WIDE);
+  const col = listCol(rows);
+  const l = lines(rows)[1]!;
+  expect(l.slice(col)).toMatch(/^Q1 A very.*…$/);
+  expect(Bun.stringWidth(l)).toBeLessThanOrEqual(130);
+});
+
+test("with nothing queued there is no list and no heading", () => {
+  expect(text(frameOf(crowded([])))).not.toContain("Queued");
+});
+
+test("more queued tasks than rows end in +N more, the counts add up and a selected task past the cut keeps a row", () => {
+  const n = 60;
+  for (const selected of [undefined, "Q50"]) {
+    const rows = frameOf(crowded(queuedTasks(n)), { selected, ...WIDE });
+    const col = listCol(rows);
+    const list = lines(rows).slice(1).map((l) => l.slice(col).trimEnd()).filter(Boolean);
+    const more = /^\+(\d+) more$/.exec(list[list.length - 1]!);
+    expect(more).not.toBeNull();
+    const ids = list.slice(0, -1).map((l) => l.split(" ")[0]);
+    expect(ids.length + Number(more![1])).toBe(n);
+    expect(ids.slice(0, 3)).toEqual(["Q1", "Q2", "Q3"]);
+    if (selected) {
+      expect(ids[ids.length - 1]).toBe("Q50");
+      expect(rows.flat().some((r) => r.bg && r.text.includes("Q50"))).toBe(true);
+    } else expect(ids).not.toContain("Q50");
   }
-  expect(text(frameOf(g(2)))).not.toContain("◌ +");
+});
+
+test("a queued task is in the list, then on its ring once it starts, with no list row", () => {
+  const q = task("Q1", { status: "queued", stage: "spec", title: "Start me" });
+  const before = text(frameOf(groups({ queued: [q] }), WIDE));
+  expect(before).toContain("Queued");
+  expect(before).toMatch(/Q1 Start me/);
+  const after = text(frameOf(groups({ running: [{ ...q, status: "working", stepAt: 1_000_000 - 60_000 }] }), WIDE));
+  expect(after).toMatch(/▸ Q1/);
+  expect(after).not.toContain("Queued");
+  expect(after).not.toContain("Start me");
+});
+
+test("j and k onto a queued task bands its list row and shows its card", async () => {
+  const { model, press, frame } = await start(loadDemo, 130, 36);
+  model.toggleScreen();
+  await press("l");
+  const queued = model.taskGroups().queued;
+  expect(queued.length).toBeGreaterThan(0);
+  const target = queued[0]!;
+  for (let i = 0; i < 40 && model.state.selectedTask !== target.id; i++) await press("j");
+  expect(model.state.selectedTask).toBe(target.id);
+  const rows = frame().split("\n");
+  // The card: ID and title at the left, and the list row on the right.
+  expect(rows.some((l) => l.startsWith(" " + target.id + "  "))).toBe(true);
+  expect(rows.some((l) => l.includes("Queued"))).toBe(true);
+  // The band is on the list row (the frame test below checks the colour).
+  const rowsOf = frameOf(groups({ queued: [target] }), { selected: target.id, ...WIDE });
+  expect(rowsOf.flat().some((r) => r.bg && r.text.includes(target.id))).toBe(true);
 });
 
 test("the heavy demo at 130x36 shows every waiting and running task's mark and ID whole", () => {
