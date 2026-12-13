@@ -575,3 +575,33 @@ test("only a change under the running Ratchet's src/ counts as its own source", 
   // Ratchet running from somewhere else.
   expect(await changedSource(repo, ["src/a.ts"])).toBe(false);
 });
+
+// Red-green proof reaches the gate from the task's folder
+
+async function withProof(proof: unknown | undefined, workflow = "proof:\n  test: bun test {file}\n  tests: [\"test/**\"]\n") {
+  const repo = await tmp();
+  if (workflow) await Bun.write(join(repo, ".ratchet/workflow.yaml"), workflow);
+  if (proof !== undefined) await Bun.write(join(repo, ".ratchet/state/tasks/T1/proof.json"), JSON.stringify(proof));
+  return repo;
+}
+
+test("with proof: on, the gate merges a PR whose head was proved, and holds one that wasn't", async () => {
+  const proof = { status: "pass", head: "abc123", base: "b", type: "feat", files: [], at: "now" };
+  const ok = fakeForge();
+  expect(await attemptMerge(input(await withProof(proof), ok.forge))).toMatchObject({ merged: true });
+  const moved = fakeForge({ sha: "def456" });
+  expect(await attemptMerge(input(await withProof(proof), moved.forge))).toMatchObject({ merged: false, reasons: [{ why: "proof", state: "stale" }] });
+  expect(moved.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  const none = fakeForge();
+  expect(await attemptMerge(input(await withProof(undefined), none.forge))).toMatchObject({ merged: false, reasons: [{ why: "proof", state: "missing" }] });
+  const failed = fakeForge();
+  expect(await attemptMerge(input(await withProof({ ...proof, status: "fail", reason: "x" }), failed.forge))).toMatchObject({ merged: false, reasons: [{ why: "proof", state: "failed" }] });
+  const exempt = fakeForge();
+  expect(await attemptMerge(input(await withProof({ ...proof, status: "exempt" }), exempt.forge))).toMatchObject({ merged: true });
+});
+
+test("with no proof: block the gate ignores a saved proof", async () => {
+  const f = fakeForge();
+  const repo = await withProof({ status: "fail", head: "zzz", base: "b", type: "feat", files: [], at: "now" }, "");
+  expect(await attemptMerge(input(repo, f.forge))).toMatchObject({ merged: true });
+});

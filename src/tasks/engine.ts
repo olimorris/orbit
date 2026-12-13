@@ -18,6 +18,7 @@ import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERDICTS, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
+import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import { lifecycleOf, spent, workerMessagesSection, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
@@ -1999,7 +2000,7 @@ export class Engine {
       const stage = this.buildStageOf(task);
       for (;;) {
         const broken: string[] = [];
-        const problems = await this.check(task, [], async (cmd, run) => {
+        let problems = await this.check(task, [], async (cmd, run) => {
           const judged = await this.judgeFailure(task, cmd, run);
           if (judged.onBase) broken.push(cmd);
           return judged;
@@ -2012,7 +2013,9 @@ export class Engine {
         if (problems.length === 0) {
           await this.store.write(task.id, BROKEN, JSON.stringify(broken));
           await this.commitRound(task);
-          break;
+          // The proof reads the committed code, and a failed one is a failed check: the worker gets a fix round.
+          problems = await this.proveTests(task);
+          if (!problems.length) break;
         }
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) {
@@ -2047,6 +2050,7 @@ export class Engine {
       // Every check passed this time, so the reviewers hear of none as excused.
       await this.store.write(task.id, BROKEN, "[]");
       await this.commitRound(task);
+      problems.push(...(await this.proveTests(task)));
     }
     await this.store.write(task.id, RECHECK, "");
     if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
@@ -2441,18 +2445,23 @@ export class Engine {
 
   /** Runs a check on a clean checkout of the base commit, set up like any worktree. Undefined when it couldn't be run. */
   private async checkOnBase(task: Task, cmd: string, base: string): Promise<CheckRun | undefined> {
-    const path = join(this.repo, ".ratchet/state/worktrees", `${task.id}-base`);
     try {
-      return await git.withCheckout(this.repo, path, base, async () => {
-        const failures: string[] = [];
-        await runHooks(path, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], { task: task.id, title: task.title }, (text) => failures.push(text));
-        if (failures.length) throw new Error(failures.join("\n\n"));
-        return git.runCheck(path, cmd, task.id, this.limits.checkMinutes);
-      });
+      return await this.onBase(task, base, (path) => git.runCheck(path, cmd, task.id, this.limits.checkMinutes));
     } catch (e) {
       logError("engine", "check_on_base", e, task.id);
       return undefined;
     }
+  }
+
+  /** Runs f in a clean checkout of the task's base commit, set up with the worktreeSetup hooks. The checkout goes afterwards. */
+  private onBase<T>(task: Task, base: string, f: (path: string) => Promise<T>): Promise<T> {
+    const path = join(this.repo, ".ratchet/state/worktrees", `${task.id}-base`);
+    return git.withCheckout(this.repo, path, base, async () => {
+      const failures: string[] = [];
+      await runHooks(path, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], { task: task.id, title: task.title }, (text) => failures.push(text));
+      if (failures.length) throw new Error(failures.join("\n\n"));
+      return f(path);
+    });
   }
 
   /** One update to the orchestrator and one thread line about a check that failed after a build. */
@@ -2575,7 +2584,34 @@ export class Engine {
     if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
     await this.store.write(task.id, BROKEN, "[]");
     await this.commitRound(task);
+    const unproven = await this.proveTests(task);
+    if (unproven.length) { await this.needsYou(task, "build", "Red-green proof fails after review fixes", unproven.join("\n\n")); return false; }
     return true;
+  }
+
+  /**
+   * Red-green proof of the task's new and changed tests, on its latest commit, when workflow.yaml turns it on. Saves the
+   * result in the task's folder and says it in the thread. Returns what failed, for a fix round. A proof already saved as
+   * passed or exempt for this commit stands, so a reload or retry doesn't run it again.
+   */
+  private async proveTests(task: Task): Promise<string[]> {
+    const config = this.workflow.proof;
+    if (!config || !task.worktree) return [];
+    const head = await git.revParse(task.worktree, "HEAD");
+    const saved = parseProof(await this.store.read(task.id, PROOF_FILE));
+    if (saved && saved.head === head && saved.status !== "fail") return [];
+    const base = this.base.get(task.id) ?? task.base!;
+    const result = await prove({
+      config, commits: this.workflow.commits, task, worktree: task.worktree, base,
+      onBase: (f) => this.onBase(task, base, f),
+      run: (cwd, cmd) => git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes),
+    });
+    // A quit stopped the runs, which says nothing about the tests.
+    if (this.reload.closing) return [];
+    await this.store.write(task.id, PROOF_FILE, JSON.stringify(result, null, 2));
+    log("engine", "proof", { status: result.status, head, files: result.files.map((f) => ({ file: f.file, ok: f.ok })), reason: result.reason }, task.id);
+    this.threadLine(task, proofLine(result));
+    return result.status === "fail" ? [`Red-green proof failed. Your new and changed tests must fail on the base commit for a real reason and pass on your branch, every time.\n${result.reason}`] : [];
   }
 
   /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */

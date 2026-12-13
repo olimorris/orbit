@@ -90,6 +90,8 @@ export type Reason =
   | { why: "missing-checks"; checks: string[] }
   | { why: "pending-checks"; checks: string[] }
   | { why: "failed-checks"; checks: string[] }
+  /** The red-green proof (proof: in workflow.yaml) didn't pass for the PR's head. note is the failed proof's reason, or the head the proof covered. */
+  | { why: "proof"; state: "missing" | "failed" | "stale"; note?: string }
   | { why: "changes-unreadable" }
   | { why: "protect"; files: string[] }
   | { why: "max-lines"; lines: number; max: number }
@@ -115,6 +117,10 @@ export type GateInput = {
   required?: string[];
   /** Whether the PR has any checks at all. */
   checks: Check[];
+  /** Set only when proof: is on. result is the task's latest proof, missing when none was saved. */
+  proof?: { result?: { status: "pass" | "fail" | "exempt"; head: string; reason?: string } };
+  /** The PR's head commit, when GitHub gave it. */
+  head?: string;
   /** Undefined when the PR's changes couldn't be listed. */
   changes?: Change[];
   /** Times of Ratchet's own merges in this run. Undefined when the record couldn't be read. */
@@ -132,7 +138,7 @@ export function mergeGate(i: GateInput): Gate {
   // With the user merging everything, or a config that doesn't read, the other rules don't matter.
   const early = configReasons(i);
   if (i.merge.maxRisk === "none" || i.merge.problem) return { verdict: "hold", reasons: early };
-  const reasons = [...early, ...checkReasons(i), ...changeReasons(i), ...paceReasons(i)];
+  const reasons = [...early, ...checkReasons(i), ...proofReasons(i), ...changeReasons(i), ...paceReasons(i)];
   return reasons.length ? { verdict: "hold", reasons } : { verdict: "allow" };
 }
 
@@ -159,6 +165,17 @@ function checkReasons({ merge, required, checks }: GateInput): Reason[] {
     ...(pending.length ? [{ why: "pending-checks" as const, checks: pending }] : []),
     ...(failed.length ? [{ why: "failed-checks" as const, checks: failed }] : []),
   ];
+}
+
+/** With the proof on, the PR needs a passed or exempt proof of the head it merges. */
+function proofReasons({ proof, head }: GateInput): Reason[] {
+  if (!proof) return [];
+  const r = proof.result;
+  if (!r) return [{ why: "proof", state: "missing" }];
+  if (r.status === "fail") return [{ why: "proof", state: "failed", note: r.reason }];
+  // Without the PR's head there's no telling what the proof covered.
+  if (!head || r.head !== head) return [{ why: "proof", state: "stale", note: r.head.slice(0, 7) }];
+  return [];
 }
 
 function changeReasons({ merge, changes }: GateInput): Reason[] {
@@ -206,6 +223,9 @@ export function reasonText(r: Reason): string {
     case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
     case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
     case "failed-checks": return checkList(r.checks, "failed", "failed");
+    case "proof": return r.state === "missing" ? "no red-green proof of its tests was saved (proof: is on)"
+      : r.state === "failed" ? `its red-green proof failed${r.note ? `: ${r.note}` : ""}`
+      : `its red-green proof covers ${r.note || "an older commit"}, not the PR's head`;
     case "changes-unreadable": return "its changes couldn't be listed to check them against the merge rules";
     case "protect": return `it touches protected ${r.files.length > 1 ? "paths" : "path"} ${some(r.files)} (merge.protect)`;
     case "max-lines": return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
@@ -234,6 +254,7 @@ export function tryText(r: Reason): string {
     case "missing-checks": return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
     case "pending-checks": return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
     case "failed-checks": return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;
+    case "proof": return r.state === "failed" ? "Read the PR's tests yourself, or reply to have the task send them back." : "Check the PR's tests yourself, or retry the task so the proof runs on its latest commit.";
     case "changes-unreadable": return "Read the PR's changed files on GitHub before you merge it.";
     case "protect": return `Read ${andList(r.files)} in the PR.`;
     case "max-lines": return "Read the whole diff, or reply to have the task made smaller.";

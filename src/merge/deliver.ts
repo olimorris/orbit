@@ -1,8 +1,11 @@
+import { join } from "node:path";
 import { log } from "../log.ts";
 import { defaultBranch } from "../tasks/git.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { isConflict, type Forge, type PrView } from "./forge.ts";
-import { mergeGate, reasonText, type Change, type Check, type MergeConfig, type Reason, type Risk } from "./gate.ts";
+import { mergeGate, reasonText, type Change, type Check, type GateInput, type MergeConfig, type Reason, type Risk } from "./gate.ts";
+import { loadWorkflow } from "../config/workflow.ts";
+import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
 export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
@@ -110,14 +113,26 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     if (conflicts(view)) return conflicted(o, view);
   }
   const settled = view;
+  const proof = await proofOf(o);
   return inTurn(async () => {
     const gate = mergeGate({
-      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, changes: await o.changes(),
+      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, proof, head: settled.sha, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
     if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);
     return finish(o, settled, "gate");
   });
+}
+
+/**
+ * With proof: on in workflow.yaml, the task's latest red-green proof as the task's folder holds it. Undefined when the
+ * proof is off. Read from the files, so a reload or a retry sees the same.
+ */
+async function proofOf(o: AttemptInput): Promise<GateInput["proof"]> {
+  const on = await loadWorkflow(o.repo).then((w) => !!w.proof).catch(() => false);
+  if (!on) return undefined;
+  const text = await Bun.file(join(o.repo, ".ratchet/state/tasks", o.task, PROOF_FILE)).text().catch(() => undefined);
+  return { result: parseProof(text) };
 }
 
 const conflicts = (view: PrView) => view.mergeable === "CONFLICTING";

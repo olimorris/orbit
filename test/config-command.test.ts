@@ -286,3 +286,15 @@ test("config counts done.checks on build stages, each command once", async () =>
   expect(one).toContain("Each build must pass 1 check before review.");
   expect(one).not.toContain("no checks\n");
 });
+
+test("config shows the proof settings, or that it's off", async () => {
+  const off = await groups();
+  expect(off.at("Other settings", "proof")).toBe("off | the default");
+  const on = await groups({ workflow: 'proof:\n  test: bun test {file}\n  tests: ["test/**/*.test.ts"]\n  exempt: [docs]\n' });
+  expect(on.at("Other settings", "proof.test")).toBe("bun test {file} | .ratchet/workflow.yaml");
+  expect(on.at("Other settings", "proof.tests")).toBe("test/**/*.test.ts | .ratchet/workflow.yaml");
+  expect(on.at("Other settings", "proof.exempt")).toBe("docs | .ratchet/workflow.yaml");
+  expect(on.r.reading.join("\n")).toContain("Red-green proof is on");
+  expect(on.r.reading.join("\n")).toContain("docs skip it");
+  expect(off.r.reading.join("\n")).toContain("Red-green proof is off.");
+});
