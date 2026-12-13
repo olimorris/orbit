@@ -1,0 +1,219 @@
+import { afterEach, expect, test } from "bun:test";
+import { testRender } from "@opentui/solid";
+import { App } from "../src/tui/app.tsx";
+import { createModel } from "../src/tui/model.ts";
+import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
+import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
+import type { Groups } from "../src/tui/panel.tsx";
+import type { Task } from "../src/tasks/store.ts";
+
+const open: { renderer: { destroy(): void } }[] = [];
+afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+
+const BRAILLE_RUN = new RegExp("[\\u2800-\\u28ff]");
+
+async function start(load: (m: ReturnType<typeof createModel>) => void, width: number, height: number) {
+  const model = createModel({ planning: false });
+  load(model);
+  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width, height });
+  open.push(t);
+  await t.renderOnce();
+  const press = async (key: string) => { t.mockInput.pressKey(key); await Bun.sleep(10); await t.renderOnce(); await Bun.sleep(10); await t.renderOnce(); };
+  return { t, model, press, frame: () => t.captureCharFrame() };
+}
+
+test("l opens the orbit on the Tasks tab and esc closes it, with the header, rail and input in place", async () => {
+  const { model, press, frame } = await start(loadDemo, 130, 36);
+  model.toggleScreen();
+  await press("l");
+  expect(model.state.orbit).toBe(true);
+  const f = frame();
+  expect(f).toMatch(/Chat +Tasks/);
+  expect(f).toContain("◉");
+  expect(f).toContain("claude (opus)");
+  for (const kind of ["spec", "report", "build", "review"]) expect(f).toContain(kind);
+  expect(f).toMatch(/◌ T8/);
+  expect(f).toMatch(/▸ T4/);
+  expect(f).toMatch(/◆ T3/);
+  expect(f).toMatch(/■ T6/);
+  expect(f).toMatch(/✓ T1/);
+  expect(f).toContain("Needs you");
+  expect(f).toMatch(/reply to/);
+  expect(f).toMatch(/▸ \d working · ◆ 1 needs you · ■ 1 blocked/);
+  await press("escape");
+  expect(model.state.orbit).toBe(false);
+  expect(frame()).not.toContain("◉");
+});
+
+test("l opens it from the rail on the chat, and the input types an l", async () => {
+  const { model, press } = await start(loadDemo, 130, 36);
+  await press("l");
+  expect(model.state.orbit).toBe(false);
+  model.setFocus("rail");
+  await press("l");
+  expect(model.state.orbit).toBe(true);
+  await press("l");
+  expect(model.state.orbit).toBe(false);
+});
+
+test("the cost view, the review view and a reply close it", async () => {
+  const { model, press } = await start(loadDemo, 130, 36);
+  model.openThread("T3");
+  await press("l");
+  expect(model.state.orbit).toBe(true);
+  await press("c");
+  expect(model.state.orbit).toBe(false);
+  expect(model.state.breakdown).toBe(true);
+  await press("c");
+  await press("l");
+  await press("o");
+  expect(model.state.orbit).toBe(false);
+  expect(model.state.reviewing).toBe(true);
+  await press("o");
+  await press("l");
+  model.setReplying(true);
+  expect(model.state.orbit).toBe(false);
+});
+
+test("j and k walk the rail's order, the bottom line follows and enter opens the thread", async () => {
+  const { t, model, press, frame } = await start(loadDemo, 130, 36);
+  model.toggleScreen();
+  await press("l");
+  const order = model.taskOrder().filter((t) => t.status !== "done");
+  expect(frame()).toContain(order[0]!.id + "  ");
+  await press("j");
+  expect(model.state.selectedTask).toBe(order[1]!.id);
+  await press("j");
+  await press("k");
+  expect(model.state.selectedTask).toBe(order[1]!.id);
+  // T4 is building: its line says stage, step and time.
+  model.selectTask("T4");
+  await press("k");
+  await press("j");
+  expect(model.state.selectedTask).toBe("T4");
+  expect(frame()).toMatch(/T4 {2}build · build · \d+m|T4 {2}build · \d+m/);
+  t.mockInput.pressEnter();
+  await Bun.sleep(10);
+  await t.renderOnce();
+  expect(model.state.orbit).toBe(false);
+  expect(model.state.thread).toBe("T4");
+});
+
+test("the orbit opens on the thread you had open", async () => {
+  const { model, press } = await start(loadDemo, 130, 36);
+  model.openThread("T4");
+  await press("l");
+  expect(model.state.selectedTask).toBe("T4");
+});
+
+test("below the minimum size it shows only the notice, centred", async () => {
+  const { model, press, frame } = await start(loadHeavyDemo, 60, 16);
+  model.toggleScreen();
+  await press("l");
+  const f = frame();
+  expect(f).toContain("Make the terminal larger to see the orbit");
+  expect(f).not.toContain("◉");
+  // Everything between the header and the input is blank but the notice.
+  expect(f.split("\n").slice(3, 14).filter((l) => l.trim()).length).toBe(1);
+  const line = f.split("\n").find((l) => l.includes("Make the terminal larger"))!;
+  expect(line.indexOf("Make")).toBeGreaterThan(5);
+});
+
+test("l is in the key list", async () => {
+  const { press, frame } = await start(loadDemo, 130, 36);
+  await press("?");
+  expect(frame()).toMatch(/\(orbit\)/);
+});
+
+// The frame, without a terminal.
+const task = (id: string, over: Partial<Task> = {}): Task => ({ id, title: id, stage: "build", status: "working", owned: [], ...over });
+const groups = (over: Partial<Groups> = {}): Groups => ({ waiting: [], running: [], queued: [], finished: [], ...over });
+const frameOf = (g: Groups, over: Partial<FrameInput> = {}) =>
+  orbitRows({ size: { cols: 90, rows: 30 }, groups: g, now: 1_000_000, drift: 1_000_000, doneAt: () => undefined, model: "m", ...over })!;
+const colours = (rows: ReturnType<typeof frameOf>) => new Set(rows.flat().filter((r) => BRAILLE_RUN.test(r.text)).map((r) => r.fg));
+const text = (rows: ReturnType<typeof frameOf>) => rows.map((r) => r.map((x) => x.text).join("")).join("\n");
+
+test("a working task trails a tail, and a waiting or blocked one doesn't", () => {
+  const at = { stepAt: 1_000_000 - 120_000 };
+  // Spec and review rings make the build ring wide enough to show a tail of three shades.
+  const others = [task("A", { stage: "spec", status: "needs-you" }), task("C", { stage: "review", status: "needs-you" })];
+  const shades = (t: Task, running: boolean) => colours(frameOf(groups(running ? { waiting: others, running: [t] } : { waiting: [...others, t] }))).size;
+  const base = shades(task("T1", { ...at, status: "needs-you" }), false);
+  expect(shades(task("T1", at), true)).toBeGreaterThan(base);
+  expect(shades(task("T1", { ...at, status: "blocked" }), false)).toBe(base);
+});
+
+test("tasks move once a second, not on every redraw", () => {
+  const g = groups({ running: [task("T1", { stepAt: 1_000_000 - 120_000 })] });
+  expect(text(frameOf(g, { now: 1_000_000 }))).not.toBe(text(frameOf(g, { now: 1_030_000 })));
+});
+
+test("a done task drifts out for a few seconds, then counts in ✓ N left", () => {
+  const g = groups({ running: [task("T2")], finished: [task("T1", { status: "done", stage: "merge" })] });
+  const at = 2_000_000;
+  const doneAt = () => at;
+  expect(leaving(g, at + 1000, doneAt)).toHaveLength(1);
+  expect(leaving(g, at + DONE_DRIFT_MS + 1, doneAt)).toHaveLength(0);
+  const frame = (drift: number) => text(frameOf(g, { drift, doneAt }));
+  expect(frame(at + 100)).toMatch(/✓ T1/);
+  expect(frame(at + 3000)).toMatch(/✓ T1/);
+  expect(frame(at + 100)).not.toBe(frame(at + 3000));
+  expect(frame(at + DONE_DRIFT_MS + 1)).not.toMatch(/✓ T1/);
+  expect(orbitCounts(g, 0, 80).map((p) => p.text).join("")).toBe("▸ 1 working");
+  expect(orbitCounts(g, 1, 80).map((p) => p.text).join("")).toBe("▸ 1 working · ✓ 1 left");
+});
+
+test("the count line shortens instead of wrapping", () => {
+  const g = groups({ running: [task("T1"), task("T2")], waiting: [task("T3", { status: "needs-you" }), task("T4", { status: "blocked" })], queued: [task("T5", { status: "queued" })] });
+  const line = (room: number) => orbitCounts(g, 3, room).map((p) => p.text).join("");
+  expect(line(80)).toBe("▸ 2 working · ◆ 1 needs you · ■ 1 blocked · ◌ 1 queued · ✓ 3 left");
+  expect(line(40)).toBe("▸ 2 · ◆ 1 · ■ 1 · ◌ 1 · ✓ 3");
+  expect(line(25)).toBe("▸ 2 · ◆ 1 · ■ 1 · ✓ 3");
+  expect(Bun.stringWidth(line(8))).toBeLessThanOrEqual(8);
+});
+
+test("the selected line gives stage, step and time", () => {
+  expect(selectedLine(task("T4", { step: "implement", stepAt: 1_000_000 - 4 * 60_000 }), 1_000_000)).toBe("build · implement · 4m");
+  expect(selectedLine(task("T5", { status: "queued", stage: "spec" }), 1_000_000)).toBe("queued");
+});
+
+test("each kind in use has a ring and its name, and too little room draws nothing", () => {
+  const g = groups({ running: [task("A", { stage: "spec" }), task("B"), task("C", { stage: "review" })] });
+  const f = text(frameOf(g));
+  for (const k of ["spec", "build", "review"]) expect(f).toContain(k);
+  expect(f).not.toContain("report");
+  expect(orbitRows({ size: { cols: 40, rows: 8 }, groups: g, now: 0, drift: 0, doneAt: () => undefined, model: "m" })).toBeUndefined();
+});
+
+test("the demos have tasks on several rings and one in every state", () => {
+  for (const load of [loadDemo, loadHeavyDemo]) {
+    const m = createModel({ planning: false });
+    load(m);
+    const g = m.taskGroups();
+    expect(g.running.some((t) => t.status === "working")).toBe(true);
+    expect(g.waiting.some((t) => t.status !== "blocked")).toBe(true);
+    expect(g.waiting.some((t) => t.status === "blocked")).toBe(true);
+    expect(g.queued.length).toBeGreaterThan(0);
+    expect(g.finished.some((t) => t.status === "done" && Date.now() - t.stepAt! < DONE_DRIFT_MS)).toBe(true);
+    expect(new Set([...g.waiting, ...g.running].map(ringKind)).size).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test("queued tasks never cover a ring task's label: each is drawn in a free spot, or counted in ◌ +N", () => {
+  const queued = (n: number) => Array.from({ length: n }, (_, i) => task("Q" + (i + 1), { status: "queued", stage: "spec" }));
+  const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", status: i % 2 ? "working" : "needs-you", stepAt: 1_000_000 - 60_000 * (i + 1) }));
+  const g = (n: number) => groups({ waiting: crowd.filter((t) => t.status === "needs-you"), running: crowd.filter((t) => t.status === "working"), queued: queued(n) });
+  for (const n of [2, 4, 6, 40]) {
+    const rows = frameOf(g(n), { selected: "Q" + n });
+    const f = text(rows);
+    // Every ring task's label is whole.
+    for (const t of crowd) expect(f).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
+    // Every queued task is drawn, or the rest are in "◌ +N".
+    const drawn = queued(n).filter((t) => f.includes("◌ " + t.id));
+    const more = /◌ \+(\d+)/.exec(f);
+    expect(drawn.length + (more ? Number(more[1]) : 0)).toBe(n);
+    // The selected queued task has the band: on its label or on the "+N".
+    expect(rows.flat().some((r) => r.bg && (r.text.includes("Q" + n) || r.text.includes("+")))).toBe(true);
+  }
+  expect(text(frameOf(g(2)))).not.toContain("◌ +");
+});

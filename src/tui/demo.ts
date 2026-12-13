@@ -10,18 +10,20 @@ const lifecycle = (...list: (StageKind | [name: string, kind: StageKind])[]): Li
 const demoLifecycles = [{ name: "feature", when: "New behaviour, or a change that needs a design." }, { name: "bugfix", when: "A fix for something that's broken, with no new behaviour." }];
 
 export const demoTasks: Task[] = [
-  { id: "T1", lifecycleName: "feature", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [] },
-  { id: "T2", lifecycleName: "bugfix", title: "Owned-paths hook", stage: "review", status: "working", owned: [] },
-  { id: "T3", lifecycleName: "feature", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low",
+  // T1 merged a moment ago, so it is still drifting out of the orbit.
+  { id: "T1", lifecycleName: "feature", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [], stepAt: 500 },
+  { id: "T2", lifecycleName: "bugfix", title: "Owned-paths hook", stage: "review", status: "working", owned: [], stepAt: 360_000 },
+  { id: "T3", lifecycleName: "feature", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low", stepAt: 1_200_000,
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },
   { id: "T4", lifecycleName: "feature", title: "Rail 2: give each task name its own line", stage: "build", status: "working", step: "build", rounds: 1, owned: ["src/tui/panel.tsx"], stepAt: 192_000 },
-  { id: "T5", lifecycleName: "feature", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
+  { id: "T5", lifecycleName: "feature", title: "Lifecycle track", stage: "build", step: "research", status: "working", owned: [], stepAt: 840_000, lifecycle: lifecycle("spec", ["research", "report"], "build", "review", "merge"),
     tokens: { spec: { input: 8_000, output: 2_000, cacheRead: 15_000 }, research: { input: 21_000, output: 4_000, cacheRead: 130_000 } },
     models: { spec: ["claude/opus"], research: ["claude/sonnet"] } },
-  { id: "T6", lifecycleName: "bugfix", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
+  { id: "T6", lifecycleName: "bugfix", title: "Key bar and modes", stage: "build", status: "blocked", rounds: 2, stepAt: 600_000, owned: ["src/tui/keys.ts", "test/keys.test.ts"],
     failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
-  { id: "T7", lifecycleName: "feature", title: "Task drawer", stage: "spec", status: "working", owned: [] },
+  { id: "T7", lifecycleName: "feature", title: "Task drawer", stage: "spec", status: "working", owned: [], stepAt: 60_000 },
+  { id: "T8", lifecycleName: "feature", title: "Orbit view", stage: "spec", status: "queued", owned: [], after: ["T4"] },
 ];
 
 /** The demo tasks' stepAt is how long ago the step began, in ms. A copy turns it into a time, so a long-lived process doesn't age it. */
@@ -175,6 +177,10 @@ export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
   id: "T" + (i + 1), title: i === 7 ? "Lifecycles 5: " + heavyTitle : i % 2 ? heavyTitle : "Short " + i, owned: [],
   stage: (["spec", "spec", "build", "review", "merge"] as const)[i % 5]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
+  // Spread over the rings and the clock. T3 merged a moment ago, so it is drifting out of the orbit.
+  stepAt: i === 2 ? 800 : ((i * 7) % 13 + 1) * 90_000,
+  // T25 needs you from a report stage, so the orbit has a report ring.
+  ...(i === 24 ? { lifecycle: writtenLifecycle, lifecycleName: "dependency-upgrades-and-security-patches", stage: "build" as const, step: "research" } : {}),
   ...dockEvidence[i + 1],
   // T2, whose thread the layout test opens, has used millions. The others have recorded none.
   ...(i === 1 ? {

@@ -113,6 +113,8 @@ export type State = {
   breakdown: boolean;
   /** The latest review in full, in place of the thread. */
   reviewing: boolean;
+  /** The orbit, in place of the main pane. Not saved. */
+  orbit: boolean;
   /** The ID of the open message whose long lead shows in full (x). Another message starts folded. Not saved. */
   leadOpen?: string;
   /** The repo's lifecycles:, set at launch. Unset in a repo without them. */
@@ -178,7 +180,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, orbit: false, picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -212,7 +214,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); set("reviewing", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => { set("breakdown", false); set("reviewing", false); set("orbit", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -290,16 +292,18 @@ export function createModel(init: Partial<State> = {}) {
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
     typing() { return state.screen === "chat" ? state.focus === "input" : state.replying; },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("picking", null); } },
+    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("orbit", false); set("picking", null); } },
     setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); },
+    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); set("orbit", false); },
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
-    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); },
+    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); set("orbit", false); },
     /** x: the open message's long lead in full, and folded again. */
     toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
-    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); },
+    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); set("orbit", false); },
+    /** l: the whole run as rings, in place of the main pane, and back. */
+    toggleOrbit() { set("orbit", !state.orbit); set("breakdown", false); set("reviewing", false); set("picking", null); },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
@@ -394,6 +398,7 @@ export function createModel(init: Partial<State> = {}) {
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
       if (!same) { leave(); set("leadOpen", undefined); }
+      set("orbit", false);
       set("listed", false);
       set("thread", id);
       set("screen", "tasks");
@@ -411,6 +416,7 @@ export function createModel(init: Partial<State> = {}) {
     toggleDone() { set("showDone", !state.showDone); },
     /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen(list = false) {
+      set("orbit", false);
       if (state.screen === "chat") {
         // The thread you had open stays, even if its task is folded away.
         const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
@@ -554,7 +560,7 @@ export function createModel(init: Partial<State> = {}) {
         if (f.length > 500) f.splice(0, f.length - 500);
       }));
     },
-    setFocus(focus: Focus) { set("focus", focus); },
+    setFocus(focus: Focus) { set("focus", focus); if (focus === "input") set("orbit", false); },
     /** Picks a task in the rail by its ID, as a click does. */
     selectTask(id: string) { set("selectedTask", id); },
   };

@@ -37,7 +37,8 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce" | "captureCharFrame">) => { t.mockInput.pressTab(); await settle(t); };
 /** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
 const intoRail = async (t: Setup) => {
-  await t.mockMouse.click(t.renderer.width - 4, t.renderer.height - 5);
+  // The Needs you heading, the first line of the rail: the rail's lower rows are task rows, which open a thread.
+  await t.mockMouse.click(t.renderer.width - 4, 1);
   await settle(t);
 };
 /** A frame with the spinners stilled: they turn on a timer, so two captures of the same screen can differ only there. */
@@ -978,7 +979,7 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   expect(rail.indexOf("◆ Needs you  2")).toBeGreaterThan(-1);
   expect(rail.indexOf("◆ Needs you")).toBeLessThan(rail.indexOf("Running  4"));
   expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
-  expect(rail).not.toContain("Queued");
+  expect(rail).toContain("Queued  1");
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
   expect(rail).toMatch(/◆ T3 +━━◆· *\n  ACP session wrapper/);
   expect(rail).toMatch(/■ T6 +━■·· *\n  Key bar and modes/);
@@ -1190,11 +1191,11 @@ test("on the chat, j and k, and the arrows, move down the list in order; enter o
     for (let i = 0; i < n; i++) { t.mockInput.pressKey(key); await settle(t); seen.push(t.model.state.selectedTask!); }
     return seen;
   };
-  // Needs you (T3, T6), then Running (T2, T4, T5, T7).
+  // Needs you (T3, T6), then Running (T2, T4, T5, T7), then Queued (T8).
   expect(await walk("j", 3)).toEqual(["T6", "T2", "T4"]);
   expect(await walk("k", 2)).toEqual(["T2", "T6"]);
-  expect(await walk(KeyCodes.ARROW_DOWN, 5)).toEqual(["T2", "T4", "T5", "T7", "T7"]);
-  expect(await walk(KeyCodes.ARROW_UP, 1)).toEqual(["T5"]);
+  expect(await walk(KeyCodes.ARROW_DOWN, 6)).toEqual(["T2", "T4", "T5", "T7", "T8", "T8"]);
+  expect(await walk(KeyCodes.ARROW_UP, 2)).toEqual(["T7", "T5"]);
   // Left and right no longer move.
   expect(await walk(KeyCodes.ARROW_RIGHT, 1)).toEqual(["T5"]);
   t.mockInput.pressKey("v");

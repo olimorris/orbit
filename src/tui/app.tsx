@@ -21,6 +21,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { OrbitView } from "./orbit.tsx";
 import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -903,7 +904,7 @@ export function App(props: AppProps) {
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
-  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking();
+  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking() && !s.orbit;
   const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
   const pick = (n: number) => {
     const to = lifecycle()?.others[n];
@@ -914,6 +915,32 @@ export function App(props: AppProps) {
     props.onLifecycle?.(id, to.name);
   };
   const inRail = railFocused;
+  const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
+  const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
+  /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left. */
+  const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped");
+  const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
+  /** l: the orbit opens on the task you have open, or the one the rail has selected. */
+  const openOrbit = () => {
+    if (!s.orbit && s.screen === "tasks" && s.thread && !listing()) m.selectTask(s.thread);
+    m.toggleOrbit();
+  };
+  const moveOrbit = (dir: 1 | -1) => {
+    const order = orbitOrder();
+    if (!order.length) return;
+    const at = order.findIndex((t) => t.id === orbitSelected());
+    m.selectTask(order[Math.max(0, Math.min(order.length - 1, at + dir))]!.id);
+  };
+  const openOrbitTask = () => { const id = orbitSelected(); if (id) openTask(id); };
+  // When each task finished while you watched, so the orbit can drift it out. A task already done on first sight has stepAt.
+  const finishedAt = new Map<string, number>();
+  let knownFinished: Set<string> | undefined;
+  createEffect(() => {
+    const ids = new Set(groups().finished.map((t) => t.id));
+    if (knownFinished) for (const id of ids) if (!knownFinished.has(id) && !finishedAt.has(id)) finishedAt.set(id, Date.now());
+    knownFinished = ids;
+  });
+  const doneAt = (t: Task) => finishedAt.get(t.id) ?? t.stepAt;
   const decide = (choice: Choice) => {
     const msg = m.current();
     if (!msg || msg.answer || isQuestion(msg)) return;
@@ -997,6 +1024,7 @@ export function App(props: AppProps) {
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Rail" },
       { key: "space", cmd: openCurrent },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Rail" },
+      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Rail" },
       { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Rail" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Rail" },
     ] },
@@ -1009,8 +1037,9 @@ export function App(props: AppProps) {
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
       { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
-      { key: "c", cmd: () => { if (openedTask()) m.toggleBreakdown(); }, desc: "tokens and models by stage", group: "Tasks" },
-      { key: "o", cmd: () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); }, desc: "open the latest review", group: "Tasks" },
+      { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
+      { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
+      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Tasks" },
       { key: "x", cmd: toggleLead, desc: "expand or fold dock text", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
@@ -1037,11 +1066,25 @@ export function App(props: AppProps) {
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Tasks" },
       { key: "space", cmd: openCurrent },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
+      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Tasks" },
       { key: "escape", cmd: () => m.toggleScreen() },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => m.setReplying(false) },
+    ] },
+    // Last, so it wins j and k, enter and esc from the rail and the list under it.
+    { enabled: () => s.orbit && !m.typing(), bindings: [
+      { key: "up", cmd: () => moveOrbit(-1) },
+      { key: "down", cmd: () => moveOrbit(1) },
+      { key: "k", cmd: () => moveOrbit(-1) },
+      { key: "j", cmd: () => moveOrbit(1) },
+      { key: "return", cmd: openOrbitTask },
+      { key: "space", cmd: openOrbitTask },
+      { key: "c", cmd: toggleCost },
+      { key: "o", cmd: toggleReview },
+      { key: "l", cmd: () => m.toggleOrbit() },
+      { key: "escape", cmd: () => m.toggleOrbit() },
     ] },
   ];
   const helpGroups = keyList(layers, { Chat: INPUT_HELP, Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
@@ -1064,7 +1107,7 @@ export function App(props: AppProps) {
   const working = () => (showPanel() ? 0 : counts().worked);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (counts().worked || s.reloading) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (counts().worked || s.reloading || s.orbit) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
   const replyLabel = () => (s.screen === "chat" ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
@@ -1105,6 +1148,11 @@ export function App(props: AppProps) {
 
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
+          <Show when={s.orbit}>
+            <OrbitView groups={groups()} selected={orbitSelected()} model={props.agent ?? ""} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 6)} doneAt={doneAt} />
+          </Show>
+          {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
+          <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={!s.orbit}>
           <Show when={s.screen === "chat"} fallback={
             <Show when={!listing()} fallback={
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
@@ -1157,6 +1205,7 @@ export function App(props: AppProps) {
               </Index>
             </scrollbox>
           </Show>
+          </box>
           <Show when={slash().length}>
             <box flexDirection="column" flexShrink={0}>
               <Index each={slashShown().rows}>

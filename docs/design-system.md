@@ -99,6 +99,20 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
 
+### Orbit
+
+ADR 0026. The whole run as rings around the orchestrator, one key away. The build brief is `docs/research/orbit.md`.
+
+- `l` opens it in the main pane's place. `esc` closes it. The header, rail and input stay.
+- One ring for each stage kind in use, from the centre out: spec, report, build, review, merge. A ring is drawn in braille, in its kind's colour, dim. Its kind's name sits at 12 o'clock in that colour.
+- The centre is `◉` with the orchestrator's model under it, dim. Queued tasks sit around it as `◌` and their ID.
+- A task is its mark and ID on its kind's ring: `▸ T4` in the stage's colour, `◆ T3` yellow, `■ T6` red. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
+- Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
+- Done tasks leave past the outer ring on a short spiral for about 5 seconds, then fold to `✓ N left`.
+- `j`/`k` move through the tasks in the rail's order. The selected one sits on the band, and one line at the bottom says its stage, step and time (`build · implement · 4m`). `enter` opens its thread.
+- One line at the bottom counts what's there with its glyphs: `▸ 4 working · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It shortens like the header.
+- Below the size its rings need, it shows "Make the terminal larger to see the orbit", centred.
+
 ### Strip
 
 The rail under 90 columns: one line under the header, on both tabs. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.

@@ -113,7 +113,7 @@ ratchet           # open the TUI
 1. Plan with the orchestrator.
 2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
 3. Walk away. Ratchet builds and reviews each approved task, then opens a PR. A task that changes the TUI hands in screenshots: the thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images in a `## Screenshots` section.
-4. Answer what's under "Needs you".
+4. Answer what's under "Needs you". Press `l` to see the whole run as rings, one per stage kind, with each task on its ring: the orbit.
 5. Run `ratchet summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.
 
 To look around first, with sample tasks and nothing running, use `ratchet --demo`. [First run](docs/guide/getting-started.md) says more.

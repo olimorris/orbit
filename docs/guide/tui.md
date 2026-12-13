@@ -14,13 +14,14 @@ One screen shows the whole run, in your terminal's colours.
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, close the cost view or the review, or go back |
+| `esc` | Stop a reply, close the cost view, the review or the orbit, or go back |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
 | `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
+| `l` | Open the orbit: the whole run as rings around the orchestrator. In Tasks and from the rail. `esc` closes it |
 | `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks tab or the rail |
@@ -34,6 +35,18 @@ One screen shows the whole run, in your terminal's colours.
 | `up` / `down` | Move through the `/` list |
 | `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
 | `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
+
+## The orbit
+
+`l` shows the whole run in the main pane's place: one dim braille ring for each stage kind in use, from the centre out (spec, report, build, review, merge), with the kind's name at 12 o'clock. The header, the rail (or the strip on a narrow terminal) and the input stay. `esc` closes it.
+
+- The centre is `◉` with the orchestrator's model under it. Queued tasks sit around it as `◌ T5`.
+- A task is its mark and ID on its kind's ring: `▸` in the stage's colour, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
+- A working task trails a tail along its ring. A task waiting on you or blocked has none.
+- A task that finishes drifts out past the outer ring for a few seconds, then folds into `✓ N left`.
+- `j`/`k` move through the tasks in the rail's order. The selected task sits on the band, and the line at the bottom says its stage, step and time (`build · implement · 4m`). `enter` opens its thread. The line under it counts what's there: `▸ 4 working · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It drops words, then queued, as the terminal narrows.
+- Opening the cost view, the review or a reply closes it.
+- When the terminal is too small for the rings, the view says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
 On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 

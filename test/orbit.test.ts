@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stageKinds } from "../src/config/lifecycle";
-import { ANGLE_TAU_MS, CELL_ASPECT, angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit";
+import { ANGLE_TAU_MS, CELL_ASPECT, angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 
 const size = { cols: 130, rows: 36 };
 const cellKey = (d: { x: number; y: number }) => `${Math.floor(d.x / 2)},${Math.floor(d.y / 4)}`;
