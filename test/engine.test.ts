@@ -3055,7 +3055,7 @@ test("a failed red-green proof gives the worker a fix round with the reason, and
   expect(saved).toMatchObject({ status: "pass", files: [{ file: "src/a.ts", ok: true }] });
   expect(saved.files[0].base).toHaveLength(3);
   expect(saved.files[0].branch).toHaveLength(3);
-  expect(saved.head).toBe((await $`git rev-parse HEAD`.cwd(h.tasks.get("T1")!.worktree!).text()).trim());
+  expect(saved.head).toBe((await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim());
 });
 
 test("with no proof: block no proof runs and none is saved", async () => {
