@@ -49,7 +49,7 @@ test("reviewers are told which checks ran, or that none did", () => {
 });
 
 test("init says when it finds no checks", async () => {
-  const r = await init(await temp());
+  const r = await init(await temp(), false, false, false, await temp());
   expect(r.lines).toContain("No checks found. Add them under `done.checks` in .ratchet/workflow.yaml.");
 });
 
