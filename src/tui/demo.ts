@@ -147,7 +147,7 @@ const waitsOn: Record<number, string[]> = { 17: ["T16"], 30: ["T27", "T28"], 31:
  * command with 47 errors and 21 owned paths, and T24 working, for the live line, with a deep path being edited.
  */
 /** A written lifecycle at its longest: 8 stages, with reports, two reviews and a long name. */
-const writtenLifecycle = lifecycle("spec", ["research", "report"], ["threat-model", "report"], "build", ["accessibility-notes", "report"], ["security", "review"], "review", "merge");
+export const writtenLifecycle = lifecycle("spec", ["research", "report"], ["threat-model", "report"], "build", ["accessibility-notes", "report"], ["security", "review"], "review", "merge");
 const writtenStages = writtenLifecycle.slice(0, 6).map((s) => s.name);
 /** More lifecycles than a picker needs, with a long name and long lines saying what each is for. */
 const heavyLifecycles = ["feature", "bugfix", "dependency-upgrades-and-security-patches", "chore", "docs"].map((name) => ({ name, when: `For ${name}: ${"work that needs its own stages, reviewers and merge policy, ".repeat(3)}and nothing else.` }));

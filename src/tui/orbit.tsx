@@ -9,7 +9,7 @@ import { kindOf, repoLifecycle } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
 import { ago } from "./thread.tsx";
 import { clip } from "./tools.ts";
-import { angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Size, ringsFor } from "./orbit.ts";
+import { angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
 
 /** How long a finished task drifts out past the outer ring before it folds into "✓ N left", in ms. */
 export const DONE_DRIFT_MS = 5000;
@@ -124,10 +124,11 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
     write(row, col + 2, t.id, { fg: needs ? markFg : t.status === "queued" ? colour.dim : (colour.text ?? undefined), bold: true });
     select(markOf + " " + t.id, row, col, t.id);
   };
+  const takenSpans: Span[] = [];
   for (const ring of rings) {
     const here = onRing.get(ring)!.map((t) => ({ t, angle: angleFor(t.stepAt, input.now) })).sort((a, b) => a.angle - b.angle);
     const name = ring.name;
-    const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: t.id.length + 2 }))]);
+    const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: t.id.length + 2 }))], takenSpans);
     const [title, ...at] = spots;
     if (title) { clear(title.row, title.col - 1, title.col + name.length + 1); write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], here.length ? 0.7 : EMPTY_LABEL) }); }
     here.forEach(({ t }, i) => { const s = at[i]; if (s) taskLabel(t, s.row, s.col); });

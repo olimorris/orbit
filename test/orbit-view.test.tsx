@@ -5,10 +5,11 @@ import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, ringOf, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
-import { ringsFor } from "../src/tui/orbit.ts";
+import { CELL_ASPECT, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
 import { colour, mix, stageColour } from "../src/tui/theme.ts";
+import { writtenLifecycle as writtenStages } from "../src/tui/demo.ts";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 
@@ -271,10 +272,24 @@ test("a task sits on the ring named for its step, and an empty ring is dimmer, d
   // Dimmer: closer to the background than the occupied report ring's label.
   const bg = l(colour.background ?? "#1e1e1e");
   expect(Math.abs(l(fgOf("research")!) - bg)).toBeLessThan(Math.abs(l(fgOf("design")!) - bg));
-  // The task is drawn on the design ring: its row sits between research's and build's.
-  const rowOf = (w: string) => rows.findIndex((r) => r.some((x) => x.text.includes(w)));
-  expect(rows.some((r) => r.some((x) => x.text.includes("B")))).toBe(true);
-  expect(rowOf("design")).toBeGreaterThan(-1);
+  // The task's label sits on the design ring, by its distance from the centre.
+  const size = { cols: 90, rows: 30 };
+  const rings = ringsFor(size, fiveStages);
+  const cells = rows.map((r) => r.flatMap((x) => [...x.text].map((ch) => ({ ch, fg: x.fg }))));
+  const row = cells.findIndex((r) => r.some((c) => c.ch === "B"));
+  expect(row).toBeGreaterThan(-1);
+  const col = cells[row]!.findIndex((c) => c.ch === "B");
+  const dist = Math.hypot(((col * 2 + 1) - size.cols) / (CELL_ASPECT / 2), (row * 4 + 2) - size.rows * 2) / 4;
+  const nearest = rings.reduce((best, r) => (Math.abs(r.radius - dist) < Math.abs(best.radius - dist) ? r : best));
+  expect(nearest.name).toBe("design");
+  // The dots of an empty ring are dimmer than those of the occupied one.
+  const dotFg = (name: string) => {
+    const ring = rings.find((r) => r.name === name)!;
+    const [key] = [...toBraille(plotRing(ring))].find(([k, ch]) => { const [r, c] = k.split(",").map(Number); return ch !== "\u2800" && cells[r!]?.[c!]?.ch === ch; })!;
+    const [r, c] = key.split(",").map(Number);
+    return cells[r!]![c!]!.fg!;
+  };
+  expect(Math.abs(l(dotFg("research")) - bg)).toBeLessThan(Math.abs(l(dotFg("design")) - bg));
 });
 
 test("a task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring", () => {
@@ -316,4 +331,13 @@ test("queued tasks never cover a ring task's label: each is drawn in a free spot
     expect(rows.flat().some((r) => r.bg && (r.text.includes("Q" + n) || r.text.includes("+")))).toBe(true);
   }
   expect(text(frameOf(g(2)))).not.toContain("◌ +");
+});
+
+test("the heavy demo at 130x36 shows every waiting and running task's mark and ID whole", () => {
+  setFallbackLifecycle(writtenStages);
+  const m = createModel({ planning: false });
+  loadHeavyDemo(m);
+  const g = m.taskGroups();
+  const f = text(orbitRows({ size: { cols: 130, rows: 36 - 5 }, groups: g, now: Date.now(), drift: Date.now(), doneAt: () => undefined })!);
+  for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■] ${t.id}(?!\\d)`));
 });

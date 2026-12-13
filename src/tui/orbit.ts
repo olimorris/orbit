@@ -102,10 +102,13 @@ export function angleFor(stepAt: number | undefined, now: number): number {
 export type LabelIn = { angle: number; width: number };
 export type LabelOut = { col: number; row: number; angle: number };
 
-/** Place labels on a ring in order. A clash moves the later label clockwise. Each label clears one cell each side. */
-export function placeLabels(ring: Ring, labels: LabelIn[]): LabelOut[] {
+export type Span = { row: number; from: number; to: number };
+
+/** Place labels on a ring in order. A clash moves the later label clockwise. Each label clears one cell each side.
+ *  `taken` holds the spans of labels already placed on other rings: labels clash with them too, and each one placed is added. */
+export function placeLabels(ring: Ring, labels: LabelIn[], taken: Span[] = []): LabelOut[] {
   const out: LabelOut[] = [];
-  const padded: { row: number; from: number; to: number }[] = [];
+  const padded = taken;
   let floor = -Infinity;
   for (const label of labels) {
     const start = Math.max(label.angle, floor);
