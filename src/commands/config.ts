@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { autonomyOf } from "../config/autonomy.ts";
 import { isKind, type Stage } from "../config/lifecycle.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, type Role } from "./doctor.ts";
@@ -27,7 +27,7 @@ const drawStage = (done: string[]) => (s: Stage): DrawnStage =>
   : { name: s.name, kind: s.kind, who: [who(s)], checks: checksOf(s, done), moves: MOVES[s.advance ?? "approve"] };
 
 /** The config in plain sentences, written by code from the resolved settings. */
-function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: string): string[] {
+function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: string, proof?: ProofConfig): string[] {
   const out: string[] = [];
   if (named) out.push(`This reads the default lifecycle, ${named}.`);
   const spec = stages.find((s) => s.kind === "spec");
@@ -50,6 +50,9 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
     out.push(`A PR merges by itself when ${limits.join(" and ")}, with ${checks}. Any other PR waits for you.`);
     if (merge.protect.length) out.push(`PRs that touch ${merge.protect.length} protected ${merge.protect.length === 1 ? "path" : "paths"} wait for you.`);
   }
+  out.push(proof
+    ? `Red-green proof is on: each new or changed test (${proof.tests.join(", ")}) must fail on the base commit and pass on the branch, using \`${proof.test}\`. ${proof.exempt.length ? `Commit types ${proof.exempt.join(", ")} skip it.` : "No commit type skips it."}`
+    : "Red-green proof is off.");
   out.push("Run `ratchet config --verbose` for every setting and where it came from.");
   return out;
 }
@@ -170,6 +173,9 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       const inMine = (Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : []).some((m: any) => m?.name === s.name);
       other.push(row(`MCP server ${s.name}`, "url" in s && s.url ? "url" : "command", inMine ? MY_CONFIG : REPO_CONFIG));
     }
+    const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
+    if (w.proof) other.push(row("proof.test", w.proof.test, proofFrom), row("proof.tests", w.proof.tests, proofFrom), row("proof.exempt", w.proof.exempt.length ? w.proof.exempt : "none", proofFrom));
+    else other.push(row("proof", "off", proofFrom));
     other.push(
       row("workers.max", settings.workers.max, fromFiles((c) => obj(c.workers).max, settings.workers.max)),
       row("budget.task", settings.budget.task, fromFiles((c) => obj(c.budget).task, settings.budget.task)),
@@ -189,7 +195,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     return {
       ok: true,
       drawing,
-      reading: readingOf(w.lifecycle, w.merge, w.done.checks, w.lifecycles ? w.defaultLifecycle : undefined),
+      reading: readingOf(w.lifecycle, w.merge, w.done.checks, w.lifecycles ? w.defaultLifecycle : undefined, w.proof),
       groups: [
         { title: "Roles", rows: roleRows },
         { title: "Autonomy", rows: autonomy },

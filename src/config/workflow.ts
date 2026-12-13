@@ -17,6 +17,8 @@ export type { Stage, StageKind } from "./lifecycle.ts";
  */
 export type AgentRef = { agent: AgentKind; model?: string; effort?: string };
 /** One entry under lifecycles: (ADR 0025). when says what it's for. */
+/** test runs one test file, with {file} its repo-relative path. tests are the globs of the files that are tests. exempt are the commit types that skip the proof. */
+export type ProofConfig = { test: string; tests: string[]; exempt: string[] };
 export type NamedLifecycle = { when: string; stages: Stage[] };
 /** A build step that runs before implement. Read-only: it hands the next step a written result. */
 export type Step = AgentRef & { instructions?: string; checks: string[] };
@@ -52,6 +54,8 @@ export type Workflow = {
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles: commits: in workflow.yaml. */
   commits: CommitFormat;
+  /** Red-green proof of a task's new and changed tests: proof: in workflow.yaml. Unset, the proof is off. */
+  proof?: ProofConfig;
   /** The stages in run order: the default built from the fields above, the written lifecycle: (ADR 0022), or the default one of lifecycles:. */
   lifecycle: Stage[];
   /** The lifecycles: block, by name, and the name tasks get. Set only when lifecycles: is written. */
@@ -325,6 +329,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     owned: { alsoEditable: textsOf([y.owned?.alsoEditable ?? level.alsoEditable].find(Array.isArray) ?? []) },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: commitsOf(y.commits),
+    ...(proofOf(y.proof) ? { proof: proofOf(y.proof)! } : {}),
     workflows: namedWorkflows(y.workflows, fallback),
   };
   const one = () => y.lifecycle === undefined
@@ -438,6 +443,28 @@ export function commitsOf(raw: unknown): CommitFormat {
   };
 }
 
+/** proof: as a config. Unset, or a block that proofProblems reports, it's undefined: the proof is off (checkConfig stops Ratchet launching on a broken one). */
+export function proofOf(raw: unknown): ProofConfig | undefined {
+  if (raw === undefined || raw === null || proofProblems(raw).length) return undefined;
+  const o = raw as Record<string, unknown>;
+  return { test: (o.test as string).trim(), tests: (o.tests as string[]).map((t) => t.trim()), exempt: o.exempt === undefined || o.exempt === null ? [] : (o.exempt as string[]).map((t) => t.trim()) };
+}
+
+/** What's wrong with proof:, each as one plain line. */
+export function proofProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!isMap(raw)) return [`proof is ${JSON.stringify(raw)}. It must be a block with test, tests and exempt.`];
+  const o = raw as Record<string, unknown>;
+  const out: string[] = [];
+  if (typeof o.test !== "string" || !o.test.trim()) out.push("proof.test must be the command that runs one test file, like \"bun test {file}\".");
+  else if (!o.test.includes("{file}")) out.push("proof.test must hold {file}, where Ratchet puts each test file's path, like \"bun test {file}\".");
+  if (!(wordList(o.tests) && o.tests.length)) out.push("proof.tests must be a list of one or more globs that match the test files, like [\"test/**/*.test.ts\"].");
+  if (o.exempt !== undefined && o.exempt !== null && !wordList(o.exempt)) out.push("proof.exempt must be a list of commit types, like [docs].");
+  const unknown = Object.keys(o).filter((k) => !["test", "tests", "exempt"].includes(k));
+  if (unknown.length) out.push(`proof has the unknown key ${unknown.join(", ")}. It takes test, tests and exempt.`);
+  return out;
+}
+
 /** What's wrong with commits:, each as one plain line. */
 export function commitsProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null || raw === "conventional" || raw === "plain") return [];
@@ -486,6 +513,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   }
   broken.push(...workflowProblems(y.workflows));
   broken.push(...commitsProblems(y.commits));
+  broken.push(...proofProblems(y.proof));
   found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   const build = y.stages?.build;
   const reviewers = y.stages?.review?.reviewers;

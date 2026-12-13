@@ -95,6 +95,10 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 - The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you.
 - A task's fix rounds are capped across all its stages.
 
+### Red-green proof
+
+With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Ratchet has committed (`src/tasks/proof.ts`, called from `Engine.proveTests`), so it reads the head the PR will carry. The base side runs in the same clean checkout as `checkOnBase`, set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
+
 ### The rebase before a build
 
 A **Send back** or retry of a task stopped at build owes a rebase, noted in the task's `rebase-due.json`. The engine does it before the worker's turn, with the same `Rebase` the merge uses (`src/tasks/rebase.ts`). A worker's turn in it that outlives a reload is rejoined: the task's stage says it was a build's rebase, not a merge's. A reload anywhere else in it leaves the task to start the build again, which drops the unfinished rebase first.

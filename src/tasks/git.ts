@@ -289,9 +289,13 @@ export function commitMessage(title: string, commits: CommitFormat = conventiona
 
 /** The message for a task: its saved type and scope, else the word rules' type and no scope. A type the format doesn't list gives way to its first one. */
 export function taskMessage(task: { id: string; title: string; type?: string; scope?: string }, commits: CommitFormat = conventional): string {
+  return commitMessage(task.title, commits, { type: taskType(task, commits), scope: task.scope, id: task.id });
+}
+
+/** The commit type of a task: its saved one, else the word rules' guess when the format lists it, else the format's first. */
+export function taskType(task: { title: string; type?: string }, commits: CommitFormat = conventional): string {
   const guess = inferType(task.title);
-  const type = task.type ?? (commits.types.includes(guess) ? guess : commits.types[0] ?? guess);
-  return commitMessage(task.title, commits, { type, scope: task.scope, id: task.id });
+  return task.type ?? (commits.types.includes(guess) ? guess : commits.types[0] ?? guess);
 }
 
 /** The reason a type or scope isn't allowed, naming what is. Nothing when it's fine. */

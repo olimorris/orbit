@@ -123,6 +123,10 @@ _Avoid_: urgent, high priority
 One more turn for a **Worker** to fix failed checks or review findings. A **Task**'s rounds are capped for its whole life, send-backs included.
 _Avoid_: iteration, retry (a retry is the **User**'s)
 
+**Red-green proof**:
+Code's check that a **Task**'s new and changed tests test the change (`proof:` in `workflow.yaml`). Each test file must fail for a real reason on the task's base commit with only the test files applied, and pass on the branch, 3 runs each. Mixed runs, or a failure that is a syntax error, no collected test or a timeout, fail it. A commit type listed in `proof.exempt` skips it. The result is saved as `proof.json`, and the **Merge gate** holds a PR it doesn't cover.
+_Avoid_: test proof, mutation check
+
 **Review cap**:
 The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**.
 _Avoid_: max rounds

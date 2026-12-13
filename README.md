@@ -40,6 +40,21 @@ On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegat
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Ratchet's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 
+## Red-green proof
+
+A worker's tests can pass without testing anything. Red-green proof makes code check that they do. After a build's checks pass, Ratchet takes each test file the task added or changed and runs it 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol. It then runs the file 3 times on the task's branch, and each run must pass. A test that passes on the base, a mixed result on either side (a flake), or a "red" that is really a syntax error, a file that collected no test or a timeout fails the proof. Output Ratchet can't read counts as broken, so it fails closed. A failed proof gets the worker a fix round with the reason, like a failed check, and the proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, and the result is saved in the task's folder as `proof.json`.
+
+It's off until you add a `proof:` block to `.ratchet/workflow.yaml`, because Ratchet needs your test command and which files are tests:
+
+```yaml
+proof:
+  test: bun test {file}            # runs one test file; {file} is its repo-relative path
+  tests: ["test/**/*.test.ts"]     # globs that say which changed files are tests
+  exempt: [docs]                   # commit types that skip the proof. Default: none
+```
+
+The defaults read `bun test` output. A command that prints something else counts as broken unless it passes. A task whose commit type (the `type` in its commit message) is in `exempt` skips the proof and is recorded as exempt. No type is exempt unless you list it, `docs` included. A task with no new or changed tests, and a type that isn't exempt, fails the proof. With the proof on, the merge gate holds a PR whose latest proof isn't a pass or an exemption, or whose proved commit isn't the PR's head, so a rebase that moves the head holds the PR for you until the task is retried. A `proof:` block that doesn't parse stops Ratchet launching, and `ratchet doctor` says why. `ratchet config` shows the proof settings, or that it's off.
+
 ## Choose your autonomy
 
 One setting, `autonomy`, says how involved you are. It goes in `.ratchet/config.json`, and your personal `~/.config/ratchet/config.json` overrides it. Unset, it's `balanced`. A value that isn't one of the three stops Ratchet launching, and `ratchet doctor` says which file holds it. The level only fills the switches you left unset: a switch you write in `workflow.yaml` or `config.json` wins, key by key. A list you write replaces the level's list. `ratchet config --verbose` shows the level and each switch it sets, with where each value came from. The full table of switches is in [Autonomy](docs/guide/configuration.md#autonomy). [ADR 0024](docs/adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the reasons.

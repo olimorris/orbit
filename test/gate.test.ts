@@ -190,3 +190,36 @@ test("a held PR's message has the six sections, from the facts", () => {
   expect(heldText({ ...facts, commits: [] })).toContain("### Commits since review\nNone.\n\n");
   expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Messages to the worker\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
 });
+
+// Red-green proof
+
+const proved = (status: "pass" | "fail" | "exempt", head = "abc123", reason?: string) => ({ proof: { result: { status, head, ...(reason ? { reason } : {}) } }, head: "abc123" });
+
+test("with the proof off the gate doesn't ask for it", () => {
+  expect(mergeGate(ok({ head: "abc123" }))).toEqual({ verdict: "allow" });
+});
+
+test("with the proof on, a passed or exempt proof of the PR's head allows it", () => {
+  expect(mergeGate(ok(proved("pass")))).toEqual({ verdict: "allow" });
+  expect(mergeGate(ok(proved("exempt")))).toEqual({ verdict: "allow" });
+});
+
+test("with the proof on, a missing, failed or stale proof holds the PR", () => {
+  expect(mergeGate(ok({ proof: {}, head: "abc123" }))).toEqual({ verdict: "hold", reasons: [{ why: "proof", state: "missing" }] });
+  expect(mergeGate(ok(proved("fail", "abc123", "test/a.test.ts: it passes on the base commit")))).toEqual({
+    verdict: "hold", reasons: [{ why: "proof", state: "failed", note: "test/a.test.ts: it passes on the base commit" }],
+  });
+  expect(mergeGate(ok(proved("pass", "older0000")))).toEqual({ verdict: "hold", reasons: [{ why: "proof", state: "stale", note: "older00" }] });
+  // Without the PR's head, there's no telling what the proof covered.
+  expect(why(ok({ proof: { result: { status: "pass", head: "abc123" } } }))).toEqual(["proof"]);
+});
+
+test("the proof hold is told in words, with what to try", () => {
+  const failed: Reason = { why: "proof", state: "failed", note: "a.test.ts: it fails on the branch" };
+  expect(reasonText({ why: "proof", state: "missing" })).toContain("no red-green proof");
+  expect(reasonText(failed)).toBe("its red-green proof failed: a.test.ts: it fails on the branch");
+  expect(reasonText({ why: "proof", state: "stale", note: "older00" })).toBe("its red-green proof covers older00, not the PR's head");
+  expect(tryText(failed)).toContain("Read the PR's tests");
+  expect(tryText({ why: "proof", state: "stale" })).toContain("retry the task");
+  expect(held([failed])).toContain("- its red-green proof failed: a.test.ts: it fails on the branch");
+});

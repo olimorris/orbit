@@ -3032,3 +3032,38 @@ test("a refused move at hands-off writes no record", async () => {
   await expect(w.engine.sendBack("T1", "x")).rejects.toThrow();
   for (const x of [h, w]) { expect(x.lines()).toEqual([]); expect(x.notices.some((n) => n.includes("Decided for you"))).toBe(false); expect(await x.decided()).toEqual([]); }
 });
+
+test("a failed red-green proof gives the worker a fix round with the reason, and the proof runs again after it", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  const thread: string[] = [];
+  // The test is src/a.ts. It passes only where src/b.ts exists, so the first turn's branch fails it and the base always does.
+  const proof = { test: "test -f src/b.ts || { echo '(fail) needs b'; exit 1; } #{file}", tests: ["src/a.ts"], exempt: [] };
+  const h = harness(repo, fakeAgents({ write: (p) => { prompts.push(p); return prompts.length === 1 ? ["src/a.ts"] : ["src/a.ts", "src/b.ts"]; } }), 3, undefined, { advance: "auto" }, offline, thread, { proof });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain("Red-green proof failed");
+  expect(prompts[1]).toContain("src/a.ts: it fails on the branch");
+  expect((await h.store.load("T1"))!.rounds).toBe(1);
+  const lines = thread.filter((l) => l.startsWith("T1: Red-green proof"));
+  expect(lines).toEqual([
+    expect.stringContaining("Red-green proof failed: src/a.ts: it fails on the branch"),
+    "T1: Red-green proof passed: 1 test proven (red on the base, green on the branch).",
+  ]);
+  const saved = JSON.parse((await h.store.read("T1", "proof.json"))!);
+  expect(saved).toMatchObject({ status: "pass", files: [{ file: "src/a.ts", ok: true }] });
+  expect(saved.files[0].base).toHaveLength(3);
+  expect(saved.files[0].branch).toHaveLength(3);
+  expect(saved.head).toBe((await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim());
+});
+
+test("with no proof: block no proof runs and none is saved", async () => {
+  const repo = await tempRepo();
+  const thread: string[] = [];
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"] }), 3, undefined, { advance: "auto" }, offline, thread);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(await h.store.read("T1", "proof.json")).toBeUndefined();
+  expect(thread.filter((l) => l.includes("Red-green"))).toEqual([]);
+});
