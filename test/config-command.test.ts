@@ -13,12 +13,10 @@ async function setup(files: { team?: unknown; mine?: unknown; workflow?: string 
   return dir;
 }
 
-const probe = (images: boolean) => async () => ({ options: [], images });
-
-async function groups(files: Parameters<typeof setup>[0] = {}, p = probe(true)) {
+async function groups(files: Parameters<typeof setup>[0] = {}) {
   const dir = await setup(files);
   try {
-    const r = await configReport(dir, p, join(dir, "home"));
+    const r = await configReport(dir, join(dir, "home"));
     if (!r.ok) throw new Error(r.error);
     const group = (title: string) => r.groups.find((g) => g.title === title)!;
     /** "value | source" of a row. */
@@ -42,7 +40,7 @@ test("config prints the six groups, each value with its source", async () => {
   for (const g of r.groups) for (const row of g.rows) if (row.value !== undefined) expect(row.source).toBeTruthy();
 });
 
-test("config shows each role's agent, model, effort and images", async () => {
+test("config shows each role's agent, model and effort", async () => {
   const { group, at } = await groups({
     team: { orchestrator: { model: "opus" } },
     workflow: "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n",
@@ -54,7 +52,7 @@ test("config shows each role's agent, model, effort and images", async () => {
   expect(at("Roles", "effort", "Orchestrator")).toBe("the agent's own | the default");
   expect(at("Roles", "agent", "Implement")).toBe("codex | .ratchet/workflow.yaml");
   expect(at("Roles", "model", "Implement")).toBe("gpt-x | .ratchet/workflow.yaml");
-  expect(at("Roles", "images", "Implement")).toBe("takes pasted images | the agent");
+  expect(group("Roles").rows.some((x) => x.label === "images")).toBe(false);
 });
 
 test("config reads defaultAgent as a role's agent, with the file that set it", async () => {
@@ -62,13 +60,6 @@ test("config reads defaultAgent as a role's agent, with the file that set it", a
   expect(at("Roles", "agent", "Spec agent")).toBe("claude | ~/.config/ratchet/config.json");
   const again = await groups({ team: { defaultAgent: "codex" } });
   expect(again.at("Roles", "agent", "Spec agent")).toBe("codex | .ratchet/config.json");
-});
-
-test("config says images are unknown when the agent can't start, and keeps the other values", async () => {
-  const { at } = await groups({}, async () => { throw new Error("not logged in"); });
-  expect(at("Roles", "images", "Orchestrator")).toBe("unknown | the agent");
-  expect(at("Roles", "agent", "Orchestrator")).toBe("claude | the default");
-  expect((await groups({}, probe(false))).at("Roles", "images", "Orchestrator")).toBe("can't take pasted images | the agent");
 });
 
 test("config sources autonomy switches from the level, and a written one from its file", async () => {
@@ -129,10 +120,10 @@ test("config names the commit format and its file", async () => {
 test("config prints the error and exits 1 when the config doesn't load, pointing at doctor", async () => {
   const dir = await setup({ workflow: "lifecycle:\n  - kind: build\n" });
   try {
-    const r = await configReport(dir, probe(true), join(dir, "home"));
+    const r = await configReport(dir, join(dir, "home"));
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining("ratchet doctor") });
     await Bun.write(join(dir, ".ratchet/config.json"), "{ nope");
-    expect(await configReport(dir, undefined, join(dir, "home"))).toMatchObject({ ok: false, error: expect.stringContaining(".ratchet/config.json") });
+    expect(await configReport(dir, join(dir, "home"))).toMatchObject({ ok: false, error: expect.stringContaining(".ratchet/config.json") });
 
     const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "config"], { cwd: dir, env: { ...process.env, HOME: join(dir, "home") }, stdout: "pipe", stderr: "pipe" });
     expect(await run.exited).toBe(1);
@@ -146,7 +137,7 @@ test("config writes no files", async () => {
   const dir = await setup({ team: { autonomy: "hands-off" } });
   try {
     const before = [...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: true })].sort();
-    await configReport(dir, probe(true), join(dir, "home"));
+    await configReport(dir, join(dir, "home"));
     expect([...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: true })].sort()).toEqual(before);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -158,4 +149,68 @@ test("ratchet help lists config and doctor --all", async () => {
   const out = await new Response(run.stdout).text();
   expect(out).toContain("ratchet config");
   expect(out).toContain("--all");
+});
+
+async function text(files: Parameters<typeof setup>[0] = {}, colour = false) {
+  const { r } = await groups(files);
+  if (!r.ok) throw new Error("config did not load");
+  return formatConfig(r.groups, { colour, repo: "~/x", drawing: r.drawing, reading: r.reading });
+}
+
+test("config draws every stage of the default lifecycle before the Roles table", async () => {
+  const out = await text({ workflow: "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n" });
+  const draw = out.slice(out.indexOf("Lifecycle"), out.indexOf("Roles"));
+  expect(draw).toContain("spec");
+  expect(draw).toMatch(/build\s+codex\/gpt-x\s+advance: auto/);
+  expect(draw).toMatch(/review\s+claude, claude/);
+  expect(draw).toMatch(/merge\s+merge gate/);
+  expect(draw.indexOf("spec")).toBeLessThan(draw.indexOf("build"));
+  expect(draw.indexOf("build")).toBeLessThan(draw.indexOf("review"));
+  expect(draw.indexOf("review")).toBeLessThan(draw.indexOf("merge"));
+});
+
+const named = `defaultLifecycle: fix
+lifecycles:
+  fix:
+    when: small fixes
+    stages:
+      - kind: spec
+      - kind: build
+        checks: [lint]
+      - kind: merge
+  big:
+    when: big work
+    stages:
+      - kind: spec
+      - kind: build
+      - kind: review
+      - kind: merge
+`;
+
+test("config draws each named lifecycle and marks the default", async () => {
+  const out = await text({ workflow: named });
+  expect(out).toContain("Lifecycle fix (default)");
+  expect(out).toMatch(/Lifecycle big\n/);
+  expect(out).toContain("default lifecycle, fix");
+});
+
+test("config reads the spec approval, checks, reviewers and merge policy in plain words", async () => {
+  const w = (adv: string) => `lifecycle:\n  - kind: spec\n    advance: ${adv}\n  - kind: build\n    checks: [lint, unit]\n  - kind: review\n    maxReviews: 4\n    reviewers: [{}, {}, {}]\n  - kind: merge\n    maxRisk: low\n    protect: [src/auth/**]\n    maxLines: 200\n`;
+  const approve = await text({ workflow: w("approve") });
+  expect(approve).toContain("You approve every spec.");
+  expect(approve).toContain("build must pass these checks: lint, unit.");
+  expect(approve).toContain("3 reviewers judge each task, in at most 4 review rounds.");
+  expect(approve).toContain("merges by itself only when its risk is low or lower and it touches none of src/auth/** and it changes at most 200 lines");
+  expect(await text({ workflow: w("delegate") })).toContain("The orchestrator may approve specs for you.");
+  expect(await text({ workflow: w("auto") })).toContain("Specs go ahead without approval.");
+  expect(await text()).toContain("You merge every PR.");
+  expect(await text({ workflow: "merge: 5\n" })).toContain("Merging is off, so you merge every PR.");
+});
+
+test("config text is the same each time, and plain without colour", async () => {
+  const a = await text({ workflow: named }), b = await text({ workflow: named });
+  expect(a).toBe(b);
+  expect(a).not.toMatch(/\x1b/);
+  expect(a).not.toContain("—");
+  expect((await text({ workflow: named }, true)).replace(/\x1b\[\d+m/g, "")).toBe(a);
 });
