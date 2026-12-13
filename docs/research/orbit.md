@@ -15,7 +15,7 @@ Draw the rings with braille (U+2800 to U+28FF). Each cell is a 2 × 4 grid of do
 
 1. Work in "dot space": `x = col * 2 + dx`, `y = row * 4 + dy`.
 2. A terminal cell is about twice as tall as it's wide, so a dot is about `CELL_ASPECT / 2` times as tall as it's wide. Scale x by that when you plot, or circles come out as ellipses. Start at `CELL_ASPECT = 2.0` and make it one constant. It can't be read from the terminal.
-3. Find the centre of the area. Give the centre `r0` for the orchestrator and the queued tasks: about 2.5 rows. Put the outer ring so that it leaves about 8 columns on the right for tasks leaving.
+3. Find the centre of the area. Give the centre `r0` for the orchestrator: about 2.5 rows. Queued tasks aren't drawn on the rings: they're listed on the right (see the design system's Orbit section). Put the outer ring so that it leaves about 8 columns on the right for tasks leaving.
 4. Space the N rings evenly between `r0` and the outer radius. A ring needs at least 1.5 rows of space between it and the next one, or the labels collide. Check this before drawing, and show the too-small notice if it fails.
 5. Plot each ring by stepping the angle in steps small enough to touch every dot once. A 0.4° step is fine for an 80-column ring. Mark the dot nearest each point. Don't test distance against a threshold, which gives rings of uneven thickness.
 6. Draw labels last. Clear one cell on each side of a label so the ring doesn't touch the text.

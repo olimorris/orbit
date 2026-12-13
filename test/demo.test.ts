@@ -14,7 +14,7 @@ test("--demo loads the sample tasks, and --demo heavy the worst case", async () 
   expect(sample.model.state.tasks.map((t) => t.id)).toEqual(["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"]);
   sample.stop();
   const heavy = await startRuntime({ cwd: await temp(), demo: true, heavy: true, home: await temp(), agents: { orchestrator } });
-  expect(heavy.model.state.tasks).toHaveLength(32);
+  expect(heavy.model.state.tasks).toHaveLength(64);
   expect(heavy.model.state.tokens).toBe(1_234_567);
   heavy.stop();
 });

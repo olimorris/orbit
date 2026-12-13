@@ -178,9 +178,10 @@ const dockEvidence: Record<number, Partial<Task>> = {
   },
   24: { lifecycleName: "bugfix", stage: "build", step: "build", rounds: 1, stepAt: 754_000, owned: crowdedPaths },
 };
-export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
+// T33 to T64 are queued, so the Orbit tab's Queued list overflows its rows at 130x36 and ends in "+N more".
+export const heavyTasks: Task[] = Array.from({ length: 64 }, (_, i) => ({
   id: "T" + (i + 1), title: i === 7 ? "Lifecycles 5: " + heavyTitle : i % 2 ? heavyTitle : "Short " + i, owned: [],
-  stage: (["spec", "spec", "build", "review", "merge"] as const)[i % 5]!, status: i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
+  stage: (["spec", "spec", "build", "review", "merge"] as const)[i % 5]!, status: i >= 32 ? "queued" as const : i >= 26 ? extraStatuses[i - 26]! : heavyStatuses[i % heavyStatuses.length]!,
   ...(waitsOn[i] ? { after: waitsOn[i] } : {}),
   // Spread over the rings and the clock. T3 merged a moment ago, so it is drifting out of the orbit.
   stepAt: i === 2 ? 800 : ((i * 7) % 13 + 1) * 90_000,
