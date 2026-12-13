@@ -489,7 +489,7 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
   );
 }
 
-export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Rail";
+export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Orbit" | "Rail";
 /** A key binding. One with a desc shows in the key list, under its group. */
 export type Bind = { key: string; cmd: () => void | false; desc?: string; group?: KeyGroupTitle };
 /** A keymap layer: its bindings work while enabled says so. */
@@ -501,7 +501,7 @@ type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
  * group and a desc share a row, like j/k.
  */
 export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}): HelpGroup[] {
-  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Rail"];
+  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit", "Rail"];
   return titles.map((title) => {
     const rows = new Map<string, string[]>();
     for (const [k, desc] of extra[title] ?? []) rows.set(desc, [k]);
@@ -532,7 +532,8 @@ function KeyGroup(props: { group: HelpGroup; current: boolean; first: boolean })
 
 /** The key list: two columns, centred over the screen. */
 function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; width: number }) {
-  const groups = () => props.groups.filter((g) => props.panel || g.title !== "Rail");
+  // The rail's keys show when the rail does, and the Orbit tab's only on it.
+  const groups = () => props.groups.filter((g) => (props.panel || g.title !== "Rail") && (props.screen === "orbit" || g.title !== "Orbit"));
   const half = () => Math.ceil(groups().length / 2);
   const col = (gs: HelpGroup[]) => (
     <box flexDirection="column" width={(HELP_WIDTH - 4) / 2}>
@@ -660,14 +661,14 @@ export function App(props: AppProps) {
     const typed = input?.plainText.trim() ?? "";
     if (!typed) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
-    if (s.screen === "chat" && typed !== "!") prompts.add(typed);
+    if (talking() && typed !== "!") prompts.add(typed);
     const { text: shown, images } = imagesIn(typed);
     const text = pastesIn(shown);
     // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
-    const mcpArgs = s.screen === "chat" ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
+    const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
-    const restartCancel = s.screen === "chat" && /^\/restart\s+cancel$/.test(text);
-    const matches = s.screen === "chat" && mcpArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
+    const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
+    const matches = talking() && mcpArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
     const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
@@ -690,7 +691,7 @@ export function App(props: AppProps) {
       else props.onCommand?.(cmd.name);
       return;
     }
-    if (s.screen === "chat" && text.startsWith("!")) {
+    if (talking() && text.startsWith("!")) {
       const command = text.slice(1).trim();
       if (!command) return;
       clearInput();
@@ -722,8 +723,8 @@ export function App(props: AppProps) {
     measureInput();
   };
   const measureInput = () => {
-    setBang(s.screen === "chat" && !!input?.plainText.startsWith("!"));
-    setLine(s.screen === "chat" ? (input?.plainText ?? "") : "");
+    setBang(talking() && !!input?.plainText.startsWith("!"));
+    setLine(talking() ? (input?.plainText ?? "") : "");
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
@@ -819,14 +820,18 @@ export function App(props: AppProps) {
   const rail = () => railWidth(dims().width);
   /** Under STRIP_COLUMNS the strip replaces the rail, and Tasks opens on a full-width list. */
   const narrow = () => dims().width < STRIP_COLUMNS;
+  /** The input talks to the orchestrator: on Chat and on Orbit. On Tasks it replies in a thread. */
+  const talking = () => s.screen !== "tasks";
+  /** The tab whose content sits under the Orbit tab, kept mounted so it is as you left it. */
+  const under = () => (s.screen === "orbit" ? s.orbitFrom : s.screen);
   /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
   const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
   /** The Tasks tab shows the full-width list, not a thread. */
   const listing = () => s.screen === "tasks" && narrow() && s.listed;
   // Grown past narrow, the thread the list was hiding shows again.
   createEffect(() => { if (!narrow() && s.listed) m.unlist(); });
-  const showPanel = () => rail() > 0;
-  const chatWidth = () => dims().width - rail() - 2;
+  const showPanel = () => rail() > 0 && s.screen !== "orbit";
+  const chatWidth = () => dims().width - (showPanel() ? rail() : 0) - 2;
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
@@ -904,7 +909,7 @@ export function App(props: AppProps) {
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
-  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking() && !s.orbit;
+  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking();
   const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
   const pick = (n: number) => {
     const to = lifecycle()?.others[n];
@@ -922,9 +927,11 @@ export function App(props: AppProps) {
   const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
   /** l: the orbit opens on the task you have open, or the one the rail has selected. */
   const openOrbit = () => {
-    if (!s.orbit && s.screen === "tasks" && s.thread && !listing()) m.selectTask(s.thread);
-    m.toggleOrbit();
+    if (s.screen === "tasks" && s.thread && !listing()) m.selectTask(s.thread);
+    m.openOrbit();
   };
+  /** c and o on the Orbit tab open the selected task's thread first, then its cost or review view. */
+  const orbitThen = (f: () => void) => { const id = orbitSelected(); if (!id) return; openTask(id); f(); };
   const moveOrbit = (dir: 1 | -1) => {
     const order = orbitOrder();
     if (!order.length) return;
@@ -987,21 +994,21 @@ export function App(props: AppProps) {
     { enabled: () => true, bindings: [
       // While / lists commands, tab completes the highlighted one instead of switching screens.
       { key: "tab", cmd: () => {
-        const top = s.screen === "chat" && m.typing() ? slash()[highlighted()] : undefined;
+        const top = talking() && m.typing() ? slash()[highlighted()] : undefined;
         // With arguments typed, the name is already complete, and completing would drop them.
         if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
         m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
-      }, desc: "chat ⇄ tasks", group: "Anywhere" },
+      }, desc: "chat, tasks, orbit", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear input, or quit (x2)", group: "Anywhere" },
     ] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
-    { enabled: () => s.screen === "chat" && m.typing() && slash().length > 0, bindings: [
+    { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [
       { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "move through the / list", group: "Chat" },
       { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "move through the / list", group: "Chat" },
     ] },
     // Otherwise, from the input's first or last line, they go through past prompts.
-    { enabled: () => s.screen === "chat" && m.typing() && !slash().length, bindings: [
+    { enabled: () => talking() && m.typing() && !slash().length, bindings: [
       { key: "up", cmd: () => recall(-1), desc: "past prompts", group: "Chat" },
       { key: "down", cmd: () => recall(1), desc: "past prompts", group: "Chat" },
     ] },
@@ -1010,7 +1017,7 @@ export function App(props: AppProps) {
       { key: "ctrl+v", cmd: () => { void pasteInto(""); }, desc: "paste an image", group: "Anywhere" },
     ] },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
-    { enabled: () => s.screen === "chat" && s.focus === "input", bindings: [
+    { enabled: () => talking() && s.focus === "input", bindings: [
       { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list (empty input)", group: "Anywhere" },
     ] },
     { enabled: () => !m.typing(), bindings: [
@@ -1049,7 +1056,7 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : narrow() ? m.list() : m.toggleScreen()), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1067,24 +1074,29 @@ export function App(props: AppProps) {
       { key: "space", cmd: openCurrent },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
       { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Tasks" },
-      { key: "escape", cmd: () => m.toggleScreen() },
+      { key: "escape", cmd: () => m.openTab("chat") },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => m.setReplying(false) },
     ] },
-    // Last, so it wins j and k, enter and esc from the rail and the list under it.
-    { enabled: () => s.orbit && !m.typing(), bindings: [
-      { key: "up", cmd: () => moveOrbit(-1) },
-      { key: "down", cmd: () => moveOrbit(1) },
+    // The Orbit tab's own keys, while the input isn't focused.
+    { enabled: () => s.screen === "orbit" && !m.typing(), bindings: [
+      { key: "up", cmd: () => moveOrbit(-1), desc: "move between tasks", group: "Orbit" },
+      { key: "down", cmd: () => moveOrbit(1), desc: "move between tasks", group: "Orbit" },
       { key: "k", cmd: () => moveOrbit(-1) },
       { key: "j", cmd: () => moveOrbit(1) },
-      { key: "return", cmd: openOrbitTask },
+      { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
       { key: "space", cmd: openOrbitTask },
-      { key: "c", cmd: toggleCost },
-      { key: "o", cmd: toggleReview },
-      { key: "l", cmd: () => m.toggleOrbit() },
-      { key: "escape", cmd: () => m.toggleOrbit() },
+      { key: "c", cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
+      { key: "o", cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
+      { key: "i", cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
+      { key: "l", cmd: () => m.closeOrbit(), desc: "back where you were", group: "Orbit" },
+      { key: "q", cmd: () => quit(), desc: "quit", group: "Orbit" },
+      { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
+    ] },
+    { enabled: () => s.screen === "orbit" && m.typing(), bindings: [
+      { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
   ];
   const helpGroups = keyList(layers, { Chat: INPUT_HELP, Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
@@ -1107,15 +1119,15 @@ export function App(props: AppProps) {
   const working = () => (showPanel() ? 0 : counts().worked);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (counts().worked || s.reloading || s.orbit) setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (counts().worked || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
-  const replyLabel = () => (s.screen === "chat" ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
+  const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
-  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ");
+  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
     running: counts().running, queued: counts().queued,
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
@@ -1136,24 +1148,25 @@ export function App(props: AppProps) {
       {/* Hidden, not unmounted, so what you typed and where you scrolled is there when the terminal grows. */}
       <box flexDirection="column" flexGrow={1} visible={!tooSmall()}>
       <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
-        <Tab label="Chat" active={s.screen === "chat"} onClick={() => { if (s.screen !== "chat") m.toggleScreen(); }} />
+        <Tab label="Chat" active={s.screen === "chat"} onClick={() => m.openTab("chat")} />
         {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => { if (s.screen !== "tasks") m.toggleScreen(narrow()); }} />
+        <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => m.openTab("tasks", narrow())} />
+        <Tab label="Orbit" active={s.screen === "orbit"} onClick={() => m.openTab("orbit")} />
         <box flexGrow={1} />
         <RunState parts={runState()} />
         <Show when={runState().length}><text>{"  "}</text></Show>
         <Keys keys={[["?", "keys"]]} />
       </box>
-      <Show when={narrow()}><Strip groups={groups()} width={dims().width - 2} /></Show>
+      <Show when={narrow() && s.screen !== "orbit"}><Strip groups={groups()} width={dims().width - 2} /></Show>
 
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
-          <Show when={s.orbit}>
-            <OrbitView groups={groups()} selected={orbitSelected()} model={props.agent ?? ""} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 6)} doneAt={doneAt} />
+          <Show when={s.screen === "orbit"}>
+            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} />
           </Show>
           {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
-          <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={!s.orbit}>
-          <Show when={s.screen === "chat"} fallback={
+          <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
+          <Show when={under() === "chat"} fallback={
             <Show when={!listing()} fallback={
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
@@ -1223,11 +1236,11 @@ export function App(props: AppProps) {
             </box>
           </Show>
           <box height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexDirection="column" flexShrink={0}
-            onMouseDown={() => { if (s.screen === "chat") m.setFocus("input"); else void reply(); }}>
+            onMouseDown={() => { if (talking()) m.setFocus("input"); else void reply(); }}>
             {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
             <box flexDirection="row" height={1} flexShrink={0}>
               <Show when={replyLabel()}>
-                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || s.screen === "chat" ? colour.needsYou : colour.dim} />
+                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || talking() ? colour.needsYou : colour.dim} />
               </Show>
               <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
             </box>
@@ -1238,7 +1251,7 @@ export function App(props: AppProps) {
               focusedTextColor={colour.text}
               placeholderColor={colour.dim}
               keyBindings={inputKeys}
-              placeholder={s.screen === "tasks"
+              placeholder={!talking()
                 ? ""
                 : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
               onPaste={onPaste}

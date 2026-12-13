@@ -19,12 +19,14 @@ const TAIL_DEGREES = 30;
 const MOVE_MS = 1000;
 /** How far past the outer ring a leaving task drifts, in rows. It keeps inside the right margin. */
 const DRIFT_ROWS = 2;
-/** Where queued tasks can sit, as rows and columns from the ◉, nearest first. The row under it is the model's. */
+/** Where queued tasks can sit, as rows and columns from the ◉, nearest first. */
 const QUEUED_SPOTS: [row: number, col: number][] = (() => {
   const all: [number, number][] = [];
   for (let r = -4; r <= 4; r++) for (let c = -12; c <= 8; c++) if (r !== 0 || Math.abs(c) > 1) all.push([r, c]);
   return all.sort((a, b) => Math.hypot(a[0] * 2, a[1] + 1.5) - Math.hypot(b[0] * 2, b[1] + 1.5));
 })();
+/** The rows under the rings: the selected task's card. The counts line is one more. */
+const CARD_ROWS = 3;
 export const TOO_SMALL = "Make the terminal larger to see the orbit";
 
 type Cell = { ch: string; fg?: string; bg?: string; bold?: boolean };
@@ -40,7 +42,6 @@ export type FrameInput = {
   drift: number;
   /** When each done task finished, in ms, by ID. A task with none has already left. */
   doneAt: (t: Task) => number | undefined;
-  model: string;
 };
 
 /** The kind of ring a task is on: the kind of the stage or step it's in. */
@@ -123,15 +124,11 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
     here.forEach(({ t }, i) => { const s = at[i]; if (s) taskLabel(t, s.row, s.col); });
   }
 
-  // The orchestrator in the middle, its model under it, the queued tasks around.
+  // The orchestrator in the middle, the queued tasks around.
   const centre = cellOf({ x: size.cols, y: size.rows * 2 });
   put(centre.row, centre.col, { ch: "◉", fg: stageColour.plan });
-  const model = clip(input.model, Math.max(1, size.cols - 2));
-  const modelWidth = Bun.stringWidth(model);
   /** A span is free when it holds only blanks and ring dots, so nothing drawn on top of a task's label. */
   const free = (row: number, col: number, width: number) => Array.from({ length: width }, (_, i) => grid[row]?.[col + i]).every((c) => c && (c.ch === " " || (c.ch >= "\u2800" && c.ch <= "\u28ff")));
-  const modelAt = centre.col - Math.floor(modelWidth / 2);
-  if (free(centre.row + 1, modelAt, modelWidth)) write(centre.row + 1, modelAt, model, { fg: colour.dim });
   // Queued tasks take the free spots nearest the centre, so no ring task's label is ever covered. When they don't all
   // fit, the last spot reads "◌ +N" for the rest.
   const taken: { row: number; from: number; to: number }[] = [];
@@ -251,8 +248,8 @@ export function selectedLine(t: Task, now: number): string {
 export type OrbitProps = {
   groups: Groups;
   selected?: string;
-  /** The orchestrator's model. */
-  model: string;
+  /** What each task that needs you wants, by ID: the rail's ask lines. */
+  asks: Record<string, string>;
   /** A number that changes on the shared redraw timer. */
   tick: number;
   /** The width and height of the pane, as a first guess. The view measures its own box once it's laid out. */
@@ -261,7 +258,7 @@ export type OrbitProps = {
   doneAt: (t: Task) => number | undefined;
 };
 
-/** The orbit, in the main pane's place. The last two rows are the selected task's line and the counts. */
+/** The Orbit tab: the rings, then a card for the selected task (three rows) and the counts. */
 export function OrbitView(props: OrbitProps) {
   // Tasks move once a second, however often the timer redraws.
   const now = createMemo(() => { props.tick; return Math.floor(Date.now() / MOVE_MS) * MOVE_MS; });
@@ -270,16 +267,15 @@ export function OrbitView(props: OrbitProps) {
   let box: BoxRenderable | undefined;
   const [measured, setMeasured] = createSignal<{ width: number; height: number }>();
   const area = () => measured() ?? props;
-  const size = (): Size => ({ cols: area().width, rows: Math.max(1, area().height - 2) });
-  const rows = createMemo(() => orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt, model: props.model }));
+  const size = (): Size => ({ cols: area().width, rows: Math.max(1, area().height - CARD_ROWS - 1) });
+  const rows = createMemo(() => orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt }));
   const selected = () => [...props.groups.waiting, ...props.groups.running, ...props.groups.queued].find((t) => t.id === props.selected);
   const left = () => props.groups.finished.length - leaving(props.groups, drift(), props.doneAt).length;
   const counts = createMemo(() => orbitCounts(props.groups, left(), area().width));
   const idle = () => (counts().length ? "" : "Nothing running");
-  const line = () => {
-    const t = selected();
-    return t ? clip(t.id + "  " + selectedLine(t, now()), area().width) : "";
-  };
+  const title = () => { const t = selected(); return t ? [t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const : undefined; };
+  const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now()), area().width) : ""; };
+  const need = () => { const t = selected(); const ask = t && props.groups.waiting.some((w) => w.id === t.id) ? props.asks[t.id] : undefined; return t && ask ? { fg: askColour(t), text: clip(askMark(t) + " " + ask, area().width) } : undefined; };
   return (
     <box ref={(el: BoxRenderable) => (box = el)} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} onSizeChange={() => { if (box && box.width > 0 && box.height > 0) setMeasured({ width: box.width, height: box.height }); }}>
       <Show when={rows()} fallback={
@@ -296,7 +292,11 @@ export function OrbitView(props: OrbitProps) {
                 </text>
               )}
             </For>
-            <text wrapMode="none" fg={colour.dim}>{line()}</text>
+            <text wrapMode="none" fg={colour.text}>
+              <Show when={title()}>{(x) => <><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{x()[0]}</span>{x()[1]}</>}</Show>
+            </text>
+            <text wrapMode="none" fg={colour.dim}>{stage()}</text>
+            <text wrapMode="none" fg={need()?.fg}>{need()?.text ?? ""}</text>
             <text wrapMode="none" fg={colour.dim}>
               <For each={counts()}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
               {idle()}

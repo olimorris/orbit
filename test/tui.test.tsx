@@ -184,6 +184,8 @@ test("a answers the latest waiting message in the thread, and moves on to the ne
   expect(t.captureCharFrame()).toContain("✓ You approved");
   t.mockInput.pressTab();
   await settle(t);
+  t.mockInput.pressTab();
+  await settle(t);
   const f = t.captureCharFrame();
   expect(f).toContain("✓ You approved T3's review");
 });
@@ -192,6 +194,8 @@ test("rejections show a cross in the chat", async () => {
   const t = await setup(130);
   await toTasks(t);
   t.mockInput.pressKey("r");
+  await settle(t);
+  t.mockInput.pressTab();
   await settle(t);
   t.mockInput.pressTab();
   await settle(t);
@@ -291,12 +295,15 @@ test("esc stops replying, and then goes back to the chat", async () => {
   expect(t.model.state.screen).toBe("chat");
 });
 
-test("tab switches between the chat and the Tasks tab, and types nothing", async () => {
+test("tab cycles Chat, Tasks, Orbit and types nothing", async () => {
   const t = await setup(130);
   await t.mockInput.typeText("hi");
   t.mockInput.pressTab();
   await settle(t);
   expect(t.model.state.screen).toBe("tasks");
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(t.model.state.screen).toBe("orbit");
   t.mockInput.pressTab();
   await settle(t);
   t.mockInput.pressEnter();
@@ -1071,7 +1078,7 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
   expect(model.state.thread).toBe("T2");
   expect(model.state.screen).toBe("tasks");
   // The rest of the second line is part of the row.
-  model.toggleScreen();
+  model.openTab("chat");
   await settle(t);
   await click("review · #147");
   expect(model.state.screen).toBe("tasks");
@@ -1207,6 +1214,8 @@ test("on the chat, j and k, and the arrows, move down the list in order; enter o
   expect(t.model.state.screen).toBe("tasks");
   expect(t.model.state.thread).toBe("T5");
   // Back on the chat, esc leaves the rail for the input.
+  t.mockInput.pressTab();
+  await settle(t);
   t.mockInput.pressTab();
   await settle(t);
   await intoRail(t);
@@ -1581,10 +1590,12 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   await settle(t);
   expect(commands).toEqual(["reload", "summary", "new"]);
   expect(sent).toEqual([]);
-  // With no command listed, tab still switches to the Tasks tab and back.
+  // With no command listed, tab still goes round Tasks and Orbit and back.
   t.mockInput.pressTab();
   await settle(t);
   expect(model.state.screen).toBe("tasks");
+  t.mockInput.pressTab();
+  await settle(t);
   t.mockInput.pressTab();
   await settle(t);
   await t.mockInput.typeText("/nope is a message");
@@ -1930,7 +1941,7 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("Read thread.ts");
-  t.model.toggleScreen();
+  t.model.openTab("chat");
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).not.toContain("Read chat.ts");
@@ -2189,8 +2200,8 @@ test("j and k skip folded tasks, and a folded open thread stays open", async () 
   expect(t.model.state.thread).toBe("T4");
   expect(t.captureCharFrame()).toContain("T4 task T4");
   // Tab away and back keeps it.
-  t.model.toggleScreen();
-  t.model.toggleScreen();
+  t.model.openTab("chat");
+  t.model.openTab("tasks");
   expect(t.model.state.thread).toBe("T4");
   await t.press("k");
   expect(t.model.state.thread).toBe("T3");

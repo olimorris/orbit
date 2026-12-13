@@ -1,8 +1,8 @@
 // Pure geometry for the orbit view (ADR 0026). No OpenTUI: the view draws from this.
 import { stageKinds, type StageKind } from "../config/lifecycle";
 
-/** Cell height / cell width. It can't be read from the terminal. */
-export const CELL_ASPECT = 2.0;
+/** Cell height / cell width, tuned so rings look round in a typical mono font. It can't be read from the terminal. */
+export const CELL_ASPECT = 2.2;
 /** Time constant of the angle on a step, the same for every kind. */
 export const ANGLE_TAU_MS = 10 * 60 * 1000;
 

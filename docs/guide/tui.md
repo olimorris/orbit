@@ -6,7 +6,7 @@ One screen shows the whole run, in your terminal's colours.
 
 | Key | What it does |
 | --- | --- |
-| `tab` | Switch between the chat and the Tasks tab |
+| `tab` | Go round the tabs: Chat, Tasks, Orbit |
 | `?` | Show every key, when the input is empty or keys don't type. Any key closes the list |
 | `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
 | `r` | Reject, in Tasks, such as drop or leave it |
@@ -14,17 +14,17 @@ One screen shows the whole run, in your terminal's colours.
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, close the cost view, the review or the orbit, or go back |
+| `esc` | Stop a reply, close the cost view or the review, go back to the chat from Tasks or Orbit, or back to the orbit keys from its input |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
 | `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
-| `l` | Open the orbit: the whole run as rings around the orchestrator. In Tasks and from the rail. `esc` closes it |
+| `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks and from the rail. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
-| `q` | Quit, from the Tasks tab or the rail |
+| `q` | Quit, from the Tasks or Orbit tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
@@ -38,15 +38,16 @@ One screen shows the whole run, in your terminal's colours.
 
 ## The orbit
 
-`l` shows the whole run in the main pane's place: one dim braille ring for each stage kind in use, from the centre out (spec, report, build, review, merge), with the kind's name at 12 o'clock. The header, the rail (or the strip on a narrow terminal) and the input stay. `esc` closes it.
+The third tab, Orbit, shows the whole run in the whole window below the header: one dim braille ring for each stage kind in use, from the centre out (spec, report, build, review, merge), with the kind's name at 12 o'clock. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks or the Chat rail, and goes back to the tab you came from. A click on the tab opens it too.
 
-- The centre is `◉` with the orchestrator's model under it. Queued tasks sit around it as `◌ T5`.
+- The centre is `◉`. Queued tasks sit around it as `◌ T5`.
 - A task is its mark and ID on its kind's ring: `▸` in the stage's colour, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
 - A working task trails a tail along its ring. A task waiting on you or blocked has none.
 - A task that finishes drifts out past the outer ring for a few seconds, then folds into `✓ N left`.
-- `j`/`k` move through the tasks in the rail's order. The selected task sits on the band, and the line at the bottom says its stage, step and time (`build · implement · 4m`). `enter` opens its thread. The line under it counts what's there: `▸ 4 working · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It drops words, then queued, as the terminal narrows.
-- Opening the cost view, the review or a reply closes it.
-- When the terminal is too small for the rings, the view says "Make the terminal larger to see the orbit". It never draws fewer rings.
+- `j`/`k` move through the tasks in the rail's order. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, for a `◆` or `■` task, what it needs from you in that colour. `enter` opens its thread in Tasks. The line under the card counts what's there: `▸ 4 working · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It drops words, then queued, as the terminal narrows.
+- The input stays at the bottom, and what you send goes to the orchestrator, as in Chat. It never goes to the selected task. The reply shows in Chat. Keys start on the orbit: `i` or a click on the input types, and `esc` goes back to the orbit keys. `esc` on the orbit goes to Chat.
+- `c` and `o` open the selected task's cost view or review, in Tasks.
+- When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
 On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
@@ -54,7 +55,7 @@ On the chat, keys type into the input. Click the rail to use keys there: `j`/`k`
 
 ## Header and narrow terminals
 
-The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs, with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
 
 Ratchet also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 

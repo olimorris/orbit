@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-13
+Accepted, 2026-12-13. The "one key away, opens over the main pane, rail stays" part is superseded by [ADR 0027](0027-make-the-orbit-a-full-window-tab.md).
 
 ## Context
 
@@ -12,11 +12,11 @@ A run is easier to read at a glance when you can see where the work piles up and
 
 ## Decision
 
-- A full-window view, the **orbit**, draws the run as rings around the orchestrator. It's one key away and never on by default.
+- A full-window view, the **orbit**, draws the run as rings around the orchestrator. It's ~~one key away and~~ never on by default.
 - There's one ring for each stage kind that any live task's lifecycle uses, in kind order from the centre out: spec, report, build, review, merge. Rings follow kinds, not stage names, so tasks on different lifecycles (ADR 0025) share one picture.
 - A task sits on the ring for its current stage's kind. Its angle is its time on the step (`stepAt`). It starts at 12 o'clock and moves clockwise, so a task that has sat still for a long time is far round its ring.
 - Queued tasks wait at the centre with the orchestrator. Done tasks leave past the outer ring, then fold to a count.
-- It opens over the main pane. The header, the rail and the input stay, as the design system says the chrome does. `esc` closes it.
+- ~~It opens over the main pane. The header, the rail and the input stay, as the design system says the chrome does. `esc` closes it.~~ Superseded by [ADR 0027](0027-make-the-orbit-a-full-window-tab.md): the orbit is a full-window tab.
 - It uses the rail's glyphs and the terminal's 16 colours (ADR 0009). It adds no new state.
 
 ## Consequences

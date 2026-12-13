@@ -283,7 +283,7 @@ The list of every **Task** beside the **Chat** and beside the open **Thread** in
 _Avoid_: task panel, sidebar, side panel
 
 **Orbit**:
-The view, opened with `l`, that draws the whole run as braille rings around the **Orchestrator**, one ring for each **Stage** kind in use. Each **Task** is its mark and ID on its kind's ring, placed by its time on the step. It replaces the main pane while it's open, and the **Rail** stays.
+The third tab, after **Chat** and **Tasks**, opened with `tab` or `l`. It draws the whole run as braille rings around the **Orchestrator**, one ring for each **Stage** kind in use, over the whole window below the header. Each **Task** is its mark and ID on its kind's ring, placed by its time on the step. A card shows the selected task. There is no **Rail**, and the input talks to the orchestrator, as in **Chat**.
 _Avoid_: dashboard, factory, radar
 
 **Ladder**:

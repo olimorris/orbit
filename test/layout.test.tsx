@@ -87,10 +87,10 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
-  // The orbit: the heavy run's 32 tasks on rings, on the Tasks tab and over a thread. Under its minimum size it's the notice.
-  orbit: { setup: (m) => m.toggleScreen(), press: "l" },
-  "orbit thread": { setup: (m) => m.openThread("T2"), press: "l" },
-  "orbit short": { setup: (m) => m.toggleScreen(), press: "l", height: 20 },
+  // The orbit: the heavy run's 32 tasks on rings, as the third tab, from Chat and from a thread. Under its minimum size it's the notice.
+  orbit: { setup: (m) => m.openOrbit() },
+  "orbit thread": { setup: (m) => { m.openThread("T2"); m.openOrbit(); } },
+  "orbit short": { setup: (m) => m.openOrbit(), height: 20 },
   // The dock: a held PR (T2), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
   held: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); } },
   block: { setup: (m) => m.openThread("T8") },
@@ -169,9 +169,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name.startsWith("orbit")) {
         const f = t.captureCharFrame();
-        // Header, rail or strip and input stay.
-        expect(f).toMatch(/Chat +Tasks/);
-        expect(f).toMatch(/── reply to T\d+/);
+        // The header and the input stay. No rail, no strip, and the input is the chat's.
+        expect(f).toMatch(/Chat +Tasks.* +Orbit/);
+        expect(f).toContain("Message the orchestrator");
+        expect(f).not.toMatch(/── reply to T\d+/);
+        expect(f).not.toContain("│");
         if (name === "orbit short") expect(f).toContain("Make the terminal larger to see the orbit");
         else {
           expect(f).toContain("◉");
