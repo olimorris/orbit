@@ -227,7 +227,7 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   const w = (adv: string) => `lifecycle:\n  - kind: spec\n    advance: ${adv}\n  - kind: build\n    checks: [lint, unit]\n  - kind: review\n    maxReviews: 4\n    reviewers: [{}, {}, {}]\n  - kind: merge\n    maxRisk: low\n    protect: [src/auth/**]\n    maxLines: 200\n`;
   const approve = await text({ workflow: w("approve") });
   expect(approve).toContain("You approve every spec.");
-  expect(approve).toContain("build must pass 2 checks.");
+  expect(approve).toContain("Each build must pass 2 checks before review.");
   expect(approve).toContain("3 reviewers judge each task, in at most 4 review rounds.");
   expect(approve).toContain("merges by itself when its risk is low or lower and it changes at most 200 lines");
   expect(approve).toContain("PRs that touch 1 protected path wait for you.");
@@ -271,4 +271,18 @@ test("the CLI draws without colour or a TTY, and --verbose adds the tables", asy
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("config counts done.checks on build stages, each command once", async () => {
+  const wf = (done: string, build: string) => `done:\n  checks: ${done}\nlifecycle:\n  - kind: spec\n  - kind: build\n${build}  - kind: review\n    reviewers: [{}]\n    checks: [x]\n  - kind: merge\n    maxRisk: low\n`;
+  const two = await text({ workflow: wf("[bun run test, bun run typecheck]", "") }, false, { width: 200 });
+  expect(two).toContain("2 checks");
+  expect(two).toContain("Each build must pass 2 checks before review.");
+  expect(two).toContain("review must pass 1 check.");
+  const dup = await text({ workflow: wf("[a, b]", "    checks: [b, c]\n") }, false, { width: 200 });
+  expect(dup).toContain("3 checks");
+  expect(dup).toContain("Each build must pass 3 checks before review.");
+  const one = await text({ workflow: wf("[a]", "") });
+  expect(one).toContain("Each build must pass 1 check before review.");
+  expect(one).not.toContain("no checks\n");
 });
