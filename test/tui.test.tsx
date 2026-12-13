@@ -1,4 +1,6 @@
 import { mkdtemp } from "node:fs/promises";
+import { setFallbackLifecycle } from "../src/tui/stages.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -12,7 +14,7 @@ import { KeyCodes } from "@opentui/core/testing";
 // Every test renderer is closed after its test, so they don't pile up listeners.
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
 import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
@@ -23,6 +25,7 @@ async function setup(width: number, height = 30) {
   // These tests read a thread's whole history, which is the full view. Quiet has tests of its own.
   const model = createModel({ quiet: false });
   loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   const sent: string[] = [];
   const decided: string[] = [];
   const replies: string[] = [];
@@ -1297,6 +1300,7 @@ test("a thread is stage headings by round, answered messages as one line, and th
 test("v switches threads between quiet and full, and ctrl+t still folds tool calls in full", async () => {
   const model = createModel({ planning: false });
   loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   expect(model.state.quiet).toBe(true);
   model.openThread("T24");
   const t = await render(() => <App model={model} agent="claude" agentFor={() => "claude"} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 50 });
@@ -2251,6 +2255,7 @@ const headerOf = (f: string) => f.split("\n")[0]!;
 async function narrowApp(width: number, height: number, prepare?: (m: ReturnType<typeof createModel>) => void) {
   const model = createModel();
   loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   prepare?.(model);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height });
   await t.renderOnce();
@@ -2309,6 +2314,7 @@ test("the header drops tokens, then queued, then the words beside the counts, an
   // And on screen: at 60 columns the heavy demo has lost its tokens and kept its tabs and ? keys on the one line.
   const model = createModel();
   loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
   await t.renderOnce();
   const head = headerOf(t.captureCharFrame());
@@ -2319,6 +2325,7 @@ test("the header drops tokens, then queued, then the words beside the counts, an
 test("under 90 columns a strip under the header lists every task, Needs you first, grouped by │, ending in +N", async () => {
   const model = createModel();
   loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   const strip = () => t.captureCharFrame().split("\n")[1]!;
@@ -2757,6 +2764,7 @@ test("the input grows to 6 lines then scrolls, and the rule shows the line count
 test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing, and the header's ask drops an old title", async () => {
   const model = createModel();
   loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   // T6 is working with a review ask open.
@@ -2782,6 +2790,7 @@ test("a run of the same notice for different tasks is one line, and a different 
 test("quiet folds an approved spec to one line, the full view shows it, and its headings are bold in the plan colour", async () => {
   const model = createModel();
   loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   model.openThread("T24");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
   await t.renderOnce();
@@ -3145,6 +3154,7 @@ test("replies in a task's thread aren't recorded, and up there recalls nothing",
 async function setupPrompts(prompts: Prompts) {
   const model = createModel({ quiet: false });
   loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   const replies: string[] = [];
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} prompts={prompts} onReply={(_id, text) => replies.push(text)} />, { width: 130, height: 30 });
   await t.renderOnce();
@@ -3278,8 +3288,6 @@ test("the track and ladder draw the task's own stages, up to 8, with no plan cel
 
 test("a task saved with no stage list draws the default one, or the repo's once it's read", async () => {
   const { track } = await import("../src/tui/panel.tsx");
-  const { setFallbackLifecycle } = await import("../src/tui/stages.ts");
-  const { defaultWorkflow } = await import("../src/config/workflow.ts");
   const old: Task = { id: "T1", title: "a", stage: "review", status: "working", owned: [] };
   expect(track(old, "▸")).toBe("━━▸·");
   try {

@@ -5,11 +5,11 @@ import { TextAttributes } from "@opentui/core";
 import type { StageKind } from "../config/lifecycle.ts";
 import type { Task } from "../tasks/store.ts";
 import { colour, mix, stageColour } from "./theme.ts";
-import { kindOf } from "./stages.ts";
+import { kindOf, repoLifecycle } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
 import { ago } from "./thread.tsx";
 import { clip } from "./tools.ts";
-import { angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type Size, ringsFor } from "./orbit.ts";
+import { angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Size, ringsFor } from "./orbit.ts";
 
 /** How long a finished task drifts out past the outer ring before it folds into "✓ N left", in ms. */
 export const DONE_DRIFT_MS = 5000;
@@ -27,6 +27,9 @@ const QUEUED_SPOTS: [row: number, col: number][] = (() => {
 })();
 /** The rows under the rings: the selected task's card. The counts line is one more. */
 const CARD_ROWS = 3;
+/** How much of its colour a ring with no task on it keeps, for its dots and its label. */
+const EMPTY_DOTS = 0.2;
+const EMPTY_LABEL = 0.4;
 export const TOO_SMALL = "Make the terminal larger to see the orbit";
 
 type Cell = { ch: string; fg?: string; bg?: string; bold?: boolean };
@@ -42,6 +45,8 @@ export type FrameInput = {
   drift: number;
   /** When each done task finished, in ms, by ID. A task with none has already left. */
   doneAt: (t: Task) => number | undefined;
+  /** The stages that get a ring. Defaults to the repo's lifecycle. */
+  stages?: readonly RingStage[];
 };
 
 /** The kind of ring a task is on: the kind of the stage or step it's in. */
@@ -55,23 +60,27 @@ export function leaving(groups: Groups, drift: number, doneAt: FrameInput["doneA
   return groups.finished.filter((t) => { const at = doneAt(t); return at !== undefined && drift - at >= 0 && drift - at < DONE_DRIFT_MS; });
 }
 
-/** The kinds that have a ring: those the tasks needing or getting work are in. */
-export const kindsInUse = (groups: Groups): StageKind[] => [...new Set([...groups.waiting, ...groups.running].map(ringKind))];
+/** The ring a task is on: the one named for its step or stage. A task on another lifecycle goes on the first ring of its kind, else the first build ring. */
+export function ringOf(t: Task, rings: readonly Ring[]): Ring | undefined {
+  const name = t.step ?? t.stage;
+  return rings.find((r) => r.name === name) ?? rings.find((r) => r.kind === ringKind(t)) ?? rings.find((r) => r.kind === "build");
+}
 
 /** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. */
 export function orbitRows(input: FrameInput): Run[][] | undefined {
   const { size, groups } = input;
-  const kinds = kindsInUse(groups);
-  if (!fits(size, kinds)) return undefined;
+  const stages = input.stages ?? repoLifecycle();
+  if (!fits(size, stages)) return undefined;
   const grid: Cell[][] = Array.from({ length: size.rows }, () => Array.from({ length: size.cols }, () => ({ ch: " " })));
   const put = (row: number, col: number, cell: Cell) => { if (row >= 0 && row < size.rows && col >= 0 && col < size.cols) grid[row]![col] = cell; };
   const write = (row: number, col: number, text: string, style: Omit<Cell, "ch">) => { [...text].forEach((ch, i) => put(row, col + i, { ch, ...style })); };
   /** Blank a span of cells, so a ring never touches the text on it. */
   const clear = (row: number, from: number, to: number) => { for (let c = from; c < to; c++) put(row, c, { ch: " " }); };
 
-  const rings = ringsFor(size, kinds);
-  const asked = new Set(groups.waiting.map((t) => t.id));
+  const rings = ringsFor(size, stages);
   const active = [...groups.waiting, ...groups.running];
+  const onRing = new Map(rings.map((r) => [r, active.filter((t) => ringOf(t, rings) === r)]));
+  const asked = new Set(groups.waiting.map((t) => t.id));
 
   // Rings: braille, with the tail of each working task brighter over it.
   const cells = new Map<string, { mask: number; level: number; fg: string }>();
@@ -82,10 +91,10 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
       cells.set(key, !cur || level >= cur.level ? { mask, level, fg } : { ...cur, mask });
     }
   };
-  for (const ring of rings) add(plotRing(ring), 0, shade(stageColour[ring.kind], 0.45));
+  for (const ring of rings) add(plotRing(ring), 0, shade(stageColour[ring.kind], onRing.get(ring)!.length ? 0.45 : EMPTY_DOTS));
   for (const t of active) {
     if (t.status !== "working" || asked.has(t.id)) continue;
-    const ring = rings.find((r) => r.kind === ringKind(t));
+    const ring = ringOf(t, rings);
     if (!ring) continue;
     const a = angleFor(t.stepAt, input.now);
     // Thirds of the tail, far to near: dimmer the further back.
@@ -116,11 +125,11 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
     select(markOf + " " + t.id, row, col, t.id);
   };
   for (const ring of rings) {
-    const here = active.filter((t) => ringKind(t) === ring.kind).map((t) => ({ t, angle: angleFor(t.stepAt, input.now) })).sort((a, b) => a.angle - b.angle);
-    const name = ring.kind;
+    const here = onRing.get(ring)!.map((t) => ({ t, angle: angleFor(t.stepAt, input.now) })).sort((a, b) => a.angle - b.angle);
+    const name = ring.name;
     const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: t.id.length + 2 }))]);
     const [title, ...at] = spots;
-    if (title) { clear(title.row, title.col - 1, title.col + name.length + 1); write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], 0.7) }); }
+    if (title) { clear(title.row, title.col - 1, title.col + name.length + 1); write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], here.length ? 0.7 : EMPTY_LABEL) }); }
     here.forEach(({ t }, i) => { const s = at[i]; if (s) taskLabel(t, s.row, s.col); });
   }
 
@@ -175,7 +184,7 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
   }
 
   // Done tasks drift out past the outer ring on a short spiral, then fade.
-  const outer = rings[rings.length - 1] ?? ringsFor(size, ["merge"])[0]!;
+  const outer = rings[rings.length - 1] ?? ringsFor(size, [{ name: "merge", kind: "merge" }])[0]!;
   for (const t of leaving(groups, input.drift, input.doneAt)) {
     const k = (input.drift - input.doneAt(t)!) / DONE_DRIFT_MS;
     const at = pointAt({ ...outer, radius: outer.radius + k * DRIFT_ROWS }, 40 + k * 60);

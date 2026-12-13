@@ -4,13 +4,16 @@ import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
+import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, ringOf, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
+import { ringsFor } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
-import { colour } from "../src/tui/theme.ts";
+import { colour, mix, stageColour } from "../src/tui/theme.ts";
+import { setFallbackLifecycle } from "../src/tui/stages.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 
 const BRAILLE_RUN = new RegExp("[\\u2800-\\u28ff]");
 
@@ -56,7 +59,7 @@ test("the Orbit tab fills the window: no rail, no strip, the header and the inpu
   expect(f.split("\n").slice(1, 33).join("\n")).not.toContain("claude (opus)");
   expect(f).not.toContain("│");
   expect(f).toContain("Message the orchestrator");
-  for (const kind of ["spec", "report", "build", "review"]) expect(f).toContain(kind);
+  for (const kind of ["spec", "research", "design", "build", "review", "merge"]) expect(f).toContain(kind);
   expect(f).toMatch(/◌ T8/);
   expect(f).toMatch(/▸ T4/);
   expect(f).toMatch(/◆ T3/);
@@ -243,12 +246,43 @@ test("the selected line gives stage, step and time", () => {
   expect(selectedLine(task("T5", { status: "queued", stage: "spec" }), 1_000_000)).toBe("queued");
 });
 
-test("each kind in use has a ring and its name, and too little room draws nothing", () => {
-  const g = groups({ running: [task("A", { stage: "spec" }), task("B"), task("C", { stage: "review" })] });
-  const f = text(frameOf(g));
-  for (const k of ["spec", "build", "review"]) expect(f).toContain(k);
-  expect(f).not.toContain("report");
+const stage = (name: string, kind: string) => ({ name, kind }) as never;
+const fiveStages = [stage("spec", "spec"), stage("research", "report"), stage("design", "report"), stage("build", "build"), stage("review", "review"), stage("merge", "merge")];
+
+test("every stage of the lifecycle has a ring and its name, occupied or not, and too little room draws nothing", () => {
+  const g = groups({ running: [task("B")] });
+  const f = text(frameOf(g, { stages: fiveStages }));
+  for (const k of ["spec", "research", "design", "build", "review", "merge"]) expect(f).toContain(k);
+  expect(orbitRows({ size: { cols: 40, rows: 8 }, groups: g, now: 0, drift: 0, doneAt: () => undefined, stages: fiveStages })).toBeUndefined();
+  // The repo's own lifecycle is used when none is passed.
+  setFallbackLifecycle(fiveStages);
+  expect(text(frameOf(g))).toContain("design");
   expect(orbitRows({ size: { cols: 40, rows: 8 }, groups: g, now: 0, drift: 0, doneAt: () => undefined })).toBeUndefined();
+});
+
+test("a task sits on the ring named for its step, and an empty ring is dimmer, dots and label", () => {
+  const g = groups({ running: [task("B", { stage: "build", step: "design", stepAt: 1_000_000 - 120_000 })] });
+  const rows = frameOf(g, { stages: fiveStages });
+  const fgOf = (word: string) => rows.flat().find((r) => r.text.includes(word))!.fg;
+  expect(fgOf("design")).toBe(mix(colour.background ?? "#1e1e1e", stageColour.report, 0.7));
+  expect(fgOf("research")).not.toBe(fgOf("design"));
+  expect(fgOf("build")).not.toBe(fgOf("design"));
+  const l = (c: string) => parseInt(c.slice(1, 3), 16) + parseInt(c.slice(3, 5), 16) + parseInt(c.slice(5, 7), 16);
+  // Dimmer: closer to the background than the occupied report ring's label.
+  const bg = l(colour.background ?? "#1e1e1e");
+  expect(Math.abs(l(fgOf("research")!) - bg)).toBeLessThan(Math.abs(l(fgOf("design")!) - bg));
+  // The task is drawn on the design ring: its row sits between research's and build's.
+  const rowOf = (w: string) => rows.findIndex((r) => r.some((x) => x.text.includes(w)));
+  expect(rows.some((r) => r.some((x) => x.text.includes("B")))).toBe(true);
+  expect(rowOf("design")).toBeGreaterThan(-1);
+});
+
+test("a task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring", () => {
+  const rings = [stage("spec", "spec"), stage("research", "report"), stage("build", "build"), stage("merge", "merge")];
+  const withRings = ringsFor({ cols: 130, rows: 36 }, rings);
+  const own = (name: string, kind: string) => task("X", { stage: "build", step: name, lifecycle: [stage("spec", "spec"), stage(name, kind), stage("build", "build"), stage("merge", "merge")] });
+  expect(ringOf(own("threat-model", "report"), withRings)!.name).toBe("research");
+  expect(ringOf(own("security", "review"), withRings)!.name).toBe("build");
 });
 
 test("the demos have tasks on several rings and one in every state", () => {

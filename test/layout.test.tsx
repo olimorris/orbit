@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { setFallbackLifecycle } from "../src/tui/stages.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
 import { testRender } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
@@ -9,13 +11,15 @@ import { fitIds } from "../src/tui/panel.tsx";
 // A one-line element that wraps, or that is cut with no "…", fails the test.
 
 const open: { renderer: { destroy(): void } }[] = [];
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 
 const tasks = heavyTasks;
 
 function heavy() {
   const model = createModel({ planning: false });
   loadHeavyDemo(model);
+  // These tests are about the rail and the thread, drawn as four-stage tracks. The orbit view's tests cover the demo's own lifecycle.
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
   return model;
 }
 

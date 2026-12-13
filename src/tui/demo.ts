@@ -1,4 +1,5 @@
 import type { Model, Task } from "./model.ts";
+import { setFallbackLifecycle } from "./stages.ts";
 import { defaultWorkflow } from "../config/workflow.ts";
 import type { Stage as LifecycleStage, StageKind } from "../config/lifecycle.ts";
 
@@ -48,7 +49,11 @@ export function setDemoState(m: Model, s: DemoState) {
   else m.setOutOfDate(true);
 }
 
+/** The sample repo's lifecycle: research and design between spec and build. */
+const sampleLifecycle = lifecycle("spec", ["research", "report"], ["design", "report"], "build", "review", "merge");
+
 export function loadDemo(m: Model) {
+  setFallbackLifecycle(sampleLifecycle);
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);
   m.setLifecycles(demoLifecycles);
@@ -191,6 +196,7 @@ export const heavyTasks: Task[] = Array.from({ length: 32 }, (_, i) => ({
 }));
 
 export function loadHeavyDemo(m: Model) {
+  setFallbackLifecycle(writtenLifecycle);
   const long = heavyTitle;
   m.setTokens(1_234_567);
   // A run budget, so the header shows tokens against it. The 32 tasks fill the strip and overflow it.

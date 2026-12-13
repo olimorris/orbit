@@ -40,7 +40,7 @@ One screen shows the whole run, in your terminal's colours.
 
 ## The orbit
 
-The third tab, Orbit, shows the whole run in the whole window below the header: one dim braille ring for each stage kind in use, from the centre out (spec, report, build, review, merge), with the kind's name at 12 o'clock. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks or the Chat rail, and goes back to the tab you came from. A click on the tab opens it too.
+The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks or the Chat rail, and goes back to the tab you came from. A click on the tab opens it too.
 
 - The centre is `◉`. Queued tasks sit around it as `◌ T5`.
 - A task is its mark and ID on its kind's ring: `▸` in the stage's colour, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.

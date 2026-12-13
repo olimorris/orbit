@@ -10,6 +10,9 @@ const [fallback, setFallback] = createSignal<LifecycleStage[]>(defaultWorkflow.l
 /** The repo's lifecycle, for a task saved before tasks kept their own. */
 export const setFallbackLifecycle = (stages: LifecycleStage[]) => void setFallback(stages);
 
+/** The repo's lifecycle: the stages the orbit draws a ring for. */
+export const repoLifecycle = (): LifecycleStage[] => fallback();
+
 /** The task's stages, in order. */
 export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] => lifecycleOf(task, { lifecycle: fallback() });
 

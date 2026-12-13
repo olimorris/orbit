@@ -1,5 +1,5 @@
 // Pure geometry for the orbit view (ADR 0026). No OpenTUI: the view draws from this.
-import { stageKinds, type StageKind } from "../config/lifecycle";
+import type { StageKind } from "../config/lifecycle";
 
 /** Cell height / cell width, tuned so rings look round in a typical mono font. It can't be read from the terminal. */
 export const CELL_ASPECT = 2.2;
@@ -11,7 +11,11 @@ const RIGHT_MARGIN_COLS = 8;
 export const MIN_RING_GAP_ROWS = 1.5;
 
 export type Size = { cols: number; rows: number };
+/** A stage as a ring sees it: its name and its kind. */
+export type RingStage = { name: string; kind: StageKind };
 export type Ring = {
+  /** The stage's name, drawn at 12 o'clock. */
+  name: string;
   kind: StageKind;
   /** Radius in rows. */
   radius: number;
@@ -24,17 +28,16 @@ export type Dot = { x: number; y: number };
 /** The outer radius in rows: bounded by the height and by the right margin. */
 const outerRadius = ({ cols, rows }: Size) => Math.min(rows / 2 - 0.5, (cols / 2 - RIGHT_MARGIN_COLS) / CELL_ASPECT);
 
-/** One ring per kind in use, from the centre out, in `stageKinds` order. */
-export function ringsFor(size: Size, kinds: Iterable<StageKind>): Ring[] {
-  const used = stageKinds.filter((k) => new Set(kinds).has(k));
+/** One ring per stage of the lifecycle, from the centre out, in lifecycle order. */
+export function ringsFor(size: Size, stages: readonly RingStage[]): Ring[] {
   const outer = outerRadius(size);
-  const step = used.length > 1 ? (outer - INNER_ROWS) / (used.length - 1) : 0;
-  return used.map((kind, i) => ({ kind, radius: INNER_ROWS + step * i, cx: size.cols, cy: size.rows * 2 }));
+  const step = stages.length > 1 ? (outer - INNER_ROWS) / (stages.length - 1) : 0;
+  return stages.map(({ name, kind }, i) => ({ name, kind, radius: INNER_ROWS + step * i, cx: size.cols, cy: size.rows * 2 }));
 }
 
 /** Whether the rings fit: each neighbouring pair is at least 1.5 rows apart, and all sit inside the area. */
-export function fits(size: Size, kinds: Iterable<StageKind>): boolean {
-  const n = new Set(kinds).size;
+export function fits(size: Size, stages: readonly RingStage[]): boolean {
+  const n = stages.length;
   if (n === 0) return true;
   const outer = outerRadius(size);
   if (!(outer >= INNER_ROWS)) return false;

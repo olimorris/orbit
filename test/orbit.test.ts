@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { stageKinds } from "../src/config/lifecycle";
+import { stageKinds, type StageKind } from "../src/config/lifecycle";
 import { ANGLE_TAU_MS, CELL_ASPECT, angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 
+const stages = stageKinds.map((k) => ({ name: k, kind: k }));
+const named = (...list: [string, StageKind][]) => list.map(([name, kind]) => ({ name, kind }));
 const size = { cols: 130, rows: 36 };
 const cellKey = (d: { x: number; y: number }) => `${Math.floor(d.x / 2)},${Math.floor(d.y / 4)}`;
 
@@ -13,16 +15,24 @@ describe("constants", () => {
 });
 
 describe("rings", () => {
-  test("one per kind in use, in stage-kind order, centre out", () => {
-    const rings = ringsFor(size, ["merge", "build", "spec"]);
-    expect(rings.map((r) => r.kind)).toEqual(["spec", "build", "merge"]);
+  test("one per stage, in lifecycle order, centre out, with no task needed", () => {
+    const rings = ringsFor(size, named(["spec", "spec"], ["build", "build"], ["merge", "merge"]));
+    expect(rings.map((r) => r.name)).toEqual(["spec", "build", "merge"]);
     expect(rings[0]!.radius).toBeLessThan(rings[1]!.radius);
     expect(rings[1]!.radius).toBeLessThan(rings[2]!.radius);
-    expect(ringsFor(size, stageKinds).map((r) => r.kind)).toEqual([...stageKinds]);
+    expect(ringsFor(size, stages).map((r) => r.kind)).toEqual([...stageKinds]);
+  });
+
+  test("two report stages are two rings", () => {
+    const rings = ringsFor(size, named(["spec", "spec"], ["research", "report"], ["design", "report"], ["build", "build"], ["merge", "merge"]));
+    expect(rings.map((r) => r.name)).toEqual(["spec", "research", "design", "build", "merge"]);
+    expect(rings[1]!.kind).toBe("report");
+    expect(rings[2]!.kind).toBe("report");
+    expect(rings[2]!.radius).toBeGreaterThan(rings[1]!.radius);
   });
 
   test("a ring plots a closed loop", () => {
-    for (const ring of ringsFor(size, stageKinds)) {
+    for (const ring of ringsFor(size, stages)) {
       const dots = plotRing(ring);
       const set = new Set(dots.map((d) => `${d.x},${d.y}`));
       for (const d of dots) {
@@ -51,8 +61,8 @@ describe("rings", () => {
 
   test("rings never touch where the area fits", () => {
     for (const s of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }, { cols: 100, rows: 30 }, { cols: 90, rows: 24 }]) {
-      if (!fits(s, stageKinds)) continue;
-      const rings = ringsFor(s, stageKinds);
+      if (!fits(s, stages)) continue;
+      const rings = ringsFor(s, stages);
       const cells = rings.map((r) => new Set(plotRing(r).map(cellKey)));
       for (let i = 0; i < rings.length; i++) {
         for (const c of cells[i]!) for (let j = i + 1; j < rings.length; j++) expect(cells[j]!.has(c)).toBe(false);
@@ -63,13 +73,19 @@ describe("rings", () => {
 });
 
 describe("fits", () => {
-  test("accepts 130x36 with all five kinds", () => expect(fits(size, stageKinds)).toBe(true));
+  test("accepts 130x36 with all five kinds", () => expect(fits(size, stages)).toBe(true));
   test("rejects small areas", () => {
-    expect(fits({ cols: 40, rows: 10 }, stageKinds)).toBe(false);
-    expect(fits({ cols: 130, rows: 14 }, stageKinds)).toBe(false);
-    expect(fits({ cols: 20, rows: 36 }, ["spec"])).toBe(false);
+    expect(fits({ cols: 40, rows: 10 }, stages)).toBe(false);
+    expect(fits({ cols: 130, rows: 14 }, stages)).toBe(false);
+    expect(fits({ cols: 20, rows: 36 }, named(["spec", "spec"]))).toBe(false);
   });
-  test("fewer kinds fit where five don't", () => expect(fits({ cols: 130, rows: 14 }, ["spec", "merge"])).toBe(true));
+  test("eight stages fit at 130x36 and 170x45, and not in a short area", () => {
+    const eight = named(["spec", "spec"], ["research", "report"], ["threat-model", "report"], ["build", "build"], ["notes", "report"], ["security", "review"], ["review", "review"], ["merge", "merge"]);
+    expect(fits(size, eight)).toBe(true);
+    expect(fits({ cols: 170, rows: 45 }, eight)).toBe(true);
+    expect(fits({ cols: 130, rows: 20 }, eight)).toBe(false);
+  });
+  test("fewer stages fit where five don't", () => expect(fits({ cols: 130, rows: 14 }, named(["spec", "spec"], ["merge", "merge"]))).toBe(true));
 });
 
 describe("braille", () => {
@@ -100,7 +116,7 @@ describe("angleFor", () => {
 });
 
 describe("placeLabels", () => {
-  const ring = ringsFor(size, stageKinds)[2]!;
+  const ring = ringsFor(size, stages)[2]!;
   const span = (l: { col: number }, w: number) => [l.col - 1, l.col + w + 1];
   test("never overlap and keep order, even at the same angle", () => {
     const labels = [8, 12, 5, 9, 7, 10].map((width) => ({ angle: 30, width }));
