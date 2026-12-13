@@ -1020,6 +1020,11 @@ export function App(props: AppProps) {
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
     { enabled: () => talking() && s.focus === "input", bindings: [
       { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list (empty input)", group: "Anywhere" },
+      { key: "ctrl+u", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
+      { key: "ctrl+d", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
+      { key: "pageup", cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
+      { key: "pagedown", cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
+      { key: "end", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollTo(Infinity); } },
     ] },
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
@@ -1041,8 +1046,8 @@ export function App(props: AppProps) {
       { key: "k", cmd: () => moveThread(-1), desc: "next or previous task", group: "Tasks" },
       { key: "down", cmd: () => moveThread(1) },
       { key: "up", cmd: () => moveThread(-1) },
-      { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll down half a page", group: "Tasks" },
-      { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll up half a page", group: "Tasks" },
+      { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
       { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
@@ -1100,7 +1105,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
   ];
-  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
+  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Anywhere: [["ctrl+u/d", "chat half page (empty)"], ["PgUp/PgDn", "chat a page"], ["End", "chat to latest (empty)"]], Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.

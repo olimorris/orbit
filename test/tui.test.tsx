@@ -3890,3 +3890,47 @@ test("a speaker's run keeps one heading across the unread marker, and the lines 
   expect(f.match(/ORCHESTRATOR/g)).toHaveLength(1);
   t.renderer.destroy();
 });
+
+test("chat scroll keys: ctrl+u/d and End when the input is empty, PgUp/PgDn always", async () => {
+  const t = await setup(130);
+  for (let i = 0; i < 60; i++) t.model.notice("note " + i);
+  await settle(t);
+  const bottom = still(t.captureCharFrame());
+  expect(bottom).toContain("note 59");
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const up = still(t.captureCharFrame());
+  expect(up).not.toBe(bottom);
+  t.mockInput.pressKey("d", { ctrl: true });
+  await settle(t);
+  expect(still(t.captureCharFrame())).toBe(bottom);
+  t.mockInput.pressKey("\x1b[5~");
+  await settle(t);
+  const page = still(t.captureCharFrame());
+  expect(page).not.toContain("note 59");
+  // A new message doesn't move a chat scrolled up.
+  t.model.notice("note 60");
+  await settle(t);
+  expect(still(t.captureCharFrame())).toBe(page);
+  t.mockInput.pressKey(KeyCodes.END);
+  await settle(t);
+  expect(still(t.captureCharFrame())).toContain("note 60");
+  // PgUp works with text, and leaves the text alone.
+  await t.mockInput.typeText("hello");
+  t.mockInput.pressKey("\x1b[5~");
+  await settle(t);
+  expect(still(t.captureCharFrame())).not.toContain("note 60");
+  expect(still(t.captureCharFrame())).toContain("hello");
+  t.mockInput.pressKey("\x1b[6~");
+  await settle(t);
+  expect(still(t.captureCharFrame())).toContain("note 60");
+  // With text, ctrl+u deletes to line start and the chat stays put.
+  t.mockInput.pressKey("\x1b[5~");
+  await settle(t);
+  const held = still(t.captureCharFrame());
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const f = still(t.captureCharFrame());
+  expect(f).not.toContain("hello");
+  expect(f.split("\n").slice(0, 10)).toEqual(held.split("\n").slice(0, 10));
+});
