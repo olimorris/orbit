@@ -1,4 +1,4 @@
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
@@ -188,6 +188,27 @@ test("a restored draft sends its images and long pastes", async () => {
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent).toEqual([{ text: "see [Image 1] and l1\nl2\nl3", images: [{ data: "ZGF0YQ", mimeType: "image/png" }] }]);
+});
+
+test("a restored draft keeps its session numbers, and an old draft file still loads", async () => {
+  const repo = dir();
+  const a = { data: "QQ", mimeType: "image/png" };
+  const b = { data: "Qg", mimeType: "image/png" };
+  saveDraft(repo, { text: "[Image 7] [Image 9]", cursor: 0, images: [a, b], imageNumbers: [7, 9], longPastes: [] });
+  const t = await mount(repo);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: "[Image 7] [Image 9]", images: [a, b] }]);
+  // Today's format has no numbers: the images are 1, 2.
+  const old = dir();
+  mkdirSync(join(old, ".ratchet/state"), { recursive: true });
+  writeFileSync(join(old, ".ratchet/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  expect(takeDraft(old)).toMatchObject({ imageNumbers: [1, 2] });
+  writeFileSync(join(old, ".ratchet/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  const t2 = await mount(old);
+  t2.mockInput.pressEnter();
+  await settle(t2);
+  expect(t2.sent).toEqual([{ text: "[Image 2]", images: [b] }]);
 });
 
 test("a committed /restart saves the draft typed while it waited, then exits with RESTART_EXIT", async () => {

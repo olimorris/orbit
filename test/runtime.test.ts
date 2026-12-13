@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,6 +309,20 @@ test("the chat comes back after a reload during a turn, with nothing shown twice
   const turns = new Map(b.model.state.items.flatMap((i) => (i.kind === "tool" ? [[i.id, i.turn] as const] : [])));
   expect(turns.get("b")).toBe(turns.get("a"));
   expect(turns.get("c")).toBe(turns.get("a")! + 1);
+});
+
+test("the image count comes back with the chat, and starts again with a chat that doesn't", async () => {
+  const dir = await repo();
+  await reloadedChat(dir);
+  const file = join(dir, ".ratchet/state/chat.json");
+  writeFileSync(file, JSON.stringify({ ...chatFile(dir), images: 7 }));
+  const kept = await start(dir, supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed));
+  expect(kept.model.chat().images).toBe(7);
+  expect(kept.model.nextImage()).toBe(8);
+  kept.stop();
+  writeFileSync(file, JSON.stringify({ ...chatFile(dir), session: "other", images: 7 }));
+  const fresh = await start(dir, supervisor());
+  expect(fresh.model.nextImage()).toBe(1);
 });
 
 test("a saved chat isn't shown to a new orchestrator session, which replaces it", async () => {
