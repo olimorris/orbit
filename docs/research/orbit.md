@@ -6,7 +6,7 @@ The concept frame is "8 Orbit dashboard - concept" on the v3 page of the Ratchet
 
 - The frame puts the orbit in a Dashboard tab. The Dashboard is gone. The orbit is a full-window view.
 - The frame puts `⠋` on working tasks. The spinner is never on a task. A working task is `▸`.
-- The frame draws five fixed rings with plan in the middle. Plan isn't a stage. The rings follow stage kinds.
+- The frame draws five fixed rings with plan in the middle. Plan isn't a stage. The rings follow the stages of the repo's lifecycle: one ring per stage, empty rings dimmer.
 - The frame uses hex colours. Use the 16 ANSI colours.
 
 ## Geometry

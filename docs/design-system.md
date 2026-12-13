@@ -105,7 +105,7 @@ ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third
 
 - Tabs: Chat, Tasks, Orbit. `tab` cycles them, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail, no strip. The input stays at the bottom and talks to the orchestrator, as on Chat.
 - Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `l` goes back to the tab you came from.
-- One ring for each stage kind in use, from the centre out: spec, report, build, review, merge. A ring is drawn in braille, in its kind's colour, dim. Its kind's name sits at 12 o'clock in that colour.
+- One ring for each stage of the repo's lifecycle, from the centre out, first stage to merge, whether or not a task is on it. Two stages of one kind (research and design) get two rings. A ring is drawn in braille, in its kind's colour, dim. Its stage's name sits at 12 o'clock in that colour. A ring with no waiting or running task is dimmer still, for both dots and name. A task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring.
 - The centre is `◉` alone. Queued tasks sit around it as `◌` and their ID.
 - A task is its mark and ID on its kind's ring: `▸ T4` in the stage's colour, `◆ T3` yellow, `■ T6` red. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
 - Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
