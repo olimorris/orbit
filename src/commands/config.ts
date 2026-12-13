@@ -1,17 +1,49 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import type { AgentKind } from "../acp/session.ts";
 import { autonomyOf } from "../config/autonomy.ts";
-import { isKind } from "../config/lifecycle.ts";
+import { isKind, type Stage } from "../config/lifecycle.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow } from "../config/workflow.ts";
+import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
-import { rolesOf, type Probe, type Role } from "./doctor.ts";
+import { rolesOf, type Role } from "./doctor.ts";
 
 /** One line of `ratchet config`: a value and where it came from. A row with no value is a heading for the indented rows after it. */
 export type Row = { label: string; value?: string; source?: string; indent?: boolean };
 export type Group = { title: string; rows: Row[] };
-export type ConfigReport = { ok: true; groups: Group[] } | { ok: false; error: string };
+/** One stage of the drawing: its name, who runs it and how it advances. A merge stage has no one and no advance. */
+export type DrawnStage = { name: string; kind: string; who: string[]; advance?: string };
+export type Drawn = { name?: string; isDefault: boolean; stages: DrawnStage[] };
+export type ConfigReport = { ok: true; groups: Group[]; drawing: Drawn[]; reading: string[] } | { ok: false; error: string };
+
+const who = (r: { agent: string; model?: string }) => (r.model ? `${r.agent}/${r.model}` : r.agent);
+const drawStage = (s: Stage): DrawnStage =>
+  s.kind === "merge" ? { name: s.name, kind: s.kind, who: [] }
+  : s.kind === "review" ? { name: s.name, kind: s.kind, who: s.reviewers.map(who), advance: s.advance ?? "approve" }
+  : { name: s.name, kind: s.kind, who: [who(s)], advance: s.advance ?? "approve" };
+
+/** The config in plain sentences, written by code from the resolved settings. */
+function readingOf(stages: Stage[], merge: MergeConfig, named?: string): string[] {
+  const out: string[] = [];
+  if (named) out.push(`This reads the default lifecycle, ${named}.`);
+  const spec = stages.find((s) => s.kind === "spec");
+  const adv = spec && spec.kind !== "merge" ? spec.advance ?? "approve" : "approve";
+  out.push(adv === "auto" ? "Specs go ahead without approval." : adv === "delegate" ? "The orchestrator may approve specs for you." : "You approve every spec.");
+  for (const s of stages) if (s.kind !== "merge" && s.checks.length) out.push(`${s.name} must pass these checks: ${s.checks.join(", ")}.`);
+  const review = stages.find((s) => s.kind === "review");
+  if (review?.kind === "review") out.push(`${review.reviewers.length} ${review.reviewers.length === 1 ? "reviewer judges" : "reviewers judge"} each task, in at most ${review.maxReviews} review ${review.maxReviews === 1 ? "round" : "rounds"}.`);
+  if (merge.problem) out.push("Merging is off, so you merge every PR.");
+  else if (merge.maxRisk === "none") out.push("You merge every PR.");
+  else {
+    const limits = [`its risk is ${merge.maxRisk} or lower`];
+    if (merge.protect.length) limits.push(`it touches none of ${merge.protect.join(", ")}`);
+    if (merge.maxLines !== undefined) limits.push(`it changes at most ${merge.maxLines} lines`);
+    if (merge.maxFiles !== undefined) limits.push(`it changes at most ${merge.maxFiles} files`);
+    limits.push(merge.required ? `${merge.required.length ? merge.required.join(", ") : "no checks"} pass${merge.required.length === 1 ? "es" : ""}` : "GitHub's required checks pass");
+    out.push(`A PR merges by itself only when ${limits.join(" and ")}. Any other PR waits for you.`);
+  }
+  return out;
+}
 
 const DEFAULT = "the default", REPO_WORKFLOW = ".ratchet/workflow.yaml", REPO_CONFIG = ".ratchet/config.json", MY_CONFIG = "~/.config/ratchet/config.json";
 
@@ -25,9 +57,9 @@ const show = (value: unknown): string =>
 
 /**
  * The settings Ratchet will use once the defaults, the autonomy level and both config files are merged, each with where it
- * came from. It reads files and probes each agent once for image support. It writes nothing.
+ * came from. It also draws the lifecycles and reads the config in plain sentences. It reads files and writes nothing.
  */
-export async function configReport(repo: string, probe?: Probe, home = homedir()): Promise<ConfigReport> {
+export async function configReport(repo: string, home = homedir()): Promise<ConfigReport> {
   try {
     const team = await readJson(join(repo, REPO_CONFIG), REPO_CONFIG);
     const mine = await readJson(join(home, ".config/ratchet/config.json"), MY_CONFIG);
@@ -50,11 +82,6 @@ export async function configReport(repo: string, probe?: Probe, home = homedir()
 
     // Roles. The agent comes from the role's own entry, else defaultAgent, else claude.
     const roles = rolesOf(w, settings).filter((r) => isAgent(r.ref.agent));
-    const images = new Map<AgentKind, string>();
-    for (const kind of new Set(roles.map((r) => r.ref.agent))) {
-      const got = probe ? await probe(kind).catch(() => undefined) : undefined;
-      images.set(kind, got && !Array.isArray(got) ? (got.images ? "takes pasted images" : "can't take pasted images") : "unknown");
-    }
     const node = (r: Role) => {
       let at = r.at ?? [];
       // A lifecycle: list holds the stages the flat settings came from.
@@ -79,7 +106,6 @@ export async function configReport(repo: string, probe?: Probe, home = homedir()
       };
       roleRows.push({ label: r.label });
       for (const field of ["agent", "model", "effort"] as const) roleRows.push({ label: field, value: r.ref[field] ?? "the agent's own", source: source(field), indent: true });
-      roleRows.push({ label: "images", value: images.get(r.ref.agent) ?? "unknown", source: "the agent", indent: true });
     }
 
     // Autonomy: the level, then each switch it sets.
@@ -148,8 +174,13 @@ export async function configReport(repo: string, probe?: Probe, home = homedir()
       row("shared", w.shared, y.shared !== undefined ? REPO_WORKFLOW : DEFAULT),
     );
 
+    const drawing: Drawn[] = w.lifecycles
+      ? Object.entries(w.lifecycles).map(([name, l]) => ({ name, isDefault: name === w.defaultLifecycle, stages: l.stages.map(drawStage) }))
+      : [{ isDefault: true, stages: w.lifecycle.map(drawStage) }];
     return {
       ok: true,
+      drawing,
+      reading: readingOf(w.lifecycle, w.merge, w.lifecycles ? w.defaultLifecycle : undefined),
       groups: [
         { title: "Roles", rows: roleRows },
         { title: "Autonomy", rows: autonomy },
@@ -165,10 +196,21 @@ export async function configReport(repo: string, probe?: Probe, home = homedir()
   }
 }
 
-/** Grouped rows, each value followed by where it came from. */
-export function formatConfig(groups: Group[], opts: { colour: boolean; repo: string }): string {
+/** The drawing, the plain reading, then grouped rows, each value followed by where it came from. */
+export function formatConfig(groups: Group[], opts: { colour: boolean; repo: string; drawing?: Drawn[]; reading?: string[] }): string {
   const c = (code: number, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
   const lines = [`${c(1, "Ratchet config")} ${c(2, opts.repo)}`];
+  for (const d of opts.drawing ?? []) {
+    const many = (opts.drawing?.length ?? 0) > 1;
+    lines.push("", `${c(1, d.name ? `Lifecycle ${d.name}` : "Lifecycle")}${many && d.isDefault ? c(2, " (default)") : ""}`);
+    const nameW = Math.max(...d.stages.map((x) => x.name.length)) + 2;
+    const whoW = Math.max(...d.stages.map((x) => (x.kind === "merge" ? "merge gate" : x.who.join(", ")).length)) + 2;
+    d.stages.forEach((x) => {
+      const who = x.kind === "merge" ? "merge gate" : x.who.join(", ");
+      lines.push(`  ${x.name.padEnd(nameW)}${who.padEnd(whoW)}${x.advance ? c(2, `advance: ${x.advance}`) : ""}`.trimEnd());
+    });
+  }
+  if (opts.reading?.length) lines.push("", c(1, "In plain words"), ...opts.reading.map((t) => `  ${t}`));
   for (const g of groups) {
     lines.push("", c(1, g.title));
     const pad = Math.max(...g.rows.map((r) => r.label.length + (r.indent ? 2 : 0))) + 2;

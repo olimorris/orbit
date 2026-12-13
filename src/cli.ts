@@ -84,12 +84,11 @@ if (cmd === "doctor") {
 
 if (cmd === "config") {
   const { configReport, formatConfig } = await import("./commands/config.ts");
-  const { probeAgent } = await import("./acp/session.ts");
-  const r = await configReport(process.cwd(), (agent) => probeAgent(agent, process.cwd()));
+  const r = await configReport(process.cwd());
   if (!r.ok) { console.error(r.error); process.exit(1); }
   const home = process.env.HOME ?? "";
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
-  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo }));
+  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, drawing: r.drawing, reading: r.reading }));
   process.exit(0);
 }
 

@@ -247,7 +247,7 @@ test("config prints a sample commit message, and doctor names a bad commits: lin
   const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
-  const shown = await configReport(dir, undefined, join(dir, "home"));
+  const shown = await configReport(dir, join(dir, "home"));
   expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".ratchet/workflow.yaml" });
   await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{oops}'\n");
   const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
