@@ -59,7 +59,7 @@ Claude and Codex are the only agents. If any role or `defaultAgent` names anothe
 
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
 
-`orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `ratchet config` says which it is.
+`orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `ratchet config --verbose` says which it is.
 
 `checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Ratchet runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.
 
@@ -67,7 +67,7 @@ Workers run the checks with Ratchet's `run_checks` tool, so those runs use the s
 
 `checks.minutes` is how long each check gets, counted from when it starts, not while it waits for a slot. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads.
 
-`keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` warns. `ratchet config` shows whether it's on.
+`keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` warns. `ratchet config --verbose` shows whether it's on.
 
 `roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet adds each new task's line to it, under the section the orchestrator names or `## Tasks`. A recreated task takes the old task's line. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file.
 
@@ -111,7 +111,7 @@ A switch you write in `workflow.yaml` or `config.json` wins over the level, even
 
 `delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. Each call shows as `Decided for you` in the thread, the chat and `ratchet summary`.
 
-A value that isn't one of the three, in either file, stops Ratchet launching, and `ratchet doctor` says which file holds it. `ratchet config` shows the level you're on.
+A value that isn't one of the three, in either file, stops Ratchet launching, and `ratchet doctor` says which file holds it. `ratchet config --verbose` shows the level you're on.
 
 ## `workflow.yaml`
 

@@ -28,7 +28,7 @@ Usage:
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
                      --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
   ratchet doctor     Check git, gh, the agents' logins and the config. Prints only what's wrong (--all lists every check)
-  ratchet config     Print the settings Ratchet will use, and where each came from
+  ratchet config     Draw the lifecycle and say what it means (--verbose adds every setting and where it came from)
   ratchet halt       Stop the run and turn merging off. --lift turns it back on
   ratchet budget reset
                      Count the run budget (budget.run) from now. Keeps the token history
@@ -88,7 +88,7 @@ if (cmd === "config") {
   if (!r.ok) { console.error(r.error); process.exit(1); }
   const home = process.env.HOME ?? "";
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
-  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, drawing: r.drawing, reading: r.reading }));
+  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, drawing: r.drawing, reading: r.reading, width: process.stdout.isTTY ? process.stdout.columns || 80 : 80, verbose: rest.includes("--verbose") }));
   process.exit(0);
 }
 

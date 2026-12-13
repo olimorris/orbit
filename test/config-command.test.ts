@@ -34,7 +34,7 @@ async function groups(files: Parameters<typeof setup>[0] = {}) {
 test("config prints the six groups, each value with its source", async () => {
   const { r } = await groups();
   expect(r.groups.map((g: Group) => g.title)).toEqual(["Roles", "Autonomy", "Lifecycles", "Merge policy", "Commit format", "Other settings"]);
-  const out = formatConfig(r.groups, { colour: false, repo: "~/x" });
+  const out = formatConfig(r.groups, { colour: false, repo: "~/x", verbose: true });
   expect(out).toContain("Ratchet config ~/x");
   expect(out).not.toContain("—");
   for (const g of r.groups) for (const row of g.rows) if (row.value !== undefined) expect(row.source).toBeTruthy();
@@ -149,24 +149,50 @@ test("ratchet help lists config and doctor --all", async () => {
   const out = await new Response(run.stdout).text();
   expect(out).toContain("ratchet config");
   expect(out).toContain("--all");
+  expect(out).toContain("--verbose");
 });
 
-async function text(files: Parameters<typeof setup>[0] = {}, colour = false) {
+async function text(files: Parameters<typeof setup>[0] = {}, colour = false, more: { width?: number; verbose?: boolean } = {}) {
   const { r } = await groups(files);
   if (!r.ok) throw new Error("config did not load");
-  return formatConfig(r.groups, { colour, repo: "~/x", drawing: r.drawing, reading: r.reading });
+  return formatConfig(r.groups, { colour, repo: "~/x", drawing: r.drawing, reading: r.reading, ...more });
 }
 
-test("config draws every stage of the default lifecycle before the Roles table", async () => {
-  const out = await text({ workflow: "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n" });
-  const draw = out.slice(out.indexOf("Lifecycle"), out.indexOf("Roles"));
-  expect(draw).toContain("spec");
-  expect(draw).toMatch(/build\s+codex\/gpt-x\s+advance: auto/);
-  expect(draw).toMatch(/review\s+claude, claude/);
-  expect(draw).toMatch(/merge\s+merge gate/);
-  expect(draw.indexOf("spec")).toBeLessThan(draw.indexOf("build"));
-  expect(draw.indexOf("build")).toBeLessThan(draw.indexOf("review"));
-  expect(draw.indexOf("review")).toBeLessThan(draw.indexOf("merge"));
+test("config draws the default lifecycle as boxes joined by arrows, and no tables", async () => {
+  const out = await text({ workflow: "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n    checks: [lint, unit]\n" });
+  expect(out).toMatch(/│ spec\s+│ → │ build\s+│ → │ review\s+│ → │ merge\s+│/);
+  expect(out).toContain("┌");
+  expect(out).toContain("codex/gpt-x");
+  for (const t of ["Roles", "Autonomy", "Lifecycles", "Merge policy", "Commit format", "Other settings"]) expect(out).not.toContain(t);
+  expect(out.indexOf("spec")).toBeLessThan(out.indexOf("In plain words"));
+});
+
+test("each box says who runs it, what passes it and who moves it on", async () => {
+  const out = await text({ workflow: "lifecycle:\n  - kind: spec\n    advance: delegate\n  - kind: build\n    checks: [a, b, c]\n    advance: auto\n  - kind: review\n    maxReviews: 4\n    advance: approve\n    reviewers: [{}, {}]\n  - kind: merge\n    maxRisk: low\n" }, false, { width: 200 });
+  for (const t of ["claude", "auto", "3 checks", "orchestrator decides", "2 reviewers", "up to 4 reviews", "you approve", "merge gate", "auto or you"]) expect(out).toContain(t);
+  expect(await text()).toContain("you merge");
+  expect(await text({ workflow: "merge: 5\n" })).toContain("you merge");
+});
+
+test("the fix loop runs from each review back to the nearest build", async () => {
+  const out = await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: review\n  - kind: merge\n" });
+  const rows = out.split("\n");
+  const loop = rows.find((l) => l.includes("failed reviews") && l.includes("↑") && l.includes("┘"))!;
+  expect(loop).toBeTruthy();
+  const name = rows.find((l) => l.includes("│ build"))!;
+  expect(loop.indexOf("↑")).toBeGreaterThan(name.indexOf("build") - 8);
+  expect(loop.indexOf("↑")).toBeLessThan(name.indexOf("review"));
+  const stacked = await text({}, false, { width: 30 });
+  expect(stacked).toContain("↑ failed reviews go back to build");
+});
+
+test("a lifecycle too wide for the terminal stacks, joined by down arrows", async () => {
+  const wide = await text({}, false, { width: 200 });
+  expect(wide).not.toContain("↓");
+  const out = await text({}, false, { width: 40 });
+  expect(out.split("\n").filter((l) => l.includes("↓")).length).toBe(3);
+  expect(out).not.toContain(" → ");
+  for (const l of out.split("In plain words")[0]!.split("\n")) expect([...l].length).toBeLessThanOrEqual(40);
 });
 
 const named = `defaultLifecycle: fix
@@ -191,6 +217,9 @@ test("config draws each named lifecycle and marks the default", async () => {
   const out = await text({ workflow: named });
   expect(out).toContain("Lifecycle fix (default)");
   expect(out).toMatch(/Lifecycle big\n/);
+  expect(out).not.toMatch(/Lifecycle big.*default/);
+  const one = await text({ workflow: "defaultLifecycle: fix\nlifecycles:\n  fix:\n    when: x\n    stages: [{ kind: spec }, { kind: build }, { kind: merge }]\n" });
+  expect(one).toContain("Lifecycle fix (default)");
   expect(out).toContain("default lifecycle, fix");
 });
 
@@ -198,9 +227,13 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   const w = (adv: string) => `lifecycle:\n  - kind: spec\n    advance: ${adv}\n  - kind: build\n    checks: [lint, unit]\n  - kind: review\n    maxReviews: 4\n    reviewers: [{}, {}, {}]\n  - kind: merge\n    maxRisk: low\n    protect: [src/auth/**]\n    maxLines: 200\n`;
   const approve = await text({ workflow: w("approve") });
   expect(approve).toContain("You approve every spec.");
-  expect(approve).toContain("build must pass these checks: lint, unit.");
+  expect(approve).toContain("build must pass 2 checks.");
   expect(approve).toContain("3 reviewers judge each task, in at most 4 review rounds.");
-  expect(approve).toContain("merges by itself only when its risk is low or lower and it touches none of src/auth/** and it changes at most 200 lines");
+  expect(approve).toContain("merges by itself when its risk is low or lower and it changes at most 200 lines");
+  expect(approve).toContain("PRs that touch 1 protected path wait for you.");
+  expect(approve).not.toContain("src/auth");
+  expect(approve.trimEnd().split("\n").at(-1)).toContain("ratchet config --verbose");
+  expect(await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: low\n    required: []\n" })).toContain("with no checks required");
   expect(await text({ workflow: w("delegate") })).toContain("The orchestrator may approve specs for you.");
   expect(await text({ workflow: w("auto") })).toContain("Specs go ahead without approval.");
   expect(await text()).toContain("You merge every PR.");
@@ -212,5 +245,30 @@ test("config text is the same each time, and plain without colour", async () => 
   expect(a).toBe(b);
   expect(a).not.toMatch(/\x1b/);
   expect(a).not.toContain("—");
-  expect((await text({ workflow: named }, true)).replace(/\x1b\[\d+m/g, "")).toBe(a);
+  expect((await text({ workflow: named }, true)).replace(/\x1b\[[\d;]+m/g, "")).toBe(a);
+  expect(await text({ workflow: named }, true)).toMatch(/\x1b\[1;38;5;4mspec/);
+});
+
+test("--verbose adds the six groups after the diagram and reading", async () => {
+  const out = await text({}, false, { verbose: true });
+  expect(out.indexOf("In plain words")).toBeLessThan(out.indexOf("Roles"));
+  for (const t of ["Roles", "Autonomy", "Lifecycles", "Merge policy", "Commit format", "Other settings", "the default"]) expect(out).toContain(t);
+  expect(out).toContain("┌");
+});
+
+test("the CLI draws without colour or a TTY, and --verbose adds the tables", async () => {
+  const dir = await setup();
+  try {
+    const go = async (...a: string[]) => {
+      const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "config", ...a], { cwd: dir, env: { ...process.env, HOME: join(dir, "home") }, stdout: "pipe" });
+      return new Response(run.stdout).text();
+    };
+    const plain = await go();
+    expect(plain).not.toMatch(/\x1b/);
+    expect(plain).toContain("→");
+    expect(plain).not.toContain("Roles");
+    expect(await go("--verbose")).toContain("Roles");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
