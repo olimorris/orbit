@@ -16,6 +16,58 @@ Goal: two users asking for the same thing get the same kind of result, and the s
 - **T84 - Say "merged without a review" when no reviewer ran.** Ratchet's notes say "passed review" from the merge and PR-open paths even with no verdicts. Also add the review-cap hold reason to README.md.
 - Tasks from T83's list, once the user picks.
 
+## Sealed runs
+
+Goal: the OS holds every agent to its task, not its prompt or its own hooks. One policy, compiled from the spec, is enforced the same way on every agent. This changes how ADR 0005 is enforced, so it needs an ADR first.
+
+- **Spawn every agent inside Anthropic's sandbox runtime (`srt`).** Wrap the spawn in `src/acp/session.ts` with the `srt` CLI, not its Node library. Compile each role's policy from the task. The worker writes only its owned paths and temp. Every other role is read-only. `.ratchet/`, `.git` internals and Ratchet's socket are always denied. Allow the `submit_*` MCP port explicitly. Turn the agents' own sandboxes off inside it, because nested sandboxes break. `ratchet doctor` checks that `srt`, and bubblewrap on Linux, are installed.
+- **Per-role network allowlists.** Use `srt`'s proxy. Every role reaches its model API. Only builders reach package registries. Reviewers reach nothing else.
+- **Report sandbox violations.** Read the macOS sandbox log. On Linux, detect EPERM, because bubblewrap reports nothing. Log each violation and show it in the task's thread.
+- **Let Gemini run roles.** Its guard is `none` because no hook or mode has been verified. The sandbox replaces that. The Claude hook stays, as early feedback.
+- **Hold limits in the supervisor.** Budgets, rounds, the merge policy, owned paths and autonomy are read once, when a run starts. Changing one mid-run takes a command the user confirms.
+- **Halt on tampering.** Hash the config after every turn, and read back each agent's config options. Any change halts the run and puts a card in Needs you.
+- **Hash-chain `log.jsonl`.** Each entry carries the hash of the one before.
+- **Quiet before hand-in.** Refuse `submit_*`, and don't start checks, while the ACP v2 `background` list shows anything running.
+- **Demo.** A worker tries to edit an unowned file with a script, `sed`, a symlink and a subagent. Every attempt fails and is logged. Then it tries to raise its own budget, and the run halts.
+
+## Proven changes
+
+Goal: code proves each change does what the spec asked. Agent-written tests are often weak, so running them isn't enough.
+
+- **Acceptance contract.** The spec agent gives each criterion a stable ID and a check: a test, a property test or a command. Ratchet locks and hashes the contract before build. A criterion no code can check is `manual` and needs the user's approval. It never passes silently.
+- **Contract tests sit outside the worker's owned paths.** The spec agent or a test role writes them, so the worker can't bend a test to pass.
+- **Red-green proof.** Run each new or changed test on the base commit, with only the test diff applied. It must fail there and pass on the branch. Tell a real red (a missing symbol, a failed assertion) from a broken one (a syntax or collection error, a timeout). Run each side 3 times to catch flakes.
+- **Refactor exemption.** A spec marked `behaviourChange: false` needs no red test, only that existing tests still pass. The exemption is logged.
+- **Merge gate.** Every criterion maps to a check that passed and, where it applies, was red on base.
+
+## Receipts
+
+Goal: every merge decision comes with a record anyone can check. Ratchet's code writes it. No model reports it.
+
+- **Reviewer independence.** Reviewers run read-only. They see the spec, contract, diff and check results, never the worker's transcript. A different agent or model is a setting, measured, not promised: cross-model review can do worse.
+- **Signed receipts.** Each PR gets an in-toto statement in a DSSE envelope. It holds the spec and contract hashes, each stage's agent version and model, the sandbox policy hash, the MCP servers, each check with its exit code, the red-green results, the verdicts, the merge policy and decision, and the log's last hash. Use Ratchet's own predicate until an in-toto one settles.
+- **`ratchet verify`.** Re-runs the contract in the sandbox. A receipt then says what passed when Ratchet ran it, and whether it still passes.
+- **Merge policy as code.** Compile the YAML merge policy to Rego, run over a JSON input of the diff, checks and verdicts. Risk comes only from signals code measures: protected paths, dependency changes, migrations, size and churn.
+
+## Benchmark
+
+Goal: show what Ratchet costs per change you'd keep, against plain Claude Code and Codex.
+
+- **Task set.** 30 to 50 recent merged PRs from this repo and CodeCompanion. Reset to the parent commit and give the task as one line. Hold back the PR's tests as the hidden check.
+- **Arms.** Plain Claude Code, plain Codex and Ratchet's default lifecycle. Then ablations: no review, no spec, a Sonnet worker.
+- **Fair setup.** Every arm gets the same models, effort, AGENTS.md, repo state and budget cap. Baselines get the one-line task, not Ratchet's spec. Run baselines through Ratchet's ACP layer as a single build stage, so one meter counts every arm. Check it once against the native CLIs.
+- **Metrics.** Resolved rate, regressions, out-of-bounds edits, human interventions and their time, wall clock, review rounds and tokens by stage. Price cache reads apart, from a pinned price table. The headline is dollars per resolved task, and per resolved task with no human touch.
+- **Repeats.** Run each task 3 times per arm. Compare arms task by task, with confidence intervals.
+- **Score at the PR.** Live runs can't merge without GitHub, so score the branch head where the PR would open.
+
+## Later
+
+- **Diff-scoped mutation testing.** Stryker for TS and JS first. Advisory before it gates. Zero mutants on a non-empty source diff fails. Gate only above a minimum mutant count.
+- **Best-of-N builds.** N fresh sessions in N worktrees from one locked spec, with code picking the winner. Don't use `session/fork`: it's still unstable.
+- **Cancel one tool call.** Use ACP v2 `tool_call/cancel` where an agent advertises it. It's a kill switch on top of the sandbox, never instead of it.
+- **Supply-chain checks.** A new dependency needs an allowlist entry. A lockfile must rebuild from its manifest. Scan for secrets and licences. Results go in the receipt.
+- **Not planned.** ACP permission prompts as a gate, since agents choose when to ask. ACP proxy chains, since Ratchet already sees every message.
+
 ## Backlog
 
 - **Low-severity audit items.** Windows (`sh`), image paste off macOS, `serve` socket path length, the `overrule` example name.
