@@ -18,7 +18,9 @@ One screen shows the whole run, in your terminal's colours.
 | `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
 | `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
-| `ctrl+d` / `ctrl+u` | Scroll the thread half a page |
+| `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. In the chat's input only while it's empty |
+| `PgDn` / `PgUp` | Scroll the chat a full page, even with text in the input |
+| `End` | Jump to the latest message in the chat, while the input is empty. New messages follow again |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks and from the rail. On Orbit it goes back to the tab you came from |
