@@ -383,7 +383,8 @@ test("a queued task is in the list, then on its ring once it starts, with no lis
 });
 
 test("j and k onto a queued task bands its list row and shows its card", async () => {
-  const { model, press, frame } = await start(loadDemo, 130, 36);
+  const ctx = await start(loadDemo, 130, 36);
+  const { model, press, frame } = ctx;
   model.toggleScreen();
   await press("l");
   const queued = model.taskGroups().queued;
@@ -395,9 +396,12 @@ test("j and k onto a queued task bands its list row and shows its card", async (
   // The card: ID and title at the left, and the list row on the right.
   expect(rows.some((l) => l.startsWith(" " + target.id + "  "))).toBe(true);
   expect(rows.some((l) => l.includes("Queued"))).toBe(true);
-  // The band is on the list row (the frame test below checks the colour).
-  const rowsOf = frameOf(groups({ queued: [target] }), { selected: target.id, ...WIDE });
-  expect(rowsOf.flat().some((r) => r.bg && r.text.includes(target.id))).toBe(true);
+  // The band is on the live frame's list row: a run with a background holding the ID, on the "Queued" side of the screen.
+  const { t } = ctx;
+  const col = rows.find((l) => l.includes("Queued"))!.indexOf("Queued");
+  const banded = t.captureSpans().lines.some((l) => l.spans.some((x) => x.bg.a > 0 && x.bg.equals(RGBA.fromHex(colour.band ?? colour.faint)) && x.text.includes(target.id)));
+  expect(banded).toBe(true);
+  expect(col).toBeGreaterThan(60);
 });
 
 test("the heavy demo at 130x36 shows every waiting and running task's mark and ID whole", () => {

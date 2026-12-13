@@ -373,8 +373,8 @@ for (const width of [100, 130, 170]) {
     const rows = (s: string) => s.split("\n").filter((l) => /^ ?\S T\d+/.test(l)).length;
     expect(rail).toMatch(/\+ 1 more T30/);
     expect(rows(between(/Running {2}7.*\n/, /\+ 1 more T30/))).toBe(6);
-    expect(rail).toMatch(/Queued {2}4/);
-    expect(rows(between(/Queued {2}4.*\n/, /\+ 2 more T31 T32/))).toBe(2);
+    expect(rail).toMatch(/Queued {2}36/);
+    expect(rows(between(/Queued {2}36.*\n/, /\+ 34 more T31 T32/))).toBe(2);
     // Every row has its title on line 2. T8's prefix is on its ID line.
     expect(rail).toMatch(/T8 +Lifecycles 5 +\S+\s*\n\s*Rework the/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
