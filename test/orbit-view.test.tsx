@@ -198,3 +198,16 @@ test("the demos have tasks on several rings and one in every state", () => {
     expect(new Set([...g.waiting, ...g.running].map(ringKind)).size).toBeGreaterThanOrEqual(3);
   }
 });
+
+test("every queued task is drawn near the centre, or counted in ◌ +N, even past the slots and on a crowded ring", () => {
+  const queued = (n: number) => Array.from({ length: n }, (_, i) => task("Q" + (i + 1), { status: "queued", stage: "spec" }));
+  const crowd = Array.from({ length: 6 }, (_, i) => task("S" + i, { stage: "spec", stepAt: 1_000_000 - 60_000 * (i + 1) }));
+  const four = text(frameOf(groups({ running: crowd, queued: queued(4) })));
+  for (const id of ["Q1", "Q2", "Q3", "Q4"]) expect(four).toContain("◌ " + id);
+  const six = frameOf(groups({ running: crowd, queued: queued(6) }), { selected: "Q6" });
+  const f = text(six);
+  for (const id of ["Q1", "Q2", "Q3"]) expect(f).toContain("◌ " + id);
+  expect(f).toContain("◌ +3");
+  // Q6 is in the "+3", and the band sits on it.
+  expect(six.flat().some((r) => r.bg && r.text.includes("+3"))).toBe(true);
+});

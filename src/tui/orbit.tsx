@@ -128,16 +128,20 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
   const free = (row: number, col: number, width: number) => Array.from({ length: width }, (_, i) => grid[row]?.[col + i]).every((c) => c && (c.ch === " " || (c.ch >= "\u2800" && c.ch <= "\u28ff")));
   const modelAt = centre.col - Math.floor(modelWidth / 2);
   if (free(centre.row + 1, modelAt, modelWidth)) write(centre.row + 1, modelAt, model, { fg: colour.dim });
-  const slots = [...QUEUED_SLOTS];
-  for (const t of groups.queued) {
-    const width = t.id.length + 2;
-    const at = slots.findIndex(([r, c]) => free(centre.row + r, centre.col + c, width));
-    if (at < 0) continue;
-    const [r, c] = slots.splice(at, 1)[0]!;
-    write(centre.row + r, centre.col + c, statusMark(t) + " ", { fg: colour.dim });
-    write(centre.row + r, centre.col + c + 2, t.id, { fg: colour.dim, bold: true });
-    select(statusMark(t) + " " + t.id, centre.row + r, centre.col + c, t.id);
-  }
+  // Every queued task is drawn, over whatever a crowded ring put there. Past the slots, the last one reads "◌ +N".
+  const queued = groups.queued;
+  const fitsAll = queued.length <= QUEUED_SLOTS.length;
+  const shown = fitsAll ? queued : queued.slice(0, QUEUED_SLOTS.length - 1);
+  const rest = queued.slice(shown.length);
+  const draw = (slot: [number, number], mark: string, id: string, selectedId: boolean) => {
+    const row = centre.row + slot[0], col = centre.col + slot[1];
+    clear(row, col, col + id.length + 2);
+    write(row, col, mark + " ", { fg: colour.dim });
+    write(row, col + 2, id, { fg: colour.dim, bold: true });
+    if (selectedId) select(mark + " " + id, row, col, input.selected ?? "");
+  };
+  shown.forEach((t, i) => draw(QUEUED_SLOTS[i]!, statusMark(t), t.id, t.id === input.selected));
+  if (rest.length) draw(QUEUED_SLOTS[shown.length]!, "◌", "+" + (rest.length), rest.some((t) => t.id === input.selected));
 
   // Done tasks drift out past the outer ring on a short spiral, then fade.
   const outer = rings[rings.length - 1] ?? ringsFor(size, ["merge"])[0]!;
