@@ -59,8 +59,8 @@ export type ChatItem =
 export type SavedChat = { items: ChatItem[]; turn: number };
 
 /** Chat is where you talk to the orchestrator. Tasks holds every task's thread, where you answer what's waiting on you. */
-export type Screen = "chat" | "tasks";
-/** Where keys go on the chat screen: the input, or the rail beside it. */
+export type Screen = "chat" | "tasks" | "orbit";
+/** Where keys go on the chat screen: the input, or the rail beside it. On the Orbit tab, the input or the orbit. */
 export type Focus = "input" | "rail";
 
 export type State = {
@@ -113,8 +113,8 @@ export type State = {
   breakdown: boolean;
   /** The latest review in full, in place of the thread. */
   reviewing: boolean;
-  /** The orbit, in place of the main pane. Not saved. */
-  orbit: boolean;
+  /** The tab the Orbit tab opened from, which l goes back to. Not saved. */
+  orbitFrom: Screen;
   /** The ID of the open message whose long lead shows in full (x). Another message starts folded. Not saved. */
   leadOpen?: string;
   /** The repo's lifecycles:, set at launch. Unset in a repo without them. */
@@ -180,7 +180,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, orbit: false, picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Waiting on you, oldest first. */
@@ -214,7 +214,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); set("reviewing", false); set("orbit", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => { set("breakdown", false); set("reviewing", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -265,6 +265,26 @@ export function createModel(init: Partial<State> = {}) {
   };
   const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text, at: Date.now() }]); touched(); };
 
+  const openOrbit = () => {
+    if (state.screen === "orbit") return;
+    leave();
+    set("orbitFrom", state.screen);
+    set("screen", "orbit");
+    set("focus", "rail");
+    set("replying", false);
+  };
+  const toChat = () => { leave(); set("screen", "chat"); set("focus", "input"); };
+  /** Tasks opens reading, on the task waiting longest, so a and r work at once. */
+  const toTasks = (list: boolean) => {
+    // The thread you had open stays, even if its task is folded away.
+    const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
+    set("thread", first ?? null);
+    set("screen", "tasks");
+    set("replying", false);
+    // In a narrow terminal Tasks opens on the list, so no thread is being read yet.
+    set("listed", list);
+    if (list) { if (first) set("selectedTask", first); } else enter();
+  };
   return {
     state,
     waiting,
@@ -290,20 +310,29 @@ export function createModel(init: Partial<State> = {}) {
     loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
     onThread(fn: (taskId: string, e: ThreadEvent) => void) { persist = fn; },
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
-    typing() { return state.screen === "chat" ? state.focus === "input" : state.replying; },
+    typing() { return state.screen === "tasks" ? state.replying : state.focus === "input"; },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("orbit", false); set("picking", null); } },
+    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("picking", null); } },
     setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); set("orbit", false); },
+    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); },
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
-    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); set("orbit", false); },
+    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); },
     /** x: the open message's long lead in full, and folded again. */
     toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
-    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); set("orbit", false); },
+    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); },
     /** l: the whole run as rings, in place of the main pane, and back. */
-    toggleOrbit() { set("orbit", !state.orbit); set("breakdown", false); set("reviewing", false); set("picking", null); },
+    /** l: the Orbit tab, with the orbit keys. It remembers the tab it came from. */
+    openOrbit,
+    /** l on the Orbit tab: back to the tab you came from. */
+    closeOrbit() {
+      if (state.screen !== "orbit") return;
+      const back = state.orbitFrom === "orbit" ? "chat" : state.orbitFrom;
+      set("screen", back);
+      set("focus", "input");
+      if (back === "tasks" && !state.listed) enter();
+    },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
@@ -398,7 +427,6 @@ export function createModel(init: Partial<State> = {}) {
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
       if (!same) { leave(); set("leadOpen", undefined); }
-      set("orbit", false);
       set("listed", false);
       set("thread", id);
       set("screen", "tasks");
@@ -414,19 +442,18 @@ export function createModel(init: Partial<State> = {}) {
     setQuiet(quiet: boolean) { set("quiet", quiet); },
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
-    /** Tab: between the chat and the Tasks tab. Tasks opens reading, on the task waiting longest, so a and r work at once. */
+    /** Tab: Chat, Tasks, Orbit and round. Tasks opens reading, on the task waiting longest, so a and r work at once. */
     toggleScreen(list = false) {
-      set("orbit", false);
-      if (state.screen === "chat") {
-        // The thread you had open stays, even if its task is folded away.
-        const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
-        set("thread", first ?? null);
-        set("screen", "tasks");
-        set("replying", false);
-        // In a narrow terminal Tasks opens on the list, so no thread is being read yet.
-        set("listed", list);
-        if (list) { if (first) set("selectedTask", first); } else enter();
-      } else { leave(); set("screen", "chat"); set("focus", "input"); }
+      if (state.screen === "tasks") openOrbit();
+      else if (state.screen === "orbit") toChat();
+      else toTasks(list);
+    },
+    /** A click on a tab. */
+    openTab(to: Screen, list = false) {
+      if (state.screen === to) return;
+      if (to === "orbit") openOrbit();
+      else if (to === "chat") toChat();
+      else { if (state.screen === "orbit") toChat(); toTasks(list); }
     },
     /** j and k: to the next or previous task in the list. From a folded task, k goes to the last in view and j to the first. */
     moveTask(dir: 1 | -1) {
@@ -560,7 +587,7 @@ export function createModel(init: Partial<State> = {}) {
         if (f.length > 500) f.splice(0, f.length - 500);
       }));
     },
-    setFocus(focus: Focus) { set("focus", focus); if (focus === "input") set("orbit", false); },
+    setFocus(focus: Focus) { set("focus", focus); },
     /** Picks a task in the rail by its ID, as a click does. */
     selectTask(id: string) { set("selectedTask", id); },
   };

@@ -1,81 +1,105 @@
 import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
+import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
+import { colour } from "../src/tui/theme.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
 
 const BRAILLE_RUN = new RegExp("[\\u2800-\\u28ff]");
 
-async function start(load: (m: ReturnType<typeof createModel>) => void, width: number, height: number) {
+async function start(load: (m: ReturnType<typeof createModel>) => void, width: number, height: number, onSubmit: (text: string) => void = () => {}) {
   const model = createModel({ planning: false });
   load(model);
-  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width, height });
+  const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={onSubmit} onQuit={() => {}} />, { width, height });
   open.push(t);
   await t.renderOnce();
-  const press = async (key: string) => { t.mockInput.pressKey(key); await Bun.sleep(10); await t.renderOnce(); await Bun.sleep(10); await t.renderOnce(); };
+  const press = async (key: string) => { if (key === "tab") t.mockInput.pressTab(); else if (key === "escape") t.mockInput.pressEscape(); else t.mockInput.pressKey(key); await Bun.sleep(10); await t.renderOnce(); await Bun.sleep(10); await t.renderOnce(); };
   return { t, model, press, frame: () => t.captureCharFrame() };
 }
 
-test("l opens the orbit on the Tasks tab and esc closes it, with the header, rail and input in place", async () => {
+test("tab cycles Chat, Tasks, Orbit and back, and a click on the Orbit tab opens it", async () => {
+  const { t, model, press, frame } = await start(loadDemo, 130, 36);
+  expect(frame().split("\n")[0]).toMatch(/Chat +Tasks.* +Orbit/);
+  await press("tab");
+  expect(model.state.screen).toBe("tasks");
+  await press("tab");
+  expect(model.state.screen).toBe("orbit");
+  await press("tab");
+  expect(model.state.screen).toBe("chat");
+  const header = frame().split("\n")[0]!;
+  await t.mockMouse.click(header.indexOf("Orbit") + 1, 0);
+  await Bun.sleep(10);
+  await t.renderOnce();
+  expect(model.state.screen).toBe("orbit");
+  await t.mockMouse.click(header.indexOf("Chat") + 1, 0);
+  await Bun.sleep(10);
+  await t.renderOnce();
+  expect(model.state.screen).toBe("chat");
+});
+
+test("the Orbit tab fills the window: no rail, no strip, the header and the input stay, and the centre is only ◉", async () => {
   const { model, press, frame } = await start(loadDemo, 130, 36);
   model.toggleScreen();
   await press("l");
-  expect(model.state.orbit).toBe(true);
+  expect(model.state.screen).toBe("orbit");
   const f = frame();
-  expect(f).toMatch(/Chat +Tasks/);
+  expect(f).toMatch(/Chat +Tasks.* +Orbit/);
   expect(f).toContain("◉");
-  expect(f).toContain("claude (opus)");
+  expect(f).not.toContain("claude (opus)\n");
+  expect(f.split("\n").slice(1, 33).join("\n")).not.toContain("claude (opus)");
+  expect(f).not.toContain("│");
+  expect(f).toContain("Message the orchestrator");
   for (const kind of ["spec", "report", "build", "review"]) expect(f).toContain(kind);
   expect(f).toMatch(/◌ T8/);
   expect(f).toMatch(/▸ T4/);
   expect(f).toMatch(/◆ T3/);
   expect(f).toMatch(/■ T6/);
   expect(f).toMatch(/✓ T1/);
-  expect(f).toContain("Needs you");
-  expect(f).toMatch(/reply to/);
   expect(f).toMatch(/▸ \d working · ◆ 1 needs you · ■ 1 blocked/);
-  await press("escape");
-  expect(model.state.orbit).toBe(false);
-  expect(frame()).not.toContain("◉");
 });
 
-test("l opens it from the rail on the chat, and the input types an l", async () => {
+test("l goes to Orbit from Chat's rail and Tasks, and back to where you came from; esc goes to Chat", async () => {
   const { model, press } = await start(loadDemo, 130, 36);
   await press("l");
-  expect(model.state.orbit).toBe(false);
+  expect(model.state.screen).toBe("chat");
   model.setFocus("rail");
   await press("l");
-  expect(model.state.orbit).toBe(true);
+  expect(model.state.screen).toBe("orbit");
   await press("l");
-  expect(model.state.orbit).toBe(false);
+  expect(model.state.screen).toBe("chat");
+  model.toggleScreen();
+  await press("l");
+  expect(model.state.screen).toBe("orbit");
+  await press("l");
+  expect(model.state.screen).toBe("tasks");
+  await press("l");
+  await press("escape");
+  expect(model.state.screen).toBe("chat");
 });
 
-test("the cost view, the review view and a reply close it", async () => {
+test("the cost view and the review view open the selected task's thread", async () => {
   const { model, press } = await start(loadDemo, 130, 36);
   model.openThread("T3");
   await press("l");
-  expect(model.state.orbit).toBe(true);
+  expect(model.state.screen).toBe("orbit");
   await press("c");
-  expect(model.state.orbit).toBe(false);
+  expect(model.state.screen).toBe("tasks");
   expect(model.state.breakdown).toBe(true);
   await press("c");
   await press("l");
   await press("o");
-  expect(model.state.orbit).toBe(false);
+  expect(model.state.screen).toBe("tasks");
   expect(model.state.reviewing).toBe(true);
-  await press("o");
-  await press("l");
-  model.setReplying(true);
-  expect(model.state.orbit).toBe(false);
 });
 
-test("j and k walk the rail's order, the bottom line follows and enter opens the thread", async () => {
+test("j and k walk the rail's order, the card follows and enter opens the thread", async () => {
   const { t, model, press, frame } = await start(loadDemo, 130, 36);
   model.toggleScreen();
   await press("l");
@@ -86,30 +110,72 @@ test("j and k walk the rail's order, the bottom line follows and enter opens the
   await press("j");
   await press("k");
   expect(model.state.selectedTask).toBe(order[1]!.id);
-  // T4 is building: its line says stage, step and time.
+  // T4 is working in build: the card has its ID and title, then stage, step and time, and no need line.
   model.selectTask("T4");
-  await press("k");
   await press("j");
+  await press("k");
   expect(model.state.selectedTask).toBe("T4");
-  expect(frame()).toMatch(/T4 {2}build · build · \d+m|T4 {2}build · \d+m/);
+  const rows = frame().split("\n");
+  const at = rows.findIndex((l) => /^ T4 {2}\S/.test(l));
+  expect(at).toBeGreaterThan(0);
+  expect(rows[at]).toContain(model.state.tasks.find((x) => x.id === "T4")!.title);
+  expect(rows[at + 1]).toMatch(/^ build( · \w[\w-]*)? · \d+m/);
+  expect(rows[at + 2]!.trim()).toBe("");
+  expect(rows[at + 3]).toMatch(/^ ▸ \d working/);
   t.mockInput.pressEnter();
   await Bun.sleep(10);
   await t.renderOnce();
-  expect(model.state.orbit).toBe(false);
+  expect(model.state.screen).toBe("tasks");
   expect(model.state.thread).toBe("T4");
 });
 
-test("the orbit opens on the thread you had open", async () => {
-  const { model, press } = await start(loadDemo, 130, 36);
-  model.openThread("T4");
+test("the card of a ◆ task says what it needs, in the ask's colour", async () => {
+  const { t, model, press, frame } = await start(loadDemo, 130, 36);
+  model.toggleScreen();
   await press("l");
-  expect(model.state.selectedTask).toBe("T4");
+  model.selectTask("T3");
+  await press("j");
+  await press("k");
+  expect(model.state.selectedTask).toBe("T3");
+  const rows = frame().split("\n");
+  const at = rows.findIndex((l) => /^ T3 {2}\S/.test(l));
+  expect(at).toBeGreaterThan(0);
+  expect(rows[at + 2]).toMatch(/^ ◆ \S/);
+  // The same text the rail shows for it, in the ask's colour.
+  const spans = t.captureSpans().lines[at + 2]!.spans;
+  expect(spans.some((s) => s.text.startsWith("◆") && s.fg.equals(RGBA.fromHex(colour.needsYou)))).toBe(true);
+});
+
+test("text typed on the Orbit tab goes to the orchestrator, never to the task, and the reply shows in Chat", async () => {
+  const sent: string[] = [];
+  const { t, model, press, frame } = await start(loadDemo, 130, 36, (x) => sent.push(x));
+  model.toggleScreen();
+  await press("l");
+  model.selectTask("T3");
+  const before = JSON.stringify(model.state.threads["T3"] ?? []);
+  // The orbit keys first: i puts keys in the input, and esc gives them back.
+  await press("i");
+  expect(model.typing()).toBe(true);
+  await t.mockInput.typeText("hello orchestrator");
+  t.mockInput.pressEnter();
+  await Bun.sleep(10);
+  await t.renderOnce();
+  expect(sent).toEqual(["hello orchestrator"]);
+  expect(model.state.screen).toBe("orbit");
+  expect(JSON.stringify(model.state.threads["T3"] ?? [])).toBe(before);
+  await press("escape");
+  expect(model.state.screen).toBe("orbit");
+  expect(model.typing()).toBe(false);
+  model.stream("the reply");
+  await press("escape");
+  expect(model.state.screen).toBe("chat");
+  expect(frame()).toContain("the reply");
 });
 
 test("below the minimum size it shows only the notice, centred", async () => {
   const { model, press, frame } = await start(loadHeavyDemo, 60, 16);
-  model.toggleScreen();
-  await press("l");
+  model.openOrbit();
+  await press("x");
   const f = frame();
   expect(f).toContain("Make the terminal larger to see the orbit");
   expect(f).not.toContain("◉");
@@ -129,7 +195,7 @@ test("l is in the key list", async () => {
 const task = (id: string, over: Partial<Task> = {}): Task => ({ id, title: id, stage: "build", status: "working", owned: [], ...over });
 const groups = (over: Partial<Groups> = {}): Groups => ({ waiting: [], running: [], queued: [], finished: [], ...over });
 const frameOf = (g: Groups, over: Partial<FrameInput> = {}) =>
-  orbitRows({ size: { cols: 90, rows: 30 }, groups: g, now: 1_000_000, drift: 1_000_000, doneAt: () => undefined, model: "m", ...over })!;
+  orbitRows({ size: { cols: 90, rows: 30 }, groups: g, now: 1_000_000, drift: 1_000_000, doneAt: () => undefined, ...over })!;
 const colours = (rows: ReturnType<typeof frameOf>) => new Set(rows.flat().filter((r) => BRAILLE_RUN.test(r.text)).map((r) => r.fg));
 const text = (rows: ReturnType<typeof frameOf>) => rows.map((r) => r.map((x) => x.text).join("")).join("\n");
 
@@ -182,7 +248,7 @@ test("each kind in use has a ring and its name, and too little room draws nothin
   const f = text(frameOf(g));
   for (const k of ["spec", "build", "review"]) expect(f).toContain(k);
   expect(f).not.toContain("report");
-  expect(orbitRows({ size: { cols: 40, rows: 8 }, groups: g, now: 0, drift: 0, doneAt: () => undefined, model: "m" })).toBeUndefined();
+  expect(orbitRows({ size: { cols: 40, rows: 8 }, groups: g, now: 0, drift: 0, doneAt: () => undefined })).toBeUndefined();
 });
 
 test("the demos have tasks on several rings and one in every state", () => {

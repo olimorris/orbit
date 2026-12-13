@@ -7,7 +7,7 @@ const cellKey = (d: { x: number; y: number }) => `${Math.floor(d.x / 2)},${Math.
 
 describe("constants", () => {
   test("values", () => {
-    expect(CELL_ASPECT).toBe(2.0);
+    expect(CELL_ASPECT).toBe(2.2);
     expect(ANGLE_TAU_MS).toBe(600_000);
   });
 });
