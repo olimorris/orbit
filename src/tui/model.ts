@@ -427,7 +427,6 @@ export function createModel(init: Partial<State> = {}) {
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
       if (!same) { leave(); set("leadOpen", undefined); }
-     
       set("listed", false);
       set("thread", id);
       set("screen", "tasks");
