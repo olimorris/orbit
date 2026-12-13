@@ -11,16 +11,17 @@ import { rolesOf, type Role } from "./doctor.ts";
 /** One line of `ratchet config`: a value and where it came from. A row with no value is a heading for the indented rows after it. */
 export type Row = { label: string; value?: string; source?: string; indent?: boolean };
 export type Group = { title: string; rows: Row[] };
-/** One stage of the drawing: its name, who runs it and how it advances. A merge stage has no one and no advance. */
-export type DrawnStage = { name: string; kind: string; who: string[]; advance?: string };
+/** One stage of the drawing: its name, who runs it, what passes it and who moves it on. */
+export type DrawnStage = { name: string; kind: string; who: string[]; checks: number; maxReviews?: number; moves: string };
 export type Drawn = { name?: string; isDefault: boolean; stages: DrawnStage[] };
 export type ConfigReport = { ok: true; groups: Group[]; drawing: Drawn[]; reading: string[] } | { ok: false; error: string };
 
 const who = (r: { agent: string; model?: string }) => (r.model ? `${r.agent}/${r.model}` : r.agent);
+const MOVES = { auto: "auto", approve: "you approve", delegate: "orchestrator decides" } as const;
 const drawStage = (s: Stage): DrawnStage =>
-  s.kind === "merge" ? { name: s.name, kind: s.kind, who: [] }
-  : s.kind === "review" ? { name: s.name, kind: s.kind, who: s.reviewers.map(who), advance: s.advance ?? "approve" }
-  : { name: s.name, kind: s.kind, who: [who(s)], advance: s.advance ?? "approve" };
+  s.kind === "merge" ? { name: s.name, kind: s.kind, who: ["merge gate"], checks: 0, moves: s.policy.problem || s.policy.maxRisk === "none" ? "you merge" : "auto or you" }
+  : s.kind === "review" ? { name: s.name, kind: s.kind, who: [`${s.reviewers.length} ${s.reviewers.length === 1 ? "reviewer" : "reviewers"}`], checks: s.checks.length, maxReviews: s.maxReviews, moves: MOVES[s.advance ?? "approve"] }
+  : { name: s.name, kind: s.kind, who: [who(s)], checks: s.checks.length, moves: MOVES[s.advance ?? "approve"] };
 
 /** The config in plain sentences, written by code from the resolved settings. */
 function readingOf(stages: Stage[], merge: MergeConfig, named?: string): string[] {
@@ -29,19 +30,21 @@ function readingOf(stages: Stage[], merge: MergeConfig, named?: string): string[
   const spec = stages.find((s) => s.kind === "spec");
   const adv = spec && spec.kind !== "merge" ? spec.advance ?? "approve" : "approve";
   out.push(adv === "auto" ? "Specs go ahead without approval." : adv === "delegate" ? "The orchestrator may approve specs for you." : "You approve every spec.");
-  for (const s of stages) if (s.kind !== "merge" && s.checks.length) out.push(`${s.name} must pass these checks: ${s.checks.join(", ")}.`);
+  for (const s of stages) if (s.kind !== "merge" && s.checks.length) out.push(`${s.name} must pass ${s.checks.length} ${s.checks.length === 1 ? "check" : "checks"}.`);
   const review = stages.find((s) => s.kind === "review");
   if (review?.kind === "review") out.push(`${review.reviewers.length} ${review.reviewers.length === 1 ? "reviewer judges" : "reviewers judge"} each task, in at most ${review.maxReviews} review ${review.maxReviews === 1 ? "round" : "rounds"}.`);
   if (merge.problem) out.push("Merging is off, so you merge every PR.");
   else if (merge.maxRisk === "none") out.push("You merge every PR.");
   else {
     const limits = [`its risk is ${merge.maxRisk} or lower`];
-    if (merge.protect.length) limits.push(`it touches none of ${merge.protect.join(", ")}`);
     if (merge.maxLines !== undefined) limits.push(`it changes at most ${merge.maxLines} lines`);
     if (merge.maxFiles !== undefined) limits.push(`it changes at most ${merge.maxFiles} files`);
-    limits.push(merge.required ? `${merge.required.length ? merge.required.join(", ") : "no checks"} pass${merge.required.length === 1 ? "es" : ""}` : "GitHub's required checks pass");
-    out.push(`A PR merges by itself only when ${limits.join(" and ")}. Any other PR waits for you.`);
+    const req = merge.required;
+    const checks = !req ? "GitHub's required checks passing" : !req.length ? "no checks required" : req.length <= 3 ? `${req.join(", ")} passing` : `${req.length} required checks passing`;
+    out.push(`A PR merges by itself when ${limits.join(" and ")}, with ${checks}. Any other PR waits for you.`);
+    if (merge.protect.length) out.push(`PRs that touch ${merge.protect.length} protected ${merge.protect.length === 1 ? "path" : "paths"} wait for you.`);
   }
+  out.push("Run `ratchet config --verbose` for every setting and where it came from.");
   return out;
 }
 
@@ -196,29 +199,78 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
   }
 }
 
-/** The drawing, the plain reading, then grouped rows, each value followed by where it came from. */
-export function formatConfig(groups: Group[], opts: { colour: boolean; repo: string; drawing?: Drawn[]; reading?: string[] }): string {
-  const c = (code: number, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
-  const lines = [`${c(1, "Ratchet config")} ${c(2, opts.repo)}`];
-  for (const d of opts.drawing ?? []) {
-    const many = (opts.drawing?.length ?? 0) > 1;
-    lines.push("", `${c(1, d.name ? `Lifecycle ${d.name}` : "Lifecycle")}${many && d.isDefault ? c(2, " (default)") : ""}`);
-    const nameW = Math.max(...d.stages.map((x) => x.name.length)) + 2;
-    const whoW = Math.max(...d.stages.map((x) => (x.kind === "merge" ? "merge gate" : x.who.join(", ")).length)) + 2;
-    d.stages.forEach((x) => {
-      const who = x.kind === "merge" ? "merge gate" : x.who.join(", ");
-      lines.push(`  ${x.name.padEnd(nameW)}${who.padEnd(whoW)}${x.advance ? c(2, `advance: ${x.advance}`) : ""}`.trimEnd());
+const KIND_COLOUR: Record<string, number> = { spec: 4, report: 12, build: 6, review: 13, merge: 2 };
+
+/** One lifecycle as boxes joined by arrows, or stacked with down arrows when the row is wider than `width`. */
+function drawBoxes(d: Drawn, width: number, c: (code: string, s: string) => string): string[] {
+  const lines = d.stages.map((x) => {
+    const l = [x.name, ...x.who, ...(x.kind === "merge" ? [] : [x.checks ? `${x.checks} ${x.checks === 1 ? "check" : "checks"}` : "no checks"]), ...(x.maxReviews !== undefined ? [`up to ${x.maxReviews} ${x.maxReviews === 1 ? "review" : "reviews"}`] : []), x.moves];
+    return l;
+  });
+  const w = lines.map((l) => Math.max(...l.map((t) => [...t].length)));
+  const rows = Math.max(...lines.map((l) => l.length));
+  const dim = (t: string) => c("2", t);
+  const colourOf = (x: DrawnStage) => `38;5;${KIND_COLOUR[x.kind] ?? 8}`;
+  const cell = (i: number, r: number) => {
+    const t = lines[i]![r] ?? "";
+    const body = t.padEnd(w[i]!);
+    return `${dim("│")} ${r === 0 ? c(`1;${colourOf(d.stages[i]!)}`, body) : r === 1 ? body : dim(body)} ${dim("│")}`;
+  };
+  const top = (i: number) => dim(`┌${"─".repeat(w[i]! + 2)}┐`), bottom = (i: number) => dim(`└${"─".repeat(w[i]! + 2)}┘`);
+  const n = d.stages.length;
+  const across = 2 + w.reduce((a, b) => a + b + 4, 0) + 3 * (n - 1);
+  // The nearest build before each review: where a failed review sends the task.
+  const loops = d.stages.flatMap((x, i) => {
+    if (x.kind !== "review") return [];
+    for (let j = i - 1; j >= 0; j--) if (d.stages[j]!.kind === "build") return [{ from: i, to: j }];
+    return [];
+  });
+  const out: string[] = [];
+  if (across <= width) {
+    const left: number[] = []; let at = 2;
+    w.forEach((x, i) => { left.push(at); at += x + 7; });
+    const join = (f: (i: number) => string, mid = "   ") => "  " + d.stages.map((_, i) => f(i)).join(mid);
+    out.push(join(top).trimEnd());
+    for (let r = 0; r < rows; r++) out.push(join((i) => cell(i, r), r === 0 ? dim(" → ") : "   ").trimEnd());
+    out.push(join(bottom).trimEnd());
+    for (const { from, to } of loops) {
+      const a = left[to]! + 2 + Math.floor((w[to]! + 2) / 2), b = left[from]! + 2 + Math.floor((w[from]! + 2) / 2);
+      const label = b - a - 1 >= 14 ? " failed reviews " : "";
+      const run = "─".repeat(b - a - 1 - label.length);
+      const half = Math.floor(run.length / 2);
+      out.push(" ".repeat(a) + dim(`↑${run.slice(0, half)}`) + dim(label) + dim(`${run.slice(half)}┘`));
+    }
+  } else {
+    d.stages.forEach((x, i) => {
+      if (i) out.push("  " + dim("  ↓"));
+      out.push("  " + top(i));
+      for (let r = 0; r < rows; r++) if (r < lines[i]!.length) out.push("  " + cell(i, r));
+      out.push("  " + bottom(i));
+      const loop = loops.find((l) => l.from === i);
+      if (loop) out.push("  " + dim(`  ↑ failed reviews go back to ${d.stages[loop.to]!.name}`));
     });
   }
-  if (opts.reading?.length) lines.push("", c(1, "In plain words"), ...opts.reading.map((t) => `  ${t}`));
-  for (const g of groups) {
-    lines.push("", c(1, g.title));
+  return out;
+}
+
+/** The drawing and the plain reading. With `verbose`, the grouped rows too, each value followed by where it came from. */
+export function formatConfig(groups: Group[], opts: { colour: boolean; repo: string; drawing?: Drawn[]; reading?: string[]; width?: number; verbose?: boolean }): string {
+  const c = (code: string, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
+  const lines = [`${c("1", "Ratchet config")} ${c("2", opts.repo)}`];
+  for (const d of opts.drawing ?? []) {
+    const many = (opts.drawing?.length ?? 0) > 1;
+    lines.push("", `${c("1", d.name ? `Lifecycle ${d.name}` : "Lifecycle")}${(many || d.name) && d.isDefault ? c("2", " (default)") : ""}`);
+    lines.push(...drawBoxes(d, opts.width ?? 80, c));
+  }
+  if (opts.reading?.length) lines.push("", c("1", "In plain words"), ...opts.reading.map((t) => `  ${t}`));
+  for (const g of opts.verbose ? groups : []) {
+    lines.push("", c("1", g.title));
     const pad = Math.max(...g.rows.map((r) => r.label.length + (r.indent ? 2 : 0))) + 2;
     const width = Math.max(...g.rows.map((r) => (r.value ?? "").length)) + 2;
     for (const r of g.rows) {
       if (r.value === undefined) { lines.push(`  ${r.label}`); continue; }
       const label = `${r.indent ? "    " : "  "}${r.label}`.padEnd(pad + 2);
-      lines.push(`${label}${r.value.padEnd(width)}${c(2, r.source ?? "")}`.trimEnd());
+      lines.push(`${label}${r.value.padEnd(width)}${c("2", r.source ?? "")}`.trimEnd());
     }
   }
   return lines.join("\n");
