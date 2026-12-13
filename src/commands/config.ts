@@ -18,19 +18,25 @@ export type ConfigReport = { ok: true; groups: Group[]; drawing: Drawn[]; readin
 
 const who = (r: { agent: string; model?: string }) => (r.model ? `${r.agent}/${r.model}` : r.agent);
 const MOVES = { auto: "auto", approve: "you approve", delegate: "orchestrator decides" } as const;
-const drawStage = (s: Stage): DrawnStage =>
+/** What passes a stage: for a build stage, `done.checks` plus its own, each command once. */
+const checksOf = (s: Stage, done: string[]): number => (s.kind === "merge" ? 0 : s.kind === "build" ? new Set([...done, ...s.checks]).size : s.checks.length);
+const plural = (n: number) => `${n} ${n === 1 ? "check" : "checks"}`;
+const drawStage = (done: string[]) => (s: Stage): DrawnStage =>
   s.kind === "merge" ? { name: s.name, kind: s.kind, who: ["merge gate"], checks: 0, moves: s.policy.problem || s.policy.maxRisk === "none" ? "you merge" : "auto or you" }
-  : s.kind === "review" ? { name: s.name, kind: s.kind, who: [`${s.reviewers.length} ${s.reviewers.length === 1 ? "reviewer" : "reviewers"}`], checks: s.checks.length, maxReviews: s.maxReviews, moves: MOVES[s.advance ?? "approve"] }
-  : { name: s.name, kind: s.kind, who: [who(s)], checks: s.checks.length, moves: MOVES[s.advance ?? "approve"] };
+  : s.kind === "review" ? { name: s.name, kind: s.kind, who: [`${s.reviewers.length} ${s.reviewers.length === 1 ? "reviewer" : "reviewers"}`], checks: checksOf(s, done), maxReviews: s.maxReviews, moves: MOVES[s.advance ?? "approve"] }
+  : { name: s.name, kind: s.kind, who: [who(s)], checks: checksOf(s, done), moves: MOVES[s.advance ?? "approve"] };
 
 /** The config in plain sentences, written by code from the resolved settings. */
-function readingOf(stages: Stage[], merge: MergeConfig, named?: string): string[] {
+function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: string): string[] {
   const out: string[] = [];
   if (named) out.push(`This reads the default lifecycle, ${named}.`);
   const spec = stages.find((s) => s.kind === "spec");
   const adv = spec && spec.kind !== "merge" ? spec.advance ?? "approve" : "approve";
   out.push(adv === "auto" ? "Specs go ahead without approval." : adv === "delegate" ? "The orchestrator may approve specs for you." : "You approve every spec.");
-  for (const s of stages) if (s.kind !== "merge" && s.checks.length) out.push(`${s.name} must pass ${s.checks.length} ${s.checks.length === 1 ? "check" : "checks"}.`);
+  for (const s of stages) {
+    const n = checksOf(s, done);
+    if (n) out.push(s.kind === "build" ? `Each ${s.name} must pass ${plural(n)} before review.` : `${s.name} must pass ${plural(n)}.`);
+  }
   const review = stages.find((s) => s.kind === "review");
   if (review?.kind === "review") out.push(`${review.reviewers.length} ${review.reviewers.length === 1 ? "reviewer judges" : "reviewers judge"} each task, in at most ${review.maxReviews} review ${review.maxReviews === 1 ? "round" : "rounds"}.`);
   if (merge.problem) out.push("Merging is off, so you merge every PR.");
@@ -178,12 +184,12 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     );
 
     const drawing: Drawn[] = w.lifecycles
-      ? Object.entries(w.lifecycles).map(([name, l]) => ({ name, isDefault: name === w.defaultLifecycle, stages: l.stages.map(drawStage) }))
-      : [{ isDefault: true, stages: w.lifecycle.map(drawStage) }];
+      ? Object.entries(w.lifecycles).map(([name, l]) => ({ name, isDefault: name === w.defaultLifecycle, stages: l.stages.map(drawStage(w.done.checks)) }))
+      : [{ isDefault: true, stages: w.lifecycle.map(drawStage(w.done.checks)) }];
     return {
       ok: true,
       drawing,
-      reading: readingOf(w.lifecycle, w.merge, w.lifecycles ? w.defaultLifecycle : undefined),
+      reading: readingOf(w.lifecycle, w.merge, w.done.checks, w.lifecycles ? w.defaultLifecycle : undefined),
       groups: [
         { title: "Roles", rows: roleRows },
         { title: "Autonomy", rows: autonomy },
@@ -204,7 +210,7 @@ const KIND_COLOUR: Record<string, number> = { spec: 4, report: 12, build: 6, rev
 /** One lifecycle as boxes joined by arrows, or stacked with down arrows when the row is wider than `width`. */
 function drawBoxes(d: Drawn, width: number, c: (code: string, s: string) => string): string[] {
   const lines = d.stages.map((x) => {
-    const l = [x.name, ...x.who, ...(x.kind === "merge" ? [] : [x.checks ? `${x.checks} ${x.checks === 1 ? "check" : "checks"}` : "no checks"]), ...(x.maxReviews !== undefined ? [`up to ${x.maxReviews} ${x.maxReviews === 1 ? "review" : "reviews"}`] : []), x.moves];
+    const l = [x.name, ...x.who, ...(x.kind === "merge" ? [] : x.checks ? [plural(x.checks)] : []), ...(x.maxReviews !== undefined ? [`up to ${x.maxReviews} ${x.maxReviews === 1 ? "review" : "reviews"}`] : []), x.moves];
     return l;
   });
   const w = lines.map((l) => Math.max(...l.map((t) => [...t].length)));
