@@ -12,7 +12,7 @@ export type Level = {
   merge: MergeConfig;
   foundIssues: "ask" | "roadmap" | "task";
   reviewNits: "ignore" | "roadmap" | "task";
-  autoWiden: string[];
+  alsoEditable: string[];
 };
 
 /** ADR 0024's table. balanced is the defaults, every one. */
@@ -22,21 +22,21 @@ export const autonomyTable: Record<Autonomy, Level> = {
     merge: defaultMerge,
     foundIssues: "ask",
     reviewNits: "roadmap",
-    autoWiden: [],
+    alsoEditable: [],
   },
   balanced: {
     advance: { spec: "approve", report: "auto", build: "auto", review: "auto" },
     merge: defaultMerge,
     foundIssues: "roadmap",
     reviewNits: "roadmap",
-    autoWiden: [],
+    alsoEditable: [],
   },
   "hands-off": {
     advance: { spec: "delegate", report: "auto", build: "auto", review: "auto" },
     merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".ratchet/**"], maxLines: 400, maxFiles: 15, perRun: 10 },
     foundIssues: "task",
     reviewNits: "roadmap",
-    autoWiden: ["test/**", "README.md"],
+    alsoEditable: ["test/**", "README.md"],
   },
 };
 

@@ -103,7 +103,7 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 | `merge.perRun` | `3` | `3` | `10` |
 | `orchestrator.foundIssues` | `ask` | `roadmap` | `task` |
 | `orchestrator.reviewNits` | `roadmap` | `roadmap` | `roadmap` |
-| `owned.autoWiden` | None | None | `["test/**", "README.md"]` |
+| `owned.alsoEditable` | None | None | `["test/**", "README.md"]` |
 
 The other merge keys are the same at every level.
 
@@ -125,7 +125,7 @@ The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of the
 | `done.criteria` | Sentences the reviewers judge | None |
 | `done.docs` | Paths | None |
 | `shared` | Docs any number of tasks may own at once | `[GLOSSARY.md]` |
-| `owned.autoWiden` | Paths or globs | None |
+| `owned.alsoEditable` | Paths or globs | None |
 | `hooks.worktreeSetup`, `hooks.postMerge`, `hooks.taskDone`, `hooks.taskBlocked` | A command or a list. See [Hooks](#hooks) | Unset. `postMerge` has a built-in default |
 | `stages` | The default lifecycle's stages, below | |
 | `lifecycle` | [Your own lifecycle](#your-own-lifecycle), instead of `stages` | Unset |
@@ -223,11 +223,11 @@ The orchestrator sets `type` and `scope` when it creates or recreates a task. Ra
 
 Ratchet won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `ratchet doctor` names the problem, and with a valid `commits` it prints a sample message.
 
-`owned.autoWiden` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
+`owned.alsoEditable` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
-Ratchet skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.autoWiden` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+Ratchet skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 ## Instructions
 
@@ -423,7 +423,7 @@ shared:
 
 # Files a worker may edit outside its owned paths. The task then owns the exact files it changed.
 owned:
-  autoWiden: [test/**, README.md]
+  alsoEditable: [test/**, README.md]
 
 done:
   # Must pass in the task's worktree before review.

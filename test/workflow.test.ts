@@ -183,20 +183,20 @@ test("tui.threads is read from the personal config only: unset or anything but f
   expect(await tuiThreads((await setup({ team: { tui: { threads: "full" } } })).home)).toBe("quiet");
 });
 
-test("owned.autoWiden loads as a list of strings, defaults to empty, and a bad shape is skipped with a warning", async () => {
-  expect(defaultWorkflow.owned.autoWiden).toEqual([]);
-  const good = await setup({ workflow: "owned:\n  autoWiden: [test/**, README.md]\n" });
-  expect((await loadWorkflow(good.repo, good.home)).owned.autoWiden).toEqual(["test/**", "README.md"]);
+test("owned.alsoEditable loads as a list of strings, defaults to empty, and a bad shape is skipped with a warning", async () => {
+  expect(defaultWorkflow.owned.alsoEditable).toEqual([]);
+  const good = await setup({ workflow: "owned:\n  alsoEditable: [test/**, README.md]\n" });
+  expect((await loadWorkflow(good.repo, good.home)).owned.alsoEditable).toEqual(["test/**", "README.md"]);
   const none = await setup({ workflow: "done:\n  checks: []\n" });
-  expect((await loadWorkflow(none.repo, none.home)).owned.autoWiden).toEqual([]);
-  const notList = await setup({ workflow: "owned:\n  autoWiden: test\n" });
-  expect((await loadWorkflow(notList.repo, notList.home)).owned.autoWiden).toEqual([]);
-  const mixed = await setup({ workflow: "owned:\n  autoWiden: [test/**, 3]\n" });
-  expect((await loadWorkflow(mixed.repo, mixed.home)).owned.autoWiden).toEqual(["test/**"]);
+  expect((await loadWorkflow(none.repo, none.home)).owned.alsoEditable).toEqual([]);
+  const notList = await setup({ workflow: "owned:\n  alsoEditable: test\n" });
+  expect((await loadWorkflow(notList.repo, notList.home)).owned.alsoEditable).toEqual([]);
+  const mixed = await setup({ workflow: "owned:\n  alsoEditable: [test/**, 3]\n" });
+  expect((await loadWorkflow(mixed.repo, mixed.home)).owned.alsoEditable).toEqual(["test/**"]);
   for (const [r, text] of [[notList, "isn't a list"], [mixed, "aren't text"]] as const) {
     const skipped = (await checkConfig(r.repo, r.home)).skipped.map((p) => p.message);
     expect(skipped).toHaveLength(1);
-    expect(skipped[0]).toStartWith(".ratchet/workflow.yaml: owned.autoWiden");
+    expect(skipped[0]).toStartWith(".ratchet/workflow.yaml: owned.alsoEditable");
     expect(skipped[0]).toContain(text);
   }
   expect((await checkConfig(good.repo, good.home)).skipped).toEqual([]);
@@ -589,4 +589,9 @@ test("an unknown agent or a bad maxReviews anywhere in a named lifecycle is repo
     "lifecycles.bugfix.review reviewer 1", "lifecycles.bugfix.review fallback",
   ]);
   expect(found.skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: lifecycles.bugfix.review.maxReviews isn't a whole number above 0, so it's 3."]);
+});
+
+test("a workflow that writes only the old owned key loads with owned.alsoEditable empty", async () => {
+  const old = await setup({ workflow: "owned:\n  auto" + "Widen: [test/**]\n" });
+  expect((await loadWorkflow(old.repo, old.home)).owned.alsoEditable).toEqual([]);
 });

@@ -111,8 +111,9 @@ _Avoid_: scope, allowed files
 Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `shared:` in `workflow.yaml`. The docs in `done.docs` are shared too: every **Task** owns them. A rebase conflict in one goes to the **Worker** to resolve.
 _Avoid_: common files
 
-**Auto-widen**:
-Paths or globs in `owned.autoWiden` that a **Worker** may edit outside its **Owned paths**. Ratchet lets the edit through and adds the changed files, by exact path, to the **Task**'s owned paths.
+**Also editable**:
+Paths or globs in `owned.alsoEditable` that a **Worker** may edit outside its **Owned paths**. Ratchet lets the edit through and adds the changed files, by exact path, to the **Task**'s owned paths.
+_Avoid_: auto-widen
 
 **First in line**:
 A queued **Task** the **Orchestrator** chose with `prioritise`. It starts before other ready tasks, within the dependency and **Owned paths** rules.

@@ -75,7 +75,7 @@ test("config sources autonomy switches from the level, and a written one from it
   expect(at("Autonomy", "spec advance")).toBe("delegate | autonomy hands-off");
   expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | autonomy hands-off");
   expect(at("Autonomy", "orchestrator.reviewNits")).toBe("ignore | .ratchet/config.json");
-  expect(at("Autonomy", "owned.autoWiden")).toBe("test/**, README.md | autonomy hands-off");
+  expect(at("Autonomy", "owned.alsoEditable")).toBe("test/**, README.md | autonomy hands-off");
   expect(at("Merge policy", "maxRisk")).toBe("none | .ratchet/workflow.yaml");
   expect(at("Merge policy", "maxLines")).toBe("400 | autonomy hands-off");
 });

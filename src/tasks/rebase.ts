@@ -52,7 +52,7 @@ export type RebaseDeps = {
   on: Pick<Listener, "notice" | "thread">;
   worker: RebaseWorker;
   /** The engine's done checks and its commit of the worker's changes. extra: files outside the owned paths they allow. */
-  /** Keeps the files that match owned.autoWiden, adding them to the task's owned paths. Returns the rest. */
+  /** Keeps the files that match owned.alsoEditable, adding them to the task's owned paths. Returns the rest. */
   widen(task: Task, files: string[]): Promise<string[]>;
   checks: { run(task: Task, extra: string[]): Promise<string[]>; commit(task: Task, extra: string[]): Promise<unknown> };
   reload: RebaseReload;

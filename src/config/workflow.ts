@@ -47,7 +47,7 @@ export type Workflow = {
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
   /** Paths or globs a worker may edit outside its owned paths. Ratchet lets the edit through and adds the changed files to the task's owned paths. */
-  owned: { autoWiden: string[] };
+  owned: { alsoEditable: string[] };
   /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
   /** How Ratchet writes its commit messages and PR titles: commits: in workflow.yaml. */
@@ -91,7 +91,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
-  owned: { autoWiden: [] },
+  owned: { alsoEditable: [] },
   hooks: {},
   commits: conventional,
   workflows: {},
@@ -322,7 +322,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     merge: parseMerge(y.stages?.merge ?? y.merge, level.merge),
     shared: Array.isArray(y.shared) ? textsOf(y.shared) : defaultWorkflow.shared,
     // A written list replaces the level's, [] included. One that isn't a list is empty.
-    owned: { autoWiden: textsOf([y.owned?.autoWiden ?? level.autoWiden].find(Array.isArray) ?? []) },
+    owned: { alsoEditable: textsOf([y.owned?.alsoEditable ?? level.alsoEditable].find(Array.isArray) ?? []) },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
     commits: commitsOf(y.commits),
     workflows: namedWorkflows(y.workflows, fallback),
@@ -531,10 +531,10 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     if (!Array.isArray(list)) skip(file, `${key} isn't a list, so the default is used.`);
     else if (textsOf(list).length < list.length) skip(file, `${key} holds entries that aren't text, so they're skipped.`);
   }
-  const wide = y.owned?.autoWiden;
+  const wide = y.owned?.alsoEditable;
   if (wide !== undefined && wide !== null) {
-    if (!Array.isArray(wide)) skip(file, "owned.autoWiden isn't a list, so it's empty.");
-    else if (!wide.every((p: unknown) => typeof p === "string")) skip(file, "owned.autoWiden holds entries that aren't text, so they're skipped.");
+    if (!Array.isArray(wide)) skip(file, "owned.alsoEditable isn't a list, so it's empty.");
+    else if (!wide.every((p: unknown) => typeof p === "string")) skip(file, "owned.alsoEditable holds entries that aren't text, so they're skipped.");
   }
 
   const configs = [

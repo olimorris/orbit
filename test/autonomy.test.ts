@@ -51,7 +51,7 @@ test("hands-off fills every unset switch, in the default and a written lifecycle
     expect(r.workflow.spec.advance).toBe("delegate");
     expect(r.workflow.merge).toEqual({ ...handsOff, protect: [...handsOff.protect] });
     expect(r.workflow.lifecycle.at(-1)).toMatchObject({ policy: r.workflow.merge });
-    expect(r.workflow.owned.autoWiden).toEqual(["test/**", "README.md"]);
+    expect(r.workflow.owned.alsoEditable).toEqual(["test/**", "README.md"]);
     expect(r.orchestrator).toMatchObject({ foundIssues: "task", reviewNits: "roadmap" });
   }
 });
@@ -61,7 +61,7 @@ test("hands-on waits on spec, report and build, and keeps balanced's merge polic
     const r = await load({ workflow, mine: { autonomy: "hands-on" } });
     expect(r.advances).toEqual(all("approve", "approve"));
     expect(r.workflow.merge).toEqual(defaultMerge);
-    expect(r.workflow.owned.autoWiden).toEqual([]);
+    expect(r.workflow.owned.alsoEditable).toEqual([]);
     expect(r.orchestrator).toMatchObject({ foundIssues: "ask", reviewNits: "roadmap" });
   }
 });
@@ -70,20 +70,20 @@ test("a written switch wins over the level key by key, even a personal one", asy
   const mine = { autonomy: "hands-off" };
   const r = await load({
     mine, team: { orchestrator: { foundIssues: "ask", reviewNits: "ignore" } },
-    workflow: "stages:\n  spec:\n    advance: approve\n  merge:\n    maxRisk: none\nowned:\n  autoWiden: []\n",
+    workflow: "stages:\n  spec:\n    advance: approve\n  merge:\n    maxRisk: none\nowned:\n  alsoEditable: []\n",
   });
   expect(r.workflow.spec.advance).toBe("approve");
   expect(r.workflow.merge).toMatchObject({ maxRisk: "none", maxLines: 400, maxFiles: 15, perRun: 10 });
-  expect(r.workflow.owned.autoWiden).toEqual([]);
+  expect(r.workflow.owned.alsoEditable).toEqual([]);
   expect(r.orchestrator).toMatchObject({ foundIssues: "ask", reviewNits: "ignore" });
 
   const l = await load({ mine, workflow: "lifecycle:\n  - kind: spec\n    advance: auto\n  - kind: build\n    advance: approve\n  - kind: merge\n    protect: []\n    maxLines: 9\n" });
   expect(l.advances).toEqual([["spec", "auto"], ["build", "approve"]]);
   expect(l.workflow.merge).toMatchObject({ maxRisk: "low", protect: [], maxLines: 9, maxFiles: 15 });
 
-  const on = await load({ mine: { autonomy: "hands-on" }, workflow: "stages:\n  spec:\n    advance: delegate\nowned:\n  autoWiden: [docs/**]\n" });
+  const on = await load({ mine: { autonomy: "hands-on" }, workflow: "stages:\n  spec:\n    advance: delegate\nowned:\n  alsoEditable: [docs/**]\n" });
   expect(on.workflow.spec.advance).toBe("delegate");
-  expect(on.workflow.owned.autoWiden).toEqual(["docs/**"]);
+  expect(on.workflow.owned.alsoEditable).toEqual(["docs/**"]);
 });
 
 test("a bad merge value turns merging off at every level", async () => {
