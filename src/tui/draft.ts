@@ -49,25 +49,45 @@ export function takeDraft(repo: string): Draft | undefined {
   }
 }
 
-export const RELOAD_WAITING = "Ratchet will reload on new code once you send or clear your message.";
+export const RELOAD_WAITING = "Ratchet will reload on new code once you've left the input empty for 10 seconds.";
+
+/** How long the input must sit empty and unchanged before an automatic reload goes. */
+export const RELOAD_QUIET_MS = 10_000;
 
 /**
- * An automatic reload waits while the input has unsent text, and says so once. The user's own /reload doesn't use it.
- * hasText says what the input holds now. start runs the reload.
+ * An automatic reload waits until the input is empty and no edit, send or clear has happened for a quiet spell, and says so once.
+ * The user's own /reload doesn't use it. hasText says what the input holds now. start runs the reload.
+ * quietMs, now and timers can be swapped in tests.
  */
-export function reloadGate(opts: { hasText: () => boolean; notice: (text: string) => void; start: () => void }) {
-  let waiting = false;
+export function reloadGate(opts: {
+  hasText: () => boolean; notice: (text: string) => void; start: () => void;
+  quietMs?: number; now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void;
+}) {
+  const quiet = opts.quietMs ?? RELOAD_QUIET_MS;
+  const now = opts.now ?? Date.now;
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  let pending = false;
+  let noticed = false;
+  let lastChange = Number.NEGATIVE_INFINITY;
+  let timer: unknown;
+  const stop = () => { if (timer !== undefined) clearTimer(timer); timer = undefined; };
+  const check = () => {
+    stop();
+    if (!pending) return;
+    const left = lastChange + quiet - now();
+    if (!opts.hasText() && left <= 0) {
+      pending = false; noticed = false;
+      return opts.start();
+    }
+    if (!noticed) { noticed = true; opts.notice(RELOAD_WAITING); }
+    if (!opts.hasText()) timer = setTimer(() => { timer = undefined; check(); }, Math.max(left, 0));
+  };
   return {
     /** The engine asked for a reload. */
-    request() {
-      if (!opts.hasText()) return opts.start();
-      if (waiting) return;
-      waiting = true;
-      opts.notice(RELOAD_WAITING);
-    },
-    /** The input changed: sent, cleared or edited. */
-    changed() {
-      if (waiting && !opts.hasText()) { waiting = false; opts.start(); }
-    },
+    request() { pending = true; check(); },
+    /** The input changed: sent, cleared or edited. Starts the quiet spell again. */
+    changed() { lastChange = now(); check(); },
   };
 }
