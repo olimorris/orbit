@@ -1,6 +1,6 @@
-// What Ratchet has in flight, and how a reload waits for it or stops it.
+// What Orbit has in flight, and how a reload waits for it or stops it.
 
-/** Ratchet is reloading, so no new prompt goes out. The task stays as it is, and the new Ratchet picks it up. */
+/** Orbit is reloading, so no new prompt goes out. The task stays as it is, and the new Orbit picks it up. */
 export class Paused extends Error {}
 
 /**
@@ -13,9 +13,9 @@ export class Paused extends Error {}
  */
 export type Work = "turn" | "flow" | "opening" | "tidy" | "hook";
 
-/** What drain() waits for: every running turn and Ratchet's own work. */
+/** What drain() waits for: every running turn and Orbit's own work. */
 const DRAIN: Work[] = ["turn", "flow", "opening", "tidy"];
-/** What handOver() waits for: Ratchet's own work only. */
+/** What handOver() waits for: Orbit's own work only. */
 const HAND_OVER: Work[] = ["flow", "opening", "tidy", "hook"];
 
 type Item = { kind: Work; taskId?: string };
@@ -41,7 +41,7 @@ export class Reload {
   get draining() { return this.mode !== "running"; }
   /** Set by handOver(): turns aren't waited for, and no session closes. */
   get handingOver() { return this.mode === "handingOver"; }
-  /** Set by close(): Ratchet is quitting. Nothing that ends after that counts as a result. */
+  /** Set by close(): Orbit is quitting. Nothing that ends after that counts as a result. */
   get closing() { return this.closed; }
 
   /** Registers work. The returned function ends it, and is safe to call twice. */
@@ -58,15 +58,15 @@ export class Reload {
   }
 
   /**
-   * Waits for one agent turn. A handover stops the wait with Paused, and the turn runs on. It throws if Ratchet is
+   * Waits for one agent turn. A handover stops the wait with Paused, and the turn runs on. It throws if Orbit is
    * closing, so the caller never uses a partial reply.
    */
   async turn(run: () => Promise<unknown>): Promise<void> {
     const end = this.begin("turn");
     try { await Promise.race([run(), this.cut.promise]); }
-    catch (e) { if (this.closed) throw new Error("Ratchet is closing"); throw e; }
+    catch (e) { if (this.closed) throw new Error("Orbit is closing"); throw e; }
     finally { end(); }
-    if (this.closed) throw new Error("Ratchet is closing");
+    if (this.closed) throw new Error("Orbit is closing");
   }
 
   /** The task's flows reached merge. Waiting on CI picks up safely after a reload, so a reload doesn't wait for them. */
@@ -83,13 +83,13 @@ export class Reload {
     return promise;
   }
 
-  /** Starts no task and sends no prompt. Resolves once running turns and Ratchet's own work have ended. */
+  /** Starts no task and sends no prompt. Resolves once running turns and Orbit's own work have ended. */
   drain(): Promise<void> {
     if (this.mode === "running") this.mode = "draining";
     return this.idle(...DRAIN);
   }
 
-  /** Cancels drain(): work starts again. False when Ratchet isn't draining, such as after a handover. */
+  /** Cancels drain(): work starts again. False when Orbit isn't draining, such as after a handover. */
   resume(): boolean {
     if (this.mode !== "draining") return false;
     this.mode = "running";
@@ -98,27 +98,27 @@ export class Reload {
 
   /**
    * For a reload that keeps the agents running (ADR 0019): as drain(), but waits for no turn. Every turn waited on
-   * stops waiting with Paused. Resolves once Ratchet's own work in flight is done, hooks included.
+   * stops waiting with Paused. Resolves once Orbit's own work in flight is done, hooks included.
    */
   handOver(): Promise<void> {
     this.mode = "handingOver";
-    this.cut.reject(new Paused("Ratchet is reloading"));
+    this.cut.reject(new Paused("Orbit is reloading"));
     return this.idle(...HAND_OVER);
   }
 
-  /** Ratchet is quitting. */
+  /** Orbit is quitting. */
   close() { this.closed = true; }
 
-  /** Throws Paused while draining or handing over. The work stops where it is, for the next Ratchet. */
-  stopIfDraining() { if (this.draining) throw new Paused("Ratchet is reloading"); }
-  /** Throws Paused while handing over. The step's sessions stay open for the next Ratchet. */
-  stopIfHandingOver() { if (this.handingOver) throw new Paused("Ratchet is reloading"); }
+  /** Throws Paused while draining or handing over. The work stops where it is, for the next Orbit. */
+  stopIfDraining() { if (this.draining) throw new Paused("Orbit is reloading"); }
+  /** Throws Paused while handing over. The step's sessions stay open for the next Orbit. */
+  stopIfHandingOver() { if (this.handingOver) throw new Paused("Orbit is reloading"); }
 
   /** The error is a reload pausing the work, not a failure. */
   paused(e: unknown): boolean { return e instanceof Paused; }
-  /** The error is a handover pausing the work. What it holds stays for the next Ratchet. */
+  /** The error is a handover pausing the work. What it holds stays for the next Orbit. */
   handedOver(e: unknown): boolean { return this.handingOver && e instanceof Paused; }
-  /** No worker can take a new turn: Ratchet is closing, or draining without a handover. A rejoined turn still runs while draining. */
+  /** No worker can take a new turn: Orbit is closing, or draining without a handover. A rejoined turn still runs while draining. */
   noTurns(rejoined: boolean): boolean { return this.closed || (this.mode === "draining" && !rejoined); }
 
   /** How much work of a kind is in flight, or of every kind. */

@@ -41,7 +41,7 @@ export function mix(from: string, to: string, t: number): string {
 /** What a terminal that won't say its colours is assumed to have, by its light or dark mode. */
 const assumed = { light: { bg: "#fafafa", fg: "#383a42" }, dark: { bg: "#1e1e1e", fg: "#abb2bf" } };
 
-/** Ratchet draws on the terminal's own background and text colour, so it works on light and dark themes. */
+/** Orbit draws on the terminal's own background and text colour, so it works on light and dark themes. */
 export const [colour, setColour] = createStore<{ needsYou: string; blocked: string; dim: string; faint: string; text?: string; background?: string; you?: string; band?: string }>({
   needsYou: "#d97706",
   blocked: "#dc2626",
@@ -63,7 +63,7 @@ export function useMode(mode: "light" | "dark") {
 }
 
 /**
- * Takes Ratchet's colours from the terminal's 16 ANSI colours, so it matches your terminal theme.
+ * Takes Orbit's colours from the terminal's 16 ANSI colours, so it matches your terminal theme.
  * Plan magenta, spec blue, report bright blue, build cyan, review bright magenta, merge green, needs you yellow, blocked red.
  */
 export function usePalette(palette: (string | null)[], foreground?: string | null, background?: string | null) {
@@ -110,11 +110,11 @@ export function applyColours(reply: TerminalColours | undefined, last: TerminalC
 export type ColourStore = { load(): TerminalColours | undefined; save(colours: TerminalColours): void };
 
 /**
- * Keeps them in .ratchet/state/palette.json. Only a reload reads what the run before saved: any other start may be in
+ * Keeps them in .orbit/state/palette.json. Only a reload reads what the run before saved: any other start may be in
  * another terminal, so it drops the file. A file that can't be read or written only costs the saved colours.
  */
 export function fileColours(repo: string, reloaded: boolean): ColourStore {
-  const file = join(repo, ".ratchet/state/palette.json");
+  const file = join(repo, ".orbit/state/palette.json");
   if (!reloaded) try { rmSync(file, { force: true }); } catch {}
   return {
     load() {

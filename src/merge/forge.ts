@@ -10,12 +10,12 @@ export type PrView = { state: string; sha?: string; base?: string; mergeable?: s
 /** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
 export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
 
-/** Ratchet's only way to open, ready, merge and comment on a PR. Agents never get here: their sessions can't merge or push. */
+/** Orbit's only way to open, ready, merge and comment on a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
   open(cwd: string, branch: string, title: string, body: string, base?: string): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
-  /** Reads a PR by number or URL, for `ratchet run`. Undefined when it can't be read. A forge without it can't run a workflow. */
+  /** Reads a PR by number or URL, for `orbit run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
   /** Adds one comment to a PR. Returns why it failed, or undefined once posted. A forge without it can't post. */
   comment?(cwd: string, pr: string, body: string): Promise<string | undefined>;
@@ -114,7 +114,7 @@ async function runsOf(cwd: string, pr: string, names: string[]): Promise<{ runs:
 export const ghForge: Forge = {
   async rerun(cwd, pr, names) {
     const found = await runsOf(cwd, pr, names);
-    if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Ratchet can't rerun it`;
+    if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Orbit can't rerun it`;
     for (const run of found.runs) {
       const r = await gh(cwd, ["run", "rerun", run, "--failed"]);
       if (r.exitCode !== 0) return `couldn't rerun run ${run}: ` + (r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`);

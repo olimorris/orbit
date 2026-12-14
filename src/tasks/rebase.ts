@@ -16,7 +16,7 @@ const RESOLVED = "resolved.json";
 /** The task file there while a rebase runs, naming what was already uncommitted before it. */
 const REBASING = "rebasing.json";
 
-/** Most times a rebase can stop on a conflict before Ratchet gives up. */
+/** Most times a rebase can stop on a conflict before Orbit gives up. */
 const MAX_CONFLICTS = 10;
 
 /** A worker's turn in a rebase that outlived a reload, as it was saved. The rebase carries on from it. */
@@ -61,7 +61,7 @@ export type RebaseDeps = {
 };
 
 /**
- * Rebases a task's own commits onto origin's branch. A conflict in any file goes to the worker to resolve, and Ratchet
+ * Rebases a task's own commits onto origin's branch. A conflict in any file goes to the worker to resolve, and Orbit
  * carries the rebase on. Then the checks run, and the worker fixes what fails. A failure leaves the branch as it was and
  * throws, so the task blocks. It owns rebase.json, resolved.json and rebasing.json.
  */
@@ -90,13 +90,13 @@ export class Rebase {
     const contains = async (a: string, b: string) => (await $`git merge-base --is-ancestor ${a} ${b}`.cwd(wt).quiet().nothrow()).exitCode === 0;
     await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     if (await contains(pushed, head)) return true;
-    this.d.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was.`, task.stage);
+    this.d.on.thread?.(task.id, `${branch} on origin has commits the task's branch lacks, so Orbit didn't rebase the PR or push to it. It stays as it was.`, task.stage);
     return false;
   }
 
-  /** Commits the worker's changes before the PR opens or updates. A rebase a closed Ratchet left part way is dropped first. */
+  /** Commits the worker's changes before the PR opens or updates. A rebase a closed Orbit left part way is dropped first. */
   async commit(task: Task) {
-    // With a PR open, only one Ratchet started.
+    // With a PR open, only one Orbit started.
     if (!task.pr || (await this.d.store.read(task.id, REBASING))) await this.drop(task);
     await this.d.checks.commit(task, await this.unchecked(task));
   }
@@ -163,7 +163,7 @@ export class Rebase {
       await this.d.checks.commit(task, extra);
       if (!problems.length) break;
       if (round >= this.d.maxRounds) throw new Error(`Checks still fail after rebasing ${task.branch} and ${this.d.maxRounds} fix rounds:\n${problems.join("\n\n")}`);
-      const prompt = "Ratchet rebased your branch, and its checks now fail. Fix these. Don't run git: Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
+      const prompt = "Orbit rebased your branch, and its checks now fail. Fix these. Don't run git: Orbit commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
       await this.d.worker.turn(task, { prompt, extra, flow: { then: "rebaseCheck", round }, joined: false });
     }
     await this.d.store.write(task.id, UNCHECKED, "[]");
@@ -188,17 +188,17 @@ export class Rebase {
     try {
       let r = at ? { conflicts: at.files } : await git.rebaseOnto(wt, onto, task.base!);
       for (let round = at?.round ?? 0; r.conflicts.length; round++) {
-        if (round >= MAX_CONFLICTS) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Ratchet left the branch as it was.`);
+        if (round >= MAX_CONFLICTS) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Orbit left the branch as it was.`);
         log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
         for (const f of r.conflicts) resolved.add(f);
         // Kept on disk until the checks pass, so a retry or a reload still runs them. Written before the rebase can finish.
         await this.d.store.write(task.id, UNCHECKED, JSON.stringify([...resolved]));
-        // No worker can take a turn now. The task blocks, so the next Ratchet doesn't run the rebase again by itself.
+        // No worker can take a turn now. The task blocks, so the next Orbit doesn't run the rebase again by itself.
         const rejoined = at && round === at.round ? at : undefined;
-        if (this.d.reload.noTurns(!!rejoined)) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Ratchet was stopping, so no worker could resolve it. Ratchet left the branch as it was.`);
+        if (this.d.reload.noTurns(!!rejoined)) throw new Error(`Rebasing ${task.branch} onto ${onto} conflicts in ${r.conflicts.join(", ")}, and Orbit was stopping, so no worker could resolve it. Orbit left the branch as it was.`);
         const edited = await this.resolve(task, onto, r.conflicts, round, rejoined);
         const left = await git.withMarkers(wt, r.conflicts);
-        if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Ratchet left the branch as it was. Retry, or resolve it by hand.`);
+        if (left.length) throw new Error(`The worker left conflict markers in ${left.join(", ")} while rebasing onto ${onto}. Orbit left the branch as it was. Retry, or resolve it by hand.`);
         r = await git.rebaseContinue(wt, [...new Set([...r.conflicts, ...edited])]);
       }
     } catch (e) {
@@ -234,12 +234,12 @@ export class Rebase {
     // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
     const dirty = new Set(rejoined ? rejoined.dirty : await git.dirtyFiles(wt));
     const before = rejoined ? rejoined.codex : { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) };
-    const prompt = `Ratchet is rebasing your branch onto ${onto} ${task.stage === "build" ? "before you carry on" : task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Ratchet carries the rebase on. Finish with submit_build.`;
+    const prompt = `Orbit is rebasing your branch onto ${onto} ${task.stage === "build" ? "before you carry on" : task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Orbit carries the rebase on. Finish with submit_build.`;
     await this.d.worker.turn(task, { prompt, extra: files, flow: { then: "conflict", onto, files, dirty: [...dirty], round, codex: before }, joined: !!rejoined });
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
     const ended = !(await git.rebasing(wt));
     if (before) await git.unmoved(wt, task.branch!, ended ? { pushed: before.pushed } : before, task.id);
-    if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Ratchet couldn't carry it on. Retry, or resolve it by hand.`);
+    if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Orbit couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
     const outside = await this.d.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {

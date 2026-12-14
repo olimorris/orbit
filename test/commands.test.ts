@@ -15,26 +15,26 @@ import * as gitModule from "../src/tasks/git.ts";
 setDefaultTimeout(30_000);
 
 async function temp() {
-  return mkdtemp(join(tmpdir(), "ratchet-home-"));
+  return mkdtemp(join(tmpdir(), "orbit-home-"));
 }
 
 async function repo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, "package.json"), JSON.stringify({ scripts: { test: "x", typecheck: "y", build: "z" } }));
   await Bun.write(join(dir, "bun.lock"), "");
   return dir;
 }
 
-test("init writes a workflow Ratchet can read, with checks from package.json", async () => {
+test("init writes a workflow Orbit can read, with checks from package.json", async () => {
   const dir = await repo();
   const r = await init(dir, false, false, false, await temp());
   expect(r.ok).toBe(true);
-  const y = parse(await Bun.file(join(dir, ".ratchet/workflow.yaml")).text());
+  const y = parse(await Bun.file(join(dir, ".orbit/workflow.yaml")).text());
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
   const wf = await loadWorkflow(dir);
   expect(wf.reviewers.map((r) => r.model)).toEqual(["opus", "sonnet"]);
-  expect(JSON.parse(await Bun.file(join(dir, ".ratchet/config.json")).text()).orchestrator.model).toBe("opus");
+  expect(JSON.parse(await Bun.file(join(dir, ".orbit/config.json")).text()).orchestrator.model).toBe("opus");
 });
 
 test("init won't overwrite without --force", async () => {
@@ -51,7 +51,7 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
   const plain = await repo();
   expect((await init(dir, false, true, false, await temp())).ok).toBe(true);
   await init(plain, false, false, false, await temp());
-  const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const text = await Bun.file(join(dir, ".orbit/workflow.yaml")).text();
   const y = parse(text);
   expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
   expect(y.lifecycle.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
@@ -61,18 +61,18 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const [wf, old] = [await loadWorkflow(dir, home), await loadWorkflow(plain, home)];
   expect(wf.lifecycle).toEqual(old.lifecycle);
-  expect(parse(await Bun.file(join(plain, ".ratchet/workflow.yaml")).text()).stages).toBeDefined();
+  expect(parse(await Bun.file(join(plain, ".orbit/workflow.yaml")).text()).stages).toBeDefined();
 });
 
-test("ratchet init --lifecycle won't overwrite without --force", async () => {
+test("orbit init --lifecycle won't overwrite without --force", async () => {
   const dir = await repo();
   const cli = join(import.meta.dir, "../src/cli.ts");
   const run = (...args: string[]) => $`${process.execPath} ${cli} init ${args}`.cwd(dir).quiet().nothrow();
-  const yaml = () => Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const yaml = () => Bun.file(join(dir, ".orbit/workflow.yaml")).text();
   expect((await run()).exitCode).toBe(0);
   const again = await run("--lifecycle");
   expect(again.exitCode).toBe(1);
-  expect(again.stdout.toString()).toContain("ratchet init --lifecycle --force");
+  expect(again.stdout.toString()).toContain("orbit init --lifecycle --force");
   expect(await yaml()).toContain("\nstages:");
   expect((await run("--lifecycle", "--force")).exitCode).toBe(0);
   expect(await yaml()).toContain("\nlifecycle:");
@@ -80,13 +80,13 @@ test("ratchet init --lifecycle won't overwrite without --force", async () => {
 
 test("doctor flags a repo with no commits and a workflow with an unsupported agent", async () => {
   const dir = await repo();
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: aider\n        model: gpt\n");
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: aider\n        model: gpt\n");
   const checks = await doctor(dir);
   expect(checks.find((c) => c.label === "Git")?.ok).toBe(false);
   expect(checks.find((c) => c.label === "Remote")).toMatchObject({ ok: false, group: "Repo" });
   expect(checks.find((c) => c.label === "Workflow")?.fix).toContain("Not aider");
   const out = formatChecks(checks, { colour: false, repo: "~/x" });
-  expect(out).toContain("Ratchet doctor ~/x");
+  expect(out).toContain("Orbit doctor ~/x");
   expect(out).toContain("→ Commit once");
   // The warning count depends on which agents this machine is logged in to.
   expect(out).toMatch(/✗ \d+ problems?(, \d+ warnings?)?\./);
@@ -106,14 +106,14 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   // live-test scratch repo and skips this check for. This test is about a GitHub origin, so it isn't one.
   const scratch = spyOn(gitModule, "scratchOrigin").mockResolvedValue(false);
   // origin's default branch is trunk, while the checkout is on another.
-  const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const bare = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b trunk`.cwd(bare).quiet();
   await $`git checkout -qb mine && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`.cwd(dir).quiet();
   await githubOrigin(dir, bare);
   await $`git push -q origin mine:trunk`.cwd(dir).quiet();
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "merge:\n  maxRisk: low\n");
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "merge:\n  maxRisk: low\n");
   const find = async (required: string[] | undefined, yaml?: string) => {
-    if (yaml) await Bun.write(join(dir, ".ratchet/workflow.yaml"), yaml);
+    if (yaml) await Bun.write(join(dir, ".orbit/workflow.yaml"), yaml);
     return (await doctor(dir, { required: async (_, base) => { expect(base).toBe("trunk"); return required; } }, undefined, offline)).find((c) => c.label === "Required checks");
   };
   const c = await find(undefined);
@@ -154,63 +154,63 @@ test("doctor says per agent whether it takes pasted images, and a missing capabi
 
 const loggedOut: Exec = async (cmd, cwd) => (cmd[0] === "claude" ? { ok: false, out: "" } : offline(cmd, cwd));
 const doctorWith = async (files: Record<string, string>, exec: Exec = offline) => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   for (const [path, text] of Object.entries(files)) await Bun.write(join(dir, path), text);
   return doctor(dir, { required: async () => ["ci"] }, undefined, exec, home);
 };
 
 test("doctor fails an unknown agent on any role, naming the role and the agent", async () => {
   const checks = await doctorWith({
-    ".ratchet/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: aider\n",
-    ".ratchet/config.json": JSON.stringify({ orchestrator: { agent: "aider" } }),
+    ".orbit/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: aider\n",
+    ".orbit/config.json": JSON.stringify({ orchestrator: { agent: "aider" } }),
   });
   const failed = checks.filter((c) => c.ok === false).map((c) => c.detail);
-  expect(failed).toContain('.ratchet/workflow.yaml: implement.escalate names the agent "aider". Ratchet runs claude, codex or gemini.');
-  expect(failed).toContain('.ratchet/config.json: orchestrator names the agent "aider". Ratchet runs claude, codex or gemini.');
+  expect(failed).toContain('.orbit/workflow.yaml: implement.escalate names the agent "aider". Orbit runs claude, codex or gemini.');
+  expect(failed).toContain('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex or gemini.');
 });
 
 test("doctor only fails a missing Claude login when a role uses Claude", async () => {
   const claude = async (files: Record<string, string>) => (await doctorWith(files, loggedOut)).find((c) => c.label === "Claude")?.ok;
-  const codex = { ".ratchet/config.json": JSON.stringify({ defaultAgent: "codex" }) };
+  const codex = { ".orbit/config.json": JSON.stringify({ defaultAgent: "codex" }) };
   expect(await claude(codex)).toBe("warn");
   expect(await claude({})).toBe(false);
-  expect(await claude({ ...codex, ".ratchet/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: claude\n" })).toBe(false);
+  expect(await claude({ ...codex, ".orbit/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: claude\n" })).toBe(false);
 });
 
 test("doctor warns about badly shaped entries, naming the file and key", async () => {
   const checks = await doctorWith({
-    ".ratchet/workflow.yaml": "hooks:\n  taskBlocked: { run: c }\nshared: [a, 1]\n",
-    ".ratchet/config.json": JSON.stringify({ orchestrator: { mcpServers: [{ name: "empty" }] } }),
+    ".orbit/workflow.yaml": "hooks:\n  taskBlocked: { run: c }\nshared: [a, 1]\n",
+    ".orbit/config.json": JSON.stringify({ orchestrator: { mcpServers: [{ name: "empty" }] } }),
   });
   const warned = checks.filter((c) => c.ok === "warn").map((c) => c.detail).join("\n");
-  expect(warned).toContain(".ratchet/workflow.yaml: hooks.taskBlocked");
-  expect(warned).toContain(".ratchet/workflow.yaml: shared");
-  expect(warned).toContain(".ratchet/config.json: orchestrator.mcpServers[0]");
+  expect(warned).toContain(".orbit/workflow.yaml: hooks.taskBlocked");
+  expect(warned).toContain(".orbit/workflow.yaml: shared");
+  expect(warned).toContain(".orbit/config.json: orchestrator.mcpServers[0]");
 });
 
 test("doctor checks required checks for a merge policy under stages", async () => {
   const dir = await repo();
   await $`git remote add origin https://github.com/owner/repo.git`.cwd(dir);
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  merge: { maxRisk: low }\n");
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge: { maxRisk: low }\n");
   const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
   expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
 });
 
-test("ratchet and ratchet serve refuse an unknown agent with one line, before any supervisor", async () => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "aider" } }));
+test("orbit and orbit serve refuse an unknown agent with one line, before any supervisor", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "aider" } }));
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
     const run = Bun.spawn([process.execPath, cli, ...args], { cwd: dir, env: { ...process.env, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     expect(await run.exited).toBe(1);
-    expect((await new Response(run.stderr).text()).trim()).toBe('.ratchet/config.json: orchestrator names the agent "aider". Ratchet runs claude, codex or gemini.');
+    expect((await new Response(run.stderr).text()).trim()).toBe('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex or gemini.');
   }
 });
 
 test("init --lifecycles writes two named lifecycles that load and pass checkConfig", async () => {
   const dir = await repo();
   expect((await init(dir, false, false, true, await temp())).ok).toBe(true);
-  const text = await Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const text = await Bun.file(join(dir, ".orbit/workflow.yaml")).text();
   const y = parse(text);
   expect(Object.keys(y)).toEqual(["done", "defaultLifecycle", "lifecycles"]);
   expect(y.defaultLifecycle).toBe("feature");
@@ -232,15 +232,15 @@ test("init --lifecycles writes two named lifecycles that load and pass checkConf
   expect(wf.defaultLifecycle).toBe("feature");
 });
 
-test("ratchet init --lifecycles won't overwrite without --force, and --help lists it", async () => {
+test("orbit init --lifecycles won't overwrite without --force, and --help lists it", async () => {
   const dir = await repo();
   const cli = join(import.meta.dir, "../src/cli.ts");
   const run = (...args: string[]) => $`${process.execPath} ${cli} init ${args}`.cwd(dir).quiet().nothrow();
-  const yaml = () => Bun.file(join(dir, ".ratchet/workflow.yaml")).text();
+  const yaml = () => Bun.file(join(dir, ".orbit/workflow.yaml")).text();
   expect((await run()).exitCode).toBe(0);
   const again = await run("--lifecycles");
   expect(again.exitCode).toBe(1);
-  expect(again.stdout.toString()).toContain("ratchet init --lifecycles --force");
+  expect(again.stdout.toString()).toContain("orbit init --lifecycles --force");
   expect(await yaml()).toContain("\nstages:");
   expect((await run("--lifecycles", "--force")).exitCode).toBe(0);
   expect(await yaml()).toContain("\nlifecycles:");
@@ -248,28 +248,28 @@ test("ratchet init --lifecycles won't overwrite without --force, and --help list
 });
 
 test("config prints a sample commit message, and doctor names a bad commits: line", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q`.cwd(dir);
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
   const shown = await configReport(dir, join(dir, "home"));
-  expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".ratchet/workflow.yaml" });
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "commits:\n  format: '{oops}'\n");
+  expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".orbit/workflow.yaml" });
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{oops}'\n");
   const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
   expect(bad).toContain("unknown placeholder {oops}");
   expect((await doctor(dir)).some((c) => c.label === "Commits")).toBe(false);
 });
 
-test("init copies ~/.config/ratchet/workflow.yaml byte for byte and names it", async () => {
+test("init copies ~/.config/orbit/workflow.yaml byte for byte and names it", async () => {
   const dir = await repo();
   const home = await temp();
   const text = "# mine\ndone:\n  checks: []\n";
-  await Bun.write(join(home, ".config/ratchet/workflow.yaml"), text);
+  await Bun.write(join(home, ".config/orbit/workflow.yaml"), text);
   const r = await init(dir, false, false, false, home);
   expect(r.ok).toBe(true);
-  expect(await Bun.file(join(dir, ".ratchet/workflow.yaml")).text()).toBe(text);
-  expect(r.lines[0]).toContain("~/.config/ratchet/workflow.yaml");
+  expect(await Bun.file(join(dir, ".orbit/workflow.yaml")).text()).toBe(text);
+  expect(r.lines[0]).toContain("~/.config/orbit/workflow.yaml");
   expect(r.lines.join("\n")).not.toContain("No checks found");
-  expect(JSON.parse(await Bun.file(join(dir, ".ratchet/config.json")).text()).orchestrator.model).toBe("opus");
+  expect(JSON.parse(await Bun.file(join(dir, ".orbit/config.json")).text()).orchestrator.model).toBe("opus");
 });
 
 test("init uses the built-in template with no personal file, or with --lifecycle", async () => {
@@ -277,10 +277,10 @@ test("init uses the built-in template with no personal file, or with --lifecycle
   const none = await repo();
   const r = await init(none, false, false, false, home);
   expect(r.lines[0]).toContain("built-in template");
-  expect(parse(await Bun.file(join(none, ".ratchet/workflow.yaml")).text()).done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  await Bun.write(join(home, ".config/ratchet/workflow.yaml"), "done:\n  checks: []\n");
+  expect(parse(await Bun.file(join(none, ".orbit/workflow.yaml")).text()).done.checks).toEqual(["bun run test", "bun run typecheck"]);
+  await Bun.write(join(home, ".config/orbit/workflow.yaml"), "done:\n  checks: []\n");
   const flag = await repo();
   const f = await init(flag, false, true, false, home);
   expect(f.lines[0]).toContain("built-in template");
-  expect(Object.keys(parse(await Bun.file(join(flag, ".ratchet/workflow.yaml")).text()))).toEqual(["done", "lifecycle"]);
+  expect(Object.keys(parse(await Bun.file(join(flag, ".orbit/workflow.yaml")).text()))).toEqual(["done", "lifecycle"]);
 });

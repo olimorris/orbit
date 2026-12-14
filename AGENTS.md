@@ -1,10 +1,10 @@
-# Ratchet
+# Orbit
 
-Ratchet runs coding agents through a lifecycle the user defines, over ACP, shown in one TUI. Bun, TypeScript, OpenTUI with Solid.
+Orbit runs coding agents through a lifecycle the user defines, over ACP, shown in one TUI. Bun, TypeScript, OpenTUI with Solid.
 
-## What Ratchet is
+## What Orbit is
 
-Ratchet is a factory. You're the owner: you set the vision and say what the output should look like. The orchestrator is your floor manager, who knows every task. It plans, starts workers and gets the work delivered.
+Orbit is a factory. You're the owner: you set the vision and say what the output should look like. The orchestrator is your floor manager, who knows every task. It plans, starts workers and gets the work delivered.
 
 Autonomy is a sliding scale: `hands-on`, `balanced` or `hands-off` (ADR 0024). It sets how often the orchestrator comes to you and what it may decide for you. You never talk to a worker, except at `hands-on`. Check every feature and fix against this.
 
@@ -15,13 +15,13 @@ Principles:
   - A stage passes only on code-run checks.
   - Stage agents hand in only through a tool.
   - Workers edit only their owned paths. Every other stage is read-only.
-  - Only Ratchet's code commits, pushes and merges, through the merge gate.
+  - Only Orbit's code commits, pushes and merges, through the merge gate.
   - Nothing merges by itself without a reviewer's verdict.
   - Rounds, budgets and halt stop any stage.
   - Every role runs on any supported agent.
   - All state is in plain files.
 - **Any agent, one view.** Every agent is driven over ACP and shown in the same TUI.
-- **Ratchet never runs a model loop itself.** All model work goes through an existing agent.
+- **Orbit never runs a model loop itself.** All model work goes through an existing agent.
 - **Plain files.** All state is in files you can read and diff. There's no database.
 
 The core model:
@@ -29,12 +29,12 @@ The core model:
 - **Lifecycle:** the ordered stages every task goes through, after planning. Each stage has a kind: `spec`, `report`, `build`, `review` or `merge`. `spec` is first, `merge` is last and there's at least one `build`.
 - **Default lifecycle:** `spec -> research -> design -> build -> review -> merge`, with research and design only when set. A written `lifecycle:` in `workflow.yaml` replaces it (ADR 0022). A repo can instead name several lifecycles under `lifecycles:`, with a `defaultLifecycle`, and each task runs one (ADR 0025). The engine walks each task's saved stage list, and a task's coarse `stage` still reads `build` during research and design.
 - **Roles:** the orchestrator plans with the user. A spec agent writes each task's spec. A worker implements it. Reviewers judge it side by side.
-- **Owned paths:** each task's spec lists the paths its worker may edit. Ratchet blocks or reverts any other edit.
-- **Merge gate:** Ratchet's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
+- **Owned paths:** each task's spec lists the paths its worker may edit. Orbit blocks or reverts any other edit.
+- **Merge gate:** Orbit's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
 
 ## Two processes
 
-`ratchet` and `ratchet serve` run as a supervisor (`src/supervisor/main.ts`) with the rest as its child, the reloadable part (ADR 0019). `/reload` replaces only the child.
+`orbit` and `orbit serve` run as a supervisor (`src/supervisor/main.ts`) with the rest as its child, the reloadable part (ADR 0019). `/reload` replaces only the child.
 
 - The supervisor holds the agent sessions and the MCP listener. Keep task logic out of it.
 - What it imports is loaded once. A change there needs a full restart, so keep its imports few.
@@ -43,7 +43,7 @@ The core model:
 ## Before you change anything
 
 - **README.md** says what the user does and sees. Change it in the same piece of work as that behaviour.
-- **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Ratchet waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
+- **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Orbit waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
 - **docs/adr/** records why the big decisions went the way they did. Read the ADRs before reversing one of those decisions. To change one, write a new ADR and mark the old one superseded.
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
@@ -51,12 +51,12 @@ The core model:
 
 ## Agent-agnostic
 
-Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
+Orbit runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 
 - Nothing outside `src/acp/session.ts` may depend on which agent runs a session.
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
-- Ratchet wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
-- A feature one agent lacks fails closed, with a clear error and a `ratchet doctor` line.
+- Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
+- A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.
 - After touching `src/acp/`, run a live headless test with the agents you have, Claude at least, and say which you skipped.
 
 ## Verifying
@@ -64,15 +64,15 @@ Ratchet runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
 - `bun test --parallel` and `bun run typecheck` both pass before you call work done. Without `--parallel`, the test files run one at a time and take over 3 minutes.
 - Test the TUI with OpenTUI's `testRender`, as `test/tui.test.tsx` does. The user runs the real app themselves, so end with what they should try and what to look for.
 - No overlay may run past the terminal's last row. Add each new one to `src/tui/overlays.ts` and `test/overlays.test.tsx` (docs/design-system.md, Overflow).
-- Ratchet logs every session, prompt, tool call, state change, check and git command to `.ratchet/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo (`RATCHET_TEST_DIR`, default `/Users/Oli/Code/Try/ratchet-test`) to a clean start before one.
-- A worker runs live tests in its own temp folder, never in `RATCHET_TEST_DIR`: `bun run scaffold --new $TMPDIR/t` builds a fresh test repo there with a local bare origin beside it (`$TMPDIR/t.origin.git`). The guard lets a worker run any git command, commit and push included, in a repo inside its own `$TMPDIR` whose remotes are all local paths in that folder. Use absolute paths and a short directory name, because unix socket paths are short. Ratchet's pushes go to the local origin. Opening the PR needs GitHub, so live tests reach as far as the PR and stop there.
-- An agent can run a live test with no TUI: scaffold first, then `ratchet serve` in the test repo, and drive it with `ratchet say`, `status`, `decide`, `reply` and `wait` (README.md, Headless).
+- Orbit logs every session, prompt, tool call, state change, check and git command to `.orbit/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo (`ORBIT_TEST_DIR`, default `/Users/Oli/Code/Try/orbit-test`) to a clean start before one.
+- A worker runs live tests in its own temp folder, never in `ORBIT_TEST_DIR`: `bun run scaffold --new $TMPDIR/t` builds a fresh test repo there with a local bare origin beside it (`$TMPDIR/t.origin.git`). The guard lets a worker run any git command, commit and push included, in a repo inside its own `$TMPDIR` whose remotes are all local paths in that folder. Use absolute paths and a short directory name, because unix socket paths are short. Orbit's pushes go to the local origin. Opening the PR needs GitHub, so live tests reach as far as the PR and stop there.
+- An agent can run a live test with no TUI: scaffold first, then `orbit serve` in the test repo, and drive it with `orbit say`, `status`, `decide`, `reply` and `wait` (README.md, Headless).
 - After a TUI change, screenshot it and look before you hand it to the user, as docs/design-system.md's "Verifying a UI change" says.
 - Agent sessions are tested with fakes. Say plainly what hasn't been checked against a live agent.
 
 ## Git
 
-Changes reach `main` as PRs the user merges. Commit on a branch, push it and open the PR. Inside a Ratchet task, Ratchet commits for you: follow your stage prompt.
+Changes reach `main` as PRs the user merges. Commit on a branch, push it and open the PR. Inside an Orbit task, Orbit commits for you: follow your stage prompt.
 
 ## Writing
 

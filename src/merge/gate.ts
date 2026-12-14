@@ -6,20 +6,20 @@ export type Risk = "low" | "medium" | "high";
 export type MaxRisk = Risk | "none";
 const RISKS: Risk[] = ["low", "medium", "high"];
 
-/** The `merge:` block of .ratchet/workflow.yaml. */
+/** The `merge:` block of .orbit/workflow.yaml. */
 export type MergeConfig = {
-  /** The highest risk Ratchet merges by itself. "none" means you merge every PR. */
+  /** The highest risk Orbit merges by itself. "none" means you merge every PR. */
   maxRisk: MaxRisk;
   protect: string[];
   maxLines?: number;
   maxFiles?: number;
-  /** Most merges Ratchet makes in one run. */
+  /** Most merges Orbit makes in one run. */
   perRun: number;
-  /** Minutes Ratchet waits after a merge before the next one. */
+  /** Minutes Orbit waits after a merge before the next one. */
   cooldown: number;
   /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
   required?: string[];
-  /** Times Ratchet reruns a failed check on a PR's head before sending the task back. 0 means no rerun. */
+  /** Times Orbit reruns a failed check on a PR's head before sending the task back. 0 means no rerun. */
   checkRetries: number;
   /** A repo with no required checks and no CI merges on the reviewers' word alone. */
   withoutChecks: boolean;
@@ -32,7 +32,7 @@ export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun:
 
 /**
  * Reads the `merge:` block. A key left unset is filled from base, the autonomy level's policy. A bad value turns merging
- * off, so a typo never lets Ratchet merge.
+ * off, so a typo never lets Orbit merge.
  */
 export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): MergeConfig {
   if (raw === undefined || raw === null) return base;
@@ -111,7 +111,7 @@ export type GateInput = {
   overruled?: string;
   /** Whether any reviewer gave a verdict on the task. Without one the PR is held, whatever the policy. */
   reviewed: boolean;
-  /** When ratchet halt turned merging off. */
+  /** When orbit halt turned merging off. */
   halted?: string;
   /** Undefined when GitHub's answer couldn't be read. */
   required?: string[];
@@ -123,7 +123,7 @@ export type GateInput = {
   head?: string;
   /** Undefined when the PR's changes couldn't be listed. */
   changes?: Change[];
-  /** Times of Ratchet's own merges in this run. Undefined when the record couldn't be read. */
+  /** Times of Orbit's own merges in this run. Undefined when the record couldn't be read. */
   merges?: number[];
   now: number;
 };
@@ -133,7 +133,7 @@ const above = (risk: Risk | undefined, max: Risk) => RISKS.indexOf(risk ?? "medi
 /** Whether a changed file matches a protect glob. */
 export const isProtected = (file: string, globs: string[]) => globs.some((g) => new Bun.Glob(g).match(file) || new Bun.Glob(g.replace(/\/+$/, "") + "/**").match(file));
 
-/** Every rule a PR breaks, so the hold names each one. Anything Ratchet can't tell holds the PR. */
+/** Every rule a PR breaks, so the hold names each one. Anything Orbit can't tell holds the PR. */
 export function mergeGate(i: GateInput): Gate {
   // With the user merging everything, or a config that doesn't read, the other rules don't matter.
   const early = configReasons(i);
@@ -208,11 +208,11 @@ const checkList = (names: string[], one: string, many: string) => `${names.lengt
 /** One rule that held a PR, in words. */
 export function reasonText(r: Reason): string {
   switch (r.why) {
-    case "halted": return `ratchet halt turned merging off (${r.since}), and only ratchet halt --lift turns it back on`;
+    case "halted": return `orbit halt turned merging off (${r.since}), and only orbit halt --lift turns it back on`;
     case "bad-config": return `${r.problem}, so merging is off until it's fixed`;
     case "no-lifecycle": return r.name === undefined
       ? "the task names no lifecycle and the repo now has lifecycles:, so there's no merge policy for it"
-      : `its lifecycle "${r.name}" isn't in .ratchet/workflow.yaml, so there's no merge policy for it`;
+      : `its lifecycle "${r.name}" isn't in .orbit/workflow.yaml, so there's no merge policy for it`;
     case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
     // The note says why itself: an overrule, the review cap or you opening it.
     case "overruled": return r.note;
@@ -231,8 +231,8 @@ export function reasonText(r: Reason): string {
     case "max-lines": return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
     case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
     case "max-files": return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
-    case "merges-unreadable": return "the record of Ratchet's merges (.ratchet/state/merges.jsonl) couldn't be read";
-    case "quota-reached": return `quota reached: Ratchet already merged ${r.merged} in this run (merge.perRun is ${r.max})`;
+    case "merges-unreadable": return "the record of Orbit's merges (.orbit/state/merges.jsonl) couldn't be read";
+    case "quota-reached": return `quota reached: Orbit already merged ${r.merged} in this run (merge.perRun is ${r.max})`;
     case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldown is ${r.minutes})`;
   }
 }
@@ -240,11 +240,11 @@ export function reasonText(r: Reason): string {
 /** What you can do about one rule that held a PR. */
 export function tryText(r: Reason): string {
   switch (r.why) {
-    case "halted": return "Run `ratchet halt --lift`, then merge it. Nothing merges while halted.";
-    case "bad-config": return "Fix the `merge:` block in .ratchet/workflow.yaml. Read this PR and merge it yourself.";
+    case "halted": return "Run `orbit halt --lift`, then merge it. Nothing merges while halted.";
+    case "bad-config": return "Fix the `merge:` block in .orbit/workflow.yaml. Read this PR and merge it yourself.";
     case "no-lifecycle": return r.name === undefined
-      ? "Merge it yourself, or put `lifecycle:` back in place of `lifecycles:` in .ratchet/workflow.yaml."
-      : `Merge it yourself, or put the lifecycle "${r.name}" back under \`lifecycles:\` in .ratchet/workflow.yaml.`;
+      ? "Merge it yourself, or put `lifecycle:` back in place of `lifecycles:` in .orbit/workflow.yaml."
+      : `Merge it yourself, or put the lifecycle "${r.name}" back under \`lifecycles:\` in .orbit/workflow.yaml.`;
     case "user-merges": return "Read the PR, then merge it.";
     case "overruled": return "Read the PR and anything under Not re-reviewed before you merge it.";
     case "no-review": return "Review the PR yourself before you merge it.";
@@ -260,7 +260,7 @@ export function tryText(r: Reason): string {
     case "max-lines": return "Read the whole diff, or reply to have the task made smaller.";
     case "lines-uncounted": return `Look at ${andList(r.files)} in the PR.`;
     case "max-files": return "Read every changed file, or reply to have the task made smaller.";
-    case "merges-unreadable": return "Check .ratchet/state/merges.jsonl. You can still merge this PR.";
+    case "merges-unreadable": return "Check .orbit/state/merges.jsonl. You can still merge this PR.";
     case "quota-reached": return "Merge it yourself: your merges don't count against merge.perRun.";
     case "cooldown": return "Wait out the cooldown, or merge it now.";
   }

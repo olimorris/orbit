@@ -20,7 +20,7 @@ const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {
 const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "usage", used: 1000, size: 200000 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -86,9 +86,9 @@ test("status, wait, decide and stop work over the socket", async () => {
 
   const { socket, info } = serveFiles(dir);
   expect(existsSync(socket) && existsSync(info)).toBe(true);
-  expect((await remote(dir, "stop", [])).out).toBe("Stopped ratchet serve.");
+  expect((await remote(dir, "stop", [])).out).toBe("Stopped orbit serve.");
   expect(existsSync(socket) || existsSync(info)).toBe(false);
-  expect(await remote(dir, "status", [])).toEqual({ out: "No ratchet serve running in this repo. Start one with: ratchet serve", code: 1 });
+  expect(await remote(dir, "status", [])).toEqual({ out: "No orbit serve running in this repo. Start one with: orbit serve", code: 1 });
 });
 
 test("a wake-up about a task is answered in the chat, not the task's thread", async () => {
@@ -97,8 +97,8 @@ test("a wake-up about a task is answered in the chat, not the task's thread", as
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
   await remote(dir, "decide", [idOf(waited.out), "reject"]);
   await remote(dir, "wait", ["--timeout", "20"]);
-  expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Ratchet updates]\n- The user rejected T1's spec");
-  expect((await remote(dir, "thread", ["T1"])).out).not.toContain("orchestrator: echo:[Ratchet updates]");
+  expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Orbit updates]\n- The user rejected T1's spec");
+  expect((await remote(dir, "thread", ["T1"])).out).not.toContain("orchestrator: echo:[Orbit updates]");
   // Chat messages answer in the chat too.
   await remote(dir, "say", ["hello"]);
   expect((await remote(dir, "chat", [])).out).toContain("you: hello\norchestrator: echo:hello");
@@ -177,7 +177,7 @@ test("a reply outside the spec stage waits for the orchestrator's answer", async
 
 test("at hands-on, a reply on a build stage goes to the worker at once, and the CLI says so", async () => {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-on" }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
   await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"] });
   const s = await serve(dir, { agents: { start: drafts, orchestrator: echoes } });
   running.push(s);
@@ -220,7 +220,7 @@ test("with no serve, every client command says how to start one", async () => {
   const dir = await tempRepo();
   for (const cmd of ["status", "say", "thread", "chat", "decide", "reply", "wait", "stop"]) {
     const r = await remote(dir, cmd, cmd === "say" ? ["hi"] : cmd === "decide" ? ["T1-spec-a", "approve"] : cmd === "reply" ? ["T1", "hi"] : cmd === "thread" ? ["T1"] : []);
-    expect(r).toEqual({ out: "No ratchet serve running in this repo. Start one with: ratchet serve", code: 1 });
+    expect(r).toEqual({ out: "No orbit serve running in this repo. Start one with: orbit serve", code: 1 });
   }
 });
 
@@ -237,7 +237,7 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
 test("orchestrator tokens are saved, add up across restarts, and stay off the rule", async () => {
   const dir = await tempRepo();
   const spends: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
-  const file = join(dir, ".ratchet/state/orchestrator.json");
+  const file = join(dir, ".orbit/state/orchestrator.json");
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   await remote(dir, "say", ["hi"]);
   await s1.runtime.idle();
@@ -255,7 +255,7 @@ test("orchestrator tokens are saved, add up across restarts, and stay off the ru
   expect(await Bun.file(file).json()).toEqual({ input: 200, output: 100, cacheRead: 2000, cacheWrite: 50 });
 });
 
-test("ratchet reload stops serve once nothing runs, and the next Ratchet logs that it reloaded", async () => {
+test("orbit reload stops serve once nothing runs, and the next Orbit logs that it reloaded", async () => {
   const dir = await tempRepo();
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: drafts } });
   const r = await remote(dir, "reload", []);
@@ -267,7 +267,7 @@ test("ratchet reload stops serve once nothing runs, and the next Ratchet logs th
   running.push(s2);
   expect(s2.runtime.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Reloaded"))).toBe(false);
   flushLog();
-  expect(await Bun.file(join(dir, ".ratchet/state/log.jsonl")).text()).toContain('"src":"engine","event":"reloaded"');
+  expect(await Bun.file(join(dir, ".orbit/state/log.jsonl")).text()).toContain('"src":"engine","event":"reloaded"');
 });
 
 test("an agent command is sent exactly as typed, and the news and shell output wait for the next message", async () => {
@@ -307,7 +307,7 @@ test("after the orchestrator fails to start, every message gets the reason again
   expect(await repeats()).toBe(1);
   await remote(dir, "say", ["two"]);
   expect(await repeats()).toBe(2);
-  expect((await remote(dir, "chat", [])).out).toContain("/reload or restart Ratchet");
+  expect((await remote(dir, "chat", [])).out).toContain("/reload or restart Orbit");
 });
 
 test("a question has no choices over the socket, decide refuses it, and a reply answers it", async () => {
@@ -315,12 +315,12 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
   await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: ["src/a.ts"], note: "No tests." });
   await s.runtime.engine.askUser("T1", "Which?", ["keep", "remove"]);
   const status = (await remote(dir, "status", [])).out;
-  expect(status).toContain('answer with: ratchet reply T1 "<text>", a letter or words');
+  expect(status).toContain('answer with: orbit reply T1 "<text>", a letter or words');
   expect(status).not.toContain("choices:");
   const id = status.match(/T1-question-\w+/)![0];
   const decided = await remote(dir, "decide", [id, "approve"]);
   expect(decided.code).toBe(1);
-  expect(decided.out).toContain("ratchet reply T1");
+  expect(decided.out).toContain("orbit reply T1");
 
   const replied = await remote(dir, "reply", ["T1", "b, but keep the old flag"]);
   expect(replied.out).toContain("[The user replied in T1's thread]\nb, but keep the old flag");
@@ -341,7 +341,7 @@ function gated() {
 }
 const said = (s: Awaited<ReturnType<typeof start>>["s"], text: string) => s.runtime.model.state.items.filter((i) => i.kind === "notice" && i.text.includes(text)).length;
 
-test("ratchet restart waits for a running turn, starts nothing new, and exits for a restart once it ends", async () => {
+test("orbit restart waits for a running turn, starts nothing new, and exits for a restart once it ends", async () => {
   const g = gated();
   const { dir, s } = await start(g.agent);
   await task(s);
@@ -365,12 +365,12 @@ test("ratchet restart waits for a running turn, starts nothing new, and exits fo
   expect(said(s, "Restarting.")).toBe(1);
   expect(g.state.starts).toBe(1);
   expect(s.runtime.model.state.tasks.find((t) => t.title === "Add a")?.status).toBe("needs-you");
-  // The task that was still working is parked, so the next Ratchet carries it on.
+  // The task that was still working is parked, so the next Orbit carries it on.
   const parked = await new TaskStore(dir).list();
   expect(parked.find((t) => t.title === "Add b")?.parked).toBe(true);
 });
 
-test("ratchet restart with nothing running exits at once", async () => {
+test("orbit restart with nothing running exits at once", async () => {
   const { dir, s } = await start();
   const r = await remote(dir, "restart", []);
   expect(r.out).toContain("Restarting.");
@@ -378,7 +378,7 @@ test("ratchet restart with nothing running exits at once", async () => {
   expect(s.restarted()).toBe(true);
 });
 
-test("ratchet restart --cancel ends the wait, and a task that stopped at its next prompt carries on", async () => {
+test("orbit restart --cancel ends the wait, and a task that stopped at its next prompt carries on", async () => {
   const g = gated();
   const { dir, s } = await start(g.agent);
   expect((await remote(dir, "restart", ["--cancel"])).out).toContain("nothing to cancel");
@@ -402,7 +402,7 @@ test("ratchet restart --cancel ends the wait, and a task that stopped at its nex
   await until(() => s.runtime.model.state.tasks.every((t) => t.status === "needs-you"));
 });
 
-test("ratchet reload while a restart waits refuses, and ratchet restart --cancel after it committed says it's too late", async () => {
+test("orbit reload while a restart waits refuses, and orbit restart --cancel after it committed says it's too late", async () => {
   const g = gated();
   const { dir, s } = await start(g.agent);
   await task(s);

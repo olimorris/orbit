@@ -1,9 +1,9 @@
 import type { SessionOptions } from "../../src/acp/session.ts";
 
-/** What a fake stage agent does with the MCP link Ratchet gave its session: calls a tool over HTTP, as a real agent would. */
+/** What a fake stage agent does with the MCP link Orbit gave its session: calls a tool over HTTP, as a real agent would. */
 export async function callTool(o: Pick<SessionOptions, "mcp">, name: string, args: object): Promise<{ text: string; isError: boolean }> {
-  const url = o.mcp?.find((s) => s.name === "ratchet")?.url;
-  if (!url) throw new Error("the session got no ratchet MCP link");
+  const url = o.mcp?.find((s) => s.name === "orbit")?.url;
+  if (!url) throw new Error("the session got no orbit MCP link");
   const r = await rpc(url, "tools/call", { name, arguments: args });
   return r.error ? { text: r.error.message, isError: true } : { text: r.result.content.map((c: { text: string }) => c.text).join(""), isError: !!r.result.isError };
 }

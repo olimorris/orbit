@@ -25,12 +25,12 @@ const PR = "https://example.test/pr/1";
 
 /** A repo on the task's branch, one commit ahead of main, both pushed to a local bare origin that passes for GitHub. */
 async function repoAtMerge() {
-  const repo = await tmp("ratchet-stage-");
-  const bare = await tmp("ratchet-stage-origin-");
+  const repo = await tmp("orbit-stage-");
+  const bare = await tmp("orbit-stage-origin-");
   await $`git init -q --bare -b main`.cwd(bare).quiet();
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
   await githubOrigin(repo, bare);
-  await $`git push -q origin main && git checkout -qb ratchet/t1 && echo a > a.txt && git add . && git commit -qm "feat: add a" && git push -q -u origin ratchet/t1`.cwd(repo).quiet();
+  await $`git push -q origin main && git checkout -qb orbit/t1 && echo a > a.txt && git add . && git commit -qm "feat: add a" && git push -q -u origin orbit/t1`.cwd(repo).quiet();
   const base = (await $`git rev-parse main`.cwd(repo).text()).trim();
   return { repo, base };
 }
@@ -124,7 +124,7 @@ async function setup(o: Setup = {}) {
     workflow: workflowFor(o),
     reload,
   });
-  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "ratchet/t1", base, pr: PR, prBase: "main", risk: "low", ...(o.lifecycleName ? { lifecycleName: o.lifecycleName } : {}) };
+  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "orbit/t1", base, pr: PR, prBase: "main", risk: "low", ...(o.lifecycleName ? { lifecycleName: o.lifecycleName } : {}) };
   await store.save(task);
   // The reviewers passed it: a PR with no verdict is held.
   await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
@@ -137,7 +137,7 @@ const mergeCards = (cards: Card[]) => cards.filter((c) => cardKind(c.id) === "me
 test("a PR the gate passes is merged, and the engine updates and frees the task", async () => {
   const h = await setup();
   await h.stage.run(h.task);
-  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Ratchet: the merge gate passed." });
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit: the merge gate passed." });
   expect(h.calls.merged).toEqual([PR]);
   expect(h.asked).toEqual(["commit T1", "merged T1 main abc123"]);
   // A reload doesn't wait for the flow, waited while the PR updated, and waited for the tidy after the merge.
@@ -166,7 +166,7 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   ].join("\n");
   expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
   // The orchestrator hears only that it's held: no held text and no verdicts.
-  expect(h.news).toEqual([`T1 passed review and its draft PR is open: ${PR}. Ratchet's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
+  expect(h.news).toEqual([`T1 passed review and its draft PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
   expect(h.calls.merged).toEqual([]);
   expect(h.asked).toContain("release T1");
 });
@@ -183,10 +183,10 @@ test("a held PR lists the commits after the reviewed one, leaving out the base's
 
   // main moves, the branch is rebased onto it, gets two commits nobody reviewed, then merges a newer main.
   await sh(h.repo, `git checkout -q main && ${save("main: m", "m.txt")} && git push -q origin main`);
-  await sh(h.repo, `git checkout -q ratchet/t1 && git rebase -q main && ${save("feat: add b", "b.txt")} && ${save("fix: add c", "c.txt")}`);
+  await sh(h.repo, `git checkout -q orbit/t1 && git rebase -q main && ${save("feat: add b", "b.txt")} && ${save("fix: add c", "c.txt")}`);
   await sh(h.repo, `git checkout -q main && ${save("main: n", "n.txt")} && git push -q origin main`);
-  await sh(h.repo, "git checkout -q ratchet/t1 && git merge -q --no-edit main && git push -q -f origin ratchet/t1");
-  const [c, b] = (await sh(h.repo, "git log --no-merges --format=%h -2 ratchet/t1 ^main")).trim().split("\n");
+  await sh(h.repo, "git checkout -q orbit/t1 && git merge -q --no-edit main && git push -q -f origin orbit/t1");
+  const [c, b] = (await sh(h.repo, "git log --no-merges --format=%h -2 orbit/t1 ^main")).trim().split("\n");
   await h.stage.run(await h.load());
   expect(mergeCards(h.cards).at(-1)!.summary).toContain(`### Commits since review\n- ${b} feat: add b\n- ${c} fix: add c\n\n`);
 });
@@ -195,8 +195,8 @@ test("a held PR lists a commit that changed in a rebase, and one only on origin'
   const h = await setup({ merge: { maxRisk: "none" } });
   await h.store.save({ ...h.task, reviewedHead: (await sh(h.repo, "git rev-parse HEAD")).trim() });
   // The reviewed commit's patch changes, and someone else pushes on top of it.
-  await sh(h.repo, "echo resolved > a.txt && git commit -qa --amend -m 'feat: add a, resolved' && git push -q -f origin ratchet/t1");
-  await sh(h.repo, `git checkout -qb theirs && ${save("docs: theirs", "t.txt")} && git push -q origin theirs:ratchet/t1 && git checkout -q ratchet/t1`);
+  await sh(h.repo, "echo resolved > a.txt && git commit -qa --amend -m 'feat: add a, resolved' && git push -q -f origin orbit/t1");
+  await sh(h.repo, `git checkout -qb theirs && ${save("docs: theirs", "t.txt")} && git push -q origin theirs:orbit/t1 && git checkout -q orbit/t1`);
   await h.stage.run(await h.load());
   expect((await h.load()).gate?.commits?.map((x) => x.slice(x.indexOf(" ") + 1))).toEqual(["feat: add a, resolved", "docs: theirs"]);
 });
@@ -205,7 +205,7 @@ test("a held PR you approve merges without the gate", async () => {
   const h = await setup({ merge: { maxRisk: "none" } });
   await h.stage.run(h.task);
   await h.stage.run(await h.load(), { why: "approved" });
-  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Ratchet, as you approved." });
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
   expect(h.calls.merged).toEqual([PR]);
 });
 
@@ -350,23 +350,23 @@ test("perRun counts the gate's merges from every lifecycle together", async () =
 
 /** Puts a PNG with a sidecar in the task's shots folder, as the engine does at a build's hand-in. */
 async function handedShots(h: Awaited<ReturnType<typeof setup>>) {
-  const from = await mkdtemp(join(tmpdir(), "ratchet-png-"));
+  const from = await mkdtemp(join(tmpdir(), "orbit-png-"));
   dirs.push(from);
   await Bun.write(join(from, "a.png"), "png");
   await Bun.write(join(from, "a.png.json"), JSON.stringify({ name: "thread folded", size: "130x36" }));
   saveShots(join(h.store.dir("T1"), "shots"), [join(from, "a.png")]);
 }
 
-test("the PR opens with a Screenshots section linking the shots on ratchet/shots, and no image reaches the task branch or main", async () => {
+test("the PR opens with a Screenshots section linking the shots on orbit/shots, and no image reaches the task branch or main", async () => {
   const h = await setup();
   await handedShots(h);
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
   await h.stage.run((await h.load()));
-  const sha = (await $`git ls-remote origin refs/heads/ratchet/shots`.cwd(h.repo).text()).split("\t")[0];
+  const sha = (await $`git ls-remote origin refs/heads/orbit/shots`.cwd(h.repo).text()).split("\t")[0];
   expect(sha).toMatch(/^[0-9a-f]{40}$/);
   expect(h.calls.bodies[0]).toContain(`## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`);
   expect((await $`git ls-tree -r --name-only ${sha}`.cwd(h.repo).text()).trim()).toBe("T1/a.png");
-  expect((await $`git ls-tree -r --name-only ratchet/t1`.cwd(h.repo).text()).trim()).toBe("README.md\na.txt");
+  expect((await $`git ls-tree -r --name-only orbit/t1`.cwd(h.repo).text()).trim()).toBe("README.md\na.txt");
   expect((await $`git ls-tree -r --name-only main`.cwd(h.repo).text()).trim()).toBe("README.md");
 });
 

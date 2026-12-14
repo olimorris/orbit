@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
- * The debug log: one JSON object per line in .ratchet/state/log.jsonl, so you can read exactly what happened after a
+ * The debug log: one JSON object per line in .orbit/state/log.jsonl, so you can read exactly what happened after a
  * run. Writing never throws and never waits: lines are buffered and appended in the background. Until initLog runs
  * (in tests, the demo), log does nothing.
  */
@@ -37,8 +37,8 @@ function schedule() {
   if (!timer) timer = setTimeout(flush, 50);
 }
 
-/** Starts logging to <repo>/.ratchet/state/log.jsonl, and writes the launch line first. */
-export function initLog(repo: string, launch: Record<string, unknown>, file = join(repo, ".ratchet/state/log.jsonl")) {
+/** Starts logging to <repo>/.orbit/state/log.jsonl, and writes the launch line first. */
+export function initLog(repo: string, launch: Record<string, unknown>, file = join(repo, ".orbit/state/log.jsonl")) {
   try {
     mkdirSync(dirname(file), { recursive: true });
     path = file;

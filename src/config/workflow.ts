@@ -12,7 +12,7 @@ import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, ty
 export type { Stage, StageKind } from "./lifecycle.ts";
 
 /**
- * Which agent runs a role. model and effort are optional: unset, the agent's own default runs and Ratchet passes none.
+ * Which agent runs a role. model and effort are optional: unset, the agent's own default runs and Orbit passes none.
  * effort is low, medium, high or whatever else the agent offers (Claude's effort, Codex's reasoning_effort).
  */
 export type AgentRef = { agent: AgentKind; model?: string; effort?: string };
@@ -30,7 +30,7 @@ export type WorkflowStep =
 export type NamedWorkflow = { on: "pr"; post?: "comment"; steps: WorkflowStep[] };
 export type Workflow = {
   /** docs: docs every task must keep in step. Each task owns them, they're shared, and the reviewers check them. */
-  /** checkRetries: reruns of a check that fails after a worker's build, before Ratchet tries it on the base commit. Unset means 1. */
+  /** checkRetries: reruns of a check that fails after a worker's build, before Orbit tries it on the base commit. Unset means 1. */
   done: { checks: string[]; criteria: string[]; docs: string[]; checkRetries?: number };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
   spec: AgentRef & { advance: Advance; instructions?: string; checks: string[] };
@@ -44,15 +44,15 @@ export type Workflow = {
   reviewFallback?: AgentRef;
   /** Most times the reviewers judge a task. When the last review still wants changes, the worker gets one fix round, then the PR opens and waits for you. */
   maxReviews: number;
-  /** When Ratchet's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
+  /** When Orbit's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
   shared: string[];
-  /** Paths or globs a worker may edit outside its owned paths. Ratchet lets the edit through and adds the changed files to the task's owned paths. */
+  /** Paths or globs a worker may edit outside its owned paths. Orbit lets the edit through and adds the changed files to the task's owned paths. */
   owned: { alsoEditable: string[] };
-  /** Your own shell commands, run on Ratchet's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
+  /** Your own shell commands, run on Orbit's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
   hooks: { postMerge?: string[]; taskDone?: string[]; taskBlocked?: string[]; worktreeSetup?: string[] };
-  /** How Ratchet writes its commit messages and PR titles: commits: in workflow.yaml. */
+  /** How Orbit writes its commit messages and PR titles: commits: in workflow.yaml. */
   commits: CommitFormat;
   /** Red-green proof of a task's new and changed tests: proof: in workflow.yaml. Unset, the proof is off. */
   proof?: ProofConfig;
@@ -80,9 +80,9 @@ export type Settings = {
   roadmap: string;
   /** The folder the repo keeps its ADRs in. The spec, design and review agents are told about it. */
   adr?: string;
-  /** minutes: how long a check gets before Ratchet stops it and it fails. concurrency: how many checks run at once, across all tasks. */
+  /** minutes: how long a check gets before Orbit stops it and it fails. concurrency: how many checks run at once, across all tasks. */
   checks: { minutes: number; concurrency: number };
-  /** Whether Ratchet keeps the machine awake while a task is working. */
+  /** Whether Orbit keeps the machine awake while a task is working. */
   keepAwake: boolean;
 };
 
@@ -122,7 +122,7 @@ type Agent = AgentKind;
 export { isAgent };
 /**
  * A role that names no agent gets the fallback. An unknown name is kept as it is, never swapped for another agent:
- * checkConfig reports it, and Ratchet refuses to launch.
+ * checkConfig reports it, and Orbit refuses to launch.
  */
 const agentOf = (raw: unknown, fallback: Agent): Agent => (raw ?? fallback) as Agent;
 const effortOf = (raw: unknown): string | undefined => (typeof raw === "string" && raw ? raw : undefined);
@@ -277,15 +277,15 @@ export const defaultSpecTemplate = `# <Task title>
 2. <...>
 
 ## Owned paths
-- \`<path or glob>\` - one per bullet, as narrow as the work allows. Ratchet reads the backticked path.
+- \`<path or glob>\` - one per bullet, as narrow as the work allows. Orbit reads the backticked path.
 
 ## Out of scope
 - <What this task leaves alone.>
 `;
 
-/** The spec template: the project's .ratchet/spec.md, else the user's ~/.config/ratchet/spec.md, else the built-in one. */
+/** The spec template: the project's .orbit/spec.md, else the user's ~/.config/orbit/spec.md, else the built-in one. */
 export async function loadSpecTemplate(repo: string, home = homedir()): Promise<string> {
-  return (await readIf(join(repo, ".ratchet/spec.md"))) ?? (await readIf(join(home, ".config/ratchet/spec.md"))) ?? defaultSpecTemplate;
+  return (await readIf(join(repo, ".orbit/spec.md"))) ?? (await readIf(join(home, ".config/orbit/spec.md"))) ?? defaultSpecTemplate;
 }
 
 /** The paths that never make two tasks wait on each other: the shared docs, and the docs every task keeps in step. */
@@ -297,7 +297,7 @@ const positive = (v: unknown): v is number => Number.isInteger(v) && (v as numbe
 const count = (v: unknown): v is number => v === 0 || positive(v);
 
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
-  const text = await readIf(join(repo, ".ratchet/workflow.yaml"));
+  const text = await readIf(join(repo, ".orbit/workflow.yaml"));
   const y = (text ? parse(text) : undefined) ?? {};
   const team = teamSettings(repo), mine = mySettings(home);
   const fallback = defaultAgentOf(team, mine);
@@ -343,15 +343,15 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   return { ...picked, lifecycles, defaultLifecycle: byDefault };
 }
 
-const personalConfig = (home: string) => join(home, ".config/ratchet/config.json");
+const personalConfig = (home: string) => join(home, ".config/orbit/config.json");
 
 /** A config file's JSON, or {} when there's none. One that doesn't parse throws an error that names it, so the engine can tell the user which one to fix. */
 function readConfig(path: string, shown: string): any {
   const t = existsSync(path) ? readFileSync(path, "utf8") : "";
   try { return t ? (JSON.parse(t) ?? {}) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
 }
-const teamSettings = (repo: string) => readConfig(join(repo, ".ratchet/config.json"), ".ratchet/config.json");
-const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/ratchet/config.json");
+const teamSettings = (repo: string) => readConfig(join(repo, ".orbit/config.json"), ".orbit/config.json");
+const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/orbit/config.json");
 
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
 const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, DEFAULT_AGENT);
@@ -362,8 +362,8 @@ export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
 }
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
-/** An entry needs a name and a url or a command. "ratchet" is Ratchet's own server, so no entry may take its name. */
-const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "ratchet" && (filled(s.url) || filled(s.command));
+/** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
+const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
 
 /** The config files' orchestrator.mcpServers, merged by name. A later layer wins. */
 function mergeServers(...layers: any[]): McpServer[] {
@@ -443,7 +443,7 @@ export function commitsOf(raw: unknown): CommitFormat {
   };
 }
 
-/** proof: as a config. Unset, or a block that proofProblems reports, it's undefined: the proof is off (checkConfig stops Ratchet launching on a broken one). */
+/** proof: as a config. Unset, or a block that proofProblems reports, it's undefined: the proof is off (checkConfig stops Orbit launching on a broken one). */
 export function proofOf(raw: unknown): ProofConfig | undefined {
   if (raw === undefined || raw === null || proofProblems(raw).length) return undefined;
   const o = raw as Record<string, unknown>;
@@ -457,7 +457,7 @@ export function proofProblems(raw: unknown): string[] {
   const o = raw as Record<string, unknown>;
   const out: string[] = [];
   if (typeof o.test !== "string" || !o.test.trim()) out.push("proof.test must be the command that runs one test file, like \"bun test {file}\".");
-  else if (!o.test.includes("{file}")) out.push("proof.test must hold {file}, where Ratchet puts each test file's path, like \"bun test {file}\".");
+  else if (!o.test.includes("{file}")) out.push("proof.test must hold {file}, where Orbit puts each test file's path, like \"bun test {file}\".");
   if (!(wordList(o.tests) && o.tests.length)) out.push("proof.tests must be a list of one or more globs that match the test files, like [\"test/**/*.test.ts\"].");
   if (o.exempt !== undefined && o.exempt !== null && !wordList(o.exempt)) out.push("proof.exempt must be a list of commit types, like [docs].");
   const unknown = Object.keys(o).filter((k) => !["test", "tests", "exempt"].includes(k));
@@ -483,7 +483,7 @@ export function commitsProblems(raw: unknown): string[] {
   return out;
 }
 
-/** unknownAgents and lifecycle, which also holds the lifecycles:, workflows: and autonomy problems, stop Ratchet launching. skipped entries are only reported: Ratchet runs without them. */
+/** unknownAgents and lifecycle, which also holds the lifecycles:, workflows: and autonomy problems, stop Orbit launching. skipped entries are only reported: Orbit runs without them. */
 export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; lifecycle: ConfigProblem[]; skipped: ConfigProblem[] };
 
 /** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
@@ -492,11 +492,11 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const named = (file: string, role: string, raw: unknown) => {
     if (raw === undefined || raw === null || isAgent(raw)) return;
     const agent = typeof raw === "string" ? raw : JSON.stringify(raw);
-    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Ratchet runs ${agentList()}.` });
+    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList()}.` });
   };
   const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
 
-  const file = ".ratchet/workflow.yaml";
+  const file = ".orbit/workflow.yaml";
   let y: any = {};
   try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
   const broken: string[] = [];
@@ -566,8 +566,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   }
 
   const configs = [
-    [".ratchet/config.json", () => teamSettings(repo)],
-    ["~/.config/ratchet/config.json", () => mySettings(home)],
+    [".orbit/config.json", () => teamSettings(repo)],
+    ["~/.config/orbit/config.json", () => mySettings(home)],
   ] as const;
   for (const [shown, read] of configs) {
     let c: any = {};
@@ -583,12 +583,12 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     if (!Array.isArray(list)) { skip(shown, "orchestrator.mcpServers isn't a list, so it's skipped."); continue; }
     list.forEach((s, i) => {
       if (isMcpServer(s)) return;
-      const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "ratchet" ? "the name ratchet is Ratchet's own" : "it has neither url nor command";
+      const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "orbit" ? "the name orbit is Orbit's own" : "it has neither url nor command";
       skip(shown, `orchestrator.mcpServers[${i}] is skipped: ${why}.`);
     });
   }
   return found;
 }
 
-/** Ratchet won't launch with a role it can't run, a lifecycle:, lifecycles: or workflows: block it can't follow, or a bad autonomy. The message is one plain line. */
+/** Orbit won't launch with a role it can't run, a lifecycle:, lifecycles: or workflows: block it can't follow, or a bad autonomy. The message is one plain line. */
 export class UnknownAgentError extends Error {}

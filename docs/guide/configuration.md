@@ -2,12 +2,12 @@
 
 | File | Holds |
 | --- | --- |
-| `.ratchet/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](named-workflows.md). `ratchet init` starts it as a copy of `~/.config/ratchet/workflow.yaml` when that exists, else a built-in template. Only init reads that personal file, never a run |
-| `.ratchet/config.json` | [Settings](#settings), such as agents, budgets and the most workers |
-| `~/.config/ratchet/config.json` | Your personal settings, which win over the team's |
-| `.ratchet/spec.md` | The template every spec follows. Optional. Else `~/.config/ratchet/spec.md`, else a built-in one |
+| `.orbit/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](named-workflows.md). `orbit init` starts it as a copy of `~/.config/orbit/workflow.yaml` when that exists, else a built-in template. Only init reads that personal file, never a run |
+| `.orbit/config.json` | [Settings](#settings), such as agents, budgets and the most workers |
+| `~/.config/orbit/config.json` | Your personal settings, which win over the team's |
+| `.orbit/spec.md` | The template every spec follows. Optional. Else `~/.config/orbit/spec.md`, else a built-in one |
 
-Commit the three `.ratchet/` files, so your team shares one setup. Ratchet reads `workflow.yaml` and `config.json` when it starts or reloads. It reads budgets again as it runs.
+Commit the three `.orbit/` files, so your team shares one setup. Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads budgets again as it runs.
 
 ## Settings
 
@@ -53,23 +53,23 @@ A personal file that changes `orchestrator.agent` and names no model drops the t
 
 `defaultAgent`, `"claude"` or `"codex"`, picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
 
-Claude and Codex are the only agents. If any role or `defaultAgent` names another, Ratchet won't launch, and says which file, role and name.
+Claude and Codex are the only agents. If any role or `defaultAgent` names another, Orbit won't launch, and says which file, role and name.
 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
-`orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `ratchet` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Ratchet denies it unless it's a read.
+`orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `orbit` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Orbit denies it unless it's a read.
 
-`orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `ratchet config --verbose` says which it is.
+`orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `orbit config --verbose` says which it is.
 
-`checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Ratchet runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.
+`checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Orbit runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.
 
-Workers run the checks with Ratchet's `run_checks` tool, so those runs use the same slots, priority and time limit. A call answers within 45 seconds. If the checks haven't finished, the worker calls again and waits on the same run. When the worker's last run passed and no file has changed since, Ratchet doesn't run the checks in `done.checks` again at hand-in. Checks a build stage adds of its own still run.
+Workers run the checks with Orbit's `run_checks` tool, so those runs use the same slots, priority and time limit. A call answers within 45 seconds. If the checks haven't finished, the worker calls again and waits on the same run. When the worker's last run passed and no file has changed since, Orbit doesn't run the checks in `done.checks` again at hand-in. Checks a build stage adds of its own still run.
 
-`checks.minutes` is how long each check gets, counted from when it starts, not while it waits for a slot. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Ratchet's terminal, and Ratchet stops any check still running when it quits or reloads.
+`checks.minutes` is how long each check gets, counted from when it starts, not while it waits for a slot. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Orbit's terminal, and Orbit stops any check still running when it quits or reloads.
 
-`keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Ratchet runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `ratchet doctor` warns. `ratchet config --verbose` shows whether it's on.
+`keepAwake`, `true` or `false`, keeps your machine from sleeping while any task is working, so an overnight run isn't cut off mid-check. It's on by default. It only works on macOS, where Orbit runs `caffeinate -is` and stops it once no task is working. On battery it stops idle sleep only. Elsewhere it does nothing, and `orbit doctor` warns. `orbit config --verbose` shows whether it's on.
 
-`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Ratchet adds each new task's line to it, under the section the orchestrator names or `## Tasks`. A recreated task takes the old task's line. Ratchet moves a done or dropped task to its `## Done` section with the PR, and never commits the file.
+`roadmap` is where the orchestrator writes the roadmap, relative to the repo root. The default is `docs/ROADMAP.md`. Orbit adds each new task's line to it, under the section the orchestrator names or `## Tasks`. A recreated task takes the old task's line. Orbit moves a done or dropped task to its `## Done` section with the PR, and never commits the file.
 
 `adr` is the folder your repo keeps its ADRs in, relative to the repo root. It's unset by default. With it set, the spec agent, the design step and the reviewers read the ADRs that bear on a task before they go against one. A task that goes against an ADR, or makes a decision that needs one, gets a new ADR in its spec and design, and the worker writes it. Reviewers ask for changes when a change goes against an ADR and adds no new one.
 
@@ -97,7 +97,7 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 | `advance` on `report` and `build` stages, research and design included | `approve` | `auto` | `auto` |
 | `advance` on `review` | `auto` | `auto` | `auto` |
 | `merge.maxRisk` | `none` | `none` | `low` |
-| `merge.protect` | None | None | `[".github/**", ".ratchet/**"]` |
+| `merge.protect` | None | None | `[".github/**", ".orbit/**"]` |
 | `merge.maxLines` | No limit | No limit | `400` |
 | `merge.maxFiles` | No limit | No limit | `15` |
 | `merge.perRun` | `3` | `3` | `10` |
@@ -109,9 +109,9 @@ The other merge keys are the same at every level.
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
-`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. Each call shows as `Decided for you` in the thread, the chat and `ratchet summary`.
+`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. Each call shows as `Decided for you` in the thread, the chat and `orbit summary`.
 
-A value that isn't one of the three, in either file, stops Ratchet launching, and `ratchet doctor` says which file holds it. `ratchet config --verbose` shows the level you're on.
+A value that isn't one of the three, in either file, stops Orbit launching, and `orbit doctor` says which file holds it. `orbit config --verbose` shows the level you're on.
 
 ## `workflow.yaml`
 
@@ -156,7 +156,7 @@ commits: conventional   # or plain, or a block (see Commit messages)
 done:
   checks:               # must pass before review
     - bun run test
-  checkRetries: 1       # reruns of a failed check before Ratchet tries it on the base. The default is 1
+  checkRetries: 1       # reruns of a failed check before Orbit tries it on the base. The default is 1
   criteria:             # reviewers judge every task against these, on top of its spec
     - New behaviour has a test.
   docs: [README.md]     # every task keeps these in step. The default is none
@@ -182,19 +182,19 @@ stages:
     checkRetries: 1    # reruns of a failed check before it goes back to the worker. The default is 1
 ```
 
-`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Ratchet opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Ratchet restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
+`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Orbit opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Orbit restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
 
-When a `done.checks` command fails after a worker's build, Ratchet first finds out whether the task broke it. It reruns the command up to `done.checkRetries` times (default 1). If it still fails, Ratchet runs it on a clean checkout of the commit the task started from, set up with your `worktreeSetup` commands, and removes the checkout afterwards. There are three outcomes:
+When a `done.checks` command fails after a worker's build, Orbit first finds out whether the task broke it. It reruns the command up to `done.checkRetries` times (default 1). If it still fails, Orbit runs it on a clean checkout of the commit the task started from, set up with your `worktreeSetup` commands, and removes the checkout afterwards. There are three outcomes:
 
 - **It passes on a rerun.** It counts as passed. There's no fix round.
-- **It fails on the base commit too.** The task didn't break it. Ratchet creates one fix task, first in line, or uses the one already open. The worker gets no fix round and the task goes on to review. Its PR waits for the fix task before Ratchet merges it.
-- **It fails only on the task's branch.** The worker gets a fix round with the output. This is also what happens when Ratchet can't run it on the base, or can't create the fix task.
+- **It fails on the base commit too.** The task didn't break it. Orbit creates one fix task, first in line, or uses the one already open. The worker gets no fix round and the task goes on to review. Its PR waits for the fix task before Orbit merges it.
+- **It fails only on the task's branch.** The worker gets a fix round with the output. This is also what happens when Orbit can't run it on the base, or can't create the fix task.
 
-Each time, the orchestrator and the task's thread hear the command, its failing lines and the outcome. A fix task's own checks fail on the base to begin with, so Ratchet reruns them and then gives it a fix round. `checkRetries: 0` skips the reruns and goes straight to the base commit. Checks after a review or a rebase aren't handled this way.
+Each time, the orchestrator and the task's thread hear the command, its failing lines and the outcome. A fix task's own checks fail on the base to begin with, so Orbit reruns them and then gives it a fix round. `checkRetries: 0` skips the reruns and goes straight to the base commit. Checks after a review or a rebase aren't handled this way.
 
-`done.docs` lists docs every task must keep in step. Ratchet adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
+`done.docs` lists docs every task must keep in step. Orbit adds each to every task's owned paths, so any worker may edit it. They count as shared docs, so two tasks never wait on each other for one. The reviewers check each changes in the same PR as any change it describes. It's empty by default.
 
-`commits` sets the format of Ratchet's commit messages and PR titles. Code fills it in. No model writes it.
+`commits` sets the format of Orbit's commit messages and PR titles. Code fills it in. No model writes it.
 
 - `conventional`, the default and what a missing `commits` means, is the format `{type}({scope}): {subject}` with the types `feat fix chore docs refactor test perf build ci style` and any scope. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`, and "Add truncate(s, n)" as `feat: add truncate(s, n)`.
 - `plain` is `{title}`: the title as written.
@@ -219,15 +219,15 @@ Placeholders:
 
 An empty placeholder drops with its brackets and the spacing around it: `{type}({scope}): {subject}` with no scope gives `feat: x`. A title already in conventional form, like `fix(x): ...`, is used as it is with the conventional format.
 
-The orchestrator sets `type` and `scope` when it creates or recreates a task. Ratchet refuses a type not in `types`, or a scope not in a non-empty `scopes`, and names the allowed values. Without a `type`, Ratchet picks one from the title: `fix`, `refactor`, `test`, `docs`, else `feat`. If your `types` lacks that one, the first of `types` is used. Without a `scope`, the scope is empty. The spec approval shows the message the task will get as `Commit:`. To change it, reject the spec or ask the orchestrator to recreate the task with another type or scope. A commit or PR that exists isn't rewritten.
+The orchestrator sets `type` and `scope` when it creates or recreates a task. Orbit refuses a type not in `types`, or a scope not in a non-empty `scopes`, and names the allowed values. Without a `type`, Orbit picks one from the title: `fix`, `refactor`, `test`, `docs`, else `feat`. If your `types` lacks that one, the first of `types` is used. Without a `scope`, the scope is empty. The spec approval shows the message the task will get as `Commit:`. To change it, reject the spec or ask the orchestrator to recreate the task with another type or scope. A commit or PR that exists isn't rewritten.
 
-Ratchet won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `ratchet doctor` names the problem, and with a valid `commits` it prints a sample message.
+Orbit won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `orbit doctor` names the problem, and with a valid `commits` it prints a sample message.
 
-`owned.alsoEditable` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Ratchet lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
+`owned.alsoEditable` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Orbit lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
-Ratchet skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `ratchet doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server, or an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 ## Instructions
 
@@ -250,7 +250,7 @@ Run your own commands from `workflow.yaml`:
 hooks:
   worktreeSetup: bun install && cp ../../../../.env .env
   postMerge: ./scripts/deploy.sh
-  taskBlocked: notify-send "$RATCHET_TASK blocked" "$RATCHET_NOTE"
+  taskBlocked: notify-send "$ORBIT_TASK blocked" "$ORBIT_NOTE"
 ```
 
 Each event takes one command or a list. Any other shape counts as unset.
@@ -258,38 +258,38 @@ Each event takes one command or a list. Any other shape counts as unset.
 | Event | Runs |
 | --- | --- |
 | `worktreeSetup` | In each new task worktree, before the first build step |
-| `postMerge` | After Ratchet merges a task's PR, whether the merge policy passed it or you approved it. Not when you merge it yourself |
+| `postMerge` | After Orbit merges a task's PR, whether the merge policy passed it or you approved it. Not when you merge it yourself |
 | `taskDone` | Each time a task is done: merged, its PR left open for you, or no remote |
-| `taskBlocked` | Each time Ratchet announces a block. Not when it restores an unchanged one |
+| `taskBlocked` | Each time Orbit announces a block. Not when it restores an unchanged one |
 
-`worktreeSetup` gets a fresh worktree ready, since it has no `.env`, installed packages or submodules. Its commands run in the worktree, and get only `RATCHET_EVENT`, `RATCHET_TASK`, `RATCHET_TITLE` and `RATCHET_BRANCH`. If one fails, the rest don't run and the task blocks with the command, exit code and last 10 lines of output, before any agent starts. A retry runs them again. Once they've passed, a retry that reuses the worktree skips them.
+`worktreeSetup` gets a fresh worktree ready, since it has no `.env`, installed packages or submodules. Its commands run in the worktree, and get only `ORBIT_EVENT`, `ORBIT_TASK`, `ORBIT_TITLE` and `ORBIT_BRANCH`. If one fails, the rest don't run and the task blocks with the command, exit code and last 10 lines of output, before any agent starts. A retry runs them again. Once they've passed, a retry that reuses the worktree skips them.
 
-What they or your checks write outside a task's owned paths stays in the worktree. Ratchet never commits it, and only puts it back if a worker's turn changes it. Gitignore what you can: otherwise the finished task's worktree is kept.
+What they or your checks write outside a task's owned paths stays in the worktree. Orbit never commits it, and only puts it back if a worker's turn changes it. Gitignore what you can: otherwise the finished task's worktree is kept.
 
 On a merge, `postMerge` runs first, then `taskDone`.
 
-By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the chat names it and says how to get them back. Ratchet says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
+By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the chat names it and says how to get them back. Orbit says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
 
-Each command runs with `sh -c` in the repo root (`worktreeSetup`: in the worktree), with no input. It gets Ratchet's environment plus these, each when it applies:
+Each command runs with `sh -c` in the repo root (`worktreeSetup`: in the worktree), with no input. It gets Orbit's environment plus these, each when it applies:
 
 | Variable | Holds |
 | --- | --- |
-| `RATCHET_EVENT` | The event |
-| `RATCHET_TASK` | The task ID, like `T38` |
-| `RATCHET_TITLE` | The task's title |
-| `RATCHET_BRANCH` | The task's branch |
-| `RATCHET_PR` | The PR's URL |
-| `RATCHET_BASE` | The PR's base branch, on `postMerge` only |
-| `RATCHET_SHA` | The merged head sha, on `postMerge` only |
-| `RATCHET_NOTE` | The task's note, such as why it blocked |
+| `ORBIT_EVENT` | The event |
+| `ORBIT_TASK` | The task ID, like `T38` |
+| `ORBIT_TITLE` | The task's title |
+| `ORBIT_BRANCH` | The task's branch |
+| `ORBIT_PR` | The PR's URL |
+| `ORBIT_BASE` | The PR's base branch, on `postMerge` only |
+| `ORBIT_SHA` | The merged head sha, on `postMerge` only |
+| `ORBIT_NOTE` | The task's note, such as why it blocked |
 
-Hooks run one at a time. Ratchet waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, but a reload waits for every queued hook. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it, and a reload. Quit to get out.
+Hooks run one at a time. Orbit waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, but a reload waits for every queued hook. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it, and a reload. Quit to get out.
 
-Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.ratchet/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
+Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.orbit/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
 
 ## Your own lifecycle
 
-`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `ratchet init --lifecycle` writes a starting one. For several, see [Several lifecycles](#several-lifecycles). Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
+`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `orbit init --lifecycle` writes a starting one. For several, see [Several lifecycles](#several-lifecycles). Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
 
 Each stage has a kind, which fixes what it may do and how its agent hands in:
 
@@ -297,7 +297,7 @@ Each stage has a kind, which fixes what it may do and how its agent hands in:
 | --- | --- | --- | --- |
 | `spec` | Writes the task's acceptance criteria and owned paths | read-only | `submit_spec` |
 | `report` | Writes notes for later stages, such as research or a design | read-only | `submit_report` |
-| `build` | Changes code in the task's worktree. Ratchet commits | owned paths | `submit_build` |
+| `build` | Changes code in the task's worktree. Orbit commits | owned paths | `submit_build` |
 | `review` | Reviewers judge the change side by side | read-only | `submit_verdict` |
 | `merge` | Opens the PR and runs the merge gate. No agent | none | nothing |
 
@@ -335,7 +335,7 @@ lifecycle:
 
   - kind: merge
     maxRisk: low
-    protect: [".github/**", ".ratchet/**"]
+    protect: [".github/**", ".orbit/**"]
     required: [ci]
 ```
 
@@ -346,7 +346,7 @@ The keys:
 | Every stage | `kind`, and `name`. The name defaults to the kind. It's unique, at most 20 lowercase letters, digits and dashes, starts with a letter and isn't `plan` |
 | Every stage but `merge` | `agent`, `model`, `effort`, `instructions` (`skills`, `rules`, `prompt`), `checks` and `advance` |
 | `spec` | Nothing more. `advance` can also be `delegate`. It defaults to `approve`, and to `auto` on every other kind, at `balanced` [autonomy](#autonomy) |
-| `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Ratchet uses for its own files |
+| `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Orbit uses for its own files |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
 | `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `perRun`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
@@ -362,7 +362,7 @@ The order rules:
 5. `report` stages go anywhere between `spec` and `merge`.
 6. At most 8 stages.
 
-A lifecycle that breaks a rule stops Ratchet launching, and `ratchet doctor` says which stage and rule. So does a file with `lifecycle:` and also `stages:` or a top-level `merge:`. Where these docs name a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
+A lifecycle that breaks a rule stops Orbit launching, and `orbit doctor` says which stage and rule. So does a file with `lifecycle:` and also `stages:` or a top-level `merge:`. Where these docs name a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
 
 How it runs:
 
@@ -374,7 +374,7 @@ How it runs:
 
 ## Several lifecycles
 
-A bug fix and a big feature don't want the same stages. Name more than one lifecycle under `lifecycles:`, and each task runs one. `ratchet init --lifecycles` writes a starting file with `feature` and `bugfix`.
+A bug fix and a big feature don't want the same stages. Name more than one lifecycle under `lifecycles:`, and each task runs one. `orbit init --lifecycles` writes a starting file with `feature` and `bugfix`.
 
 ```yaml
 defaultLifecycle: feature
@@ -400,21 +400,21 @@ lifecycles:
 
 - **The key.** Each name is a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters, and not `plan`. It takes `when` and `stages`. `when` says what the lifecycle is for, and the orchestrator reads it to choose. `stages` is a list like [`lifecycle:`](#your-own-lifecycle), with the same keys and order rules, checked for each lifecycle.
 - **The default.** `defaultLifecycle` names the lifecycle a task gets when none is picked. It's required with `lifecycles:`, and refused without it.
-- **Who picks.** The orchestrator picks when it makes the task, and you can tell it which in the chat. While the task is at its spec stage, you can switch it in the task's thread, or headless with `ratchet lifecycle <task> <name>`. The spec is drafted again under the new lifecycle's spec stage. Once the spec passes, the choice is fixed. After that, a different lifecycle means a new task.
-- **Where you see it.** The spec approval, the task's thread, `ratchet status` and the orchestrator's `list_tasks` name the lifecycle. They show it only in a repo with `lifecycles:`.
+- **Who picks.** The orchestrator picks when it makes the task, and you can tell it which in the chat. While the task is at its spec stage, you can switch it in the task's thread, or headless with `orbit lifecycle <task> <name>`. The spec is drafted again under the new lifecycle's spec stage. Once the spec passes, the choice is fixed. After that, a different lifecycle means a new task.
+- **Where you see it.** The spec approval, the task's thread, `orbit status` and the orchestrator's `list_tasks` name the lifecycle. They show it only in a repo with `lifecycles:`.
 - **The merge policy.** Each lifecycle has its own `merge` stage, and a task merges on its own lifecycle's. A rule you want everywhere, such as `protect`, goes on every one.
-- **A name that's gone.** A task keeps its lifecycle's name and stages. If you rename or remove the lifecycle, the task still runs its saved stages, but its PR waits for you, and Ratchet says why. It never merges on another lifecycle's policy. The same holds when a repo moves between `lifecycle:` and `lifecycles:` with tasks in flight.
-- **What stops Ratchet launching.** `lifecycles:` together with `lifecycle:`, `stages:` or a top-level `merge:`. A missing `defaultLifecycle`, or one that names no lifecycle. `defaultLifecycle` without `lifecycles:`. An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or an unknown key. And any lifecycle that breaks the rules of [`lifecycle:`](#your-own-lifecycle). `ratchet doctor` says which. It also checks the agents of every lifecycle.
-- **`ratchet run`.** A lifecycle isn't a [workflow](named-workflows.md). `ratchet run bugfix 12` with only a lifecycle of that name stops and says so, and lists the workflows there are. A name in both runs the workflow.
+- **A name that's gone.** A task keeps its lifecycle's name and stages. If you rename or remove the lifecycle, the task still runs its saved stages, but its PR waits for you, and Orbit says why. It never merges on another lifecycle's policy. The same holds when a repo moves between `lifecycle:` and `lifecycles:` with tasks in flight.
+- **What stops Orbit launching.** `lifecycles:` together with `lifecycle:`, `stages:` or a top-level `merge:`. A missing `defaultLifecycle`, or one that names no lifecycle. `defaultLifecycle` without `lifecycles:`. An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or an unknown key. And any lifecycle that breaks the rules of [`lifecycle:`](#your-own-lifecycle). `orbit doctor` says which. It also checks the agents of every lifecycle.
+- **`orbit run`.** A lifecycle isn't a [workflow](named-workflows.md). `orbit run bugfix 12` with only a lifecycle of that name stops and says so, and lists the workflows there are. A name in both runs the workflow.
 
-## Ratchet's own setup
+## Orbit's own setup
 
-This is the full setup Ratchet uses on its own repo. Copy both files into your project's `.ratchet/`.
+This is the full setup Orbit uses on its own repo. Copy both files into your project's `.orbit/`.
 
-`.ratchet/workflow.yaml`:
+`.orbit/workflow.yaml`:
 
 ```yaml
-# Ratchet's lifecycle for Ratchet's own repo.
+# Orbit's lifecycle for Orbit's own repo.
 # Stages run in order: plan -> spec -> build -> review -> merge.
 
 # Docs any number of tasks may own at once.
@@ -458,8 +458,8 @@ stages:
       - agent: claude
         model: opus
 
-# Ratchet merges low-risk PRs itself once CI's check passes.
-# Changes to how Ratchet guards, merges or prompts its agents always wait for you.
+# Orbit merges low-risk PRs itself once CI's check passes.
+# Changes to how Orbit guards, merges or prompts its agents always wait for you.
 merge:
   maxRisk: low
   maxLines: 400
@@ -467,7 +467,7 @@ merge:
   required: [check]
   protect:
     - ".github/**"
-    - ".ratchet/**"
+    - ".orbit/**"
     - "package.json"
     - "bun.lock"
     - "AGENTS.md"
@@ -478,7 +478,7 @@ merge:
     - "docs/adr/**"
 ```
 
-`.ratchet/config.json`:
+`.orbit/config.json`:
 
 ```json
 {

@@ -5,15 +5,15 @@ import { defaultBranch, fetchBranch } from "./tasks/git.ts";
 
 /** What the latest check found. A field is missing when that check is up to date or couldn't run. */
 export type Behind = {
-  /** Commits origin's default branch has that the running Ratchet code doesn't. */
-  ratchet?: { count: number; branch: string };
+  /** Commits origin's default branch has that the running Orbit code doesn't. */
+  orbit?: { count: number; branch: string };
   /** Commits origin/<default> has that the local default branch doesn't. */
   main?: { count: number; branch: string };
 };
 
 export const CHECK_EVERY_MS = 5 * 60 * 1000;
 
-/** The directory holding Ratchet's source: the repo containing src/cli.ts. */
+/** The directory holding Orbit's source: the repo containing src/cli.ts. */
 export const sourceDir = () => fileURLToPath(new URL("..", import.meta.url));
 
 const git = async (cwd: string, ...args: string[]) => {
@@ -21,7 +21,7 @@ const git = async (cwd: string, ...args: string[]) => {
   return r.exitCode === 0 ? r.text().trim() : undefined;
 };
 
-/** HEAD of the checkout holding Ratchet's source, or undefined when it isn't one. */
+/** HEAD of the checkout holding Orbit's source, or undefined when it isn't one. */
 export async function runningCommit(dir = sourceDir()): Promise<string | undefined> {
   const top = await git(dir, "rev-parse", "--show-toplevel");
   if (!top) return undefined;
@@ -50,14 +50,14 @@ async function inspect(opts: Check): Promise<Behind> {
   };
   const { running } = opts;
   return {
-    ratchet: running ? await one(opts.dir ?? sourceDir(), () => running) : undefined,
+    orbit: running ? await one(opts.dir ?? sourceDir(), () => running) : undefined,
     main: await one(opts.cwd, (branch) => `refs/heads/${branch}`),
   };
 }
 
 /** Only what's behind. */
 const onlyBehind = (r: Behind): Behind => ({
-  ...(r.ratchet?.count ? { ratchet: r.ratchet } : {}),
+  ...(r.orbit?.count ? { orbit: r.orbit } : {}),
   ...(r.main?.count ? { main: r.main } : {}),
 });
 
@@ -65,7 +65,7 @@ const onlyBehind = (r: Behind): Behind => ({
 export const checkBehind = async (opts: Check): Promise<Behind> => onlyBehind(await inspect(opts));
 
 const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
-export const ratchetLine = (b: NonNullable<Behind["ratchet"]>) => `Running Ratchet is ${plural(b.count)} behind origin/${b.branch}. /reload to run the new code.`;
+export const orbitLine = (b: NonNullable<Behind["orbit"]>) => `Running Orbit is ${plural(b.count)} behind origin/${b.branch}. /reload to run the new code.`;
 export const mainLine = (b: NonNullable<Behind["main"]>) => `Local ${b.branch} is ${plural(b.count)} behind origin/${b.branch}. Pull it.`;
 
 /**
@@ -77,8 +77,8 @@ export function watchBehind(opts: { cwd: string; notice: (text: string) => void;
   let stopped = false;
   let busy = false;
   let ours: string | undefined;
-  const told = { ratchet: false, main: false };
-  const lines = { ratchet: ratchetLine, main: mainLine };
+  const told = { orbit: false, main: false };
+  const lines = { orbit: orbitLine, main: mainLine };
   const check = async () => {
     if (busy || stopped) return;
     busy = true;
@@ -86,7 +86,7 @@ export function watchBehind(opts: { cwd: string; notice: (text: string) => void;
       const next = await inspect({ cwd: opts.cwd, running: ours, dir: opts.dir });
       if (stopped) return;
       latest = onlyBehind(next);
-      for (const key of ["ratchet", "main"] as const) {
+      for (const key of ["orbit", "main"] as const) {
         const found = next[key];
         if (!found) continue;
         if (found.count && !told[key]) opts.notice(lines[key](found));

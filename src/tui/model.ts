@@ -14,13 +14,13 @@ export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
 /** A message waiting on you. waits: it's in Needs you with no signal while other work runs (a held PR at hands-off). */
 export type Waiting = Message & { waits?: boolean };
 
-/** A slash command / offers in the chat's input: Ratchet's own, or one of the orchestrator agent's. */
+/** A slash command / offers in the chat's input: Orbit's own, or one of the orchestrator agent's. */
 export type SlashCommand = { name: string; desc: string };
 
-/** Ratchet's own commands. */
+/** Orbit's own commands. */
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
-  { name: "restart", desc: "restart Ratchet in full once turns end; cancel stops" },
+  { name: "restart", desc: "restart Orbit in full once turns end; cancel stops" },
   { name: "new", desc: "start a fresh orchestrator conversation" },
   { name: "model", desc: "pick the orchestrator's model and effort" },
   { name: "agents", desc: "pick the orchestrator's agent" },
@@ -28,7 +28,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
   { name: "keys", desc: "the key list" },
-  { name: "quit", desc: "quit Ratchet" },
+  { name: "quit", desc: "quit Orbit" },
 ];
 
 /** The agent command a line runs: it starts with /name, with or without arguments. */
@@ -56,7 +56,7 @@ export type ChatItem =
   | { kind: "record"; answer: Answer["kind"]; text: string; at?: number }
   /** A shell command you ran with !, and what it printed. */
   | { kind: "shell"; command: string; output: string; code: number; at?: number }
-  /** Ratchet's own line in the chat. tone marks an outcome: good (passed review, merged) or bad (blocked, failed). */
+  /** Orbit's own line in the chat. tone marks an outcome: good (passed review, merged) or bad (blocked, failed). */
   /** ids: the tasks of a run of the same notice, merged into one line (see noticeShape). */
   | { kind: "notice"; text: string; tone?: Tone; ids?: string[]; at?: number }
   | { kind: "warning"; text: string; at?: number };
@@ -76,19 +76,19 @@ export type State = {
   tokens: number;
   /** How full the orchestrator's context window is, as a whole percent. Unset until its agent reports it. Not saved. */
   context?: number;
-  /** ratchet halt is on: nothing starts or merges. */
+  /** orbit halt is on: nothing starts or merges. */
   halted: boolean;
   /** Tasks the orchestrator has first, at hands-off: stopped, but not yet yours, so not in Needs you. Not saved. */
   delegated: string[];
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
-  /** Ratchet is handing over to a new one. Not saved. */
+  /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
   outOfDate: boolean;
   /** In a narrow terminal, the Tasks tab shows the list, not a thread. Not saved. */
   listed: boolean;
-  /** The orchestrator agent's slash commands, less any named like one of Ratchet's. Not saved. */
+  /** The orchestrator agent's slash commands, less any named like one of Orbit's. Not saved. */
   commands: SlashCommand[];
   /** The orchestrator's agent, model and effort as the header shows them, once /model has changed them. Not saved. */
   agent?: string;
@@ -271,7 +271,7 @@ export function createModel(init: Partial<State> = {}) {
   /**
    * The index of the reply the orchestrator's next words join, or -1 when they start a new one. It's the last item, or,
    * mid-turn, the last one above the notices, records and warnings that have landed since.
-   * Those are Ratchet's lines, not part of the reply. Anything else ends it: the orchestrator's tool calls come in
+   * Those are Orbit's lines, not part of the reply. Anything else ends it: the orchestrator's tool calls come in
    * order with its words, and so do your messages and ! commands.
    */
   const openReply = () => {
@@ -382,7 +382,7 @@ export function createModel(init: Partial<State> = {}) {
     list() { if (state.screen !== "tasks" || state.listed) return; leave(); if (state.thread) set("selectedTask", state.thread); set("replying", false); set("listed", true); },
     /** The terminal grew past narrow: what the list hid is on screen again. */
     unlist() { if (!state.listed) return; set("listed", false); if (state.screen === "tasks") enter(); },
-    /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
+    /** The orchestrator agent's whole list. Orbit's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     setAgent(name: string) { set("agent", name); },
     /** Opens the /model and /agents picker, on its view. */
@@ -677,7 +677,7 @@ export function createModel(init: Partial<State> = {}) {
 export type Model = ReturnType<typeof createModel>;
 
 /**
- * Records your decision on a waiting message, as the a, r and e keys and `ratchet decide` both make it: the thread
+ * Records your decision on a waiting message, as the a, r and e keys and `orbit decide` both make it: the thread
  * and the chat say what you answered. It doesn't act on it. Returns the message, or undefined when nothing by that ID is waiting.
  */
 export function recordDecision(m: Model, id: string, choice: Choice): Message | undefined {
@@ -712,7 +712,7 @@ export function questionOptions(msg: Pick<Message, "id" | "summary" | "answer"> 
 }
 
 /**
- * Records your reply in a task's thread, as typing in it and `ratchet reply` both make it. A reply answers an
+ * Records your reply in a task's thread, as typing in it and `orbit reply` both make it. A reply answers an
  * orchestrator's question, with its text. Otherwise it's your words in the thread and answers nothing: a waiting
  * message keeps its choices. Returns the waiting message the reply was about.
  */

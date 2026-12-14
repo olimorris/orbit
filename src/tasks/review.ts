@@ -22,7 +22,7 @@ export function verdictText(verdicts: Verdict[]): string {
 /** What a reviewer is told about the done checks. Review only starts once every one has passed. */
 export function checksText(checks: string[]): string {
   return checks.length
-    ? `Ratchet ran these before review, and they passed:\n${checks.map((c) => "- " + c).join("\n")}`
+    ? `Orbit ran these before review, and they passed:\n${checks.map((c) => "- " + c).join("\n")}`
     : "No checks ran before review: the definition of done lists none.";
 }
 

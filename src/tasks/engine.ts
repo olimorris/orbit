@@ -64,12 +64,12 @@ export type Listener = {
   plan?(question: PlanQuestion): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
-  /** A merge changed the running Ratchet's own source, so it should reload, as /reload does. */
+  /** A merge changed the running Orbit's own source, so it should reload, as /reload does. */
   reload?(): void;
-  /** The orchestrator or Ratchet dealt with a task, so anything waiting on you about it is answered. The orchestrator did, unless `by` says Ratchet. */
-  answered?(taskId: string, text: string, by?: "ratchet"): void;
+  /** The orchestrator or Orbit dealt with a task, so anything waiting on you about it is answered. The orchestrator did, unless `by` says Orbit. */
+  answered?(taskId: string, text: string, by?: "orbit"): void;
   /**
-   * Something the orchestrator should know. With wake, Ratchet starts a turn so it hears now, like after a task
+   * Something the orchestrator should know. With wake, Orbit starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
    * the task the news is about, so the orchestrator's answer can go in that task's thread. hold names the spec hold the
    * news hands over, so the turn that hears it hands back only that hold. stopped names a stopped task handed to the
@@ -80,7 +80,7 @@ export type Listener = {
   delegated?(taskId: string, on: boolean): void;
 };
 /** What a resumed session is told when a restart cut its turn off. The step's own prompt follows it. */
-const CARRY_ON = "Ratchet restarted during your last turn. Carry on from where you were.";
+const CARRY_ON = "Orbit restarted during your last turn. Carry on from where you were.";
 
 export type StartAgent = (opts: SessionOptions) => Promise<AgentSession>;
 
@@ -89,12 +89,12 @@ const specPrompt = (task: Task, brief: string, template: string) =>
   `# Task ${task.id}: ${task.title}\n\n## Brief\n${brief}\n\nRough owned paths: ${task.owned.join(", ")}\n\n## Spec template\n${template}\n\nWhen the spec is ready, call submit_spec with it. Reply with nothing else.`;
 
 const STEP_PROMPTS = {
-  research: "You are researching a task before anyone designs or builds it. You can't edit files. Read the repo and write notes: the files that matter, with paths and line ranges, how they work today, and anything that could trip the build. Search the knowledge_search tool first: earlier notes may already cover it. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
-  design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
+  research: "You are researching a task before anyone designs or builds it. You can't edit files. Read the repo and write notes: the files that matter, with paths and line ranges, how they work today, and anything that could trip the build. Search the knowledge_search tool first: earlier notes may already cover it. Finish by calling submit_report with { report }. Orbit reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
+  design: "You are designing how a task will be built, before anyone builds it. You can't edit files. Using the spec and research, write a design: what changes in which files, in what order, and the tests to add. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Orbit reads nothing you say. If you can't go on, call report_blocked with { reason } instead.",
 };
 
 /** What a report stage with no prompt of its own is told. */
-const REPORT_PROMPT = (name: string) => `You are writing the ${name} report on a task, for the stages after yours and for the user. You can't edit files. Read the spec, the repo and any earlier reports, and do what your instructions ask. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Ratchet reads nothing you say. If you can't go on, call report_blocked with { reason } instead.`;
+const REPORT_PROMPT = (name: string) => `You are writing the ${name} report on a task, for the stages after yours and for the user. You can't edit files. Read the spec, the repo and any earlier reports, and do what your instructions ask. Search the knowledge_search tool first for findings and decisions that apply. Finish by calling submit_report with { report }. Orbit reads nothing you say. If you can't go on, call report_blocked with { reason } instead.`;
 const stepPrompt = (name: string) => (name === "research" || name === "design" ? STEP_PROMPTS[name] : REPORT_PROMPT(name));
 
 /** A spec or report stage: one agent, read-only. */
@@ -111,8 +111,8 @@ const ADR_RULES = {
 const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
   dir ? `This repo keeps its ADRs in \`${dir}\`. Read the ADRs that bear on the task before you go against one. ${ADR_RULES[role](dir)}` : undefined;
 
-/** A session Ratchet prompts for a stage. watch is set for a read-only one: Ratchet checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
-type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Ratchet refused this turn, such as a command in a read-only session. */ denied?: string[] };
+/** A session Orbit prompts for a stage. watch is set for a read-only one: Orbit checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
+type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Orbit refused this turn, such as a command in a read-only session. */ denied?: string[] };
 /** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. */
 type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean> };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
@@ -205,7 +205,7 @@ export class Engine {
   private readonly mergeStage: MergeStage;
   /** A task's worker-resolved rebase, and what it resolved outside the owned paths. */
   private readonly rebases: Rebase;
-  /** Tasks in a build's rebase now. One that fails while Ratchet closes still blocks, saying why. */
+  /** Tasks in a build's rebase now. One that fails while Orbit closes still blocks, saying why. */
   private rebasingBuild = new Set<string>();
   /** Stops the check for held PRs' bases moving. */
   private unwatch: () => void;
@@ -244,7 +244,7 @@ export class Engine {
   private withdrawn = new Set<string>();
   /** What's in line to move each task on from spec, so a switch and an approval never cross. */
   private specTurns = new Map<string, Promise<unknown>>();
-  /** Tasks whose worker is in a turn Ratchet sent, which delivers a message that arrives meanwhile when it ends. */
+  /** Tasks whose worker is in a turn Orbit sent, which delivers a message that arrives meanwhile when it ends. */
   private turning = new Set<string>();
   /** Tasks a message to the worker is starting a turn for. */
   private messaging = new Set<string>();
@@ -270,15 +270,15 @@ export class Engine {
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
     private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; retryWaits?: number[] } = { workers: 3 },
-    /** How Ratchet opens, readies and merges PRs. Tests pass a fake. */
+    /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
-    /** The running Ratchet's src/ folder. A merge that changes it reloads Ratchet. Tests point it into their repo. */
+    /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
     private source: string = SOURCE,
     /** Every unit of work in flight, for a reload. The runtime passes its own, so the orchestrator's turns count too. */
     readonly reload: Reload = new Reload(),
   ) {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS);
-    // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Ratchet is quitting.
+    // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting.
     const forgetSeats = (t: Task) => { if (t.status === "done" || t.status === "dropped") store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; }); };
     this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetSeats(t); on.task(t); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
     this.rebases = new Rebase({
@@ -297,7 +297,7 @@ export class Engine {
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
-    // Every session is tracked, so ratchet halt can stop them all.
+    // Every session is tracked, so orbit halt can stop them all.
     const start = this.startAgent;
     this.startAgent = async (o) => {
       const s = await start(o);
@@ -342,7 +342,7 @@ export class Engine {
     return all.find((s) => s.name === task.step) ?? all[0]!;
   }
 
-  /** A stage's record. With one review stage, a task from an older Ratchet has only the list of them all. */
+  /** A stage's record. With one review stage, a task from an older Orbit has only the list of them all. */
   private async stageReview(task: Task, name: string): Promise<StageReview> {
     const saved = await this.store.read(task.id, stageFile(name));
     if (saved) return JSON.parse(saved);
@@ -388,12 +388,12 @@ export class Engine {
   private resumable = new Map<string, Map<string, SeatRecord>>();
   /** Resumed sessions whose turn was cut off by the restart: their next prompt says so. */
   private carryOn = new WeakSet<Grant>();
-  /** Ratchet is quitting: sessions close, but their saved IDs stay for the restart. */
+  /** Orbit is quitting: sessions close, but their saved IDs stay for the restart. */
   private quitting = false;
   /** Hooks run one at a time, the default postMerge included, so two syncs can't fight over git's index. */
   private hooking: Promise<unknown> = Promise.resolve();
 
-  /** ratchet halt was run: every agent stops. Their tasks block with a note saying why, and nothing starts or merges until it's lifted. */
+  /** orbit halt was run: every agent stops. Their tasks block with a note saying why, and nothing starts or merges until it's lifted. */
   halt() {
     log("engine", "halt_stop_agents", { sessions: this.live.size });
     for (const s of [...this.live]) s.close();
@@ -414,7 +414,7 @@ export class Engine {
   }
 
   /**
-   * The budgets. Read from .ratchet/config.json each time, so raising one takes effect on the next retry. A config that
+   * The budgets. Read from .orbit/config.json each time, so raising one takes effect on the next retry. A config that
    * doesn't parse keeps the last good budgets and posts one notice naming the file, until it parses again.
    */
   private async budget(): Promise<{ task?: number; run?: number }> {
@@ -427,7 +427,7 @@ export class Engine {
       if (error !== this.configError) {
         this.configError = error;
         log("engine", "config_unreadable", { error });
-        this.on.notice(`Ratchet can't read ${error}. It keeps the last good config until the file parses.`);
+        this.on.notice(`Orbit can't read ${error}. It keeps the last good config until the file parses.`);
       }
     }
     return this.lastBudget;
@@ -445,7 +445,7 @@ export class Engine {
 
   private overTask(task: Task, budget: number | undefined): string | undefined {
     const n = spent(task);
-    return budget && n >= budget ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.task in .ratchet/config.json, then retry. Or drop the task.` : undefined;
+    return budget && n >= budget ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.task in .orbit/config.json, then retry. Or drop the task.` : undefined;
   }
 
   /** Adds a turn's tokens to the task under a stage's name. */
@@ -494,7 +494,7 @@ export class Engine {
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
   async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string }, mark: Partial<Task> = {}): Promise<Task> {
-    if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Ratchet can't branch from it. Ask the user to commit once, then create the task again.");
+    if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Orbit can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
       const message = `${origin.problem} ${origin.fix}`;
@@ -580,7 +580,7 @@ export class Engine {
         void this.mergeStage.run(task);
       } else await this.moves.drop(task, "You stopped it at review.", { notice: `Stopped ${task.id}.`, news: `The user stopped ${task.id} at review.` });
     } else if (kind === "merge") {
-      // A stale card, say from a PR Ratchet is rebasing now, must not act on a task that isn't held.
+      // A stale card, say from a PR Orbit is rebasing now, must not act on a task that isn't held.
       if (task.stage !== "merge" || task.status !== "needs-you") return;
       if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeStage.run(task, { why: "approved" }); }
       else {
@@ -640,11 +640,11 @@ export class Engine {
       const halted = haltRefusal(this.repo);
       await this.moves.update(task, {
         lifecycle: lifecycles[name]!.stages, lifecycleName: name, step: undefined, failure: undefined, question: undefined,
-        ...(halted ? { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` } : { status: "working", halted: undefined, note: undefined }),
+        ...(halted ? { status: "blocked", halted: true, note: `Stopped by orbit halt (${halted}). It carries on when the halt is lifted.` } : { status: "working", halted: undefined, note: undefined }),
       });
       log("engine", "lifecycle_switched", { from: found.lifecycleName, to: name }, id);
       await this.store.event(id, { type: "lifecycle", from: found.lifecycleName, to: name });
-      this.on.answered?.(id, "Withdrawn: the lifecycle changed", "ratchet");
+      this.on.answered?.(id, "Withdrawn: the lifecycle changed", "orbit");
       this.threadLine(task, `Switched to ${name}`);
       this.on.update?.(`The user switched ${id} to the ${name} lifecycle.`, false, id);
       const message = `Switched ${id} to ${name}. ${halted ? "Its spec is drafted again when the halt is lifted." : "The spec agent is drafting its spec again."}`;
@@ -688,7 +688,7 @@ export class Engine {
       const byId = new Map(all.map((t) => [t.id, t]));
       const budget = await this.budget();
       const runOver = budget.run !== undefined && (await this.runTokens(all)) >= budget.run;
-      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .ratchet/config.json, or run ratchet budget reset, to go on.`, "bad");
+      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .orbit/config.json, or run orbit budget reset, to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);
       // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
@@ -707,7 +707,7 @@ export class Engine {
       const first: Task[] = [];
       for (const task of queued) {
         if (halted) {
-          const note = "Waiting: ratchet halt is on. Run ratchet halt --lift to carry on.";
+          const note = "Waiting: orbit halt is on. Run orbit halt --lift to carry on.";
           if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
@@ -737,7 +737,7 @@ export class Engine {
         if (task.id === id) started = true;
         void this.build(task);
       }
-    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Ratchet couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
+    }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
   }
 
@@ -789,7 +789,7 @@ export class Engine {
     let due: Due = JSON.parse(saved);
     const wt = task.worktree!;
     if (!rejoin) {
-      // Left for the next Ratchet.
+      // Left for the next Orbit.
       this.reload.stopIfDraining();
       // Finding the base can need origin too. Without it the turn still runs.
       const target = task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
@@ -812,7 +812,7 @@ export class Engine {
     } catch (e) {
       // A failed rebase is done with: only a new send-back or retry owes another. A reload, quit or halt that cut it
       // off isn't a failure, so it stays owed.
-      const cutOff = this.reload.paused(e) || (this.reload.closing && String(e).includes("Ratchet is closing")) || haltRefusal(this.repo);
+      const cutOff = this.reload.paused(e) || (this.reload.closing && String(e).includes("Orbit is closing")) || haltRefusal(this.repo);
       if (!cutOff) await this.store.write(task.id, DUE, "");
       throw e;
     }
@@ -826,7 +826,7 @@ export class Engine {
   }
 
   /**
-   * Ratchet's own send-back for a required check that still fails after its reruns. The same path as sendBack, but it
+   * Orbit's own send-back for a required check that still fails after its reruns. The same path as sendBack, but it
    * doesn't count against MAX_ROUNDS. It happens once per task: a check that fails after it holds the PR for the user.
    */
   private async sendBackForChecks(task: Task, checks: string[], output: string) {
@@ -835,11 +835,11 @@ export class Engine {
     await this.moves.update(task, { checkSentBack: true, gate: undefined });
     log("engine", "check_send_back", { pr: task.pr, checks }, task.id);
     this.threadLine(task, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
-    await this.choice(task, "send_back", note, { by: "ratchet", checks });
+    await this.choice(task, "send_back", note, { by: "orbit", checks });
     this.forgetRetries(task.id);
     this.feedback.set(task.id, note);
     this.store.patchState(task.id, (s) => { s.note = note; });
-    await this.queue(task, `Ratchet sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
+    await this.queue(task, `Orbit sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
   }
 
   /**
@@ -919,12 +919,12 @@ export class Engine {
   private async delegates(task: Task): Promise<boolean> {
     if (task.stage === "spec" || (task.status !== "blocked" && task.status !== "needs-you")) return false;
     const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-    const level = autonomyOf(read(join(this.repo, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+    const level = autonomyOf(read(join(this.repo, ".orbit/config.json")), read(join(homedir(), ".config/orbit/config.json")));
     return level === "hands-off";
   }
 
   /**
-   * Records a call the orchestrator made for you: a `decided` event Ratchet's summary reads back, a thread line and a
+   * Records a call the orchestrator made for you: a `decided` event Orbit's summary reads back, a thread line and a
    * chat notice. Built from the tool call's own arguments, never from the orchestrator's text.
    */
   private async recordDecided(task: Task, move: string, decision: string, reason: string) {
@@ -1375,16 +1375,16 @@ export class Engine {
   /**
    * How a role's session starts: its agent, model and effort, and what keeps it from editing. Claude gets the
    * PreToolUse hook (the owned paths, or none for a read-only role). Codex has no hooks, so its sandbox mode does it,
-   * and Ratchet checks what every agent left after each of its turns.
+   * and Orbit checks what every agent left after each of its turns.
    */
   private role(ref: AgentRef, access: "read-only" | "workspace-write", owned: string[] = []): Pick<SessionOptions, "model" | "effort" | "access" | "owned"> & { agent: AgentKind } {
     return { agent: ref.agent, model: ref.model, effort: ref.effort, access, owned };
   }
 
   /**
-   * Sends the worker one message and returns the summary it hands in with submit_build. Then Ratchet checks the turn,
+   * Sends the worker one message and returns the summary it hands in with submit_build. Then Orbit checks the turn,
    * whichever agent the worker is: files the turn changed outside the owned paths are put back, and the worker gets one prompt
-   * naming them. A second time blocks the task. The worker's branch must also be where Ratchet left it.
+   * naming them. A second time blocks the task. The worker's branch must also be where Orbit left it.
    * extra names files outside the owned paths that this turn may change, such as ones a rebase conflicted in.
    * A rejoined turn is given the flow it was saved with, and its message isn't sent again.
    */
@@ -1459,7 +1459,7 @@ export class Engine {
       if (reply === undefined) { log("engine", "worker_message_answered", { changed: false }, id); return; }
       this.active.add(id);
       await this.moves.update(task, { status: "working", note: undefined });
-      this.on.answered?.(id, "The worker changed files after your message, so Ratchet runs the checks again.", "ratchet");
+      this.on.answered?.(id, "The worker changed files after your message, so Orbit runs the checks again.", "orbit");
       await this.afterBuild(task, reply);
     } catch (e) {
       if (task) await this.failed(task, e);
@@ -1525,15 +1525,15 @@ export class Engine {
       const outside = await this.revertOutside(task, extra, held);
       if (!outside.length) return reply;
       held = await this.beforeTurn(task, extra);
-      this.on.feed(task.id, { kind: "text", text: `\n[Ratchet put back ${outside.join(", ")}]\n` });
+      this.on.feed(task.id, { kind: "text", text: `\n[Orbit put back ${outside.join(", ")}]\n` });
       w.flow = { ...w.flow as WorkerFlow, putBack: true };
-      text = `You changed files outside your owned paths, so Ratchet put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
+      text = `You changed files outside your owned paths, so Orbit put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
     if (before) await git.unmoved(task.worktree!, task.branch!, before, task.id);
     const again = await this.revertOutside(task, extra, held);
     if (again.length) await this.moves.update(task, { failure: { lines: [], cause: `the worker changed files outside the owned paths, even after it was told: ${again.join(", ")}` } });
-    if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Ratchet told it: ${again.join(", ")}. Ratchet put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
+    if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Orbit told it: ${again.join(", ")}. Orbit put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
   }
 
@@ -1543,7 +1543,7 @@ export class Engine {
    */
   private async beforeTurn(task: Task, extra: string[]): Promise<git.Contents> {
     const wt = task.worktree;
-    // A task dropped while its worktree was being made has none, and git would run in Ratchet's own folder.
+    // A task dropped while its worktree was being made has none, and git would run in Orbit's own folder.
     if (!wt) return {};
     const saved = await this.store.read(task.id, TURN);
     if (saved) return JSON.parse(saved);
@@ -1579,24 +1579,24 @@ export class Engine {
     const widened = wide.length ? outside.filter((f) => isOwned(task.worktree!, f, wide)) : [];
     if (!widened.length) return outside;
     await this.moves.update(task, { owned: [...task.owned, ...widened] });
-    this.threadLine(task, `Ratchet added ${widened.join(", ")} to the task's owned paths: they match owned.alsoEditable.`);
+    this.threadLine(task, `Orbit added ${widened.join(", ")} to the task's owned paths: they match owned.alsoEditable.`);
     await this.store.event(task.id, { type: "also_editable", paths: widened });
     log("engine", "also_editable", { files: widened }, task.id);
     return outside.filter((f) => !widened.includes(f));
   }
 
-  /** What a read-only session's folder looks like before its turn, so afterwards Ratchet can tell what the turn changed. */
+  /** What a read-only session's folder looks like before its turn, so afterwards Orbit can tell what the turn changed. */
   private async snapshot(watch: NonNullable<Seat["watch"]>) {
     return { dirty: new Set(await this.dirty(watch)), head: await git.headSha(watch.cwd) };
   }
 
-  /** The uncommitted files a watch looks at. In the user's checkout, what Ratchet writes there itself is left out. */
+  /** The uncommitted files a watch looks at. In the user's checkout, what Orbit writes there itself is left out. */
   private async dirty(watch: NonNullable<Seat["watch"]>): Promise<string[]> {
     const files = await git.dirtyFiles(watch.cwd);
     if (!watch.checkout) return files;
     // The orchestrator can write the roadmap while a spec is drafted.
     const roadmap = await loadSettings(this.repo).then((s) => s.roadmap.replace(/^\.\//, ""), () => undefined);
-    return files.filter((f) => !f.startsWith(".ratchet/state/") && f !== roadmap);
+    return files.filter((f) => !f.startsWith(".orbit/state/") && f !== roadmap);
   }
 
   /** After a read-only turn: anything it changed fails the step. In a worktree it's put back too. */
@@ -1605,22 +1605,22 @@ export class Engine {
     if (changed.length) {
       if (watch.checkout) {
         log("engine", "read_only_changed_checkout", { who, files: changed }, task.id);
-        throw new Error(`The ${who} is read-only, but ${changed.join(", ")} changed in your checkout during its turn. Ratchet left your files as they are. Check them, then retry.`);
+        throw new Error(`The ${who} is read-only, but ${changed.join(", ")} changed in your checkout during its turn. Orbit left your files as they are. Check them, then retry.`);
       }
       await git.revertPaths(watch.cwd, changed);
       log("engine", "reverted_read_only", { who, files: changed }, task.id);
-      throw new Error(`The ${who} is read-only, but it changed ${changed.join(", ")}. Ratchet put that back and failed the step. Retry it.`);
+      throw new Error(`The ${who} is read-only, but it changed ${changed.join(", ")}. Orbit put that back and failed the step. Retry it.`);
     }
     const head = await git.headSha(watch.cwd);
     if (!before.head || !head || head === before.head) return;
     if (watch.checkout) {
-      // Ratchet's own update of your base branch, after a merge, moves HEAD too.
+      // Orbit's own update of your base branch, after a merge, moves HEAD too.
       await this.hooksIdle();
       if (syncedHeads(this.repo).includes(head)) return;
     }
     log("engine", "head_moved", { who, from: before.head, to: head }, task.id);
     if (watch.checkout) {
-      // Your own commit or pull, or a hook, moves it too. Ratchet can't tell who did.
+      // Your own commit or pull, or a hook, moves it too. Orbit can't tell who did.
       throw new Error(`The ${who} is read-only, but HEAD in your checkout moved from ${before.head.slice(0, 7)} to ${head.slice(0, 7)} during its turn. This may be your own commit or pull, or a hook. Check it, then retry.`);
     }
     throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
@@ -1664,7 +1664,7 @@ export class Engine {
         // A new worktree has no earlier turn to judge.
         await this.store.write(task.id, TURN, "");
         await this.moves.update(task, { branch: wt.branch, worktree: wt.path, base: wt.base });
-        if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Ratchet rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
+        if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Orbit rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
       }
       await this.setUp(task);
       const due = await this.store.read(task.id, DUE);
@@ -1697,7 +1697,7 @@ export class Engine {
         return await this.review(task);
       }
       if (carry) {
-        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Ratchet commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
+        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Orbit commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
         this.unfinished.delete(task.id);
         return await this.afterBuild(task, reply);
       }
@@ -1831,7 +1831,7 @@ export class Engine {
     if ((task.rounds ?? 0) >= MAX_ROUNDS) throw new Error(`The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
     await this.forgetReports(task, to);
     await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1, step: this.stagesOf(task)[to]!.name });
-    const fix = `Ratchet's checks failed at the ${from} stage. Fix these. Ratchet commits for you. Finish with submit_build:\n\n` + problems.join("\n\n");
+    const fix = `Orbit's checks failed at the ${from} stage. Fix these. Orbit commits for you. Finish with submit_build:\n\n` + problems.join("\n\n");
     this.unfinished.set(task.id, { fix, then: "build" });
     const intro = await this.escalate(task, true);
     const reply = await this.turn(task, intro + fix, { then: "build" });
@@ -1913,7 +1913,7 @@ export class Engine {
   /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
   private ownLine(task: Task): string {
     const wide = this.workflow.owned.alsoEditable;
-    return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Ratchet adds the files you change there to your owned paths.` : "");
+    return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.` : "");
   }
 
   /** Starts a build stage's worker, on its escalate agent once the stage has escalated. */
@@ -2024,7 +2024,7 @@ export class Engine {
           return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
         }
         await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1 });
-        const fix = "Ratchet's checks failed. Fix these. Ratchet commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
+        const fix = "Orbit's checks failed. Fix these. Orbit commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
         this.unfinished.set(task.id, { fix, then: "build" });
         const intro = await this.escalate(task);
         reply = await this.turn(task, intro + fix, { then: "build" });
@@ -2074,7 +2074,7 @@ export class Engine {
   private async blocked(task: Task, note: string, final = false) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     const rebasing = this.rebasingBuild.delete(task.id);
-    if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Ratchet is closing"))) return;
+    if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Orbit is closing"))) return;
     const halted = haltRefusal(this.repo);
     if ((await this.store.load(task.id))?.status === "dropped") return;
     // A halt is your call, not a problem: the task waits without a card and carries on when the halt is lifted.
@@ -2083,7 +2083,7 @@ export class Engine {
       this.forgetRetries(task.id);
       this.release(task.id);
       this.forgetStep(task.id);
-      await this.moves.update(task, { status: "blocked", halted: true, note: `Stopped by ratchet halt (${halted}). It carries on when the halt is lifted.` });
+      await this.moves.update(task, { status: "blocked", halted: true, note: `Stopped by orbit halt (${halted}). It carries on when the halt is lifted.` });
       return;
     }
     const outside = outsideError(note);
@@ -2091,13 +2091,13 @@ export class Engine {
       const waits = this.limits.retryWaits ?? RETRY_WAITS;
       const tries = this.retries.get(task.id)?.tries ?? 0;
       if (tries < waits.length) return this.retryLater(task, outside, note, tries + 1, waits);
-      note += `\n\nRatchet tried again ${tries} times before blocking.`;
+      note += `\n\nOrbit tried again ${tries} times before blocking.`;
       final = true;
     }
     this.forgetRetries(task.id);
     this.release(task.id);
     this.forgetStep(task.id);
-    // While closing there's nobody to tell. The next Ratchet puts the card back.
+    // While closing there's nobody to tell. The next Orbit puts the card back.
     if (await this.moves.block(task, note, { quiet: this.reload.closing, final })) void this.hook("taskBlocked", task);
   }
 
@@ -2165,7 +2165,7 @@ export class Engine {
 
   /**
    * Picks up where the last run left off. Cards aren't saved, so anything waiting on you gets its card back.
-   * A task that was running when Ratchet closed has no worker now, so its stage starts again.
+   * A task that was running when Orbit closed has no worker now, so its stage starts again.
    * live: the stage sessions that outlived a reload. They're taken over, and the step each one was on carries on from
    * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
    */
@@ -2184,14 +2184,14 @@ export class Engine {
       this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
     }
     const carried: Task[] = [];
-    /** Working when Ratchet closed, with no reload to park them. */
+    /** Working when Orbit closed, with no reload to park them. */
     const restarted: Task[] = [];
     const heldBehind = new Set<string>();
     for (const task of await this.store.list()) {
       if (rejoining.has(task.id)) {
         continue;
       } else if (task.stage === "spec" && task.status === "working" && (await this.store.read(task.id, HELD))) {
-        // The orchestrator held this spec when Ratchet closed. Its turn is gone, so the spec goes to you.
+        // The orchestrator held this spec when Orbit closed. Its turn is gone, so the spec goes to you.
         await this.moves.update(task, { parked: undefined });
         await this.toUser(task, (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "", false);
       } else if (task.status === "working" && task.heldBy) {
@@ -2203,7 +2203,7 @@ export class Engine {
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working" && haltRefusal(this.repo)) {
-        await this.blocked(task, `Ratchet closed while this was at ${task.stage}.`);
+        await this.blocked(task, `Orbit closed while this was at ${task.stage}.`);
       } else if (task.status === "working") {
         restarted.push(task);
       } else if (task.status === "blocked" && task.halted) {
@@ -2220,7 +2220,7 @@ export class Engine {
         await this.moves.restore(task);
       }
     }
-    // A fix task that finished while Ratchet was closed never released its holds.
+    // A fix task that finished while Orbit was closed never released its holds.
     for (const id of heldBehind) {
       const fix = await this.store.load(id);
       if (!fix || fix.status === "done" || fix.status === "dropped") void this.mergeStage.release(fix ?? { id, status: "dropped" } as Task);
@@ -2230,7 +2230,7 @@ export class Engine {
     const left = [...restarted.map((t) => `${t.id} carried on at ${t.stage}`), ...open.map((t) => `${t.id} is ${t.status} at ${t.stage}`)];
     if (left.length) this.on.update?.(`Picked up from the last run: ${left.join("; ")}.`);
     await this.sweep();
-    // A message to a worker that no prompt carried before Ratchet closed. One on a task that goes on to work goes in its next prompt.
+    // A message to a worker that no prompt carried before Orbit closed. One on a task that goes on to work goes in its next prompt.
     for (const t of await this.store.list()) {
       if (rejoining.has(t.id) || (t.status !== "needs-you" && t.status !== "blocked") || !this.canMessage(t) || !this.unsentMessages(t.id).length) continue;
       void this.messageTurn(t.id);
@@ -2246,7 +2246,7 @@ export class Engine {
     for (const r of rejoining.values()) r.start();
     // Tasks a reload or a restart stopped carry on from where they were: a spec is drafted again, a PR is opened or merged, and build or review is queued again.
     for (const task of [...carried, ...restarted]) {
-      if (restarted.includes(task)) this.threadLine(task, `Ratchet closed while this was at ${task.stage}. It carried on from there.`);
+      if (restarted.includes(task)) this.threadLine(task, `Orbit closed while this was at ${task.stage}. It carried on from there.`);
       await this.moves.update(task, { parked: undefined });
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
@@ -2254,7 +2254,7 @@ export class Engine {
       else await this.queue(task, false);
     }
     const went = [...joined, ...carried];
-    if (went.length) this.on.update?.(`Ratchet reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
+    if (went.length) this.on.update?.(`Orbit reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
     await this.pump();
   }
 
@@ -2267,7 +2267,7 @@ export class Engine {
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
       if (s.note !== undefined) this.feedback.set(t.id, s.note);
-      // true is from a Ratchet that escalated a whole task.
+      // true is from an Orbit that escalated a whole task.
       for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || []) this.escalated.add(`${t.id} ${name}`);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
     }
@@ -2282,7 +2282,7 @@ export class Engine {
       const turnOf = task?.status === "working" ? seatOf?.turn : undefined;
       const key = `${task?.id} ${label}`;
       const grant = this.stages.restore(l.meta);
-      // A seat saved by an older Ratchet names no stage: its role does.
+      // A seat saved by an older Orbit names no stage: its role does.
       const stage = seatOf?.stage ?? (role === "implement" && task ? this.buildStageOf(task).name : role);
       const fits = !!task && !!grant && !!seatOf && !taken.has(key) && task.status !== "done" && task.status !== "dropped" && this.fits(task, role, stage, turnOf)
         // A reviewer with no verdict and no turn to finish has nothing to carry on.
@@ -2400,7 +2400,7 @@ export class Engine {
   }
 
   /**
-   * A done check failed after a worker's build. Before any fix round, Ratchet finds out whether that's the task's doing:
+   * A done check failed after a worker's build. Before any fix round, Orbit finds out whether that's the task's doing:
    * it reruns the command, then tries it on a clean checkout of the task's base commit. One that fails there too goes to
    * the main-fix task and counts as passed here (onBase). The orchestrator and the thread hear which it was.
    */
@@ -2429,13 +2429,13 @@ export class Engine {
     if (this.reload.closing) return last;
     if (!there || there.ok) {
       this.sayCheck(task, cmd, last.output, there ? `It fails only on the task's branch: it passes on the base commit. ${next}`
-        : `Ratchet couldn't run it on the base commit, so it's taken as the task's. ${next}`);
+        : `Orbit couldn't run it on the base commit, so it's taken as the task's. ${next}`);
       return last;
     }
     const branch = await git.defaultBranch(this.repo).catch(() => "main");
     const fix = await this.mergeStage.fixMain(task, branch, base, [cmd], true);
     if (!fix) {
-      this.sayCheck(task, cmd, last.output, `It fails on the base commit too, but Ratchet couldn't create a task to fix it. ${next}`);
+      this.sayCheck(task, cmd, last.output, `It fails on the base commit too, but Orbit couldn't create a task to fix it. ${next}`);
       return last;
     }
     log("engine", "check_fails_on_base", { cmd, base, fix: fix.id }, task.id);
@@ -2455,7 +2455,7 @@ export class Engine {
 
   /** Runs f in a clean checkout of the task's base commit, set up with the worktreeSetup hooks. The checkout goes afterwards. */
   private onBase<T>(task: Task, base: string, f: (path: string) => Promise<T>): Promise<T> {
-    const path = join(this.repo, ".ratchet/state/worktrees", `${task.id}-base`);
+    const path = join(this.repo, ".orbit/state/worktrees", `${task.id}-base`);
     return git.withCheckout(this.repo, path, base, async () => {
       const failures: string[] = [];
       await runHooks(path, "worktreeSetup", this.workflow.hooks.worktreeSetup ?? [], { task: task.id, title: task.title }, (text) => failures.push(text));
@@ -2510,7 +2510,7 @@ export class Engine {
 
   /**
    * Commits what the worker changed within the task's owned paths and the files a rebase resolved outside them, with a message from the task's title. Workers
-   * don't commit: the user's own Claude Code rules can deny `git commit`, so Ratchet's code does it. Other files outside
+   * don't commit: the user's own Claude Code rules can deny `git commit`, so Orbit's code does it. Other files outside
    * the owned paths are never committed.
    */
   private async commit(task: Task, extra: string[] = []) {
@@ -2524,7 +2524,7 @@ export class Engine {
 
   /**
    * Runs the review stage the task is on, with its fix rounds, then moves on. After a fix, the first review stage runs
-   * again. rejoined: the round was part way through when Ratchet reloaded. A round counts only once its verdicts are in.
+   * again. rejoined: the round was part way through when Orbit reloaded. A round counts only once its verdicts are in.
    */
   async review(task: Task, rejoined = false) {
     for (;;) {
@@ -2567,7 +2567,7 @@ export class Engine {
       if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
       await this.store.write(task.id, REFIX, "1");
       await this.moves.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
-      const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Ratchet commits for you. Finish with submit_build:\n\n" + findings;
+      const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Orbit commits for you. Finish with submit_build:\n\n" + findings;
       this.unfinished.set(task.id, { fix, then: "review" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
       const prompt = (await this.escalate(task, true)) + fix;
@@ -2629,9 +2629,9 @@ export class Engine {
     const several = this.reviewStages(task).length > 1;
     const { verdicts } = await this.stageReview(task, stage.name);
     log("engine", "review_cap", { stage: stage.name, reviews: await this.reviewsOf(task, stage.name), max: n }, task.id);
-    // No record: a reload or restart cut the fix round off, or an older Ratchet ran it. build.md may be from before the review.
+    // No record: a reload or restart cut the fix round off, or an older Orbit ran it. build.md may be from before the review.
     const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
-    let did = "Ratchet has no record of a fix round after it";
+    let did = "Orbit has no record of a fix round after it";
     if (changed !== undefined) {
       const said = trim(((await this.store.read(task.id, "build.md")) ?? "").trim(), 500);
       did = `${changed ? "the worker made changes without another review" : "the worker kept the code, with no further review"}. It said: "${said}"`;
@@ -2758,7 +2758,7 @@ export class Engine {
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
-      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), fix .ratchet/workflow.yaml and recreate the task: a task keeps the reviewers it started with.`);
+      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), fix .orbit/workflow.yaml and recreate the task: a task keeps the reviewers it started with.`);
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -2792,7 +2792,7 @@ export class Engine {
         await this.cleanUp(task);
       },
       merged: async (task, base, sha) => {
-        // Both before cleanUp lets the next task start: it builds on the updated branch, or waits for the new Ratchet.
+        // Both before cleanUp lets the next task start: it builds on the updated branch, or waits for the new Orbit.
         const synced = this.postMerge(task, base, sha);
         // Queued behind postMerge, and not waited for.
         this.taskDone(task);
@@ -2870,8 +2870,8 @@ export class Engine {
   }
 
   /**
-   * After Ratchet's own merge. Your postMerge commands run if you set any, even none. Otherwise the default does:
-   * update your local base branch. Returns whether the default changed Ratchet's own source. It never fails the task,
+   * After Orbit's own merge. Your postMerge commands run if you set any, even none. Otherwise the default does:
+   * update your local base branch. Returns whether the default changed Orbit's own source. It never fails the task,
    * which is already done.
    */
   private async postMerge(task: Task, base: string, sha: string): Promise<boolean> {
@@ -2928,7 +2928,7 @@ export class Engine {
     this.reviewers.delete(taskId);
   }
 
-  /** Removes worktrees left by tasks that finished before this run, such as from an older Ratchet. */
+  /** Removes worktrees left by tasks that finished before this run, such as from an older Orbit. */
   async sweep() {
     for (const t of await this.store.list()) {
       if (t.status !== "done" && t.status !== "dropped") continue;
@@ -2953,7 +2953,7 @@ export class Engine {
     if (!quiet) this.on.notice(`Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`);
   }
 
-  /** Waits for one turn. It throws if the turn errored or Ratchet is quitting, so the caller never uses a partial reply. */
+  /** Waits for one turn. It throws if the turn errored or Orbit is quitting, so the caller never uses a partial reply. */
   private async ask(grant: Grant, run: () => Promise<void>) {
     // One that ends during a handover is saved, since the next engine won't hear of it.
     const ended = (error?: string) => {
@@ -2968,7 +2968,7 @@ export class Engine {
 
   /**
    * For a reload that keeps the agents running (ADR 0019): starts no task or session and sends no new prompt, waits for
-   * no agent turn and closes no session. Resolves once Ratchet's own work in flight is done: git commands, checks, a PR
+   * no agent turn and closes no session. Resolves once Orbit's own work in flight is done: git commands, checks, a PR
    * opening or rebasing, and hooks. Call park() after it.
    */
   async handOver(): Promise<void> {
@@ -2986,7 +2986,7 @@ export class Engine {
 
   /**
    * Before a reload: starts no task and sends no new prompt, then resolves once every running agent turn has ended.
-   * A task whose next step would prompt an agent stops where it is, still working, for the new Ratchet to pick up.
+   * A task whose next step would prompt an agent stops where it is, still working, for the new Orbit to pick up.
    */
   drain(): Promise<void> {
     this.unwatch();
@@ -2997,7 +2997,7 @@ export class Engine {
 
   /**
    * Cancels drain(): work starts again. A task that stopped at its next prompt while draining carries on from there, a
-   * retry that came due then runs, and the queue starts. Does nothing when Ratchet isn't draining.
+   * retry that came due then runs, and the queue starts. Does nothing when Orbit isn't draining.
    */
   async undrain(): Promise<void> {
     if (!this.reload.resume()) return;
@@ -3011,7 +3011,7 @@ export class Engine {
       const task = await this.store.load(id);
       if (!task || task.status !== "working") continue;
       this.forgetStep(id);
-      this.threadLine(task, `Ratchet's restart was cancelled. This carried on from ${task.stage}.`);
+      this.threadLine(task, `Orbit's restart was cancelled. This carried on from ${task.stage}.`);
       log("engine", "carried_on", { stage: task.stage, step: task.step }, id);
       await this.rerun(task);
     }
@@ -3019,7 +3019,7 @@ export class Engine {
     await this.pump();
   }
 
-  /** Marks every task that's working, so the new Ratchet carries it on instead of asking you to retry. */
+  /** Marks every task that's working, so the new Orbit carries it on instead of asking you to retry. */
   park() { return this.moves.park(); }
 
   /**
@@ -3027,12 +3027,12 @@ export class Engine {
    * session closes the link.
    */
   private async openSession(task: Task, stage: string, role: StageRole, label: string, opts: Omit<SessionOptions, "mcp" | "role" | "task"> & { agent: AgentKind }, context: GrantContext = {}): Promise<{ session: AgentSession; grant: Grant }> {
-    // While Ratchet drains for a reload, no new agent starts. The new Ratchet starts it.
+    // While Orbit drains for a reload, no new agent starts. The new Orbit starts it.
     this.reload.stopIfDraining();
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
-      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "ratchet", url: grant.url }], meta: grant.meta() };
+      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);
@@ -3099,7 +3099,7 @@ export class Engine {
         before = join.before && { dirty: new Set(join.before.dirty), head: join.before.head };
         run = join.run;
       } else {
-        const refused = attempt > 0 && w.denied?.length ? ` Ratchet refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
+        const refused = attempt > 0 && w.denied?.length ? ` Orbit refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
         const send = join?.unsent ?? { text: attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, images: attempt === 0 ? images : undefined };
         // A resumed session whose turn the restart cut off hears so, once, in front of what the step sends.
         if (attempt === 0 && !join?.unsent && this.carryOn.delete(w.grant)) send.text = `${CARRY_ON}\n\n${send.text}`;
@@ -3150,7 +3150,7 @@ export class Engine {
           this.store.markWorkerMessagesSent(task.id, owed.map((m) => m.id));
           (w as Worker).answers = true;
           log("engine", "worker_message_delivered", { messages: owed.map((m) => m.id), setAside: got?.kind }, task.id);
-          prompt = this.heardText(owed, "mid") + (opts.unchanged ? " If you changed files, finish with submit_build. If you changed none, just answer." : ` Ratchet set aside your last hand-in. ${got ? "Make what the user asks for if it fits your task, then " : ""}call submit_build again.`);
+          prompt = this.heardText(owed, "mid") + (opts.unchanged ? " If you changed files, finish with submit_build. If you changed none, just answer." : ` Orbit set aside your last hand-in. ${got ? "Make what the user asks for if it fits your task, then " : ""}call submit_build again.`);
           images = undefined;
           attempt = -1;
           continue;
@@ -3164,7 +3164,7 @@ export class Engine {
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();
-    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it. If its agent or model is wrong, fix .ratchet/workflow.yaml and recreate the task: a task keeps the settings it started with.`);
+    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it. If its agent or model is wrong, fix .orbit/workflow.yaml and recreate the task: a task keeps the settings it started with.`);
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */
@@ -3177,7 +3177,7 @@ export class Engine {
     return got.value;
   }
 
-  /** Forgets a closed session's saved ID, so a restart doesn't resume it. Kept while Ratchet quits: the restart is what resumes it. */
+  /** Forgets a closed session's saved ID, so a restart doesn't resume it. Kept while Orbit quits: the restart is what resumes it. */
   private unsave(id: string, label: string, sessionId?: string) {
     if (this.quitting) return;
     this.store.patchState(id, (s) => { const seat = s.seats?.[label]; if (seat?.sessionId && (!sessionId || seat.sessionId === sessionId)) delete seat.sessionId; });
@@ -3192,10 +3192,10 @@ export class Engine {
     this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 
-/** Where Ratchet's own updates of your base branch left HEAD. In a file, so a reload keeps it. */
-const syncedFile = (repo: string) => join(repo, ".ratchet/state/synced.json");
+/** Where Orbit's own updates of your base branch left HEAD. In a file, so a reload keeps it. */
+const syncedFile = (repo: string) => join(repo, ".orbit/state/synced.json");
 
-/** A missing or unreadable file means Ratchet recorded no moves. */
+/** A missing or unreadable file means Orbit recorded no moves. */
 function syncedHeads(repo: string): string[] {
   try {
     const heads = JSON.parse(readFileSync(syncedFile(repo), "utf8"));
@@ -3206,7 +3206,7 @@ function syncedHeads(repo: string): string[] {
 /** Keeps the last 50. A failed write is logged, so the update's notices and reload still happen. */
 function recordSynced(repo: string, head: string, task: string) {
   try {
-    mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+    mkdirSync(join(repo, ".orbit/state"), { recursive: true });
     const file = syncedFile(repo);
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify([...syncedHeads(repo), head].slice(-50)) + "\n");

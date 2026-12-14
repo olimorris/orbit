@@ -6,10 +6,10 @@ import { configReport, formatConfig, type Group } from "../src/commands/config.t
 
 /** A repo and a home folder, with the files written. */
 async function setup(files: { team?: unknown; mine?: unknown; workflow?: string } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-config-"));
-  if (files.team) await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(files.team));
-  if (files.mine) await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify(files.mine));
-  if (files.workflow) await Bun.write(join(dir, ".ratchet/workflow.yaml"), files.workflow);
+  const dir = await mkdtemp(join(tmpdir(), "orbit-config-"));
+  if (files.team) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(files.team));
+  if (files.mine) await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify(files.mine));
+  if (files.workflow) await Bun.write(join(dir, ".orbit/workflow.yaml"), files.workflow);
   return dir;
 }
 
@@ -35,7 +35,7 @@ test("config prints the six groups, each value with its source", async () => {
   const { r } = await groups();
   expect(r.groups.map((g: Group) => g.title)).toEqual(["Roles", "Autonomy", "Lifecycles", "Merge policy", "Commit format", "Other settings"]);
   const out = formatConfig(r.groups, { colour: false, repo: "~/x", verbose: true });
-  expect(out).toContain("Ratchet config ~/x");
+  expect(out).toContain("Orbit config ~/x");
   expect(out).not.toContain("—");
   for (const g of r.groups) for (const row of g.rows) if (row.value !== undefined) expect(row.source).toBeTruthy();
 });
@@ -48,18 +48,18 @@ test("config shows each role's agent, model and effort", async () => {
   const roles = group("Roles").rows.filter((x) => !x.indent).map((x) => x.label);
   expect(roles).toEqual(["Orchestrator", "Spec agent", "Implement", "Reviewer 1", "Reviewer 2"]);
   expect(at("Roles", "agent", "Orchestrator")).toBe("claude | the default");
-  expect(at("Roles", "model", "Orchestrator")).toBe("opus | .ratchet/config.json");
+  expect(at("Roles", "model", "Orchestrator")).toBe("opus | .orbit/config.json");
   expect(at("Roles", "effort", "Orchestrator")).toBe("the agent's own | the default");
-  expect(at("Roles", "agent", "Implement")).toBe("codex | .ratchet/workflow.yaml");
-  expect(at("Roles", "model", "Implement")).toBe("gpt-x | .ratchet/workflow.yaml");
+  expect(at("Roles", "agent", "Implement")).toBe("codex | .orbit/workflow.yaml");
+  expect(at("Roles", "model", "Implement")).toBe("gpt-x | .orbit/workflow.yaml");
   expect(group("Roles").rows.some((x) => x.label === "images")).toBe(false);
 });
 
 test("config reads defaultAgent as a role's agent, with the file that set it", async () => {
   const { at } = await groups({ team: { defaultAgent: "codex" }, mine: { defaultAgent: "claude" } });
-  expect(at("Roles", "agent", "Spec agent")).toBe("claude | ~/.config/ratchet/config.json");
+  expect(at("Roles", "agent", "Spec agent")).toBe("claude | ~/.config/orbit/config.json");
   const again = await groups({ team: { defaultAgent: "codex" } });
-  expect(again.at("Roles", "agent", "Spec agent")).toBe("codex | .ratchet/config.json");
+  expect(again.at("Roles", "agent", "Spec agent")).toBe("codex | .orbit/config.json");
 });
 
 test("config sources autonomy switches from the level, and a written one from its file", async () => {
@@ -71,12 +71,12 @@ test("config sources autonomy switches from the level, and a written one from it
   expect(balanced.at("Merge policy", "cooldown")).toBe("0 | the default");
 
   const { at } = await groups({ team: { autonomy: "hands-off", orchestrator: { reviewNits: "ignore" } }, workflow: "stages:\n  merge:\n    maxRisk: none\n" });
-  expect(at("Autonomy", "level")).toBe("hands-off | .ratchet/config.json");
+  expect(at("Autonomy", "level")).toBe("hands-off | .orbit/config.json");
   expect(at("Autonomy", "spec advance")).toBe("delegate | autonomy hands-off");
   expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | autonomy hands-off");
-  expect(at("Autonomy", "orchestrator.reviewNits")).toBe("ignore | .ratchet/config.json");
+  expect(at("Autonomy", "orchestrator.reviewNits")).toBe("ignore | .orbit/config.json");
   expect(at("Autonomy", "owned.alsoEditable")).toBe("test/**, README.md | autonomy hands-off");
-  expect(at("Merge policy", "maxRisk")).toBe("none | .ratchet/workflow.yaml");
+  expect(at("Merge policy", "maxRisk")).toBe("none | .orbit/workflow.yaml");
   expect(at("Merge policy", "maxLines")).toBe("400 | autonomy hands-off");
 });
 
@@ -85,16 +85,16 @@ test("a value in the personal file shows it as the source, even when the repo's 
     team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5 }, orchestrator: { foundIssues: "ask" } },
     mine: { autonomy: "hands-on", keepAwake: true, workers: { max: 2 }, orchestrator: { foundIssues: "task" } },
   });
-  expect(at("Autonomy", "level")).toBe("hands-on | ~/.config/ratchet/config.json");
-  expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | ~/.config/ratchet/config.json");
+  expect(at("Autonomy", "level")).toBe("hands-on | ~/.config/orbit/config.json");
+  expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | ~/.config/orbit/config.json");
   expect(at("Autonomy", "build advance")).toBe("approve | autonomy hands-on");
-  expect(at("Other settings", "keep awake")).toBe("on | ~/.config/ratchet/config.json");
-  expect(at("Other settings", "workers.max")).toBe("2 | ~/.config/ratchet/config.json");
+  expect(at("Other settings", "keep awake")).toBe("on | ~/.config/orbit/config.json");
+  expect(at("Other settings", "workers.max")).toBe("2 | ~/.config/orbit/config.json");
 });
 
 test("a value set in neither file shows the default", async () => {
   const { at } = await groups({ team: { workers: { max: 5 } } });
-  expect(at("Other settings", "workers.max")).toBe("5 | .ratchet/config.json");
+  expect(at("Other settings", "workers.max")).toBe("5 | .orbit/config.json");
   expect(at("Other settings", "keep awake")).toBe("on | the default");
   expect(at("Other settings", "checks.minutes")).toBe("15 | the default");
   expect(at("Other settings", "budget.run")).toBe("no limit | the default");
@@ -104,30 +104,30 @@ test("a value set in neither file shows the default", async () => {
 
 test("config lists the lifecycles and their stages in order", async () => {
   const one = await groups({ workflow: "stages:\n  build:\n    research: {}\n" });
-  expect(one.at("Lifecycles", "lifecycle")).toBe("spec → research → build → review → merge | .ratchet/workflow.yaml");
+  expect(one.at("Lifecycles", "lifecycle")).toBe("spec → research → build → review → merge | .orbit/workflow.yaml");
   expect((await groups()).at("Lifecycles", "lifecycle")).toBe("spec → build → review → merge | the default");
   const named = await groups({ workflow: "defaultLifecycle: feature\nlifecycles:\n  feature:\n    when: New.\n    stages: [{ kind: spec }, { kind: build }, { kind: merge }]\n  fix:\n    when: Fix.\n    stages: [{ kind: spec }, { kind: build }, { kind: review }, { kind: merge }]\n" });
-  expect(named.at("Lifecycles", "feature")).toBe("spec → build → merge | .ratchet/workflow.yaml");
-  expect(named.at("Lifecycles", "fix")).toBe("spec → build → review → merge | .ratchet/workflow.yaml");
-  expect(named.at("Lifecycles", "default")).toBe("feature | .ratchet/workflow.yaml");
+  expect(named.at("Lifecycles", "feature")).toBe("spec → build → merge | .orbit/workflow.yaml");
+  expect(named.at("Lifecycles", "fix")).toBe("spec → build → review → merge | .orbit/workflow.yaml");
+  expect(named.at("Lifecycles", "default")).toBe("feature | .orbit/workflow.yaml");
   expect(named.group("Roles").rows.map((x) => x.label)).toContain("fix: Reviewer 1");
 });
 
 test("config names the commit format and its file", async () => {
-  expect((await groups({ workflow: "commits: plain\n" })).at("Commit format", "format")).toBe("{title} | .ratchet/workflow.yaml");
+  expect((await groups({ workflow: "commits: plain\n" })).at("Commit format", "format")).toBe("{title} | .orbit/workflow.yaml");
 });
 
 test("config prints the error and exits 1 when the config doesn't load, pointing at doctor", async () => {
   const dir = await setup({ workflow: "lifecycle:\n  - kind: build\n" });
   try {
     const r = await configReport(dir, join(dir, "home"));
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("ratchet doctor") });
-    await Bun.write(join(dir, ".ratchet/config.json"), "{ nope");
-    expect(await configReport(dir, join(dir, "home"))).toMatchObject({ ok: false, error: expect.stringContaining(".ratchet/config.json") });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("orbit doctor") });
+    await Bun.write(join(dir, ".orbit/config.json"), "{ nope");
+    expect(await configReport(dir, join(dir, "home"))).toMatchObject({ ok: false, error: expect.stringContaining(".orbit/config.json") });
 
     const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "config"], { cwd: dir, env: { ...process.env, HOME: join(dir, "home") }, stdout: "pipe", stderr: "pipe" });
     expect(await run.exited).toBe(1);
-    expect(await new Response(run.stderr).text()).toContain("ratchet doctor");
+    expect(await new Response(run.stderr).text()).toContain("orbit doctor");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -144,10 +144,10 @@ test("config writes no files", async () => {
   }
 });
 
-test("ratchet help lists config and doctor --all", async () => {
+test("orbit help lists config and doctor --all", async () => {
   const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "help"], { stdout: "pipe" });
   const out = await new Response(run.stdout).text();
-  expect(out).toContain("ratchet config");
+  expect(out).toContain("orbit config");
   expect(out).toContain("--all");
   expect(out).toContain("--verbose");
 });
@@ -232,7 +232,7 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   expect(approve).toContain("merges by itself when its risk is low or lower and it changes at most 200 lines");
   expect(approve).toContain("PRs that touch 1 protected path wait for you.");
   expect(approve).not.toContain("src/auth");
-  expect(approve.trimEnd().split("\n").at(-1)).toContain("ratchet config --verbose");
+  expect(approve.trimEnd().split("\n").at(-1)).toContain("orbit config --verbose");
   expect(await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: low\n    required: []\n" })).toContain("with no checks required");
   expect(await text({ workflow: w("delegate") })).toContain("The orchestrator may approve specs for you.");
   expect(await text({ workflow: w("auto") })).toContain("Specs go ahead without approval.");
@@ -291,9 +291,9 @@ test("config shows the proof settings, or that it's off", async () => {
   const off = await groups();
   expect(off.at("Other settings", "proof")).toBe("off | the default");
   const on = await groups({ workflow: 'proof:\n  test: bun test {file}\n  tests: ["test/**/*.test.ts"]\n  exempt: [docs]\n' });
-  expect(on.at("Other settings", "proof.test")).toBe("bun test {file} | .ratchet/workflow.yaml");
-  expect(on.at("Other settings", "proof.tests")).toBe("test/**/*.test.ts | .ratchet/workflow.yaml");
-  expect(on.at("Other settings", "proof.exempt")).toBe("docs | .ratchet/workflow.yaml");
+  expect(on.at("Other settings", "proof.test")).toBe("bun test {file} | .orbit/workflow.yaml");
+  expect(on.at("Other settings", "proof.tests")).toBe("test/**/*.test.ts | .orbit/workflow.yaml");
+  expect(on.at("Other settings", "proof.exempt")).toBe("docs | .orbit/workflow.yaml");
   expect(on.r.reading.join("\n")).toContain("Red-green proof is on");
   expect(on.r.reading.join("\n")).toContain("docs skip it");
   expect(off.r.reading.join("\n")).toContain("Red-green proof is off.");

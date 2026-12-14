@@ -71,19 +71,19 @@ export type Task = {
   reviewedHead?: string;
   /** You approved the held PR and it isn't merged yet, so a reload still merges it as yours. */
   approved?: boolean;
-  /** ratchet halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
+  /** orbit halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
   halted?: boolean;
-  /** Ratchet reloaded while the task was working. The new Ratchet picks it up where it was, with no retry from you. */
+  /** Orbit reloaded while the task was working. The new Orbit picks it up where it was, with no retry from you. */
   parked?: boolean;
   /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */
   priority?: number;
   /** When the stage or step the task is in began, in ms. */
   stepAt?: number;
-  /** Reruns of failed checks Ratchet made on the PR's head `head`. A new head starts again. */
+  /** Reruns of failed checks Orbit made on the PR's head `head`. A new head starts again. */
   checkReruns?: { head: string; count: number };
-  /** Ratchet already sent the task back for a failed check. It does so once: a check that fails after it holds the PR for you. */
+  /** Orbit already sent the task back for a failed check. It does so once: a check that fails after it holds the PR for you. */
   checkSentBack?: boolean;
-  /** A task Ratchet made to fix a broken base branch. At most one is open at a time. */
+  /** A task Orbit made to fix a broken base branch. At most one is open at a time. */
   mainFix?: boolean;
   /** The main-fix task this one's PR waits for. Cleared when that task is done or dropped. */
   heldBy?: string;
@@ -132,13 +132,13 @@ export function spent(t: Pick<Task, "tokens">): number {
   return Object.values(t.tokens ?? {}).reduce((n, x) => n + counted(x), 0);
 }
 
-/** A task's files live in .ratchet/state/tasks/<id>/. Plain files, no database. */
+/** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
 let saves = 0;
 
 export class TaskStore {
   constructor(readonly repo: string) {}
-  dir(id: string) { return join(this.repo, ".ratchet/state/tasks", id); }
+  dir(id: string) { return join(this.repo, ".orbit/state/tasks", id); }
 
   async save(task: Task) {
     await mkdir(this.dir(task.id), { recursive: true });
@@ -158,13 +158,13 @@ export class TaskStore {
     return t;
   }
   async list(): Promise<Task[]> {
-    const root = join(this.repo, ".ratchet/state/tasks");
+    const root = join(this.repo, ".orbit/state/tasks");
     const ids = await readdir(root).catch(() => [] as string[]);
     const tasks = await Promise.all(ids.map((id) => this.load(id)));
     return tasks.filter((t): t is Task => !!t).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   }
   /**
-   * The orchestrator's saved tokens, in .ratchet/state/orchestrator.json. Missing or unreadable counts as zero.
+   * The orchestrator's saved tokens, in .orbit/state/orchestrator.json. Missing or unreadable counts as zero.
    * Read and written synchronously, so a total is on disk the moment an event is handled: a quit loses nothing,
    * and a budget check never sees an old total.
    */
@@ -172,7 +172,7 @@ export class TaskStore {
   private readOrchestratorTokens(): Tokens {
     const zero: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     try {
-      const t = JSON.parse(readFileSync(join(this.repo, ".ratchet/state/orchestrator.json"), "utf8"));
+      const t = JSON.parse(readFileSync(join(this.repo, ".orbit/state/orchestrator.json"), "utf8"));
       const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
       return { input: n(t?.input), output: n(t?.output), cacheRead: n(t?.cacheRead), cacheWrite: n(t?.cacheWrite) };
     } catch { return zero; }
@@ -181,9 +181,9 @@ export class TaskStore {
   addOrchestratorTokens(x: Tokens): Tokens {
     const t = this.readOrchestratorTokens();
     const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
-    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     // Write beside it and rename over it, so an interrupted write leaves the old total, never a truncated file.
-    const file = join(this.repo, ".ratchet/state/orchestrator.json");
+    const file = join(this.repo, ".orbit/state/orchestrator.json");
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
     renameSync(tmp, file);
@@ -191,27 +191,27 @@ export class TaskStore {
   }
   /** The open plan question. Missing or unreadable counts as none. Synchronous, so two ask_user calls at once can't both save one. */
   planQuestion(): PlanQuestion | undefined {
-    try { return JSON.parse(readFileSync(join(this.repo, ".ratchet/state/plan-question.json"), "utf8")); }
+    try { return JSON.parse(readFileSync(join(this.repo, ".orbit/state/plan-question.json"), "utf8")); }
     catch { return undefined; }
   }
   /** Saves the open plan question, or with none, clears it. */
   savePlanQuestion(q: PlanQuestion | undefined) {
-    const file = join(this.repo, ".ratchet/state/plan-question.json");
+    const file = join(this.repo, ".orbit/state/plan-question.json");
     if (!q) return rmSync(file, { force: true });
-    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(q, null, 2) + "\n");
     renameSync(tmp, file);
   }
-  /** Every counted token on record: all tasks' and `ratchet run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */
+  /** Every counted token on record: all tasks' and `orbit run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */
   async lifetimeTokens(all?: Task[]): Promise<number> {
     return (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) + await this.namedRunTokens() + counted(await this.orchestratorTokens());
   }
   /** Each saved run's tokens, by the file they were read from, as spentCache does for tasks. */
   private runCache = new Map<string, { key: string; spent: number }>();
-  /** The tokens of every `ratchet run`, from its file in .ratchet/state/runs/. A file that can't be read counts as zero. */
+  /** The tokens of every `orbit run`, from its file in .orbit/state/runs/. A file that can't be read counts as zero. */
   private async namedRunTokens(): Promise<number> {
-    const dir = join(this.repo, ".ratchet/state/runs");
+    const dir = join(this.repo, ".orbit/state/runs");
     const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
     const each = await Promise.all(names.map(async (name) => {
       const s = await stat(join(dir, name)).catch(() => undefined);
@@ -232,7 +232,7 @@ export class TaskStore {
   private spentCache = new Map<string, { key: string; spent: number }>();
   /** Every saved task's spent tokens. The TUI asks every 2 seconds, so only a task.json that changed is read again. */
   private async savedTokens(): Promise<number> {
-    const ids = await readdir(join(this.repo, ".ratchet/state/tasks")).catch(() => [] as string[]);
+    const ids = await readdir(join(this.repo, ".orbit/state/tasks")).catch(() => [] as string[]);
     const each = await Promise.all(ids.map(async (id) => {
       const s = await stat(join(this.dir(id), "task.json")).catch(() => undefined);
       if (!s) { this.spentCache.delete(id); return 0; }
@@ -248,18 +248,18 @@ export class TaskStore {
     return each.reduce((a, b) => a + b, 0);
   }
   /**
-   * The run budget's baseline, in .ratchet/state/budget.json: the lifetime total at the last budget reset.
+   * The run budget's baseline, in .orbit/state/budget.json: the lifetime total at the last budget reset.
    * Missing or unreadable counts as zero.
    */
   baseline(): number {
     try {
-      const n = JSON.parse(readFileSync(join(this.repo, ".ratchet/state/budget.json"), "utf8"))?.baseline;
+      const n = JSON.parse(readFileSync(join(this.repo, ".orbit/state/budget.json"), "utf8"))?.baseline;
       return typeof n === "number" && Number.isFinite(n) ? n : 0;
     } catch { return 0; }
   }
   saveBaseline(baseline: number) {
-    mkdirSync(join(this.repo, ".ratchet/state"), { recursive: true });
-    const file = join(this.repo, ".ratchet/state/budget.json");
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
+    const file = join(this.repo, ".orbit/state/budget.json");
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ baseline }, null, 2) + "\n");
     renameSync(tmp, file);
@@ -344,7 +344,7 @@ export class TaskStore {
   }
   /** Every task's thread, read back on launch. A line that won't parse is skipped. */
   async threads(): Promise<Record<string, ThreadEvent[]>> {
-    const ids = await readdir(join(this.repo, ".ratchet/state/tasks")).catch(() => [] as string[]);
+    const ids = await readdir(join(this.repo, ".orbit/state/tasks")).catch(() => [] as string[]);
     const out: Record<string, ThreadEvent[]> = {};
     for (const id of ids) {
       const text = await this.read(id, "thread.jsonl");

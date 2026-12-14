@@ -50,18 +50,18 @@ function counted(agents: StartAgent, ended: { n: number }, started?: { n: number
   };
 }
 
-/** Stage agents hand in their work over Ratchet's MCP server, so every engine here serves one. */
+/** Stage agents hand in their work over Orbit's MCP server, so every engine here serves one. */
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 const serve = (engine: Engine, store: TaskStore) => { const s = serveMcp(engine, store); servers.push(s); return s; };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
 
-/** Workers write the given files and leave them for Ratchet to commit. Reviewers hand in the given verdict. Every stage agent hands in through its MCP tool. */
+/** Workers write the given files and leave them for Orbit to commit. Reviewers hand in the given verdict. Every stage agent hands in through its MCP tool. */
 type Fake = { write: string[] | ((prompt: string) => string[]); verdict?: "approve" | "changes"; limited?: boolean; slow?: number; tokens?: number; peak?: { now: number; max: number } };
 function fakeAgents(opts: Fake): StartAgent {
   return async (o) => {
@@ -194,7 +194,7 @@ test("with adr unset, the spec, design and review prompts say nothing about ADRs
 test("the loader reads research and design, and leaves them off when absent", async () => {
   const repo = await tempRepo();
   expect((await loadWorkflow(repo)).research).toBeUndefined();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    research:\n      model: haiku\n      checks: ['true']\n    implement:\n      model: sonnet\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    research:\n      model: haiku\n      checks: ['true']\n    implement:\n      model: sonnet\n");
   const w = await loadWorkflow(repo);
   expect(w.research).toMatchObject({ model: "haiku", checks: ["true"] });
   expect(w.design).toBeUndefined();
@@ -202,7 +202,7 @@ test("the loader reads research and design, and leaves them off when absent", as
 
 test("a task keeps the stages it started with when workflow.yaml changes", async () => {
   const repo = await tempRepo();
-  const yaml = join(repo, ".ratchet/workflow.yaml");
+  const yaml = join(repo, ".orbit/workflow.yaml");
   const names = (t?: Task) => t?.lifecycle?.map((s) => s.name);
   await Bun.write(yaml, "stages:\n  build:\n    research: {}\n");
   const before = await loadWorkflow(repo);
@@ -346,11 +346,11 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   expect(h.notices).toContain("Approved T1's spec. A worker is starting.");
   await until(() => h.tasks.get("T1")?.worktree === undefined);
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
-  expect(h.updates.join()).toContain("T1 passed review. The repo has no remote, so the work is on branch ratchet/t1-add-a");
+  expect(h.updates.join()).toContain("T1 passed review. The repo has no remote, so the work is on branch orbit/t1-add-a");
   expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("feat: add a");
   // The commit the review judged is saved with the task, so the merge stage can list what came after it.
   expect((await h.store.load("T1"))!.reviewedHead).toBe((await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim());
-  expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".ratchet/state/");
+  expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".orbit/state/");
 });
 
 test("an edit outside owned paths goes back to the worker, then to you", async () => {
@@ -377,9 +377,9 @@ for (const agent of ["claude", "codex"] as const) {
     // Not put back, and no second turn or block.
     expect(h.tasks.get("T1")?.status).not.toBe("blocked");
     expect(h.tasks.get("T1")?.owned).toEqual(["src", "test/b.test.ts"]);
-    expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+    expect(await $`git show orbit/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
     const lines = thread.filter((l) => l.includes("owned.alsoEditable"));
-    expect(lines).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
+    expect(lines).toEqual(["T1: Orbit added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
     expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
   });
 }
@@ -387,15 +387,15 @@ for (const agent of ["claude", "codex"] as const) {
 test("owned.alsoEditable keeps a matching file the worker changes while resolving a rebase conflict", async () => {
   const repo = await tempRepo();
   // A clone stands in for GitHub, so main can move there during the build.
-  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
   await $`git clone -q ${repo} ${origin}`.quiet();
   await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
   await githubOrigin(repo, origin);
-  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Ratchet is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
+  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Orbit is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
   const conflicting: StartAgent = async (o) => {
     const s = await agents(o);
     return { ...s, prompt: async (text: string) => {
-      if (text.includes("Ratchet is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
+      if (text.includes("Orbit is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
       else if (o.instructions?.includes("You are a worker")) await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
       return s.prompt(text);
     } };
@@ -406,9 +406,9 @@ test("owned.alsoEditable keeps a matching file the worker changes while resolvin
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
   await until(() => h.notices.some((n) => n.includes("draft PR opened")));
   expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
-  expect(await $`git show ratchet/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
-  expect((await $`git ls-tree -r --name-only ratchet/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
-  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Ratchet added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
+  expect(await $`git show orbit/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
+  expect((await $`git ls-tree -r --name-only orbit/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
+  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Orbit added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
   expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
 });
 
@@ -459,7 +459,7 @@ test("a task passes when every reviewer approves, at the highest risk any gave",
 });
 
 test("a repo with no commits refuses the task, so the orchestrator can tell you", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q`.cwd(dir);
   const h = harness(dir, fakeAgents({ write: [] }));
   expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");
@@ -499,21 +499,21 @@ test("dropping a blocked task says so and wakes the orchestrator", async () => {
 test("sweep removes worktrees of tasks that finished earlier, and keeps their branches", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  await $`git worktree add -b ratchet/t9 .ratchet/state/worktrees/T9`.cwd(repo).quiet();
-  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree: join(repo, ".ratchet/state/worktrees/T9"), branch: "ratchet/t9" });
+  await $`git worktree add -b orbit/t9 .orbit/state/worktrees/T9`.cwd(repo).quiet();
+  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree: join(repo, ".orbit/state/worktrees/T9"), branch: "orbit/t9" });
   await h.engine.sweep();
   // The worktree's own path, since the temp repo's random name can hold "T9" too.
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T9");
-  expect(await $`git branch --list ratchet/t9`.cwd(repo).text()).toContain("ratchet/t9");
+  expect(await $`git branch --list orbit/t9`.cwd(repo).text()).toContain("orbit/t9");
 });
 
 test("a finished task's dirty worktree is kept and logged, with no notice", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  const worktree = join(repo, ".ratchet/state/worktrees/T9");
-  await $`git worktree add -b ratchet/t9 .ratchet/state/worktrees/T9`.cwd(repo).quiet();
+  const worktree = join(repo, ".orbit/state/worktrees/T9");
+  await $`git worktree add -b orbit/t9 .orbit/state/worktrees/T9`.cwd(repo).quiet();
   await Bun.write(join(worktree, "left.txt"), "x");
-  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree, branch: "ratchet/t9" });
+  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree, branch: "orbit/t9" });
   const file = join(repo, "log.jsonl");
   initLog(repo, {}, file);
   try { await h.engine.sweep(); } finally { stopLog(); }
@@ -651,7 +651,7 @@ test("resume carries an interrupted build on, and brings back waiting cards", as
   await h.store.write("T3", "spec.md", "Build c");
   await h.store.save({ id: "T4", title: "d", stage: "merge", status: "done", owned: [] });
   await h.engine.resume();
-  expect(thread).toContain("T1: Ratchet closed while this was at build. It carried on from there.");
+  expect(thread).toContain("T1: Orbit closed while this was at build. It carried on from there.");
   expect(h.updates).toContain("Picked up from the last run: T1 carried on at build; T2 is blocked at build; T3 is needs-you at spec.");
   expect(h.cards.map((c) => c.taskId).sort()).toEqual(["T2", "T3"]);
   expect(h.cards.find((c) => c.taskId === "T3")?.id).toMatch(/^T3-spec-/);
@@ -668,7 +668,7 @@ test("resume runs an interrupted merge again", async () => {
   await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], worktree: wt.path, branch: wt.branch, base: wt.base });
   await h.engine.resume();
   await h.reach("T1", "done");
-  expect(thread).toContain("T1: Ratchet closed while this was at merge. It carried on from there.");
+  expect(thread).toContain("T1: Orbit closed while this was at merge. It carried on from there.");
   expect(h.cards).toEqual([]);
 });
 
@@ -707,8 +707,8 @@ const blockedCards = (cards: Card[]) => cards.filter((c) => c.id.includes("-bloc
 
 test("an outside error in build is tried again, with no block and no send-back or round", async () => {
   const dir = await tempRepo();
-  // Under .ratchet/state, so the log isn't a change the read-only spec agent gets blamed for.
-  const file = join(dir, ".ratchet/state/log.jsonl");
+  // Under .orbit/state, so the log isn't a change the read-only spec agent gets blamed for.
+  const file = join(dir, ".orbit/state/log.jsonl");
   initLog(dir, {});
   onTestFinished(stopLog);
   const h = await retrying(failing("implement", 1), 10, offline, dir);
@@ -772,7 +772,7 @@ test("an outside error after a send-back keeps the note for the retry", async ()
 
 test("a retried build is rebased onto what landed on main, as your retry is", async () => {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   await $`git push -q origin main`.cwd(repo).quiet();
@@ -796,7 +796,7 @@ test("a retried build is rebased onto what landed on main, as your retry is", as
 test("once the tries are used up the task blocks, and the note says how often it was tried", async () => {
   const h = await retrying(failing("implement", Infinity));
   await h.reach("T1", "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Internal error\n\nRatchet tried again 3 times before blocking.");
+  expect(h.tasks.get("T1")?.note).toBe("Internal error\n\nOrbit tried again 3 times before blocking.");
   expect(h.lines()).toHaveLength(3);
   expect(h.lines()[2]).toContain("(3 of 3)");
   expect(blockedCards(h.cards)).toHaveLength(1);
@@ -823,7 +823,7 @@ for (const stop of ["drop", "halt", "close"] as const) {
 
 test("a PR that fails to open once is tried again, and the task doesn't block", async () => {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   await $`git push -q origin main`.cwd(repo).quiet();
@@ -1118,7 +1118,7 @@ test("a draft approved while the revision's checks run keeps its own spec.md", a
   const [checking, go] = [join(repo, ".git/checking"), join(repo, ".git/go")];
   let drafts = 0;
   // The check passes at once for the first draft, and holds the revision until the test lets it go.
-  const check = `grep -q FIRST .ratchet/state/tasks/T1/spec.md || { touch ${checking}; while [ ! -f ${go} ]; do sleep 0.05; done; }`;
+  const check = `grep -q FIRST .orbit/state/tasks/T1/spec.md || { touch ${checking}; while [ ! -f ${go} ]; do sleep 0.05; done; }`;
   const h = harness(repo, async (o) => ({
     async prompt() {
       await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], ++drafts > 1 ? "LATE REVISION" : "FIRST DRAFT") });
@@ -1166,19 +1166,19 @@ test("every card gets its own ID", async () => {
 
 test("the spec template: the project's wins over the user's, else the built-in one", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   expect(await loadSpecTemplate(repo, home)).toBe(defaultSpecTemplate);
   expect(defaultSpecTemplate).toContain("Acceptance criteria");
-  await Bun.write(join(home, ".config/ratchet/spec.md"), "USER TEMPLATE");
+  await Bun.write(join(home, ".config/orbit/spec.md"), "USER TEMPLATE");
   expect(await loadSpecTemplate(repo, home)).toBe("USER TEMPLATE");
-  await Bun.write(join(repo, ".ratchet/spec.md"), "PROJECT TEMPLATE");
+  await Bun.write(join(repo, ".orbit/spec.md"), "PROJECT TEMPLATE");
   expect(await loadSpecTemplate(repo, home)).toBe("PROJECT TEMPLATE");
 });
 
 test("the loader reads the spec stage, defaulting to claude with no model", async () => {
   const repo = await tempRepo();
   expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "claude", model: undefined, checks: [] });
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n");
   expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "codex", model: "gpt-6.2", checks: ["true"], advance: "approve", instructions: "Use these skills: grill." });
 });
 
@@ -1223,7 +1223,7 @@ test("HEAD moving in your checkout during a spec turn fails the step without bla
   expect(note).not.toContain("moved the branch");
 });
 
-test("Ratchet's own update of your base branch doesn't fail a spec turn that a reload carries over", async () => {
+test("Orbit's own update of your base branch doesn't fail a spec turn that a reload carries over", async () => {
   const repo = await tempRepo();
   const turn = Promise.withResolvers<void>();
   let o: StageSessionOptions | undefined;
@@ -1241,22 +1241,22 @@ test("Ratchet's own update of your base branch doesn't fail a spec turn that a r
     await (old.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ id: "T9", title: "b", stage: "merge", status: "done", owned: [] }, "main", "abc");
   } finally { spy.mockRestore(); }
   const head = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
-  expect(await Bun.file(join(repo, ".ratchet/state/synced.json")).json()).toEqual([head]);
+  expect(await Bun.file(join(repo, ".orbit/state/synced.json")).json()).toEqual([head]);
 
   await old.engine.handOver();
   await old.engine.park();
   const next = harness(repo, fakeAgents({ write: [] }));
   const url = next.engine.stages.urlFor(o!.meta!.grant!.token);
   await next.engine.resume([{ meta: o!.meta!, attach: () => ({ session, turn: turn.promise }) }]);
-  await callTool({ mcp: [{ name: "ratchet", url }] }, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
+  await callTool({ mcp: [{ name: "orbit", url }] }, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
   turn.resolve();
   await next.specCard("T1");
   expect((await next.store.load("T1"))!.status).toBe("needs-you");
 });
 
-test("an unreadable record of Ratchet's own moves still fails a spec turn whose HEAD moved", async () => {
+test("an unreadable record of Orbit's own moves still fails a spec turn whose HEAD moved", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".ratchet/state/synced.json"), "{not json");
+  await Bun.write(join(repo, ".orbit/state/synced.json"), "{not json");
   const agents: StartAgent = async (o) => ({
     async prompt() {
       await $`git commit -q --allow-empty -m mine`.cwd(repo).quiet();
@@ -1307,7 +1307,7 @@ test("the run count starts from the budget reset's baseline, never below zero", 
   expect((await h.engine.usage()).tokens).toBe(300);
   h.store.saveBaseline(9999);
   expect((await h.engine.usage()).tokens).toBe(0);
-  await Bun.write(join(repo, ".ratchet/state/budget.json"), "{ nope");
+  await Bun.write(join(repo, ".orbit/state/budget.json"), "{ nope");
   expect((await h.engine.usage()).tokens).toBe(1500);
   // Over the budget in total, under it above the baseline: work starts.
   h.store.saveBaseline(1500);
@@ -1383,13 +1383,13 @@ test("a budget block in review waits for the other reviewer, so its late turn ca
 test("a config that fails to parse keeps the last good budgets and posts one notice naming the file", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }));
-  const config = join(repo, ".ratchet/config.json");
+  const config = join(repo, ".orbit/config.json");
   await Bun.write(config, JSON.stringify({ budget: { run: 777 } }));
   expect((await h.engine.usage()).budget).toBe(777);
   await Bun.write(config, "{ budget: ");
   expect((await h.engine.usage()).budget).toBe(777);
   expect((await h.engine.usage()).budget).toBe(777);
-  const posted = h.notices.filter((n) => n.includes(".ratchet/config.json"));
+  const posted = h.notices.filter((n) => n.includes(".orbit/config.json"));
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain("JSON");
   // Once it parses again, the file is picked up.
@@ -1412,7 +1412,7 @@ test("a run that hits its token budget starts no new work", async () => {
   expect(h.notices.some((n) => n.includes("token budget"))).toBe(true);
 });
 
-test("a spec prompt that fails while Ratchet quits makes no draft and leaves the task working at spec", async () => {
+test("a spec prompt that fails while Orbit quits makes no draft and leaves the task working at spec", async () => {
   const repo = await tempRepo();
   let release!: () => void;
   const hold = new Promise<void>((r) => (release = r));
@@ -1432,7 +1432,7 @@ test("a spec prompt that fails while Ratchet quits makes no draft and leaves the
   await h.engine.reload.idle("flow");
   expect(h.cards.filter((c) => c.taskId === t.id)).toEqual([]);
   expect(h.notices.filter((n) => n.includes("owned"))).toEqual([]);
-  expect(await Bun.file(join(repo, ".ratchet/state/tasks", t.id, "spec.md")).exists()).toBe(false);
+  expect(await Bun.file(join(repo, ".orbit/state/tasks", t.id, "spec.md")).exists()).toBe(false);
   const saved = await h.store.load(t.id);
   expect([saved?.stage, saved?.status]).toEqual(["spec", "working"]);
 });
@@ -1482,7 +1482,7 @@ async function approved(repo: string, agents: StartAgent, workflow = twoReviewer
   return h;
 }
 
-test("Ratchet commits the worker's changes with a message from the task title", async () => {
+test("Orbit commits the worker's changes with a message from the task title", async () => {
   const repo = await tempRepo();
   const h = await approved(repo, noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: ["src/a.ts:1 nit"] })));
   await h.reach("T1", "done");
@@ -1556,7 +1556,7 @@ test("a reviewer that errors once is retried and the review goes on", async () =
 
 test("a reviewer's model is optional", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n  build:\n    implement: {}\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n  build:\n    implement: {}\n");
   const w = await loadWorkflow(repo);
   expect(w.reviewers).toEqual([{ agent: "codex", model: undefined }]);
   expect(w.implement.model).toBeUndefined();
@@ -1565,9 +1565,9 @@ test("a reviewer's model is optional", async () => {
 
 test("the merge block is read under stages, as SPEC shows it, and at the top level", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n    maxLines: 200\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n    maxLines: 200\n");
   expect((await loadWorkflow(repo)).merge).toMatchObject({ maxRisk: "low", maxLines: 200 });
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "merge:\n  maxRisk: medium\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "merge:\n  maxRisk: medium\n");
   expect((await loadWorkflow(repo)).merge.maxRisk).toBe("medium");
 });
 
@@ -1716,7 +1716,7 @@ test("send_back and overrule close an open question as the orchestrator's move",
   await h.engine.sendBack("T2", "carry on");
   expect((await h.store.load("T2"))!.question).toBeUndefined();
   expect(h.answered).toContain("T2 sent back: carry on");
-  expect(h.answered.some((a) => a.includes("Ratchet moved the task on"))).toBe(false);
+  expect(h.answered.some((a) => a.includes("Orbit moved the task on"))).toBe(false);
 });
 
 test("a done or dropped task's open question shows after a restart, and a stale copy keeps it", async () => {
@@ -1783,7 +1783,7 @@ test("a failed close still drops the task, and says so in its thread", async () 
   const h = await taskWithPr("OPEN", "couldn't close the PR: no network");
   await h.engine.dropTask("T1", "Not needed");
   expect((await h.store.load("T1"))?.status).toBe("dropped");
-  expect(h.thread.filter((l) => l.includes("Dropped, but"))).toEqual(["T1: Dropped, but Ratchet couldn't close the PR: no network"]);
+  expect(h.thread.filter((l) => l.includes("Dropped, but"))).toEqual(["T1: Dropped, but Orbit couldn't close the PR: no network"]);
   expect(existsSync(h.worktree)).toBe(false);
 });
 
@@ -1808,7 +1808,7 @@ test("two reviewers on the same agent with no model are separate reviewers", asy
   expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual(["claude", "claude#2"]);
 });
 
-// What Ratchet skips or works around is said where you'll see it, not just logged.
+// What Orbit skips or works around is said where you'll see it, not just logged.
 
 test("a failed fetch is said in the chat: once when the task starts, and once when its rebase is skipped", async () => {
   const repo = await tempRepo();
@@ -1890,10 +1890,10 @@ test("a dropped task whose worktree is kept says where it is, once", async () =>
   const h = harness(repo, fakeAgents({ write: [] }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.specCard("T1");
-  const worktree = join(repo, ".ratchet/state/worktrees/T1");
-  await $`git worktree add -b ratchet/t1 ${worktree}`.cwd(repo).quiet();
+  const worktree = join(repo, ".orbit/state/worktrees/T1");
+  await $`git worktree add -b orbit/t1 ${worktree}`.cwd(repo).quiet();
   await Bun.write(join(worktree, "left.txt"), "x");
-  await h.store.save({ ...(await h.store.load("T1"))!, worktree, branch: "ratchet/t1" });
+  await h.store.save({ ...(await h.store.load("T1"))!, worktree, branch: "orbit/t1" });
   await h.engine.dropTask("T1", "Not needed");
   expect(h.notices.filter((n) => n.includes("Kept T1's worktree"))).toEqual([expect.stringContaining(worktree)]);
 });
@@ -1901,7 +1901,7 @@ test("a dropped task whose worktree is kept says where it is, once", async () =>
 test("research notes that can't be saved are said in the task's thread, and the task goes on", async () => {
   const repo = await tempRepo();
   // A file where the knowledge folder goes, so saving a note fails.
-  await Bun.write(join(repo, ".ratchet/state/knowledge"), "x");
+  await Bun.write(join(repo, ".orbit/state/knowledge"), "x");
   const prompts: { model?: string; text: string }[] = [], thread: string[] = [];
   const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] } }, prompts, new Map(), thread);
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -1956,10 +1956,10 @@ test("files outside the owned paths are a cause on the failure", async () => {
 
 test("the gate's evidence is saved when it holds a PR, and cleared when the PR merges", async () => {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
-  // The remote needs main, so Ratchet can find the repo's default branch.
+  // The remote needs main, so Orbit can find the repo's default branch.
   const toRemote = ["push", "-q", "origin", "main"];
   await $`git ${toRemote}`.cwd(repo).quiet();
   let merged = false;
@@ -1997,7 +1997,7 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
 
 test("a waiver added after the first review reaches the re-review, and the held PR lists it", async () => {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   const toRemote = ["push", "-q", "origin", "main"];
@@ -2045,7 +2045,7 @@ test("a waiver added after the first review reaches the re-review, and the held 
 
 test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   const toRemote = ["push", "-q", "origin", "main"];
@@ -2071,7 +2071,7 @@ test("the gate's evidence is cleared when a held PR is updated, so a gate that c
   await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
   await until(() => cards.some((c) => c.id.includes("-merge-")));
   expect((await store.load("T1"))!.gate?.checks).toEqual([{ name: "ci", state: "fail" }]);
-  // A send-back re-enters the merge stage. The PR reads as conflicting, so Ratchet rebases it and pushes a new head.
+  // A send-back re-enters the merge stage. The PR reads as conflicting, so Orbit rebases it and pushes a new head.
   reads = 0;
   await engine.sendBack("T1", "Once more");
   await until(() => reads > 1 && tasks.get("T1")?.status === "blocked");
@@ -2096,7 +2096,7 @@ test("a halt stops a task without a card, and lifting it carries the task on", a
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   halt(repo);
-  // Ratchet closed while T1 was working, under a halt: it waits, with nothing for you to answer.
+  // Orbit closed while T1 was working, under a halt: it waits, with nothing for you to answer.
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "working", owned: ["src"] });
   await h.engine.resume();
   expect(h.tasks.get("T1")).toMatchObject({ status: "blocked", halted: true });
@@ -2109,10 +2109,10 @@ test("a halt stops a task without a card, and lifting it carries the task on", a
   expect(h.notices).toContain("Halt lifted. T1 carries on from where it was.");
 });
 
-test("a task a halt stopped carries on at start when the halt was lifted while Ratchet was closed", async () => {
+test("a task a halt stopped carries on at start when the halt was lifted while Orbit was closed", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by ratchet halt." });
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by orbit halt." });
   await h.engine.resume();
   expect(h.cards).toEqual([]);
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
@@ -2122,7 +2122,7 @@ test("a halted task's open question shows after a restart, and closes when the h
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   halt(repo);
-  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by ratchet halt." });
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by orbit halt." });
   await h.engine.askUser("T1", "Q?", ["x", "y"]);
   h.cards.length = 0;
   await h.engine.resume();
@@ -2130,13 +2130,13 @@ test("a halted task's open question shows after a restart, and closes when the h
   lift(repo);
   await h.engine.lifted();
   expect(h.tasks.get("T1")?.question).toBeUndefined();
-  expect(h.answered).toEqual(["T1 Ratchet moved the task on, so the question is closed."]);
+  expect(h.answered).toEqual(["T1 Orbit moved the task on, so the question is closed."]);
 });
 
 /** A task whose PR the gate holds on a failed check `ci`. `fails` says whether ci still fails, given the reruns so far. */
 async function failedCheckRun(o: { retries: number; fails: (reruns: number) => boolean; rerun?: boolean; failures?: boolean }) {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   const toRemote = ["push", "-q", "origin", "main"];
@@ -2282,7 +2282,7 @@ test("recreate_task changes nothing when the new after is missing, dropped or wo
 /** PR 1 fails ci. `main` is what GitHub says about ci on the base branch. Later PRs pass ci. */
 async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   const repo = await tempRepo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await githubOrigin(repo, remote);
   const toRemote = ["push", "-q", "origin", "main"];
@@ -2397,13 +2397,13 @@ async function checked(check: string, o: { retries?: number; setup?: string[] } 
   const lines = (id: string) => thread.filter((l) => l.startsWith(`${id}: \``));
   const checkUpdates = (id: string) => h.updates.filter((u) => u.startsWith(`${id}: \``));
   /** Whether anything is left of the task's checkout of its base: the folder, or git's record of it. */
-  const baseLeft = (id: string) => existsSync(join(repo, ".ratchet/state/worktrees", `${id}-base`)) || existsSync(join(repo, ".git/worktrees", `${id}-base`));
+  const baseLeft = (id: string) => existsSync(join(repo, ".orbit/state/worktrees", `${id}-base`)) || existsSync(join(repo, ".git/worktrees", `${id}-base`));
   const create = () => h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   return { ...h, repo, prompts, thread, lines, checkUpdates, baseLeft, create };
 }
 
 /** A file outside every worktree, where a check records each run's folder. */
-const runsFile = async () => join(await mkdtemp(join(tmpdir(), "ratchet-runs-")), "runs");
+const runsFile = async () => join(await mkdtemp(join(tmpdir(), "orbit-runs-")), "runs");
 const ranIn = async (file: string) => (await Bun.file(file).text()).trim().split("\n").map((d) => d.split("/").at(-1));
 
 test("a check that passes on a rerun goes to review with no fix round", async () => {
@@ -2486,7 +2486,7 @@ test("a main-fix task whose check fails after its reruns gets a fix round withou
 });
 
 test("a task's temp folder is a short path under /tmp, set by the repo and the task", () => {
-  expect(git.taskTmp("/a/repo", "T1")).toMatch(/^\/tmp\/ratchet-[0-9a-f]{8}-T1$/);
+  expect(git.taskTmp("/a/repo", "T1")).toMatch(/^\/tmp\/orbit-[0-9a-f]{8}-T1$/);
   expect(git.taskTmp("/a/repo", "T1")).toBe(git.taskTmp("/a/repo", "T1"));
   expect(git.taskTmp("/b/repo", "T1")).not.toBe(git.taskTmp("/a/repo", "T1"));
 });
@@ -2580,7 +2580,7 @@ test("with no done.docs, the owned paths and the review prompt are unchanged", a
 /** A task stopped on a check that, with the worker's file there, passes only once `gate` exists, a file outside the repo. It passes on the base. */
 async function stoppedOnChecks() {
   const repo = await tempRepo();
-  const gate = join(await mkdtemp(join(tmpdir(), "ratchet-gate-")), "open");
+  const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "open");
   const prompts: string[] = [];
   const agents = fakeAgents({ write: ["src/a.ts"] });
   const counting: StartAgent = async (o) => {
@@ -2607,7 +2607,7 @@ test("run checks again passes: no worker prompt, no round counted, and the round
   expect(h.tasks.get("T1")!.rounds).toBe(before.rounds);
   expect(h.tasks.get("T1")!.sentBack).toBe(before.sentBack);
   expect(h.tasks.get("T1")!.reviews).toBe(1);
-  expect(await $`git show ratchet/t1-add-a:src/a.ts`.cwd(repo).text()).toContain("x");
+  expect(await $`git show orbit/t1-add-a:src/a.ts`.cwd(repo).text()).toContain("x");
   expect(await h.store.read("T1", "build.md")).toBe("Done.");
 });
 
@@ -2630,7 +2630,7 @@ test("run checks again fails: the same stop comes back with the new output", asy
 
 test("a plan question is saved in a file, refused twice, and shows on a fresh engine until it's answered", async () => {
   const repo = await tempRepo();
-  const file = join(repo, ".ratchet/state/plan-question.json");
+  const file = join(repo, ".orbit/state/plan-question.json");
   const first = harness(repo, fakeAgents({ write: [] }));
   expect(() => first.engine.askPlan("  ", ["x", "y"])).toThrow("needs some text");
   expect(() => first.engine.askPlan("q?", ["only", " "])).toThrow("at least two");
@@ -2683,7 +2683,7 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
     async (s) => (s.instructions?.includes("You are a spec agent") ? fakeAgents({ write: [] })(s) : agents(s)),
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1, runChecksWait: o.wait }, offline);
   serve(engine, store);
-  const log = join(await mkdtemp(join(tmpdir(), "ratchet-log-")), "log.jsonl");
+  const log = join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl");
   initLog(repo, {}, log);
   onTestFinished(() => stopLog());
   /** Runs the task until its build is committed, and returns the log's check lines. */
@@ -2785,7 +2785,7 @@ async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = 
   const merged: string[] = [];
   let forge = offline;
   if (o.remote) {
-    const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+    const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
     await $`git init -q --bare -b main`.cwd(remote).quiet();
     await githubOrigin(repo, remote);
     await $`git push -q origin main`.cwd(repo).quiet();
@@ -2967,11 +2967,11 @@ test("a fix after a later review stage reruns the first, without building the st
 // Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
 async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}) {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   const was = process.env.HOME;
   process.env.HOME = home;
   onTestFinished(() => { process.env.HOME = was; });
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ autonomy: level }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ autonomy: level }));
   const thread: string[] = [];
   const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });

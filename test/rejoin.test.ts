@@ -62,7 +62,7 @@ function supervisor(auto: (h: Held, text: string) => Promise<boolean>) {
     meta: h.meta,
     attach(onEvent) {
       h.onEvent = onEvent;
-      h.o = { ...h.o, mcp: [{ name: "ratchet", url: engine.stages.urlFor(h.meta.grant!.token) }] };
+      h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] };
       return { session: session(h), turn: h.running?.promise };
     },
   }));
@@ -78,7 +78,7 @@ function supervisor(auto: (h: Held, text: string) => Promise<boolean>) {
 const GITHUB = "https://github.com/o/r.git";
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
   await $`git remote add origin ${GITHUB} && git config url.${join(dir, ".git")}.insteadOf ${GITHUB}`.cwd(dir);
@@ -318,7 +318,7 @@ test("handing over waits for checks, not turns, and starts nothing", async () =>
 test("a worker resolving a rebase conflict: the merge picks up where the rebase stopped", async () => {
   const repo = await tempRepo();
   // A plain repo as origin, so the other change is just a commit there.
-  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const sup = supervisor(async (h, text) => {

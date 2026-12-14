@@ -23,7 +23,7 @@ setDefaultTimeout(60_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
-const tmp = () => mkdtemp(join(tmpdir(), "ratchet-queue-"));
+const tmp = () => mkdtemp(join(tmpdir(), "orbit-queue-"));
 
 /** A repo with one commit. With remote, it has a bare origin with main pushed, so rebases have a base to fetch. */
 async function repoWith(remote = false) {
@@ -48,7 +48,7 @@ const taskOf = (prompt: string) => prompt.match(/# Task (T\d+)/)?.[1];
 
 type Seen = { role: "worker" | "reviewer"; task?: string; prompts: string[] };
 type Plan = {
-  /** What a worker does with a prompt: edits files in its worktree. Ratchet commits them. */
+  /** What a worker does with a prompt: edits files in its worktree. Orbit commits them. */
   work?: (o: { task: string; prompt: string; cwd: string }) => Promise<void>;
   verdict?: (task: string, n: number) => "approve" | "changes";
   /** The summary a worker hands in with a prompt. */
@@ -333,9 +333,9 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
   const h = harness(repo, {
     hold: { T2: t2.p },
     work: async ({ task, prompt, cwd }) => {
-      const edits = prompt.includes("Ratchet is rebasing") ? resolve : prompt.includes("Ratchet rebased") ? o.fix ?? {} : files[task === "T1" ? "t1" : "t2"];
+      const edits = prompt.includes("Orbit is rebasing") ? resolve : prompt.includes("Orbit rebased") ? o.fix ?? {} : files[task === "T1" ? "t1" : "t2"];
       for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
-      if (prompt.includes("Ratchet is rebasing")) await o.during?.(cwd);
+      if (prompt.includes("Orbit is rebasing")) await o.during?.(cwd);
     },
   }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [], docs: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
@@ -503,7 +503,7 @@ for (const changes of [true, false]) {
   });
 }
 
-// A merge updates the local base branch, and reloads Ratchet when that changed its own source.
+// A merge updates the local base branch, and reloads Orbit when that changed its own source.
 
 for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as const) {
   test(`a merge that changes ${file} updates local main and ${reloads ? "reloads" : "doesn't reload"}`, async () => {
@@ -540,7 +540,7 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
     await until(() => tasks.get("T2")?.status === "queued");
     second.open();
     await until(() => tasks.get(t.id)?.status === "done" && !tasks.get(t.id)?.worktree);
-    // With a reload, T2 is left for the new Ratchet. Without one, it starts.
+    // With a reload, T2 is left for the new Orbit. Without one, it starts.
     if (reloads) await engine.drain();
     else await until(() => seen.some((s) => s.task === "T2"));
     expect(seen.some((s) => s.task === "T2")).toBe(!reloads);
@@ -550,7 +550,7 @@ for (const [file, reloads] of [["src/a.ts", true], ["docs/a.md", false]] as cons
   });
 }
 
-// /reload: drain, park, and the next Ratchet carries the task on.
+// /reload: drain, park, and the next Orbit carries the task on.
 
 test("a reload during the last review doesn't claim a fix round that never ran", async () => {
   const repo = await repoWith(true);
@@ -603,7 +603,7 @@ for (const verdict of ["approve", "changes"] as const) {
   });
 }
 
-test("a reload waits for the running turn, starts nothing new, and the next Ratchet carries the task on", async () => {
+test("a reload waits for the running turn, starts nothing new, and the next Orbit carries the task on", async () => {
   const repo = await repoWith(true);
   const held = gate();
   const h = harness(repo, { hold: { T1: held.p } }, { workers: 1 });
@@ -626,7 +626,7 @@ test("a reload waits for the running turn, starts nothing new, and the next Ratc
   expect(t1).toMatchObject({ status: "working", parked: true, step: "review" });
   expect((await h.store.load("T2"))!.status).toBe("queued");
 
-  // The new Ratchet: T1 goes on to review and its PR, with no retry from you, and T2 runs too.
+  // The new Orbit: T1 goes on to review and its PR, with no retry from you, and T2 runs too.
   const next = harness(repo, {});
   await next.engine.resume();
   await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")) && next.cards.some((c) => c.id.startsWith("T2-merge-")));
@@ -636,16 +636,16 @@ test("a reload waits for the running turn, starts nothing new, and the next Ratc
   expect((await next.store.load("T1"))!.parked).toBeUndefined();
 });
 
-// Hooks: your own commands on Ratchet's events.
+// Hooks: your own commands on Orbit's events.
 
 const lines = async (file: string) => ((await Bun.file(file).exists()) ? (await Bun.file(file).text()).trim().split("\n") : []);
 /** A command that notes the event and its variables, one line per run. */
-const record = (file: string) => `echo "$RATCHET_EVENT|$RATCHET_TASK|$RATCHET_PR|$RATCHET_BASE|$RATCHET_SHA|$RATCHET_NOTE" >> ${file}`;
+const record = (file: string) => `echo "$ORBIT_EVENT|$ORBIT_TASK|$ORBIT_PR|$ORBIT_BASE|$ORBIT_SHA|$ORBIT_NOTE" >> ${file}`;
 
 test("loadWorkflow reads hooks as a command or a list, and tells an unset postMerge from an empty one", async () => {
   const repo = await tmp();
   const load = async (yaml: string) => {
-    await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml);
+    await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml);
     return (await loadWorkflow(repo)).hooks;
   };
   expect(await load("hooks:\n  postMerge: ./deploy.sh\n  taskDone:\n    - a\n    - b\n  taskBlocked: c\n"))
@@ -676,14 +676,14 @@ for (const empty of [false, true]) {
     await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
     await until(async () => h.status("T1") === "done" && !h.tasks.get("T1")?.worktree && (await lines(out)).length === (empty ? 1 : 3));
     const pr = h.tasks.get("T1")!.pr!;
-    const done = `taskDone|T1|${pr}|||Merged by Ratchet, as you approved.`;
-    expect(await lines(out)).toEqual(empty ? [done] : [`postMerge|T1|${pr}|main|abc|Merged by Ratchet, as you approved.`, realpathSync(repo), done]);
+    const done = `taskDone|T1|${pr}|||Merged by Orbit, as you approved.`;
+    expect(await lines(out)).toEqual(empty ? [done] : [`postMerge|T1|${pr}|main|abc|Merged by Orbit, as you approved.`, realpathSync(repo), done]);
     expect(await $`git rev-parse HEAD`.cwd(repo).text()).toBe(before);
     expect(h.notices.some((n) => n.text.startsWith("Updated local"))).toBe(false);
   });
 }
 
-test("a PR left open runs taskDone, and a merge you didn't ask Ratchet for runs no postMerge", async () => {
+test("a PR left open runs taskDone, and a merge you didn't ask Orbit for runs no postMerge", async () => {
   const repo = await repoWith(true);
   const out = join(await tmp(), "out");
   const h = harness(repo, {}, { workflow: { hooks: { postMerge: [record(out)], taskDone: [record(out)] } } });
@@ -742,14 +742,14 @@ async function heldPr(repo: string, plan: Plan, forge: Forge, owned: string) {
 
 test("a parked merge whose PR conflicts is rebased by the worker, pushed, and gated", async () => {
   const repo = await repoWith(true);
-  const plan: Plan = { work: async ({ prompt, cwd }) => { await Bun.write(join(cwd, "README.md"), prompt.includes("Ratchet is rebasing") ? "both\n" : "one\n"); } };
+  const plan: Plan = { work: async ({ prompt, cwd }) => { await Bun.write(join(cwd, "README.md"), prompt.includes("Orbit is rebasing") ? "both\n" : "one\n"); } };
   const h = await heldPr(repo, plan, fakeForge().forge, "README.md");
   const t1 = (await h.store.load("T1"))!;
   h.engine.closeAll();
   await h.store.save({ ...t1, stage: "merge", status: "working", parked: true });
   await $`echo main > README.md && git commit -qam elsewhere && git push -q origin main`.cwd(repo).quiet();
 
-  // The fake open never pushes, so the PR conflicts until Ratchet pushes the rebased branch.
+  // The fake open never pushes, so the PR conflicts until Orbit pushes the rebased branch.
   const pushed = async () => (await $`git ls-remote --heads origin ${t1.branch}`.cwd(repo).text()) !== "";
   const f = fakeForge({ view: async () => ({ mergeable: (await pushed()) ? "MERGEABLE" : "CONFLICTING" }) });
   const next = harness(repo, plan, { forge: f.forge });
@@ -789,5 +789,5 @@ test("an approved PR that a reload parked is merged as you approved, with no sec
   await next.engine.resume();
   await until(() => next.status("T1") === "done");
   expect(f.mergedByUs).toHaveLength(1);
-  expect((await next.store.load("T1"))!.note).toBe("Merged by Ratchet, as you approved.");
+  expect((await next.store.load("T1"))!.note).toBe("Merged by Orbit, as you approved.");
 });

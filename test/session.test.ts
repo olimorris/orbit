@@ -20,7 +20,7 @@ afterEach(() => { for (const s of open.splice(0)) s.close(); killAgents(); });
 
 async function start(opts: Partial<SessionOptions> = {}) {
   const events: AgentEvent[] = [];
-  const cwd = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const session = await startAgent({ cwd, command: fake, onEvent: (e) => events.push(e), ...opts });
   open.push(session);
   const text = () => events.flatMap((e) => (e.kind === "text" ? [e.text] : [])).join("");
@@ -36,7 +36,7 @@ test("headless agents don't get the terminal's identity", () => {
 
 test("a tool call's ACP kind and locations ride on the tool event, only when the update has them", async () => {
   // Wrap the fake agent so its Read update says it is an edit with two locations, one with a line and an empty one on the next update.
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-wrap-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
   const wrapper = join(dir, "wrap.ts");
   const agent = JSON.stringify(fake[1]);
   await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
@@ -165,7 +165,7 @@ test("every agent gets its model through the model config option, and one the ag
     await until(() => text().includes("env"));
     expect(JSON.parse(text()).model).toBe("fake-large");
   }
-  const cwd = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const error = await startAgent({ cwd, command: fake, model: "gpt-x", onEvent: () => {} }).then(() => "", (e: Error) => e.message);
   expect(error).toContain('doesn\'t offer the model "gpt-x"');
   expect(error).toContain("fake-small, fake-large");
@@ -205,16 +205,16 @@ test("a session passes its extra environment, and headless strips the terminal's
 
 test("a Claude session passes its instructions, settings and MCP servers to the adapter through _meta", async () => {
   // A lean session (the default) turns off the user's plugins, other MCP servers and claude.ai connectors.
-  const home = await mkdtemp(join(tmpdir(), "ratchet-claude-"));
+  const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
   await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true, "b@m": false } }));
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = home;
   try {
-    const { session, text, until } = await start({ instructions: "BE BRIEF", owned: ["a.ts"], mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }] });
+    const { session, text, until } = await start({ instructions: "BE BRIEF", owned: ["a.ts"], mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
-    expect(seen.session.mcpServers).toEqual([{ type: "http", name: "ratchet", url: "http://127.0.0.1:1/mcp", headers: [] }]);
+    expect(seen.session.mcpServers).toEqual([{ type: "http", name: "orbit", url: "http://127.0.0.1:1/mcp", headers: [] }]);
     const { settings, ...rest } = seen.session._meta.claudeCode.options;
     expect(seen.session._meta).toMatchObject({ systemPrompt: { append: "BE BRIEF" } });
     expect(rest).toEqual({ strictMcpConfig: true });
@@ -228,18 +228,18 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
   } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
 });
 
-test("agentMcp keeps the agent's own MCP servers and connectors, with plugins still off and Ratchet's servers passed", async () => {
-  const home = await mkdtemp(join(tmpdir(), "ratchet-claude-"));
+test("agentMcp keeps the agent's own MCP servers and connectors, with plugins still off and Orbit's servers passed", async () => {
+  const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
   await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true } }));
   const before = { dir: process.env.CLAUDE_CONFIG_DIR, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS };
   process.env.CLAUDE_CONFIG_DIR = home;
   delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   try {
-    const { session, text, until } = await start({ agentMcp: true, mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
+    const { session, text, until } = await start({ agentMcp: true, mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
-    expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["ratchet", "docs"]);
+    expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["orbit", "docs"]);
     expect(seen.session._meta.claudeCode.options.settings.enabledPlugins).toEqual({ "a@m": false });
     expect(seen.session._meta.claudeCode.options.strictMcpConfig).toBeUndefined();
     expect(seen.env.connectors).toBeUndefined();
@@ -256,7 +256,7 @@ test("an agent that can't keep its own MCP servers doesn't start with agentMcp",
 });
 
 test("a session that isn't lean keeps the user's whole setup", async () => {
-  // Ratchet may be running these tests from a lean session of its own, which sets this. The agent must not get it from Ratchet.
+  // Orbit may be running these tests from a lean session of its own, which sets this. The agent must not get it from Orbit.
   const before = process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   try {
@@ -342,14 +342,14 @@ test("closing mid-prompt rejects the prompt and stops the agent", async () => {
   expect(events.some((e) => e.kind === "error")).toBe(true);
 });
 
-test("a session reaches Ratchet's stage tools over HTTP at the URL it got in session/new, and only its own", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+test("a session reaches Orbit's stage tools over HTTP at the URL it got in session/new, and only its own", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
   const grant = engine.stages.open("T1", "implement", "worker");
   try {
-    const { session, text, until } = await start({ mcp: [{ name: "ratchet", url: grant.url }] });
+    const { session, text, until } = await start({ mcp: [{ name: "orbit", url: grant.url }] });
     grant.expect();
     await session.prompt("tools");
     expect(text()).toContain("tools:submit_build,report_blocked,report_progress,run_checks,knowledge_search,knowledge_read,knowledge_add");
@@ -366,17 +366,17 @@ test("a session reaches Ratchet's stage tools over HTTP at the URL it got in ses
   } finally { mcp.stop(); }
 });
 
-test("a read-only session may call Ratchet's own tools, and nothing else that isn't a read", () => {
+test("a read-only session may call Orbit's own tools, and nothing else that isn't a read", () => {
   const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
   const call = (title: string, kind = "other") => ({ title, subject: { type: "tool_call", toolCall: { kind } }, options });
-  expect(decidePermission(call("mcp__ratchet__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("Tool: ratchet/report_blocked"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("mcp__ratchet__report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("Tool: ratchet/report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("mcp__ratchet__knowledge_add"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("mcp__orbit__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("Tool: orbit/report_blocked"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("mcp__orbit__report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("Tool: orbit/report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("mcp__orbit__knowledge_add"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
   expect(decidePermission(call("mcp__other__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
   expect(decidePermission(call("Edit a.ts", "edit"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
-  expect(decidePermission(call("ratchet submit_build", "execute"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
+  expect(decidePermission(call("orbit submit_build", "execute"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
 });
 
 const configOf = async (opts: Partial<SessionOptions>) => {
@@ -391,7 +391,7 @@ const codexModes = { FAKE_MODES: "agent,read-only,workspace-write" };
 test("a Codex session's access sets its mode option, and one with no mode option never starts", async () => {
   expect(await configOf({ agent: "codex", access: "read-only", env: codexModes })).toEqual([{ configId: "mode", value: "read-only" }]);
   expect(await configOf({ agent: "codex", access: "workspace-write", model: "fake-large", env: codexModes })).toEqual([{ configId: "mode", value: "workspace-write" }, { configId: "model", value: "fake-large" }]);
-  const cwd = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
   expect(await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "" } })).toContain("no mode option");
   const wrong = await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "agent,agent-full-access" } });
@@ -406,7 +406,7 @@ test("a Claude session ignores access: its hook keeps it in bounds, and a missin
 test("effort goes through effort for Claude and reasoning_effort for Codex, and a value the agent doesn't offer fails the start", async () => {
   expect(await configOf({ agent: "claude", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toEqual([{ configId: "effort", value: "high" }]);
   expect(await configOf({ agent: "codex", effort: "high", access: "read-only", env: { ...codexModes, FAKE_EFFORT_ID: "reasoning_effort" } })).toEqual([{ configId: "mode", value: "read-only" }, { configId: "reasoning_effort", value: "high" }]);
-  const cwd = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
   const bad = await fails({ agent: "codex", effort: "ultra", env: { FAKE_EFFORT_ID: "reasoning_effort", FAKE_EFFORTS: "low,high" } });
   expect(bad).toContain('doesn\'t offer the effort "ultra"');
@@ -502,7 +502,7 @@ test("HTTP and stdio MCP servers both reach the agent's session", async () => {
 const events_of = async (path: string) => (await Bun.file(path).text().catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
 
 test("an agent that never answers initialize fails the start within the start timeout, and its process is killed", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const marker = join(dir, "pid");
   const wrapped = ["sh", "-c", `echo $$ > ${marker}; exec "$@"`, "sh", ...fake];
   const began = Date.now();
@@ -531,7 +531,7 @@ test("a turn that keeps getting updates isn't stopped, even past the stall limit
 });
 
 test("a crashing agent's stderr goes in the connection-closed error and the log", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-log-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const { session } = await start({ task: "T-stderr" });
@@ -545,7 +545,7 @@ test("a crashing agent's stderr goes in the connection-closed error and the log"
 });
 
 test("a failed start, from startAgent and from probeAgent, carries the stderr tail", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const env = { FAKE_DIE_INIT: "no login found" };
   const a = await startAgent({ cwd: dir, command: fake, env, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
   expect(a?.message).toContain("no login found");
@@ -554,13 +554,13 @@ test("a failed start, from startAgent and from probeAgent, carries the stderr ta
 });
 
 test("an agent without the MCP transport a server needs refuses to start, naming the transport and the server", async () => {
-  const http = { name: "ratchet", url: "http://127.0.0.1:1/mcp" };
+  const http = { name: "orbit", url: "http://127.0.0.1:1/mcp" };
   const stdio = { name: "files", command: "bun" };
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-session-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
   const tryStart = (FAKE_MCP: string, mcp: SessionOptions["mcp"]) => startAgent({ cwd: dir, command: fake, env: { FAKE_MCP }, mcp, onEvent: () => {} }).then((s) => { open.push(s); return undefined; }, (e: Error) => e);
   const noHttp = await tryStart("stdio", [http]);
   expect(noHttp?.message).toContain("http");
-  expect(noHttp?.message).toContain('"ratchet"');
+  expect(noHttp?.message).toContain('"orbit"');
   const noStdio = await tryStart("http", [stdio]);
   expect(noStdio?.message).toContain("stdio");
   expect(noStdio?.message).toContain('"files"');
@@ -598,7 +598,7 @@ test("refusal, max_tokens and max_turn_requests fail the turn naming the reason,
 
 test("an agent whose registry entry has no guard never starts: no process is spawned and the error names the agent", async () => {
   // Gemini has neither a hook nor a sandbox mode. The command would write a marker file if it ran.
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-noguard-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-noguard-"));
   const marker = join(dir, "ran");
   const err = await start({ agent: "gemini", access: "workspace-write", owned: ["a.ts"], command: ["touch", marker] }).then(() => "", (e: Error) => e.message);
   expect(err).toContain("Gemini can't be kept in bounds");
@@ -617,17 +617,17 @@ test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1"
 });
 
 test("a saved session ID is resumed with the current options, and the session says so", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-log-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
-  const { session, events, text, until } = await start({ resume: "s7", task: "T-resume", role: "worker", model: "fake-large", mcp: [{ name: "ratchet", url: "http://127.0.0.1:1/stage/new" }] });
+  const { session, events, text, until } = await start({ resume: "s7", task: "T-resume", role: "worker", model: "fake-large", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
   expect(session.resumed).toBe(true);
   expect(session.sessionId).toBe("s7");
   expect(session.resumeFailed).toBeUndefined();
   await session.prompt("params");
   await until(() => events.some((e) => e.kind === "done"));
   const said = JSON.parse(text());
-  expect(said.session).toMatchObject({ sessionId: "s7", mcpServers: [{ name: "ratchet", url: "http://127.0.0.1:1/stage/new" }] });
+  expect(said.session).toMatchObject({ sessionId: "s7", mcpServers: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
   expect(said.model).toBe("fake-large");
   flushLog(); stopLog();
   const lines = await events_of(file);

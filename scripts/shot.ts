@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
 // Screenshots the TUI, so an agent can see a change the way the user would.
-// It runs Ratchet in a hidden Rex session, presses keys, captures the screen with its colours and has headless Chrome turn it into a PNG.
+// It runs Orbit in a hidden Rex session, presses keys, captures the screen with its colours and has headless Chrome turn it into a PNG.
 //
-//   bun run shot                                  the demo at 130x36, saved to .ratchet/shots/shot.png
-//   bun run shot --heavy                          the worst case (ratchet --demo heavy)
+//   bun run shot                                  the demo at 130x36, saved to .orbit/shots/shot.png
+//   bun run shot --heavy                          the worst case (orbit --demo heavy)
 //   bun run shot --keys "tab j a"                 press keys first (Rex key names: tab, enter, ctrl+c, left)
 //   bun run shot --keys "type:hello enter wait:2000"
 //   bun run shot --size 100x30 --light --out /tmp/x.png
 //   bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/a.png   also writes a.png.json: { name, size }
-//   bun run shot -- bin/ratchet                   run something else (the default is bin/ratchet --demo)
+//   bun run shot -- bin/orbit                   run something else (the default is bin/orbit --demo)
 //
 // Needs Rex and Google Chrome. Set CHROME to use another Chrome or Chromium binary.
 import { $ } from "bun";
@@ -19,18 +19,18 @@ const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
 const dash = argv.indexOf("--");
 const flags = dash < 0 ? argv : argv.slice(0, dash);
-const command = dash < 0 ? [join(root, "bin/ratchet"), "--demo", ...(flags.includes("--heavy") ? ["heavy"] : [])] : argv.slice(dash + 1);
+const command = dash < 0 ? [join(root, "bin/orbit"), "--demo", ...(flags.includes("--heavy") ? ["heavy"] : [])] : argv.slice(dash + 1);
 const flag = (name: string) => { const i = flags.indexOf(name); return i < 0 ? undefined : flags[i + 1]; };
 
 const [columns, rows] = (flag("--size") ?? "130x36").split("x").map(Number) as [number, number];
 const keys = (flag("--keys") ?? "").split(" ").filter(Boolean);
 const settle = Number(flag("--wait") ?? 2500);
 const light = flags.includes("--light");
-const out = resolve(flag("--out") ?? join(root, ".ratchet/shots/shot.png"));
+const out = resolve(flag("--out") ?? join(root, ".orbit/shots/shot.png"));
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const theme = light ? { background: "#fafafa", foreground: "#1f2328", scheme: "light" } : { background: "#1e1f2e", foreground: "#e6e6e6", scheme: "dark" };
 
-const label = `ratchet-shot-${process.pid}`;
+const label = `orbit-shot-${process.pid}`;
 const made = await $`rex new ${label} --json -c ${process.cwd()} -- ${command}`.json();
 const block = made.initial_windows[0].block_ids[0];
 const call = (method: string, args: object) => $`rex api call -s ${label} ${method} ${JSON.stringify({ block_id: block, args })}`.quiet();

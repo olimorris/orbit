@@ -7,7 +7,7 @@ import { checkBehind, runningCommit, watchBehind } from "../src/behind.ts";
 import { formatStatus } from "../src/commands/remote.ts";
 import type { Status } from "../src/commands/serve.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "ratchet-behind-"));
+const tmp = () => mkdtempSync(join(tmpdir(), "orbit-behind-"));
 const g = (cwd: string, cmd: string) => $`sh -c ${"git " + cmd}`.cwd(cwd).quiet().text();
 // Plumbing, so the temp repos need no identity config.
 const commit = async (cwd: string, name: string) => {
@@ -40,7 +40,7 @@ test("counts commits behind for the running commit and local main", async () => 
   expect(running).toBeTruthy();
   await pushTwo(other);
   const r = await checkBehind({ cwd: work, running, dir: work });
-  expect(r.ratchet).toEqual({ count: 2, branch: "main" });
+  expect(r.orbit).toEqual({ count: 2, branch: "main" });
   expect(r.main).toEqual({ count: 2, branch: "main" });
 });
 
@@ -72,7 +72,7 @@ test("local main up to date, running commit still behind", async () => {
   await g(work, "merge -q --ff-only origin/main");
   const r = await checkBehind({ cwd: work, running, dir: work });
   expect(r.main).toBeUndefined();
-  expect(r.ratchet?.count).toBe(2);
+  expect(r.orbit?.count).toBe(2);
 });
 
 test("one notice when newly behind, none while still behind", async () => {
@@ -84,15 +84,15 @@ test("one notice when newly behind, none while still behind", async () => {
   await Bun.sleep(300);
   w.stop();
   expect(notices.length).toBe(2);
-  expect(notices[0]).toContain("Running Ratchet is 2 commits behind origin/main");
+  expect(notices[0]).toContain("Running Orbit is 2 commits behind origin/main");
   expect(notices[1]).toContain("Local main is 2 commits behind origin/main");
   expect(w.latest().main?.count).toBe(2);
 });
 
-test("status lines name Ratchet, local main and the count", () => {
+test("status lines name Orbit, local main and the count", () => {
   const s: Status = { tasks: [], waiting: [], orchestrator: "idle", halted: false, needsYou: false, settled: true };
-  const out = formatStatus({ ...s, ratchetBehind: { count: 3, branch: "main" }, mainBehind: { count: 1, branch: "main" } });
-  expect(out).toContain("Running Ratchet is 3 commits behind origin/main");
+  const out = formatStatus({ ...s, orbitBehind: { count: 3, branch: "main" }, mainBehind: { count: 1, branch: "main" } });
+  expect(out).toContain("Running Orbit is 3 commits behind origin/main");
   expect(out).toContain("Local main is 1 commit behind origin/main");
   expect(formatStatus(s)).not.toContain("behind");
 });

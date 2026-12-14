@@ -10,7 +10,7 @@ afterEach(() => { process.env.PATH = path; });
 
 /** Runs openPr with a fake gh on PATH and a local bare repo as origin; returns the --title gh got. */
 async function titleSent(title: string, format?: typeof plain): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "ratchet-prtitle-"));
+  const root = await mkdtemp(join(tmpdir(), "orbit-prtitle-"));
   const origin = join(root, "origin.git");
   const work = join(root, "work");
   await $`git init -q --bare ${origin} && git init -q -b main ${work}`.quiet();

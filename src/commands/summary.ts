@@ -6,7 +6,7 @@ import { counted, lifecycleOf, spent, TaskStore, type Task, type Tokens } from "
 
 /** One PR (or finished branch) waiting for you to review. */
 export type Ready = { task: Task; risk?: Verdict["risk"]; /** Lines added plus removed. */ size?: number; stackedOn?: string };
-export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Ratchet already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens; /** Calls the orchestrator made for you, oldest first. */ decided?: Decided[]; /** Orders the stages of a task that saved none of its own. */ workflow?: Pick<Workflow, "lifecycle"> };
+export type SummaryInput = { ready: Ready[]; blocked: Task[]; waiting: Task[]; running: Task[]; tasks: Task[]; /** PRs Orbit already merged: nothing left to review. */ merged?: { task: Task; by: MergeRecord["by"] }[]; /** The orchestrator's saved tokens. */ orchestrator?: Tokens; /** Calls the orchestrator made for you, oldest first. */ decided?: Decided[]; /** Orders the stages of a task that saved none of its own. */ workflow?: Pick<Workflow, "lifecycle"> };
 
 /** One call the orchestrator made for you, read from a task's events. */
 export type Decided = { task: Task; decision: string; reason: string };
@@ -89,7 +89,7 @@ export function renderSummary(s: SummaryInput, opts: { colour?: boolean } = {}):
   const reads = s.tasks.reduce((n, t) => n + cacheOf(t), 0) + (orch?.cacheRead ?? 0);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const out = [
-    bold("Ratchet summary"),
+    bold("Orbit summary"),
     "",
     [`${plural(ordered.length, "PR")} to review`, s.merged?.length ? `${s.merged.length} merged` : "", s.blocked.length ? `${s.blocked.length} blocked` : "", s.waiting.length ? `${s.waiting.length} waiting on you` : "", s.running.length ? `${s.running.length} still going` : "", `${short(total)} tokens`].filter(Boolean).join(", ") + ".",
     "",

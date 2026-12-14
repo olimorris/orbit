@@ -10,8 +10,8 @@ import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
 /**
- * Ratchet's MCP server for the orchestrator, over HTTP on localhost. It speaks JSON-RPC by hand.
- * Every tool answers at once. The server never holds a call open to wait for a task: when a task stops, Ratchet
+ * Orbit's MCP server for the orchestrator, over HTTP on localhost. It speaks JSON-RPC by hand.
+ * Every tool answers at once. The server never holds a call open to wait for a task: when a task stops, Orbit
  * wakes the orchestrator with a prompt, so this works the same for any agent.
  */
 
@@ -60,7 +60,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
   return [
     {
       name: "create_task",
-      description: "Hand a task to Ratchet with a short brief. Ratchet's spec agent writes the spec, and the user approves it. Ratchet's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Ratchet adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Ratchet tells you when it stops: done, dropped, blocked or waiting on the user.",
+      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
       properties: {
         title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
         brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
@@ -69,7 +69,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         summary: { type: "string", description: "One line saying what the task does, for its roadmap line" },
         section: { type: "string", description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'." },
         lifecycle: { type: "string", description: "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them." },
-        type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Ratchet guess it from the title." },
+        type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title." },
         scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
       },
       required: ["title", "brief", "owned", "summary"],
@@ -80,12 +80,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
         const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
-        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Ratchet tells you when it stops.`;
+        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
       },
     },
     {
       name: "send_back",
-      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Ratchet tells you when the task next stops.",
+      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Orbit tells you when the task next stops.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         note: { type: "string", description: "What the worker should change, in plain words. Include the user's own words when they replied." },
@@ -93,7 +93,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       required: ["id", "note"],
       async run(args) {
         const t = await engine.sendBack(args.id as string, args.note as string);
-        return `Sent ${t.id} back. Ratchet tells you when it stops.`;
+        return `Sent ${t.id} back. Orbit tells you when it stops.`;
       },
     },
     {
@@ -106,7 +106,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       required: ["id", "reason"],
       async run(args) {
         const t = await engine.approveSpec(args.id as string, args.reason as string);
-        return `Approved ${t.id}'s spec. It queues for a worker, and Ratchet tells you when it stops.`;
+        return `Approved ${t.id}'s spec. It queues for a worker, and Orbit tells you when it stops.`;
       },
     },
     {
@@ -139,7 +139,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "overrule",
-      description: "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Ratchet opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Ratchet tells you when the task next stops.",
+      description: "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Orbit opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Orbit tells you when the task next stops.",
       properties: {
         task: { type: "string", description: "The task's ID, like 'T3'" },
         reviewer: { type: "string", description: "The reviewer to overrule, as named in the findings, like 'claude-opus'" },
@@ -148,7 +148,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
       required: ["task", "reviewer", "reason"],
       async run(args) {
         const t = await engine.overrule(args.task as string, args.reviewer as string, args.reason as string);
-        return `Overruled ${args.reviewer} on ${t.id}. Its PR opens and waits for the user. Ratchet tells you when it stops.`;
+        return `Overruled ${args.reviewer} on ${t.id}. Its PR opens and waits for the user. Orbit tells you when it stops.`;
       },
     },
     {
@@ -167,11 +167,11 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "ask_user",
-      description: "Put a question to the user. With no id it's a plan question, about no task: Ratchet shows the question, options and recommendation in the chat, and the user's next chat message answers it. Don't repeat the question, options or recommendation in your reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
+      description: "Put a question to the user. With no id it's a plan question, about no task: Orbit shows the question, options and recommendation in the chat, and the user's next chat message answers it. Don't repeat the question, options or recommendation in your reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'. Leave it out for a plan question, about no task" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
-        options: { type: "array", items: { type: "string" }, description: "The choices, at least two. Ratchet letters them a), b), c), so leave the letters off" },
+        options: { type: "array", items: { type: "string" }, description: "The choices, at least two. Orbit letters them a), b), c), so leave the letters off" },
       },
       required: ["question", "options"],
       async run(args) {
@@ -196,7 +196,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "drop_task",
-      description: "Stop a task for good, such as when the user says so in a reply. Ratchet closes the task's open PR and deletes its remote branch. Its local branch stays.",
+      description: "Stop a task for good, such as when the user says so in a reply. Orbit closes the task's open PR and deletes its remote branch. Its local branch stays.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why, in a short sentence the user will see" },
@@ -206,7 +206,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Ratchet gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
+      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },
@@ -231,12 +231,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
             ?? addTaskLine(md, taskLine(copy.id, copy.title, summary), args.section as string | undefined);
           return { ...next, markdown: syncRoadmap(next.markdown, dropped ? [dropped] : []) };
         });
-        return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + ` ${line} Ratchet tells you when it stops.`;
+        return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + ` ${line} Orbit tells you when it stops.`;
       },
     },
     {
       name: "update_roadmap",
-      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Ratchet keeps task status: it moves done and dropped tasks to "## Done" with their PR, so don't move tasks to Done. create_task and recreate_task add each new task's line themselves, so call this only to change the plan, after the user agrees. Send "## Done" as Ratchet left it, and keep the ID at the start of each task's item. It's the only way you change a file.`,
+      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Orbit keeps task status: it moves done and dropped tasks to "## Done" with their PR, so don't move tasks to Done. create_task and recreate_task add each new task's line themselves, so call this only to change the plan, after the user agrees. Send "## Done" as Orbit left it, and keep the ID at the start of each task's item. It's the only way you change a file.`,
       properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
       required: ["markdown"],
       async run(args) {
@@ -358,7 +358,7 @@ export function createServer(engine: Engine, store: TaskStore, scope: "all" | "k
 
 /** Answers JSON-RPC with these tools. grant is set for a stage link. */
 function rpcServer(list: Tool[], grant?: Grant) {
-  const info = { name: "ratchet", version: "0.0.0" };
+  const info = { name: "orbit", version: "0.0.0" };
   const capabilities = { tools: {} };
 
   async function call(method: string, params: Params): Promise<unknown> {
@@ -370,7 +370,7 @@ function rpcServer(list: Tool[], grant?: Grant) {
       case "ping":
         return {};
       case "tools/list":
-        // Claude Code defers MCP tool schemas behind tool search. The orchestrator always needs Ratchet's, so load them up front.
+        // Claude Code defers MCP tool schemas behind tool search. The orchestrator always needs Orbit's, so load them up front.
         return { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(t.properties).map(([k, p]) => [k, p.type === "array" ? { type: "array", items: { type: "string" }, description: p.description } : p])), required: t.required ?? [] }, _meta: { "anthropic/alwaysLoad": true } })) };
       case "tools/call": {
         const tool = list.find((t) => t.name === params.name);
@@ -394,7 +394,7 @@ function rpcServer(list: Tool[], grant?: Grant) {
         }
         const id = typeof args.id === "string" ? args.id : undefined;
         log("mcp", "tool_call", { tool: tool.name, args }, id);
-        // A tool that fails tells the agent why in its result, since a protocol error reads as Ratchet being broken.
+        // A tool that fails tells the agent why in its result, since a protocol error reads as Orbit being broken.
         try {
           const out = await tool.run(args);
           log("mcp", "tool_result", { tool: tool.name, result: out }, id);
@@ -472,7 +472,7 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
 }
 
 /**
- * Serves Ratchet's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
+ * Serves Orbit's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
@@ -483,7 +483,7 @@ export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string): { 
 }
 
 /**
- * Serves stage links alone, each with its grant's own tools and no knowledge tools, with no Engine: what `ratchet run`
+ * Serves stage links alone, each with its grant's own tools and no knowledge tools, with no Engine: what `orbit run`
  * listens on. Sets stages.base.
  */
 export function serveStages(stages: Stages): { stop(): void } {

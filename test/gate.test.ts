@@ -153,7 +153,7 @@ test("a held PR comes back with the checks the gate saw, for the dock", async ()
     async open() { return "pr"; }, async view() { return { state: "OPEN", sha: "s", base: "main", checks }; },
     async required() { return ["ci"]; }, async merge() { return undefined; }, async close() { return undefined; },
   };
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-gate-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-gate-"));
   const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
 });
@@ -179,7 +179,7 @@ test("a held PR's message has the six sections, from the facts", () => {
     "- Rerun ci on GitHub, or reply to have the task sent back.",
     "- Wait for e2e to finish on GitHub, then merge it.",
     "- Read a, b, c and d in the PR.",
-    "- Run `ratchet halt --lift`, then merge it. Nothing merges while halted.",
+    "- Run `orbit halt --lift`, then merge it. Nothing merges while halted.",
   ].join("\n"));
   // With nothing overruled, the last review's findings aren't waiting on a re-review.
   expect(heldText({ ...facts, overruled: undefined })).toContain("### Not re-reviewed\nNone.\n\n");

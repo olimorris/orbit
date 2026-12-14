@@ -35,14 +35,14 @@ const WORKFLOW = `workflows:
 
 /** A checkout whose origin has PR #7: one commit on top of main, at refs/pull/7/head. */
 async function setup(workflow = WORKFLOW, config: object = {}) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "ratchet-")));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orbit-")));
   const origin = join(root, "origin.git"), repo = join(root, "repo"), home = join(root, "home");
   await $`git init -q --bare -b main ${origin}`.quiet();
   await $`git init -q -b main ${repo}`.quiet();
-  mkdirSync(join(repo, ".ratchet"), { recursive: true });
-  writeFileSync(join(repo, ".ratchet/workflow.yaml"), workflow);
-  writeFileSync(join(repo, ".ratchet/config.json"), JSON.stringify(config));
-  writeFileSync(join(repo, ".gitignore"), ".ratchet/state/\n");
+  mkdirSync(join(repo, ".orbit"), { recursive: true });
+  writeFileSync(join(repo, ".orbit/workflow.yaml"), workflow);
+  writeFileSync(join(repo, ".orbit/config.json"), JSON.stringify(config));
+  writeFileSync(join(repo, ".gitignore"), ".orbit/state/\n");
   writeFileSync(join(repo, "a.txt"), "one\n");
   await $`git config user.email t@t && git config user.name t && git add . && git commit -qm init && git remote add origin ${origin} && git push -q origin main`.cwd(repo).quiet();
   await $`git checkout -q -b feature && echo two-from-the-pr > a.txt && git commit -qam change && git push -q origin feature:refs/pull/7/head`.cwd(repo).quiet();
@@ -90,11 +90,11 @@ async function go(ctx: Ctx, fake = agents(), args = ["pr", "7"], pr: Partial<PrI
   return { code, out: out.join("\n"), err: err.join("\n"), asked };
 }
 
-const runsDir = (ctx: Ctx) => join(ctx.repo, ".ratchet/state/runs");
+const runsDir = (ctx: Ctx) => join(ctx.repo, ".orbit/state/runs");
 const files = (ctx: Ctx) => (existsSync(runsDir(ctx)) ? readdirSync(runsDir(ctx)).sort() : []);
 const saved = (ctx: Ctx, i = 0): Run => JSON.parse(readFileSync(join(runsDir(ctx), files(ctx)[i]!), "utf8"));
 const worktrees = async (ctx: Ctx) => (await $`git worktree list --porcelain`.cwd(ctx.repo).quiet().text()).split("\n").filter((l) => l.startsWith("worktree "));
-const state = async (ctx: Ctx) => (await $`git symbolic-ref --short HEAD && git rev-parse HEAD && git status --porcelain --untracked-files=all -- . ':!.ratchet/state'`.cwd(ctx.repo).quiet().text());
+const state = async (ctx: Ctx) => (await $`git symbolic-ref --short HEAD && git rev-parse HEAD && git status --porcelain --untracked-files=all -- . ':!.orbit/state'`.cwd(ctx.repo).quiet().text());
 
 test("steps run in order, read-only in the checkout, each with the diff and the earlier results", async () => {
   const ctx = await setup();
@@ -133,7 +133,7 @@ test("steps run in order, read-only in the checkout, each with the diff and the 
   expect(r.out).toContain("context  report done");
   expect(r.out).toContain("security review approve (low risk)");
   expect(r.out).toContain("## context\nreport by small");
-  expect(r.out).toContain(`Saved to .ratchet/state/runs/${files(ctx)[0]}`);
+  expect(r.out).toContain(`Saved to .orbit/state/runs/${files(ctx)[0]}`);
   expect(r.err).toContain(`Fetching PR #7 (${ctx.pr.sha.slice(0, 7)})...`);
   expect(r.out).not.toContain("Fetching");
 
@@ -227,7 +227,7 @@ test("a fork's PR is refused when a step has checks, and runs when none has", as
   const fake = agents();
   const r = await go(checked, fake, ["pr", "7"], { fork: true });
   expect(r.code).toBe(1);
-  expect(r.err).toBe(`PR #7 is from a fork and "pr" has checks. Ratchet won't run a fork's code.`);
+  expect(r.err).toBe(`PR #7 is from a fork and "pr" has checks. Orbit won't run a fork's code.`);
   expect(fake.sessions).toHaveLength(0);
   expect(files(checked)).toEqual([]);
 
@@ -244,29 +244,29 @@ test("a bad command, workflow, PR or config is one line and starts no agent", as
     expect(r.err).not.toContain("\n");
     return r.err;
   };
-  expect(await refused(["pr"])).toContain("Usage: ratchet run");
+  expect(await refused(["pr"])).toContain("Usage: orbit run");
   expect(await refused(["pr", "abc"])).toContain("isn't a PR number");
-  expect(await refused(["nope", "7"])).toBe(`There's no workflow "nope" in .ratchet/workflow.yaml. It defines: pr.`);
+  expect(await refused(["nope", "7"])).toBe(`There's no workflow "nope" in .orbit/workflow.yaml. It defines: pr.`);
   const lifecycles = await setup(`${WORKFLOW}defaultLifecycle: bugfix
 lifecycles:
   bugfix:
     when: A fix.
     stages: [{ kind: spec }, { kind: build }, { kind: merge }]
 `);
-  expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(`"bugfix" is a lifecycle, not a workflow. ratchet run runs only the workflows: in .ratchet/workflow.yaml. It defines: pr.`);
+  expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(`"bugfix" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. It defines: pr.`);
   expect(await refused(["pr", "99"], null)).toContain("Couldn't read PR 99");
   const bad = await setup("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: build\n");
   expect(await refused(["pr", "7"], {}, bad)).toContain("only report and review steps");
-  expect(await refused(["pr", "7"], {}, await setup("workflows: [\n"))).toStartWith(".ratchet/workflow.yaml:");
+  expect(await refused(["pr", "7"], {}, await setup("workflows: [\n"))).toStartWith(".orbit/workflow.yaml:");
   expect(fake.sessions).toHaveLength(0);
   expect(files(ctx)).toEqual([]);
 });
 
-test("a halted Ratchet and a spent budget refuse the run, and a budget spent part way stops it", async () => {
+test("a halted Orbit and a spent budget refuse the run, and a budget spent part way stops it", async () => {
   const halted = await setup();
   halt(halted.repo);
   const fake = agents();
-  expect((await go(halted, fake)).err).toContain("Ratchet is halted");
+  expect((await go(halted, fake)).err).toContain("Orbit is halted");
   expect(fake.sessions).toHaveLength(0);
 
   const ctx = await setup(WORKFLOW, { budget: { run: 10 } });
@@ -293,7 +293,7 @@ test("an interrupt or a halt part way closes the session, removes the worktree a
     });
     const r = await go(ctx, fake, ["pr", "7"], {}, { signal: stop.signal, haltEvery: 20 });
     expect(r.code).toBe(1);
-    expect(r.err).toContain(how === "interrupt" ? "Interrupted." : "Ratchet was halted.");
+    expect(r.err).toContain(how === "interrupt" ? "Interrupted." : "Orbit was halted.");
     expect(fake.closed()).toBeGreaterThan(0);
     expect(await worktrees(ctx)).toHaveLength(1);
     expect(saved(ctx)).toMatchObject({ outcome: "failed", exitCode: 1, steps: [{ name: "context", outcome: "failed" }] });
@@ -386,13 +386,13 @@ test("a comment that can't be posted says why, exits 1 and keeps the saved resul
   expect(saved(ctx)).toMatchObject({ outcome: "approved", exitCode: 1, error: "Couldn't post the result on PR #7: HTTP 403", steps: { length: 3 } });
 });
 
-test("ratchet --help lists run, and a missing argument exits 1 with one line", async () => {
+test("orbit --help lists run, and a missing argument exits 1 with one line", async () => {
   const cli = join(import.meta.dir, "../src/cli.ts");
-  expect(await $`${process.execPath} ${cli} --help`.quiet().text()).toContain("ratchet run <name> <PR number or URL>");
+  expect(await $`${process.execPath} ${cli} --help`.quiet().text()).toContain("orbit run <name> <PR number or URL>");
   const ctx = await setup();
   const r = await $`${process.execPath} ${cli} run pr`.cwd(ctx.repo).quiet().nothrow();
   expect(r.exitCode).toBe(1);
-  expect(r.stderr.toString()).toBe("Usage: ratchet run <name> <PR number or URL>\n");
+  expect(r.stderr.toString()).toBe("Usage: orbit run <name> <PR number or URL>\n");
 });
 
 test("a name that is both a workflow and a lifecycle runs the workflow", async () => {

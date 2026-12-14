@@ -23,7 +23,7 @@ async function detectChecks(repo: string): Promise<string[]> {
 /** The top of both workflow.yaml files: the header and the done block. */
 function head(checks: string[], order: string): string {
   const list = checks.length ? checks.map((c) => `    - ${c}`).join("\n") : "    # - npm test";
-  return `# Ratchet's lifecycle for this repo. Commit it, so everyone shares one setup.
+  return `# Orbit's lifecycle for this repo. Commit it, so everyone shares one setup.
 # ${order}
 
 # What "done" means for every task.
@@ -48,7 +48,7 @@ stages:
     # instructions:
     #   skills: [grilling]
     # checks: []
-    # The spec template is .ratchet/spec.md here, else ~/.config/ratchet/spec.md, else a built-in one.
+    # The spec template is .orbit/spec.md here, else ~/.config/orbit/spec.md, else a built-in one.
   build:
     implement:
       agent: claude
@@ -65,15 +65,15 @@ stages:
       - agent: claude
         model: sonnet
 
-# When Ratchet's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+# When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
 # merge:
-#   maxRisk: none        # none, low, medium or high: the highest reviewer risk Ratchet merges by itself
+#   maxRisk: none        # none, low, medium or high: the highest reviewer risk Orbit merges by itself
 #   protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
 #   maxLines: 400
 #   maxFiles: 15
 #   perRun: 3            # most merges in one run
 #   cooldown: 0          # minutes to wait between merges
-#   required: [ci]       # checks that must pass. Unset, Ratchet reads GitHub's required checks
+#   required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
 }
 
@@ -91,7 +91,7 @@ lifecycle:
     # instructions:
     #   skills: [grilling]
     # checks: []
-    # The spec template is .ratchet/spec.md here, else ~/.config/ratchet/spec.md, else a built-in one.
+    # The spec template is .orbit/spec.md here, else ~/.config/orbit/spec.md, else a built-in one.
 
   - kind: build
     agent: claude
@@ -110,14 +110,14 @@ lifecycle:
         model: sonnet
 
   - kind: merge
-    # When Ratchet's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
-    # maxRisk: none        # none, low, medium or high: the highest reviewer risk Ratchet merges by itself
+    # When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+    # maxRisk: none        # none, low, medium or high: the highest reviewer risk Orbit merges by itself
     # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
     # maxLines: 400
     # maxFiles: 15
     # perRun: 3            # most merges in one run
     # cooldown: 0          # minutes to wait between merges
-    # required: [ci]       # checks that must pass. Unset, Ratchet reads GitHub's required checks
+    # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
 }
 
@@ -142,7 +142,7 @@ lifecycles:
         # instructions:
         #   skills: [grilling]
         # checks: []
-        # The spec template is .ratchet/spec.md here, else ~/.config/ratchet/spec.md, else a built-in one.
+        # The spec template is .orbit/spec.md here, else ~/.config/orbit/spec.md, else a built-in one.
 
       - kind: build
         agent: claude
@@ -161,14 +161,14 @@ lifecycles:
             model: sonnet
 
       - kind: merge
-        # When Ratchet's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
-        maxRisk: none          # none, low, medium or high: the highest reviewer risk Ratchet merges by itself
+        # When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+        maxRisk: none          # none, low, medium or high: the highest reviewer risk Orbit merges by itself
         # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
         # maxLines: 400
         # maxFiles: 15
         # perRun: 3            # most merges in one run
         # cooldown: 0          # minutes to wait between merges
-        # required: [ci]       # checks that must pass. Unset, Ratchet reads GitHub's required checks
+        # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 
   bugfix:
     when: A small fix for something broken. One reviewer.
@@ -188,23 +188,23 @@ lifecycles:
 
 export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
 
-/** Writes .ratchet/workflow.yaml and .ratchet/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. With neither, <home>/.config/ratchet/workflow.yaml is copied when it exists. Returns lines to print. */
+/** Writes .orbit/workflow.yaml and .orbit/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. With neither, <home>/.config/orbit/workflow.yaml is copied when it exists. Returns lines to print. */
 export async function init(repo: string, force = false, lifecycle = false, lifecycles = false, home = homedir()): Promise<{ ok: boolean; lines: string[] }> {
-  const personal = Bun.file(join(home, ".config", "ratchet", "workflow.yaml"));
+  const personal = Bun.file(join(home, ".config", "orbit", "workflow.yaml"));
   const copied = !lifecycle && !lifecycles && (await personal.exists());
   const checks = copied ? [] : await detectChecks(repo);
   const files = { "workflow.yaml": copied ? await personal.text() : (lifecycles ? lifecyclesYaml : lifecycle ? lifecycleYaml : workflowYaml)(checks), "config.json": configJson };
   const existing: string[] = [];
-  for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".ratchet", name)).exists()) existing.push(".ratchet/" + name);
+  for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".orbit", name)).exists()) existing.push(".orbit/" + name);
   if (existing.length && !force) {
-    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`ratchet init${lifecycles ? " --lifecycles" : lifecycle ? " --lifecycle" : ""} --force\` to overwrite.`] };
+    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`orbit init${lifecycles ? " --lifecycles" : lifecycle ? " --lifecycle" : ""} --force\` to overwrite.`] };
   }
-  await mkdir(join(repo, ".ratchet"), { recursive: true });
-  for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".ratchet", name), text);
+  await mkdir(join(repo, ".orbit"), { recursive: true });
+  for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".orbit", name), text);
   return { ok: true, lines: [
-    copied ? "Wrote .ratchet/workflow.yaml: a copy of ~/.config/ratchet/workflow.yaml." : "Wrote .ratchet/workflow.yaml from the built-in template: the lifecycle and its gates.",
-    "Wrote .ratchet/config.json: the orchestrator's model and how many workers run at once.",
-    ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .ratchet/workflow.yaml."]),
-    "Commit both, then run `ratchet doctor`.",
+    copied ? "Wrote .orbit/workflow.yaml: a copy of ~/.config/orbit/workflow.yaml." : "Wrote .orbit/workflow.yaml from the built-in template: the lifecycle and its gates.",
+    "Wrote .orbit/config.json: the orchestrator's model and how many workers run at once.",
+    ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .orbit/workflow.yaml."]),
+    "Commit both, then run `orbit doctor`.",
   ] };
 }

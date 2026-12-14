@@ -68,7 +68,7 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
     }
     if (!kind) continue;
     if (kind === "report" && TASK_FILES.includes(name as string))
-      broke(label, `a report stage can't be named ${name}: Ratchet keeps its own ${name}.md for each task.`);
+      broke(label, `a report stage can't be named ${name}: Orbit keeps its own ${name}.md for each task.`);
     const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
     const advances: unknown[] = kind === "spec" ? ["auto", "approve", "delegate"] : ["auto", "approve"];

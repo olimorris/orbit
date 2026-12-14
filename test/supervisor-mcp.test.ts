@@ -125,7 +125,7 @@ test("calls are held with no client, before ready and after reloading, then deli
 test("a held call times out, as a tool result for tools/call and an error for anything else", async () => {
   const { mcp, post, client } = setup(50);
   const call = await post(1);
-  expect(await call.json()).toEqual(failed(1, "Ratchet is reloading. Nothing happened. Call this again."));
+  expect(await call.json()).toEqual(failed(1, "Orbit is reloading. Nothing happened. Call this again."));
   const list = await (await post(2, "tools/list")).json() as { result?: unknown; error?: { code: number } };
   expect(list.result).toBeUndefined();
   expect(list.error?.code).toBe(-32000);
@@ -146,7 +146,7 @@ test("detaching fails delivered calls at once, never redelivers them, and keeps 
   // A reload still lets the old client answer what it has, so these wait for the detach.
   mcp.reloading();
   mcp.detach();
-  expect(await (await call).json()).toEqual(failed(1, "Ratchet restarted during this call. It may or may not have happened. Check before you call it again."));
+  expect(await (await call).json()).toEqual(failed(1, "Orbit restarted during this call. It may or may not have happened. Check before you call it again."));
   expect(await (await list).json()).toMatchObject({ id: 2, error: { code: -32000 } });
 
   const next = client();

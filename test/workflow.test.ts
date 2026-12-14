@@ -8,67 +8,67 @@ import { startRuntime } from "../src/runtime.ts";
 
 setDefaultTimeout(30_000);
 
-// Short and under /tmp: ratchet serve refuses a long unix socket path.
+// Short and under /tmp: orbit serve refuses a long unix socket path.
 const temp = () => mkdtemp("/tmp/rc-");
 async function setup(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);
   await $`git remote add origin https://github.com/owner/repo.git`.cwd(repo);
-  if (files.workflow) await Bun.write(join(repo, ".ratchet/workflow.yaml"), files.workflow);
-  if (files.team) await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify(files.team));
-  if (files.mine) await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify(files.mine));
+  if (files.workflow) await Bun.write(join(repo, ".orbit/workflow.yaml"), files.workflow);
+  if (files.team) await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify(files.team));
+  if (files.mine) await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify(files.mine));
   return { repo, home };
 }
 test("foundIssues defaults to roadmap, the personal config wins, and a bad value counts as roadmap", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "task" } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { foundIssues: "task" } }));
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("task");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "ask" } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { foundIssues: "ask" } }));
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("ask");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { foundIssues: "nope" } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { foundIssues: "nope" } }));
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");
 });
 
 test("reviewNits defaults to roadmap, the personal config wins, and a bad value counts as roadmap", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).orchestrator.reviewNits).toBe("roadmap");
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { reviewNits: "task" } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { reviewNits: "task" } }));
   expect((await loadSettings(repo, home)).orchestrator.reviewNits).toBe("task");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { reviewNits: "ignore" } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { reviewNits: "ignore" } }));
   expect((await loadSettings(repo, home)).orchestrator.reviewNits).toBe("ignore");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ orchestrator: { reviewNits: "nope" } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { reviewNits: "nope" } }));
   expect((await loadSettings(repo, home)).orchestrator.reviewNits).toBe("roadmap");
 });
 
 test("adr is unset by default, and your own config overrides the team's", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).adr).toBeUndefined();
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ adr: "docs/adr/" }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ adr: "docs/adr/" }));
   expect((await loadSettings(repo, home)).adr).toBe("docs/adr/");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ adr: "" }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ adr: "" }));
   expect((await loadSettings(repo, home)).adr).toBe("docs/adr/");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ adr: "decisions/" }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ adr: "decisions/" }));
   expect((await loadSettings(repo, home)).adr).toBe("decisions/");
 });
 
 test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the team's", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).roadmap).toBe("docs/ROADMAP.md");
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ roadmap: "plans/road.md" }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ roadmap: "plans/road.md" }));
   expect((await loadSettings(repo, home)).roadmap).toBe("plans/road.md");
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ roadmap: "mine.md" }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ roadmap: "mine.md" }));
   expect((await loadSettings(repo, home)).roadmap).toBe("mine.md");
 });
 
 test("checks get 15 minutes by default, your own config overrides the team's, and a bad value is ignored", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).checks.minutes).toBe(15);
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ checks: { minutes: 30 } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ checks: { minutes: 30 } }));
   expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { minutes: 5 } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { minutes: 5 } }));
   expect((await loadSettings(repo, home)).checks.minutes).toBe(5);
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { minutes: "soon" } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { minutes: "soon" } }));
   expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
 });
 
@@ -76,26 +76,26 @@ test("checks run one at a time by default, your own config overrides the team's,
   const [repo, home] = await Promise.all([temp(), temp()]);
   const concurrency = async () => (await loadSettings(repo, home)).checks.concurrency;
   expect(await concurrency()).toBe(1);
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ checks: { concurrency: 3 } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ checks: { concurrency: 3 } }));
   expect(await concurrency()).toBe(3);
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { concurrency: 2 } }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { concurrency: 2 } }));
   expect(await concurrency()).toBe(2);
   for (const bad of ["two", 0, -1, 1.5]) {
-    await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ checks: { concurrency: bad } }));
+    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { concurrency: bad } }));
     expect(await concurrency()).toBe(3);
   }
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ checks: { concurrency: 0 } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ checks: { concurrency: 0 } }));
   expect(await concurrency()).toBe(1);
 });
 
 test("keepAwake is on by default, your own config overrides the team's, and a bad value is ignored", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).keepAwake).toBe(true);
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ keepAwake: "no" }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ keepAwake: "no" }));
   expect((await loadSettings(repo, home)).keepAwake).toBe(true);
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
   expect((await loadSettings(repo, home)).keepAwake).toBe(false);
-  await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify({ keepAwake: true }));
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ keepAwake: true }));
   expect((await loadSettings(repo, home)).keepAwake).toBe(true);
 });
 
@@ -121,16 +121,16 @@ test("defaultAgent picks the agent for every role that names none, and the perso
 });
 
 const unknown: [string, { workflow?: string; team?: object; mine?: object }, string, string][] = [
-  ["spec", { workflow: "stages:\n  spec:\n    agent: aider\n" }, ".ratchet/workflow.yaml", "spec"],
-  ["research", { workflow: "stages:\n  build:\n    research:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "research"],
-  ["design", { workflow: "stages:\n  build:\n    design:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "design"],
-  ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "implement"],
-  ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: aider\n" }, ".ratchet/workflow.yaml", "implement.escalate"],
-  ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: aider\n" }, ".ratchet/workflow.yaml", "reviewer 2"],
-  ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: aider\n" }, ".ratchet/workflow.yaml", "review.fallback"],
-  ["team orchestrator", { team: { orchestrator: { agent: "aider" } }, mine: { orchestrator: { agent: "claude" } } }, ".ratchet/config.json", "orchestrator"],
-  ["personal orchestrator", { mine: { orchestrator: { agent: "aider" } } }, "~/.config/ratchet/config.json", "orchestrator"],
-  ["defaultAgent", { team: { defaultAgent: "aider" } }, ".ratchet/config.json", "defaultAgent"],
+  ["spec", { workflow: "stages:\n  spec:\n    agent: aider\n" }, ".orbit/workflow.yaml", "spec"],
+  ["research", { workflow: "stages:\n  build:\n    research:\n      agent: aider\n" }, ".orbit/workflow.yaml", "research"],
+  ["design", { workflow: "stages:\n  build:\n    design:\n      agent: aider\n" }, ".orbit/workflow.yaml", "design"],
+  ["implement", { workflow: "stages:\n  build:\n    implement:\n      agent: aider\n" }, ".orbit/workflow.yaml", "implement"],
+  ["escalate", { workflow: "stages:\n  build:\n    implement:\n      escalate:\n        agent: aider\n" }, ".orbit/workflow.yaml", "implement.escalate"],
+  ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: aider\n" }, ".orbit/workflow.yaml", "reviewer 2"],
+  ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: aider\n" }, ".orbit/workflow.yaml", "review.fallback"],
+  ["team orchestrator", { team: { orchestrator: { agent: "aider" } }, mine: { orchestrator: { agent: "claude" } } }, ".orbit/config.json", "orchestrator"],
+  ["personal orchestrator", { mine: { orchestrator: { agent: "aider" } } }, "~/.config/orbit/config.json", "orchestrator"],
+  ["defaultAgent", { team: { defaultAgent: "aider" } }, ".orbit/config.json", "defaultAgent"],
 ];
 for (const [name, files, file, role] of unknown) {
   test(`an unknown agent stops the launch: ${name}`, async () => {
@@ -139,29 +139,29 @@ for (const [name, files, file, role] of unknown) {
   });
 }
 
-test("ratchet and ratchet serve exit 1 with one plain line for an unknown agent", async () => {
+test("orbit and orbit serve exit 1 with one plain line for an unknown agent", async () => {
   const { repo, home } = await setup({ workflow: "stages:\n  spec:\n    agent: aider\n" });
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
     const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString().trim()).toBe('.ratchet/workflow.yaml: spec names the agent "aider". Ratchet runs claude, codex or gemini.');
+    expect(r.stderr.toString().trim()).toBe('.orbit/workflow.yaml: spec names the agent "aider". Orbit runs claude, codex or gemini.');
   }
 });
 
-test("a badly shaped entry is a chat notice at launch, and Ratchet runs without it", async () => {
+test("a badly shaped entry is a chat notice at launch, and Orbit runs without it", async () => {
   const { repo, home } = await setup({
     workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nshared: docs\ndone:\n  docs: README.md\n",
     team: { orchestrator: { mcpServers: [{ url: "http://nameless" }, { name: "empty" }] } },
-    mine: { orchestrator: { mcpServers: [{ name: "ratchet", url: "http://x" }] } },
+    mine: { orchestrator: { mcpServers: [{ name: "orbit", url: "http://x" }] } },
   });
   const rt = await startRuntime({ cwd: repo, demo: false, home, agents: { orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
   try {
     await rt.ready;
     const bad = rt.model.state.items.flatMap((i) => (i.kind === "notice" && i.tone === "bad" ? [i.text] : []));
     const wanted = [
-      ".ratchet/workflow.yaml: hooks.postMerge", ".ratchet/workflow.yaml: hooks.taskDone", ".ratchet/workflow.yaml: stages.review.maxReviews", ".ratchet/workflow.yaml: shared", ".ratchet/workflow.yaml: done.docs",
-      ".ratchet/config.json: orchestrator.mcpServers[0]", ".ratchet/config.json: orchestrator.mcpServers[1]", "~/.config/ratchet/config.json: orchestrator.mcpServers[0]",
+      ".orbit/workflow.yaml: hooks.postMerge", ".orbit/workflow.yaml: hooks.taskDone", ".orbit/workflow.yaml: stages.review.maxReviews", ".orbit/workflow.yaml: shared", ".orbit/workflow.yaml: done.docs",
+      ".orbit/config.json: orchestrator.mcpServers[0]", ".orbit/config.json: orchestrator.mcpServers[1]", "~/.config/orbit/config.json: orchestrator.mcpServers[0]",
     ];
     expect(bad).toHaveLength(wanted.length);
     wanted.forEach((start, i) => expect(bad[i]).toStartWith(start));
@@ -196,7 +196,7 @@ test("owned.alsoEditable loads as a list of strings, defaults to empty, and a ba
   for (const [r, text] of [[notList, "isn't a list"], [mixed, "aren't text"]] as const) {
     const skipped = (await checkConfig(r.repo, r.home)).skipped.map((p) => p.message);
     expect(skipped).toHaveLength(1);
-    expect(skipped[0]).toStartWith(".ratchet/workflow.yaml: owned.alsoEditable");
+    expect(skipped[0]).toStartWith(".orbit/workflow.yaml: owned.alsoEditable");
     expect(skipped[0]).toContain(text);
   }
   expect((await checkConfig(good.repo, good.home)).skipped).toEqual([]);
@@ -217,7 +217,7 @@ test("done.docs is empty by default, keeps only text entries and adds to the pat
   const w = await loadWorkflow(repo, home);
   expect(w.done.docs).toEqual(["README.md"]);
   expect(neverClash(w)).toEqual([...defaultWorkflow.shared, "README.md"]);
-  expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: done.docs holds entries that aren't text, so they're skipped."]);
+  expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: done.docs holds entries that aren't text, so they're skipped."]);
 });
 
 const kinds = async (repo: string, home: string) => (await loadWorkflow(repo, home)).lifecycle.map((s) => [s.kind, s.name]);
@@ -295,7 +295,7 @@ lifecycle:
     fallback: { agent: codex }
   - kind: merge
     maxRisk: low
-    protect: [".github/**", ".ratchet/**"]
+    protect: [".github/**", ".orbit/**"]
     required: [ci]
 `;
 test("a written lifecycle is read in order and passes the rules", async () => {
@@ -313,7 +313,7 @@ test("a written lifecycle is read in order and passes the rules", async () => {
 test("a written lifecycle sets the merge policy and the roles read outside the stage list", async () => {
   const { repo, home } = await setup({ workflow: example });
   const w = await loadWorkflow(repo, home);
-  expect(w.merge).toMatchObject({ maxRisk: "low", required: ["ci"], protect: [".github/**", ".ratchet/**"] });
+  expect(w.merge).toMatchObject({ maxRisk: "low", required: ["ci"], protect: [".github/**", ".orbit/**"] });
   expect(w.implement).toMatchObject({ model: "sonnet", escalate: { model: "opus" } });
   expect(w.reviewers.map((r) => r.agent)).toEqual(["codex", "claude"]);
   expect(w.reviewFallback).toMatchObject({ agent: "codex" });
@@ -323,24 +323,24 @@ test("an unknown agent in a written lifecycle stops launch, and a bad maxReviews
   const { repo, home } = await setup({ workflow: "lifecycle:\n  - { kind: spec, agent: aider }\n  - { kind: build, escalate: { agent: gpt } }\n  - { kind: review, maxReviews: 0, reviewers: [{ agent: grok }] }\n  - kind: merge\n" });
   const found = await checkConfig(repo, home);
   expect(found.unknownAgents.map((p) => p.agent)).toEqual(["aider", "gpt", "grok"]);
-  expect(found.skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: lifecycle.review.maxReviews isn't a whole number above 0, so it's 3."]);
+  expect(found.skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: lifecycle.review.maxReviews isn't a whole number above 0, so it's 3."]);
   await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`lifecycle.spec names the agent "aider"`);
 });
 
-test("ratchet and ratchet serve exit 1 with one plain line for a broken lifecycle", async () => {
+test("orbit and orbit serve exit 1 with one plain line for a broken lifecycle", async () => {
   const { repo, home } = await setup({ workflow: "lifecycle:\n  - kind: spec\n  - kind: merge\n" });
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
     const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString().trim()).toBe(".ratchet/workflow.yaml: lifecycle has no build stage: there must be at least one.");
+    expect(r.stderr.toString().trim()).toBe(".orbit/workflow.yaml: lifecycle has no build stage: there must be at least one.");
   }
 });
 
 test("lifecycle: with stages: or a top-level merge: names both keys", async () => {
   for (const [key, block] of [["stages", "stages:\n  spec: {}\n"], ["merge", "merge:\n  maxRisk: low\n"]] as const) {
     const { repo, home } = await setup({ workflow: example + block });
-    expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([`.ratchet/workflow.yaml: has both lifecycle: and ${key}:. Keep only one.`]);
+    expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([`.orbit/workflow.yaml: has both lifecycle: and ${key}:. Keep only one.`]);
   }
 });
 
@@ -406,7 +406,7 @@ test("done.checkRetries defaults to 1, keeps 0, and a bad value is skipped with 
   expect(await load("")).toEqual({ retries: 1, skipped: [] });
   expect(await load("  checkRetries: 0\n")).toEqual({ retries: 0, skipped: [] });
   expect(await load("  checkRetries: 3\n")).toEqual({ retries: 3, skipped: [] });
-  expect(await load("  checkRetries: -1\n")).toEqual({ retries: 1, skipped: [".ratchet/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1."] });
+  expect(await load("  checkRetries: -1\n")).toEqual({ retries: 1, skipped: [".orbit/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1."] });
 });
 
 // ADR 0022's named workflow.
@@ -483,20 +483,20 @@ const badWorkflows: [string, string, string][] = [
 for (const [name, workflow, message] of badWorkflows) {
   test(`a workflow rule stops the launch: ${name}`, async () => {
     const { repo, home } = await setup({ workflow });
-    const line = `.ratchet/workflow.yaml: ${message}`;
+    const line = `.orbit/workflow.yaml: ${message}`;
     expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([line]);
     await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(line);
   });
 }
 
-test("ratchet and ratchet serve exit 1 with one plain line for a build or merge step", async () => {
+test("orbit and orbit serve exit 1 with one plain line for a build or merge step", async () => {
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const kind of ["build", "merge"]) {
     const { repo, home } = await setup({ workflow: steps(`[{ kind: ${kind} }]`) });
     for (const args of [[], ["serve"]]) {
       const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
       expect(r.exitCode).toBe(1);
-      expect(r.stderr.toString().trim()).toBe(`.ratchet/workflow.yaml: workflow "pr" step "${kind}": ${onlyRead}`);
+      expect(r.stderr.toString().trim()).toBe(`.orbit/workflow.yaml: workflow "pr" step "${kind}": ${onlyRead}`);
     }
   }
 });
@@ -508,7 +508,7 @@ test("an unknown agent in a workflow stops the launch, naming the workflow and s
     ["[{ kind: review, fallback: { agent: aider } }]", "workflows.pr.review fallback"],
   ] as const) {
     const { repo, home } = await setup({ workflow: steps(list) });
-    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.ratchet/workflow.yaml: ${role} names the agent "aider"`);
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.orbit/workflow.yaml: ${role} names the agent "aider"`);
   }
 });
 
@@ -519,12 +519,12 @@ const nameBroken = "name must be a short lowercase word: letters, digits and das
 /** checkConfig's lifecycle messages without the file, for a workflow.yaml written as an object. JSON is YAML. */
 const lifecycleMessages = async (workflow: object) => {
   const { repo, home } = await setup({ workflow: JSON.stringify(workflow) });
-  return (await checkConfig(repo, home)).lifecycle.map((p) => p.message.replace(".ratchet/workflow.yaml: ", ""));
+  return (await checkConfig(repo, home)).lifecycle.map((p) => p.message.replace(".orbit/workflow.yaml: ", ""));
 };
 const noDefault = "defaultLifecycle is missing. Name one of the lifecycles.";
 const noMap = "lifecycles: must be a map of name to lifecycle, with at least one.";
 
-test("lifecycles: that breaks no rule has no problems, so ratchet launches", async () => {
+test("lifecycles: that breaks no rule has no problems, so orbit launches", async () => {
   const { repo, home } = await setup({ workflow: JSON.stringify({ defaultLifecycle: "bugfix", lifecycles: { bugfix: good } }) });
   expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
 });
@@ -584,11 +584,11 @@ test("an unknown agent or a bad maxReviews anywhere in a named lifecycle is repo
   ];
   const { repo, home } = await setup({ workflow: JSON.stringify({ defaultLifecycle: "feature", lifecycles: { feature: good, bugfix: { when: "A fix.", stages } } }) });
   const found = await checkConfig(repo, home);
-  expect(found.unknownAgents.map((p) => p.message.split(" names the agent ")[0]!.replace(".ratchet/workflow.yaml: ", ""))).toEqual([
+  expect(found.unknownAgents.map((p) => p.message.split(" names the agent ")[0]!.replace(".orbit/workflow.yaml: ", ""))).toEqual([
     "lifecycles.bugfix.spec", "lifecycles.bugfix.design", "lifecycles.bugfix.build escalate",
     "lifecycles.bugfix.review reviewer 1", "lifecycles.bugfix.review fallback",
   ]);
-  expect(found.skipped.map((p) => p.message)).toEqual([".ratchet/workflow.yaml: lifecycles.bugfix.review.maxReviews isn't a whole number above 0, so it's 3."]);
+  expect(found.skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: lifecycles.bugfix.review.maxReviews isn't a whole number above 0, so it's 3."]);
 });
 
 test("a workflow that writes only the old owned key loads with owned.alsoEditable empty", async () => {

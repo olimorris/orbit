@@ -81,7 +81,7 @@ Every glyph is one cell wide. No emoji.
 | 120 columns and up | 36 columns, up to three lines for each task |
 | 90 to 119 | 28 columns, two lines for each task (no status line) |
 | Under 90 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
-| Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Ratchet keeps running, and the view comes back as it was when the terminal grows |
+| Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
 
 ## Parts
 
@@ -147,7 +147,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
 - Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them.
 - **Conversation** is drawn as the chat's (see Chat). A run of one speaker's `you`, orchestrator or worker items sits under one `YOU`, `ORCHESTRATOR` or `WORKER` heading (spec, review and build colours): your text plain and unbanded, theirs as Markdown, a blank line between items. This reverses the earlier decision that a thread reply looks different from the chat.
-- A notice from Ratchet is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
+- A notice from Orbit is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
 - **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage section, `Spec vN` or `Brief`. The section is cut with `…` first.
 - `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
@@ -155,7 +155,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 ### Chat
 
-The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `RATCHET` (dim) holds Ratchet's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. While the orchestrator thinks, the last section is its own, with the spinner under it.
+The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. While the orchestrator thinks, the last section is its own, with the spinner under it.
 
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.
@@ -191,11 +191,11 @@ Spec v2 · 2 added, 1 removed
 - **Owned paths**: one per line, each a one-line element cut with `…`.
 - **Checks**: the commands the build must pass, one per line, dim, each a one-line element cut with `…`. With none, the block says `Checks: none`.
 - **What changed** is compared with the version before. Criteria compare by their text, with the number and spacing ignored, so a renumbered criterion is the same one. Paths compare exactly. An added or reworded criterion and an added path get a `+` gutter mark in the pass colour (2). A removed criterion or path is listed after its section with a `-` in the failed colour (1). A reworded criterion is one added and one removed. The glyph is always there, never colour alone.
-- The block reads only what Ratchet saved: the spec markdown, its parsed owned paths and the build checks. A draft that fails the spec checks is retried and never shown.
+- The block reads only what Orbit saved: the spec markdown, its parsed owned paths and the build checks. A draft that fails the spec checks is retried and never shown.
 
 ### Dock
 
-The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Ratchet saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. In quiet it's the only place the ask shows. In full, a failed check's message folds to one line in the history (`Needs you · From Ratchet · 12:02 · see below · build`).
+The open ask, pinned above the key row, with a bar in its colour (`┃` yellow for needs you, red for blocked). History scrolls above it; the dock never scrolls. It reads only what Orbit saved on the task record (`gate`, `failure`, `stepAt`, `rounds`, `owned`) and the thread's events, never an agent's words. In quiet it's the only place the ask shows. In full, a failed check's message folds to one line in the history (`Needs you · From Orbit · 12:02 · see below · build`).
 
 Under the ask line comes the **lead**: why it waits on you, in sentences that wrap. A held PR's lead is the gate's reasons. A block with no failed check is its note. A question from the orchestrator is its whole message, so every option shows. Any other ask with no evidence of its own is its message. Any lead but a question's shows at most 3 lines, wrapped to the dock's width and cut at a word, then one dim line, `+ N more lines · x expand`, with N the lines hidden. `x` shows the whole lead with a dim `x fold` line under it, and `x` again folds it. A lead of 3 lines or fewer has no hint, and `x` does nothing. Another task or a new open message starts folded. Then only the evidence that helps decide: a failed check's command, errors, rounds and owned paths, a PR's size, checks, reviews, risk and link.
 
@@ -237,7 +237,7 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 - One line for each other lifecycle: its number, its name, then its `when`. Names line up. Each line is cut with `…`.
 - A number picks and closes it. `esc` closes it and changes nothing. Leaving the thread closes it. While it's open the key row is its own, and `a` and `r` don't act.
-- It offers 9, then a line saying how many more and naming `ratchet lifecycle`.
+- It offers 9, then a line saying how many more and naming `orbit lifecycle`.
 
 ### Cost view
 
@@ -312,14 +312,14 @@ Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opene
 
 ## Quiet view
 
-A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
+A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/orbit/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
 Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 
 1. Add every new view or one-line element to `test/layout.test.tsx`. It renders a heavy run at 80, 100, 130 and 170 columns and fails when a one-line element wraps or is cut with no `…`.
-2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`ratchet --demo`) shows the usual case. The heavy demo (`ratchet --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `ratchet --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/ratchet --demo halted`.
+2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`orbit --demo`) shows the usual case. The heavy demo (`orbit --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `orbit --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/orbit --demo halted`.
 3. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
 4. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.
 5. Compare the 80x24 and 130x36 screenshots against the user's reference, when there is one, before hand-in. The reviewer looks at the screenshots too.

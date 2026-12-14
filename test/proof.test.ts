@@ -9,7 +9,7 @@ import { classifyRun, judgeFile, parseProof, proofLine, prove, type ProofResult 
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const temp = async () => { const d = await mkdtemp(join(tmpdir(), "ratchet-proof-")); dirs.push(d); return d; };
+const temp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-proof-")); dirs.push(d); return d; };
 
 const config = { test: "bun test {file}", tests: ["test/**/*.test.ts"], exempt: [] as string[] };
 
@@ -158,7 +158,7 @@ test("classifyRun reads bun test output, and fails closed on what it can't read"
   expect(classifyRun({ ok: false, output: "error: Cannot find module '../src/nope.ts' from '/x/a.test.ts'\n" }).kind).toBe("red");
   expect(classifyRun({ ok: false, output: "error: Unexpected end of file\n" }).kind).toBe("broken");
   expect(classifyRun({ ok: false, output: "something else entirely" }).kind).toBe("broken");
-  expect(classifyRun({ ok: false, output: "(fail) x\nTimed out after 15 minutes, so Ratchet stopped it.\n" }).kind).toBe("broken");
+  expect(classifyRun({ ok: false, output: "(fail) x\nTimed out after 15 minutes, so Orbit stopped it.\n" }).kind).toBe("broken");
   expect(judgeFile([{ kind: "red" }, { kind: "red" }, { kind: "red" }], [{ kind: "green" }, { kind: "green" }, { kind: "green" }])).toBeUndefined();
 });
 
@@ -174,7 +174,7 @@ test("a saved proof reads back, and anything else doesn't", () => {
 
 async function repoWith(workflow?: string) {
   const dir = await temp();
-  if (workflow !== undefined) await Bun.write(join(dir, ".ratchet/workflow.yaml"), workflow);
+  if (workflow !== undefined) await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
   return dir;
 }
 
@@ -209,7 +209,7 @@ test("a malformed proof: block is a config error, never a silent off", async () 
     const dir = await repoWith(yaml);
     const { lifecycle } = await checkConfig(dir, dir);
     expect(lifecycle.map((p) => p.message).join("\n")).toContain(said);
-    expect(lifecycle[0]!.file).toBe(".ratchet/workflow.yaml");
+    expect(lifecycle[0]!.file).toBe(".orbit/workflow.yaml");
     expect((await loadWorkflow(dir, dir)).proof).toBeUndefined();
   }
   expect(proofProblems({ test: "t {file}", tests: ["a"] })).toEqual([]);

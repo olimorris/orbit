@@ -24,9 +24,9 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 const dirs: string[] = [];
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "ratchet-merge-")); dirs.push(d); return d; };
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-merge-")); dirs.push(d); return d; };
 
-/** A forge that records what Ratchet asks of it. */
+/** A forge that records what Orbit asks of it. */
 function fakeForge(view: Partial<PrView> = {}, o: { mergeError?: string; views?: PrView[] } = {}) {
   const calls: string[] = [];
   const base: PrView = { state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }], ...view };
@@ -207,7 +207,7 @@ async function approvedTask(h: ReturnType<typeof engineWith>) {
   await h.engine.decide(h.cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
 }
 
-test("a task PR opens as a draft and Ratchet's code merges it when the gate passes", async () => {
+test("a task PR opens as a draft and Orbit's code merges it when the gate passes", async () => {
   const repo = await remoteRepo();
   const f = fakeForge();
   const h = engineWith(repo, { maxRisk: "low" }, f.forge);
@@ -218,7 +218,7 @@ test("a task PR opens as a draft and Ratchet's code merges it when the gate pass
   expect(f.calls.filter((c) => c.startsWith("open")).length).toBe(1);
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
   expect(h.cards.some((c) => c.id.includes("-merge-"))).toBe(false);
-  await until(() => h.updates.some((u) => u.includes("T1 passed review and Ratchet merged its PR")));
+  await until(() => h.updates.some((u) => u.includes("T1 passed review and Orbit merged its PR")));
 });
 
 test("a PR whose task has no reviewer verdict is held whatever the policy, and a still merges it", async () => {
@@ -273,7 +273,7 @@ for (const [name, maxReviews, opening] of [["no review ran", 0, "T1 had no revie
     await until(() => h.updates.some((u) => u.includes(`${opening} and its draft PR is open`)));
     await h.engine.decide(h.cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
     await until(() => h.tasks.get("T1")?.status === "done");
-    await until(() => h.updates.some((u) => u.includes(`${opening} and Ratchet merged its PR`)));
+    await until(() => h.updates.some((u) => u.includes(`${opening} and Orbit merged its PR`)));
     expect(h.updates.join("\n")).not.toContain("passed review");
   });
 }
@@ -315,14 +315,14 @@ test("while halted no queued task starts, and it says why", async () => {
   await h.engine.decide(h.cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
   await Bun.sleep(300);
   expect(h.tasks.get("T1")?.status).toBe("queued");
-  expect(h.tasks.get("T1")?.note).toContain("ratchet halt");
+  expect(h.tasks.get("T1")?.note).toContain("orbit halt");
 });
 
 // A task blocked at merge stays blocked until a retry or a send-back. A send-back goes through the worker first.
 
-const note = "Couldn't open a PR. Rebasing ratchet/t1 onto origin/main conflicts in src.txt.";
+const note = "Couldn't open a PR. Rebasing orbit/t1 onto origin/main conflicts in src.txt.";
 
-/** Counts the fetches and rebases Ratchet runs. */
+/** Counts the fetches and rebases Orbit runs. */
 function gitSpies() {
   const fetch = spyOn(git, "fetchBranch"), rebase = spyOn(git, "rebaseOnto");
   return { fetch, rebase, restore: () => { fetch.mockRestore(); rebase.mockRestore(); } };
@@ -331,7 +331,7 @@ function gitSpies() {
 for (const parked of [undefined, true]) {
   test(`a restart leaves a task blocked at merge alone${parked ? ", even one with a stale parked flag" : ""}`, async () => {
     const repo = await remoteRepo();
-    await new TaskStore(repo).save({ id: "T1", title: "Add a", stage: "merge", status: "blocked", note, owned: ["src.txt"], branch: "ratchet/t1", ...(parked ? { parked } : {}) });
+    await new TaskStore(repo).save({ id: "T1", title: "Add a", stage: "merge", status: "blocked", note, owned: ["src.txt"], branch: "orbit/t1", ...(parked ? { parked } : {}) });
     const f = fakeForge();
     const h = engineWith(repo, {}, f.forge);
     const g = gitSpies();
@@ -400,7 +400,7 @@ for (const move of ["retry", "send_back"] as const) {
   });
 }
 
-test("a rebase that conflicts while Ratchet drains for a reload is saved as blocked, and isn't carried on", async () => {
+test("a rebase that conflicts while Orbit drains for a reload is saved as blocked, and isn't carried on", async () => {
   const c = await conflicting();
   let drained: Promise<void> | undefined;
   const real = git.rebaseOnto;
@@ -430,7 +430,7 @@ test("a rebase that conflicts while Ratchet drains for a reload is saved as bloc
   expect(next.wakes).toEqual([]);
 });
 
-test("a rebase that conflicts while Ratchet is closing is saved as blocked", async () => {
+test("a rebase that conflicts while Orbit is closing is saved as blocked", async () => {
   const c = await conflicting();
   const real = git.rebaseOnto;
   const rebase = spyOn(git, "rebaseOnto").mockImplementation(async (...args) => {
@@ -537,14 +537,14 @@ test.each([
   await $`sh -c ${setup}`.cwd(dir).quiet();
   const r = await syncBase(dir, "main", "T1");
   expect(r).toMatchObject({ moved: true, kept: { ref: "stash@{0}" } });
-  expect(r.kept!.message).toStartWith("ratchet:");
+  expect(r.kept!.message).toStartWith("orbit:");
   expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
   expect(await $`git status --porcelain`.cwd(dir).text()).toBe("");
   expect(await stashList(dir)).toContain(r.kept!.message);
 });
 
 test.each([
-  ["conflict", "echo edit >> README.md", ["stash@{0}", "ratchet:", "git stash pop", "git stash drop"]],
+  ["conflict", "echo edit >> README.md", ["stash@{0}", "orbit:", "git stash pop", "git stash drop"]],
   ["fit", "echo edit >> mine.txt", ["Updated local main to origin."]],
 ])("a merge posts one notice when your changes %s", async (_, setup, parts) => {
   const { dir } = await behind();
@@ -566,13 +566,13 @@ test("syncBase lists renames, and a deleted file isn't one", async () => {
   expect(await syncBase(dir, "main")).toMatchObject({ moved: true, renames: [{ from: "README.md", to: "docs/README.md" }] });
 });
 
-test("only a change under the running Ratchet's src/ counts as its own source", async () => {
+test("only a change under the running Orbit's src/ counts as its own source", async () => {
   const repo = await remoteRepo();
   await $`mkdir src`.cwd(repo).quiet();
   const source = join(repo, "src");
   expect(await changedSource(repo, ["src/a.ts"], source)).toBe(true);
   expect(await changedSource(repo, ["README.md", "test/src/a.ts", "srcs/a.ts"], source)).toBe(false);
-  // Ratchet running from somewhere else.
+  // Orbit running from somewhere else.
   expect(await changedSource(repo, ["src/a.ts"])).toBe(false);
 });
 
@@ -580,8 +580,8 @@ test("only a change under the running Ratchet's src/ counts as its own source", 
 
 async function withProof(proof: unknown | undefined, workflow = "proof:\n  test: bun test {file}\n  tests: [\"test/**\"]\n") {
   const repo = await tmp();
-  if (workflow) await Bun.write(join(repo, ".ratchet/workflow.yaml"), workflow);
-  if (proof !== undefined) await Bun.write(join(repo, ".ratchet/state/tasks/T1/proof.json"), JSON.stringify(proof));
+  if (workflow) await Bun.write(join(repo, ".orbit/workflow.yaml"), workflow);
+  if (proof !== undefined) await Bun.write(join(repo, ".orbit/state/tasks/T1/proof.json"), JSON.stringify(proof));
   return repo;
 }
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-doctor-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-doctor-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -18,7 +18,7 @@ const probe = async (agent: string) => agent === "codex"
 test("doctor checks the review fallback like any reviewer", async () => {
   const dir = await tempRepo();
   const check = async (fallback = "") => {
-    await Bun.write(join(dir, ".ratchet/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`);
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`);
     // An empty home, so the user's own config can't add a fallback.
     const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
     return checks.find((c) => c.label === "Review fallback");
@@ -46,9 +46,9 @@ test("doctor keeps the Agent MCP check, which passes while every agent can keep 
   const line = async () => (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).find((c) => c.label === "Agent MCP");
   try {
     expect(await line()).toMatchObject({ ok: true, group: "Agents" });
-    await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
+    await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
     expect(await line()).toMatchObject({ ok: true });
-    // Every agent Ratchet runs keeps them today, so the line never fails.
+    // Every agent Orbit runs keeps them today, so the line never fails.
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -59,8 +59,8 @@ test("doctor prints keep-awake only when the machine can't keep awake", async ()
   const line = async (able: boolean) => (await doctor(dir, undefined, probe, undefined, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
   try {
     expect(await line(true)).toEqual([]);
-    expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Ratchet can't keep this machine awake" })]);
-    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ keepAwake: false }));
+    expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Orbit can't keep this machine awake" })]);
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
     for (const able of [true, false]) expect(await line(able)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -70,16 +70,16 @@ test("doctor prints keep-awake only when the machine can't keep awake", async ()
 test("doctor fails the Workflow line for each lifecycle problem, and passes none", async () => {
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
-    await Bun.write(join(dir, ".ratchet/workflow.yaml"), workflow);
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
     return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail]);
   };
   const failed = (message: string) => [false, expect.stringContaining(message)];
   const valid = "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n";
   try {
-    expect(await lines(valid)).toEqual([[true, ".ratchet/workflow.yaml"]]);
+    expect(await lines(valid)).toEqual([[true, ".orbit/workflow.yaml"]]);
     expect(await lines("lifecycle:\n  - kind: build\n")).toEqual([failed("no spec stage"), failed("no merge stage")]);
     expect(await lines(`${valid}stages:\n  spec: {}\n`)).toEqual([failed("both lifecycle: and stages:")]);
-    expect(await lines("stages:\n  spec: {}\n")).toEqual([[true, ".ratchet/workflow.yaml"]]);
+    expect(await lines("stages:\n  spec: {}\n")).toEqual([[true, ".orbit/workflow.yaml"]]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -88,19 +88,19 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
 test("doctor fails the Workflow line for each named workflow problem, and passes none", async () => {
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
-    await Bun.write(join(dir, ".ratchet/workflow.yaml"), workflow);
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
     return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.group, c.detail]);
   };
-  const failed = (message: string) => [false, "Config", `.ratchet/workflow.yaml: ${message}`];
+  const failed = (message: string) => [false, "Config", `.orbit/workflow.yaml: ${message}`];
   try {
     expect(await lines("workflows:\n  pr:\n    on: push\n    steps:\n      - kind: build\n")).toEqual([
       failed(`workflow "pr": on must be pr.`),
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
-      failed(`workflows.pr.report names the agent "aider". Ratchet runs claude, codex or gemini.`),
+      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex or gemini.`),
     ]);
-    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".ratchet/workflow.yaml"]]);
+    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -108,7 +108,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
 
 test("doctor probes every stage of every named lifecycle, and passes a valid lifecycles:", async () => {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), `defaultLifecycle: feature
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), `defaultLifecycle: feature
 lifecycles:
   feature:
     when: New behaviour.
@@ -139,7 +139,7 @@ lifecycles:
     expect(roles.find((c) => c.label === "bugfix: Implement (polish)")!.fix).toContain("It doesn't offer the model gpt-y.");
     expect(checks.some((c) => c.label === "Spec agent" || c.label === "Implement")).toBe(false);
     expect(checks.filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail])).toEqual([
-      [false, `.ratchet/workflow.yaml: lifecycle "bugfix" stage "review": advance must be auto or approve.`],
+      [false, `.orbit/workflow.yaml: lifecycle "bugfix" stage "review": advance must be auto or approve.`],
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -149,7 +149,7 @@ lifecycles:
 test("doctor no longer prints the autonomy level or its switches", async () => {
   const dir = await tempRepo();
   try {
-    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-off" }));
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
     const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
     expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge.") || c.label.endsWith("advance") || c.label.startsWith("orchestrator."))).toBe(false);
   } finally {
@@ -160,12 +160,12 @@ test("doctor no longer prints the autonomy level or its switches", async () => {
 test("doctor fails a bad autonomy naming its file, and prints no switches", async () => {
   const dir = await tempRepo();
   try {
-    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-on" }));
-    await Bun.write(join(dir, "home/.config/ratchet/config.json"), JSON.stringify({ autonomy: "loose" }));
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
+    await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ autonomy: "loose" }));
     const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
     const bad = checks.filter((c) => c.ok === false && c.detail.includes("autonomy"));
     expect(bad).toHaveLength(1);
-    expect(bad[0]!.detail).toContain("~/.config/ratchet/config.json");
+    expect(bad[0]!.detail).toContain("~/.config/orbit/config.json");
     expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge."))).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -173,12 +173,12 @@ test("doctor fails a bad autonomy naming its file, and prints no switches", asyn
 });
 
 test("doctor passes a scratch repo's local origin and skips GitHub's required checks", async () => {
-  const tmp = await mkdtemp("/tmp/ratchet-abcdef12-t");
-  const elsewhere = await mkdtemp("/tmp/not-ratchet-");
+  const tmp = await mkdtemp("/tmp/orbit-abcdef12-t");
+  const elsewhere = await mkdtemp("/tmp/not-orbit-");
   try {
     for (const [dir, origin, ok] of [[join(tmp, "t"), join(tmp, "t.origin.git"), true], [join(elsewhere, "t"), join(elsewhere, "t.origin.git"), false]] as const) {
       await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`.cwd(dir.startsWith(tmp) ? tmp : elsewhere).quiet();
-      await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n");
+      await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n");
       let asked = false;
       const checks = await doctor(dir, { required: async () => { asked = true; return ["ci"]; } }, probe, undefined, join(dir, "home"));
       expect(checks.find((c) => c.label === "Remote")?.ok).toBe(ok);
@@ -220,7 +220,7 @@ test("doctor --all lists every check, passed ones too, grouped", () => {
   for (const part of ["Repo", "Agents", "Git", "repo has commits", "Claude", "logged in", "Codex"]) expect(out).toContain(part);
   expect(out).toContain("No problems, 1 warning");
   // Healthy, --all still lists the checks.
-  expect(formatChecks(checks.slice(0, 2), { colour: false, repo: "~/x", all: true })).toContain("✓ No problems. Ratchet is ready.");
+  expect(formatChecks(checks.slice(0, 2), { colour: false, repo: "~/x", all: true })).toContain("✓ No problems. Orbit is ready.");
 });
 
 test("doctor fails an agent without MCP over http, warns for one without stdio, and passes one with both", async () => {
@@ -240,7 +240,7 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
 
 test("doctor fails the adapter line when the installed version isn't the pin, and says Gemini can run no role yet", async () => {
   const dir = await tempRepo();
-  const root = await mkdtemp(join(tmpdir(), "ratchet-pins-"));
+  const root = await mkdtemp(join(tmpdir(), "orbit-pins-"));
   const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": "1.2.3" } }));
   const line = async () => (await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Claude adapter");
@@ -248,9 +248,9 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
     await adapter("1.2.3");
     expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 (pinned 1.2.3)" });
     await adapter("1.2.4");
-    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.4 is installed, but Ratchet pins 1.2.3" });
+    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.4 is installed, but Orbit pins 1.2.3" });
 
-    await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
     const gemini = (await doctor(dir, undefined, async () => { throw new Error("protocol v1"); }, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Implement");
     expect(gemini).toMatchObject({ ok: false });
     expect(gemini!.fix).toContain("can run no role yet");

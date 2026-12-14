@@ -12,7 +12,7 @@ import { withStages } from "./fixtures/lifecycle.ts";
 
 /** A Moves on a fresh repo, with everything it reports kept. */
 async function setup(forge: Partial<Forge> = {}) {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-moves-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-moves-"));
   const store = new TaskStore(repo);
   const cards: Card[] = [];
   const notices: string[] = [];
@@ -144,23 +144,23 @@ test("a save is written, recorded in the task's events and shown", async () => {
 test("a task that's done or dropped is marked in the roadmap", async () => {
   const h = await setup();
   await Bun.write(join(h.repo, "docs/ROADMAP.md"), "## Plan\n\n- T1 - Add a\n- T2 - Add b\n");
-  await h.moves.done(task({ branch: "ratchet/t1" }), "Merged.", { notice: "T1 merged." });
+  await h.moves.done(task({ branch: "orbit/t1" }), "Merged.", { notice: "T1 merged." });
   await h.moves.drop(task({ id: "T2", title: "Add b" }), "You dropped it.", { notice: "Dropped T2." });
   const roadmap = await Bun.file(join(h.repo, "docs/ROADMAP.md")).text();
-  expect(roadmap).toContain("- **T1 - Add a.** On branch ratchet/t1.");
+  expect(roadmap).toContain("- **T1 - Add a.** On branch orbit/t1.");
   expect(roadmap).toContain("- **T2 - Add b.** Dropped: You dropped it.");
 });
 
 test("a drop saves the task as dropped, says what it was told to, frees the task and closes its PR", async () => {
   const h = await setup();
-  const t = task({ stage: "review", status: "needs-you", pr: "http://pr/1", branch: "ratchet/t1" });
+  const t = task({ stage: "review", status: "needs-you", pr: "http://pr/1", branch: "orbit/t1" });
   await h.moves.drop(t, "You stopped it at review.", { notice: "Stopped T1.", news: "The user stopped T1 at review.", answered: "dropped: why" });
   expect(await h.store.load("T1")).toMatchObject({ status: "dropped", note: "You stopped it at review." });
   expect(h.notices).toEqual(["Stopped T1."]);
   expect(h.news).toEqual(["[wake] T1: The user stopped T1 at review."]);
   expect(h.answered).toEqual(["T1 dropped: why"]);
   expect(h.cleaned).toEqual(["T1"]);
-  expect(h.closed).toEqual(["http://pr/1 ratchet/t1"]);
+  expect(h.closed).toEqual(["http://pr/1 orbit/t1"]);
   // Without news, the orchestrator isn't woken.
   await h.moves.drop(task({ id: "T2" }), "The orchestrator dropped it: x", { notice: "The orchestrator dropped T2: x" });
   expect(h.news).toHaveLength(1);
@@ -169,7 +169,7 @@ test("a drop saves the task as dropped, says what it was told to, frees the task
 test("a PR that won't close is noted in the thread, under the task's stage", async () => {
   const h = await setup({ view: async () => { throw new Error("gh is down"); } });
   await h.moves.drop(task({ stage: "merge", status: "needs-you", pr: "http://pr/1", branch: "b" }), "You dropped it.", { notice: "Dropped T1." });
-  expect(h.lines).toEqual(["T1 merge: Dropped, but Ratchet couldn't close the PR: gh is down"]);
+  expect(h.lines).toEqual(["T1 merge: Dropped, but Orbit couldn't close the PR: gh is down"]);
 });
 
 test("a card ID names its task and kind, and every card gets its own", () => {

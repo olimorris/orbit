@@ -1,3 +1,4 @@
+import { folders, folderState } from "../migrate.ts";
 import { $ } from "bun";
 import { canKeepAwake } from "../awake.ts";
 import { homedir } from "node:os";
@@ -10,7 +11,7 @@ import { checkAgent, type Capability, type Exec } from "../acp/capability.ts";
 import { keepsAgentMcp, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow, type AgentRef, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
-/** One line of the report: what was checked, what Ratchet found, and how to fix it when it's wrong. */
+/** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
 
 /** Runs a command and returns whether it passed and what it printed. Tests pass a fake, so doctor needn't reach GitHub or Anthropic. */
@@ -21,10 +22,10 @@ const run: Exec = async (cmd, cwd) => {
   return { ok: r.exitCode === 0, out: r.stdout.toString().trim() };
 };
 
-/** Starts an agent far enough to read the config options it offers. `ratchet doctor` passes the real one, tests pass a fake. */
+/** Starts an agent far enough to read the config options it offers. `orbit doctor` passes the real one, tests pass a fake. */
 export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
-/** at: where the role is written in workflow.yaml, as a path. A `lifecycle:` list is read by `ratchet config` from the same path under stages. */
+/** at: where the role is written in workflow.yaml, as a path. A `lifecycle:` list is read by `orbit config` from the same path under stages. */
 export type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write"; at?: (string | number)[] };
 
 /** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
@@ -63,21 +64,30 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
   ];
 }
 
-/** Checks what Ratchet needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
+/** Checks what Orbit needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
 export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
 
+  // The old and new folders (ADR 0029). Both is a problem only the user can sort out.
+  for (const f of folders(repo, home)) {
+    const label = f.kind === "repo" ? "Repo folder" : "Config folder";
+    const state = folderState(f);
+    if (state === "both") add(false, label, `both ${f.old} and ${f.now} exist`, `Merge what you need from ${f.old} into ${f.now}, then remove ${f.old}.`);
+    else if (state === "old-only") add("warn", label, `${f.old} moves to ${f.now} when Orbit starts`);
+    else add(true, label, `${f.now} is the one Orbit uses`);
+  }
+
   const inRepo = await exec(["git", "rev-parse", "--is-inside-work-tree"], repo);
-  if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run ratchet inside a git repo."); return checks; }
+  if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run orbit inside a git repo."); return checks; }
   const head = await exec(["git", "rev-parse", "HEAD"], repo);
   add(head.ok, "Git", head.ok ? "repo has commits" : "no commits yet", head.ok ? undefined : "Commit once, so tasks have something to branch from.");
   const origin = await originProblem(repo);
   const scratch = !origin && await scratchOrigin(repo);
   add(!origin, "Remote", origin?.problem ?? (scratch ? "origin is a local folder in the task temp folder (live test)" : "origin is on GitHub"), origin?.fix);
   const gh = await exec(["gh", "auth", "status"], repo);
-  add(gh.ok, "gh", gh.ok ? "Logged in, so Ratchet can open PRs." : "Not logged in or not installed. Run `gh auth login` so Ratchet can open PRs.");
+  add(gh.ok, "gh", gh.ok ? "Logged in, so Orbit can open PRs." : "Not logged in or not installed. Run `gh auth login` so Orbit can open PRs.");
 
   group = "Agents";
   // A config that doesn't read is reported under Config below.
@@ -91,10 +101,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
   // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
-  const yaml = await Bun.file(join(repo, ".ratchet/workflow.yaml")).text().catch(() => "");
+  const yaml = await Bun.file(join(repo, ".orbit/workflow.yaml")).text().catch(() => "");
   const used = (kind: AgentKind) => (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || new RegExp(`agent:\\s*["']?${kind}\\b`).test(yaml);
   const capabilities = new Map<AgentKind, Capability>();
-  // An adapter bundled with Ratchet is always checked. An agent started from PATH only when a role uses it.
+  // An adapter bundled with Orbit is always checked. An agent started from PATH only when a role uses it.
   for (const kind of agentNames.filter((k) => used(k) || spec(k).package)) {
     const cap = await checkAgent(kind, { exec, repo, used: used(kind), root });
     capabilities.set(kind, cap);
@@ -118,7 +128,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     for (const { label, ref, access } of roles) {
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
       const offered = found.get(ref.agent);
-      // Which agent, model and effort a role has is `ratchet config`'s. Here a role is a probe that passes or fails.
+      // Which agent, model and effort a role has is `orbit config`'s. Here a role is a probe that passes or fails.
       const cap = capabilities.get(ref.agent)!;
       // An agent with no guard can't run the role, whatever a probe finds.
       const { unguarded } = cap.role({ access });
@@ -135,10 +145,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       add(ok, "Agent MCP", ok ? "the orchestrator can keep its agent's own MCP servers" : "on · the orchestrator can't keep its agent's own MCP servers",
         ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
     }
-    // Ratchet's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
+    // Orbit's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
     for (const [kind, caps] of mcp) {
-      if (!caps.http) add(false, `MCP (${kind})`, "doesn't take MCP servers over http", `Ratchet's own tools (submit_*) reach ${kind} over http, so it can't hand in work. Update its adapter, or use another agent.`);
-      else if (!caps.stdio) add("warn", `MCP (${kind})`, "takes MCP servers over http, not stdio", `Ratchet's own tools work. Your own stdio MCP servers won't start in a ${kind} session.`);
+      if (!caps.http) add(false, `MCP (${kind})`, "doesn't take MCP servers over http", `Orbit's own tools (submit_*) reach ${kind} over http, so it can't hand in work. Update its adapter, or use another agent.`);
+      else if (!caps.stdio) add("warn", `MCP (${kind})`, "takes MCP servers over http, not stdio", `Orbit's own tools work. Your own stdio MCP servers won't start in a ${kind} session.`);
       else add(true, `MCP (${kind})`, "takes MCP servers over http and stdio");
     }
     // Pasted images go to the orchestrator and the spec agent. An agent that can't take them is a warning: messages with images are refused, the rest works.
@@ -148,9 +158,9 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   }
 
   group = "Config";
-  if (keepAwake && !awake) add("warn", "Keep awake", "on · Ratchet can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
+  if (keepAwake && !awake) add("warn", "Keep awake", "on · Orbit can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
   const problems = await checkConfig(repo, home);
-  const wf = Bun.file(join(repo, ".ratchet/workflow.yaml"));
+  const wf = Bun.file(join(repo, ".orbit/workflow.yaml"));
   let y: any = {};
   let invalid: string | undefined;
   try { y = parse(await wf.text().catch(() => "")) ?? {}; } catch (e) { invalid = String(e instanceof Error ? e.message : e).split("\n")[0]; }
@@ -166,16 +176,16 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
   }
   const labelOf = (file: string) => (file.endsWith(".yaml") ? "Workflow" : "Settings");
-  if (!(await wf.exists())) add("warn", "workflow", "No .ratchet/workflow.yaml, so Ratchet uses its defaults. Run `ratchet init` to write one.");
+  if (!(await wf.exists())) add("warn", "workflow", "No .orbit/workflow.yaml, so Orbit uses its defaults. Run `orbit init` to write one.");
   else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
-  else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".ratchet/workflow.yaml");
-  for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Ratchet won't launch until this is fixed.");
+  else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".orbit/workflow.yaml");
+  for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Orbit won't launch until this is fixed.");
   for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `${agentList()} can do any job. Not ${p.agent}.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
-  const cfg = Bun.file(join(repo, ".ratchet/config.json"));
+  const cfg = Bun.file(join(repo, ".orbit/config.json"));
   if (await cfg.exists()) {
-    try { JSON.parse(await cfg.text()); add(true, "Settings", ".ratchet/config.json"); }
-    catch (e) { add(false, "Settings", ".ratchet/config.json isn't valid JSON", String(e instanceof Error ? e.message : e)); }
+    try { JSON.parse(await cfg.text()); add(true, "Settings", ".orbit/config.json"); }
+    catch (e) { add(false, "Settings", ".orbit/config.json isn't valid JSON", String(e instanceof Error ? e.message : e)); }
   }
   // A merge: block that can't be read turns merging off.
   if (!invalid && !problems.lifecycle.length) {
@@ -199,7 +209,7 @@ export function formatChecks(checks: Check[], opts: { colour: boolean; repo: str
   if (!problems && !warnings && !opts.all) return green(`✓ ${plural(checks.length, "check")} passed`);
   const shown = opts.all ? checks : checks.filter((k) => k.ok !== true);
   const width = Math.max(...shown.map((k) => k.label.length)) + 2;
-  const lines = [`${bold("Ratchet doctor")} ${dim(opts.repo)}`];
+  const lines = [`${bold("Orbit doctor")} ${dim(opts.repo)}`];
   for (const group of ["Repo", "Agents", "Config"] as const) {
     const inGroup = shown.filter((k) => k.group === group);
     if (!inGroup.length) continue;
@@ -209,8 +219,8 @@ export function formatChecks(checks: Check[], opts: { colour: boolean; repo: str
       if (k.fix) lines.push(`    ${" ".repeat(width)}${k.ok === "warn" ? yellow("→") : red("→")} ${k.fix}`);
     }
   }
-  lines.push("", problems ? red(`✗ ${plural(problems, "problem")}${warnings ? ", " + plural(warnings, "warning") : ""}. Fix the problems before running Ratchet.`)
-    : warnings ? yellow(`! No problems, ${plural(warnings, "warning")}. Ratchet will run.`)
-    : green("✓ No problems. Ratchet is ready."));
+  lines.push("", problems ? red(`✗ ${plural(problems, "problem")}${warnings ? ", " + plural(warnings, "warning") : ""}. Fix the problems before running Orbit.`)
+    : warnings ? yellow(`! No problems, ${plural(warnings, "warning")}. Orbit will run.`)
+    : green("✓ No problems. Orbit is ready."));
   return lines.join("\n");
 }

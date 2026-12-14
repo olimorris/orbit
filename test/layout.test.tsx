@@ -43,7 +43,7 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
-    // A lone notice from Ratchet is a sentence, so it wraps like prose. A run of them is one line.
+    // A lone notice from Orbit is a sentence, so it wraps like prose. A run of them is one line.
     if (!/^(› |[·✓✗] )/.test(node.plainText) && ((node.virtualLineCount ?? lines) > lines || need > (node.width ?? Infinity)))
       out.push(node.plainText);
   }
@@ -247,7 +247,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       }
       if (name === "block") {
         const f = t.captureCharFrame();
-        expect(f).toMatch(/┃ blocked · from Ratchet/);
+        expect(f).toMatch(/┃ blocked · from Orbit/);
         expect(f).toMatch(/┃ command {3}bun run typecheck && /);
         // The first 3 errors only: the dock's rows, not the message above it.
         expect(f.match(/┃ .{10}src\/tui\/keys\.ts:4\d/g)).toHaveLength(3);
@@ -341,7 +341,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       if (name === "block") {
         const f = t.captureCharFrame();
         expect(f).not.toContain("Needs you · From");
-        expect(f).toMatch(/┃ blocked · from Ratchet/);
+        expect(f).toMatch(/┃ blocked · from Orbit/);
         expect(f).not.toContain("more lines");
         expect(f.match(/│ src\/tui\/keys\.ts:\d+:7 - error/g)).toBeNull();
       }

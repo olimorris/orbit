@@ -7,8 +7,8 @@ export type McpCall = Extract<SupervisorMessage, { kind: "mcp.call" }>;
 /** How long a call is held for a client, in milliseconds. */
 const HOLD = 45_000;
 
-const RELOADING = "Ratchet is reloading. Nothing happened. Call this again.";
-const RESTARTED = "Ratchet restarted during this call. It may or may not have happened. Check before you call it again.";
+const RELOADING = "Orbit is reloading. Nothing happened. Call this again.";
+const RESTARTED = "Orbit restarted during this call. It may or may not have happened. Check before you call it again.";
 
 type Rpc = { id?: string | number | null; method?: string } | null;
 type Pending = { call: McpCall; answer: (response: Response) => void; timer?: ReturnType<typeof setTimeout> };
@@ -65,7 +65,7 @@ export function serveSupervisorMcp({ holdMs = HOLD }: { holdMs?: number } = {}) 
       catch { return rpcError(null, -32700, "parse error", 400); }
       const path = new URL(req.url).pathname;
       if (!paths.has(path)) return notOpen(message);
-      // A notification takes no answer, and Ratchet does nothing with one.
+      // A notification takes no answer, and Orbit does nothing with one.
       if (message?.id === undefined || message.id === null) return new Response(null, { status: 202 });
       return forward(path, message);
     },

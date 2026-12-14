@@ -11,7 +11,7 @@ const read = (root: string, path: string) => {
   try { return readFileSync(join(root, path), "utf8"); } catch { return undefined; }
 };
 
-/** The paths the supervisor runs, relative to Ratchet's folder. An import that's only types isn't run, so isn't listed. */
+/** The paths the supervisor runs, relative to Orbit's folder. An import that's only types isn't run, so isn't listed. */
 function run(root: string): string[] {
   const transpiler = new Bun.Transpiler({ loader: "ts" });
   const found = new Set([ENTRY]);

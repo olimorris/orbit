@@ -14,9 +14,9 @@ export type Draft = {
   longPastes: string[];
 };
 
-const draftFile = (repo: string) => join(repo, ".ratchet/state/draft.json");
+const draftFile = (repo: string) => join(repo, ".orbit/state/draft.json");
 
-/** Writes the draft just before Ratchet reloads. An empty one leaves no file. A file that can't be written never stops the reload. */
+/** Writes the draft just before Orbit reloads. An empty one leaves no file. A file that can't be written never stops the reload. */
 export function saveDraft(repo: string, draft: Draft | undefined): void {
   const path = draftFile(repo);
   try {
@@ -28,7 +28,7 @@ export function saveDraft(repo: string, draft: Draft | undefined): void {
   }
 }
 
-/** Reads the draft the last Ratchet left, and removes the file, so a later restart starts empty. */
+/** Reads the draft the last Orbit left, and removes the file, so a later restart starts empty. */
 export function takeDraft(repo: string): Draft | undefined {
   const path = draftFile(repo);
   let raw: string;
@@ -58,7 +58,7 @@ export function takeDraft(repo: string): Draft | undefined {
   }
 }
 
-export const RELOAD_WAITING = "Ratchet will reload on new code once you've left the input empty for 10 seconds.";
+export const RELOAD_WAITING = "Orbit will reload on new code once you've left the input empty for 10 seconds.";
 
 /** How long the input must sit empty and unchanged before an automatic reload goes. */
 export const RELOAD_QUIET_MS = 10_000;

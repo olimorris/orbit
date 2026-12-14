@@ -49,13 +49,13 @@ export function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 }
 
-/** Keeps .ratchet/state/ out of git without changing a committed file. */
+/** Keeps .orbit/state/ out of git without changing a committed file. */
 async function ignoreState(repo: string) {
   const exclude = (await $`git rev-parse --git-path info/exclude`.cwd(repo).quiet().text()).trim();
   const path = exclude.startsWith("/") ? exclude : join(repo, exclude);
   const f = Bun.file(path);
   const text = (await f.exists()) ? await f.text() : "";
-  if (!text.split("\n").includes(".ratchet/state/")) await Bun.write(path, text + (text && !text.endsWith("\n") ? "\n" : "") + ".ratchet/state/\n");
+  if (!text.split("\n").includes(".orbit/state/")) await Bun.write(path, text + (text && !text.endsWith("\n") ? "\n" : "") + ".orbit/state/\n");
 }
 
 /** True when git has a branch of that name here or on origin. */
@@ -105,8 +105,8 @@ async function freshBase(repo: string): Promise<{ start: string; missed?: { base
 export async function addWorktree(repo: string, id: string, title: string, from: string[] = []) {
   if (!(await headSha(repo))) throw new Error("The repo has no commits yet. Commit once, then try again.");
   await ignoreState(repo);
-  const branch = await freeBranch(repo, `ratchet/${id.toLowerCase()}-${slug(title)}`);
-  const path = join(repo, ".ratchet/state/worktrees", id);
+  const branch = await freeBranch(repo, `orbit/${id.toLowerCase()}-${slug(title)}`);
+  const path = join(repo, ".orbit/state/worktrees", id);
   const { start, missed } = from[0] ? { start: from[0], missed: undefined } : await freshBase(repo);
   await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, oneAtATime(repo, () => $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet()));
   for (const other of from.slice(1)) {
@@ -137,7 +137,7 @@ export async function committedFiles(worktree: string, base: string): Promise<st
  * changes nothing. Built in an index of its own, so the worktree's index is left alone.
  */
 export async function worktreeTree(worktree: string): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), "ratchet-index-"));
+  const dir = mkdtempSync(join(tmpdir(), "orbit-index-"));
   const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
   try {
     // From HEAD, so a tracked file that an ignore rule matches still counts.
@@ -362,7 +362,7 @@ function freeSlot() {
 }
 
 /**
- * Stops every running check and all it started. Ratchet calls it when it quits or reloads. A check still waiting for a
+ * Stops every running check and all it started. Orbit calls it when it quits or reloads. A check still waiting for a
  * slot never starts, and its call never resolves, so nothing acts on a result it doesn't have.
  */
 export function stopChecks() {
@@ -374,12 +374,12 @@ function stopGroup(pid: number) {
   try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ }
 }
 
-/** The default time a check gets before Ratchet stops it. `checks.minutes` in config.json changes it. */
+/** The default time a check gets before Orbit stops it. `checks.minutes` in config.json changes it. */
 export const CHECK_MINUTES = 15;
 
 /**
  * Runs a check, once a slot is free (ADR 0023). It runs at low CPU priority, in a session of its own, with no terminal,
- * so nothing it starts can be paused by Ratchet's terminal, and its process group can be stopped whole. `minutes` counts
+ * so nothing it starts can be paused by Orbit's terminal, and its process group can be stopped whole. `minutes` counts
  * from when it gets its slot. Past that it's stopped and fails.
  */
 export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
@@ -402,7 +402,7 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
     // Anything the check left running goes too. It could hold the output open, and a check has no business outliving itself.
     stopGroup(p.pid);
     const [out, err] = await reads;
-    const note = timedOut ? `\nTimed out after ${minutes} minute${minutes === 1 ? "" : "s"}, so Ratchet stopped it.\n` : "";
+    const note = timedOut ? `\nTimed out after ${minutes} minute${minutes === 1 ? "" : "s"}, so Orbit stopped it.\n` : "";
     const output = (out + err + note).slice(-4000);
     const exit = timedOut ? "timeout" : code;
     log("check", "run", { command, cwd, exit, tail: output.trim().split("\n").slice(-10).join("\n") }, task);
@@ -430,7 +430,7 @@ export async function withCheckout<T>(repo: string, path: string, commit: string
     rmSync(path, { recursive: true, force: true });
     await oneAtATime(repo, () => $`git worktree prune`.cwd(repo).quiet().nothrow());
   };
-  // A Ratchet that closed part way leaves its checkout behind.
+  // An Orbit that closed part way leaves its checkout behind.
   if (existsSync(path)) await remove();
   try {
     await logged(repo, `git worktree add --detach ${path} ${commit}`, oneAtATime(repo, () => $`git worktree add --detach ${path} ${commit}`.cwd(repo).quiet()));
@@ -453,7 +453,7 @@ export async function scratchOrigin(repo: string): Promise<boolean> {
 }
 
 /**
- * Why Ratchet can't push and open PRs here, and how to fix it, or undefined when origin is on GitHub. The URL counts
+ * Why Orbit can't push and open PRs here, and how to fix it, or undefined when origin is on GitHub. The URL counts
  * as written in git's config or as git rewrites it with url.<base>.insteadOf, so a shorthand like gh:o/r passes.
  */
 export async function originProblem(repo: string): Promise<{ problem: string; fix: string } | undefined> {
@@ -471,12 +471,12 @@ export async function prChanges(repo: string, base: string, branch: string): Pro
   return r.exitCode === 0 ? parseNumstat(r.stdout.toString()) : undefined;
 }
 
-/** Pushes the task's branch. It's Ratchet's own and may have been rebased since an earlier push, which this replaces. */
+/** Pushes the task's branch. It's Orbit's own and may have been rebased since an earlier push, which this replaces. */
 export async function push(worktree: string, branch: string): Promise<void> {
   await logged(worktree, `git push --force-with-lease -u origin ${branch}`, $`git push --force-with-lease -u origin ${branch}`.cwd(worktree).quiet());
 }
 
-/** Pushes the branch and opens a draft PR with gh. Ratchet's code merges it once the gate allows. */
+/** Pushes the branch and opens a draft PR with gh. Orbit's code merges it once the gate allows. */
 export async function openPr(worktree: string, branch: string, title: string, body: string, baseBranch?: string): Promise<string> {
   await push(worktree, branch);
   const base = baseBranch ? ["--base", baseBranch] : [];
@@ -623,7 +623,7 @@ export async function restoreStash(cwd: string, sha: string): Promise<{ kept?: s
     unmerged = await conflicted(cwd);
   }
   if (r.exitCode !== 0) {
-    // Conflict markers would break a config file, or Ratchet's own source on reload.
+    // Conflict markers would break a config file, or Orbit's own source on reload.
     if (unmerged.length) await logged(cwd, "git reset --merge", $`git reset -q --merge`.cwd(cwd).quiet().nothrow());
     return { kept: (await ref()) ?? sha };
   }
@@ -647,7 +647,7 @@ async function conflicted(cwd: string): Promise<string[]> {
   return (await $`git diff --name-only --diff-filter=U`.cwd(cwd).quiet().nothrow().text()).split("\n").map((f) => f.trim()).filter(Boolean);
 }
 
-/** Whether a rebase is stopped part way, such as after Ratchet closed during one. */
+/** Whether a rebase is stopped part way, such as after Orbit closed during one. */
 export async function rebasing(cwd: string): Promise<boolean> {
   const dir = (await $`git rev-parse --git-dir`.cwd(cwd).quiet().text()).trim();
   const abs = dir.startsWith("/") ? dir : join(cwd, dir);
@@ -691,19 +691,19 @@ export async function rebaseContinue(cwd: string, files: string[]): Promise<{ co
 }
 
 /**
- * Throws when a worker's turn moved the branch or pushed it. Ratchet makes every commit and push, so a session that did
+ * Throws when a worker's turn moved the branch or pushed it. Orbit makes every commit and push, so a session that did
  * is out of bounds, and the task blocks.
  */
 export async function unmoved(worktree: string, branch: string, before: { head?: string; pushed?: string }, task?: string) {
   const head = await headSha(worktree);
   if (before.head && head && head !== before.head) {
     log("engine", "head_moved", { from: before.head, to: head }, task);
-    throw new Error(`The worker moved the branch ${branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Ratchet commits. Look at the branch in ${worktree}, then retry.`);
+    throw new Error(`The worker moved the branch ${branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Orbit commits. Look at the branch in ${worktree}, then retry.`);
   }
   const pushed = await remoteHead(worktree, branch);
   if (before.pushed !== undefined && pushed !== undefined && pushed !== before.pushed) {
     log("engine", "pushed_by_agent", { from: before.pushed, to: pushed }, task);
-    throw new Error(`The worker pushed ${branch} to the remote. Only Ratchet pushes. Check the remote branch, then retry.`);
+    throw new Error(`The worker pushed ${branch} to the remote. Only Orbit pushes. Check the remote branch, then retry.`);
   }
 }
 
@@ -723,7 +723,7 @@ export async function withMarkers(cwd: string, files: string[]): Promise<string[
  * The hash keeps two repos' tasks apart.
  */
 export function taskTmp(repo: string, id: string): string {
-  return `/tmp/ratchet-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 8)}-${id}`;
+  return `/tmp/orbit-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 8)}-${id}`;
 }
 
 /** Creates the task's scratch folder, for this user only since /tmp is shared, and returns its path. */

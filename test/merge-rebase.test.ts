@@ -17,7 +17,7 @@ import { withStages } from "./fixtures/lifecycle.ts";
 setDefaultTimeout(120_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
-const tmp = () => mkdtemp(join(tmpdir(), "ratchet-mr-"));
+const tmp = () => mkdtemp(join(tmpdir(), "orbit-mr-"));
 const until = async (f: () => boolean, ms = 45_000) => {
   const end = Date.now() + ms;
   while (!f()) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
@@ -79,7 +79,7 @@ async function two(mergeable: string[], heldEvery?: number) {
       else if (a.instructions?.includes("You are a reviewer")) await callTool(a, "submit_verdict", verdictArgs("approve"));
       else {
         prompts.push(text);
-        await Bun.write(join(a.cwd, "README.md"), text.includes("Ratchet is rebasing") ? "both\n" : "task\n");
+        await Bun.write(join(a.cwd, "README.md"), text.includes("Orbit is rebasing") ? "both\n" : "task\n");
         await callTool(a, "submit_build", { summary: "Done." });
       }
       a.onEvent({ kind: "done", stopReason: "end_turn" });
@@ -109,7 +109,7 @@ test("a held PR that a merge makes conflict is rebased, resolved by the worker a
   const s = await two(["CONFLICTING"]);
   await s.mergeT1();
   await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
-  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(true);
+  expect(s.prompts.some((p) => p.includes("Orbit is rebasing"))).toBe(true);
   expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
   expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
   expect((await s.store.load("T2"))!.sentBack ?? 0).toBe(0);
@@ -122,7 +122,7 @@ test("rebasing a held PR closes its open question, so the new merge card stands 
   await s.mergeT1();
   await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
   expect((await s.store.load("T2"))!.question).toBeUndefined();
-  expect(s.answered).toContain("T2: Ratchet moved the task on, so the question is closed.");
+  expect(s.answered).toContain("T2: Orbit moved the task on, so the question is closed.");
   expect(s.cards.filter((c) => c.taskId === "T2").at(-1)!.id).toMatch(/^T2-merge-/);
   await s.engine.askUser("T2", "And now?", ["yes", "no"]);
 });
@@ -143,7 +143,7 @@ for (const answer of ["MERGEABLE", "UNKNOWN"]) {
     expect(await remote(s.repo, s.t2.branch!)).toBe(s.before);
     expect(s.cards.length).toBe(cards);
     expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you", note: s.t2.note });
-    expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(false);
+    expect(s.prompts.some((p) => p.includes("Orbit is rebasing"))).toBe(false);
   });
 }
 
@@ -157,11 +157,11 @@ test("a PR branch with commits the task lacks isn't rebased or pushed to", async
   await s.mergeT1();
   await until(() => s.thread.some((t) => t.startsWith("T2:") && t.includes("has commits the task's branch lacks")));
   expect(await remote(s.repo, s.t2.branch!)).toBe(theirs);
-  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(false);
+  expect(s.prompts.some((p) => p.includes("Orbit is rebasing"))).toBe(false);
   expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
 });
 
-test("the held card is answered when Ratchet rebases the PR, and a stale one does nothing", async () => {
+test("the held card is answered when Orbit rebases the PR, and a stale one does nothing", async () => {
   const s = await two(["CONFLICTING"]);
   await s.mergeT1();
   await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
@@ -175,11 +175,11 @@ test("the held card is answered when Ratchet rebases the PR, and a stale one doe
   expect(s.merges.length).toBe(merges);
 });
 
-test("a held PR that a move of main outside Ratchet makes conflict is rebased and sent through the gate", async () => {
+test("a held PR that a move of main outside Orbit makes conflict is rebased and sent through the gate", async () => {
   const s = await two(["CONFLICTING"], 50);
   await s.moveMain("feat: merged on GitHub (#9)");
   await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
-  expect(s.prompts.some((p) => p.includes("Ratchet is rebasing"))).toBe(true);
+  expect(s.prompts.some((p) => p.includes("Orbit is rebasing"))).toBe(true);
   expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
   expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you" });
   const line = s.thread.find((t) => t.startsWith("T2:") && t.includes("origin/main moved"))!;

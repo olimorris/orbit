@@ -89,7 +89,7 @@ test("the logo blends across the lifecycle", async () => {
 
 test("the logo is a diagonal gradient through the ANSI rainbow, with no shadow", async () => {
   const { logoRows } = await import("../src/tui/app.tsx");
-  const rows = logoRows("ratchet", "block");
+  const rows = logoRows("orbit", "block");
   expect(rows.length).toBe(6);
   expect(rows[0]!.some((c) => c.ch === "█" && !c.shadow)).toBe(true);
   expect(rows[0]!.some((c) => c.ch === "╗" && c.shadow)).toBe(true);
@@ -317,8 +317,8 @@ test("tab cycles Chat, Tasks, Orbit and types nothing", async () => {
 
 test("a newer message about a task replaces the one waiting", async () => {
   const model = createModel();
-  model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 a - blocked", summary: "x" });
-  model.message({ id: "T1-blocked-2", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 a - still blocked", summary: "y" });
+  model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - blocked", summary: "x" });
+  model.message({ id: "T1-blocked-2", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - still blocked", summary: "y" });
   expect(model.waiting().map((x) => x.title)).toEqual(["T1 a - still blocked"]);
   model.handled("T1", "the orchestrator sent back: try again");
   expect(model.waiting()).toEqual([]);
@@ -692,7 +692,7 @@ test("the task list shows each task once: waiting first, then running, queued, t
   const m = createModel();
   const T = (id: string, status: Task["status"]): Task => ({ id, title: id, stage: "build", status, owned: [] });
   m.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "blocked"), T("T4", "dropped"), T("T5", "needs-you"), T("T6", "queued")]);
-  const base = { stage: "build" as const, from: "Ratchet", summary: "" };
+  const base = { stage: "build" as const, from: "Orbit", summary: "" };
   // T3 was retried: it still shows once, and T5 has waited longest.
   m.message({ ...base, id: "T5-review-1", taskId: "T5", title: "x", at: 1 });
   m.message({ ...base, id: "T3-blocked-1", taskId: "T3", title: "y", at: 5 });
@@ -883,7 +883,7 @@ test("the header's second line names the waiting message, or else the task's sta
   const { neededLine } = await import("../src/tui/thread.tsx");
   const { colour, stageColour } = await import("../src/tui/theme.ts");
   const task: Task = { id: "T2", title: "Add login", stage: "merge", status: "needs-you", owned: [] };
-  const message = { id: "T2-review-a", taskId: "T2", stage: "merge" as const, from: "Ratchet", title: "T2 Add login - pr held for you", summary: "", at: 0 };
+  const message = { id: "T2-review-a", taskId: "T2", stage: "merge" as const, from: "Orbit", title: "T2 Add login - pr held for you", summary: "", at: 0 };
   expect(neededLine(task, message, 80)).toEqual({ text: "◆ Needs you - pr held for you", colour: colour.needsYou });
   expect(neededLine(task, message, 20).text).toBe("◆ Needs you - pr he…");
   const states = (["plan", "spec", "build", "review", "merge"] as const).map((stage) => neededLine({ ...task, stage, status: "working" }, undefined, 80).text);
@@ -917,17 +917,17 @@ test("! runs a shell command and shows it in the chat's dimmed block, and the or
   const sent: string[] = [];
   const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, { width: 130, height: 24 });
   await t.renderOnce();
-  await t.mockInput.typeText("!echo ratchet-shell");
+  await t.mockInput.typeText("!echo orbit-shell");
   await settle(t);
   t.mockInput.pressEnter();
   await Bun.sleep(150);
   await t.renderOnce();
   expect(sent).toEqual([]);
   const f = t.captureCharFrame();
-  expect(f).toContain("! echo ratchet-shell");
-  expect(f).toContain("ratchet-shell");
+  expect(f).toContain("! echo orbit-shell");
+  expect(f).toContain("orbit-shell");
   const msg = model.withShell("what next?");
-  expect(msg).toContain("$ echo ratchet-shell\nratchet-shell");
+  expect(msg).toContain("$ echo orbit-shell\norbit-shell");
   expect(msg.endsWith("what next?")).toBe(true);
   expect(model.withShell("again")).toBe("again");
 });
@@ -982,7 +982,7 @@ test("colours follow the terminal when it switches light or dark", async () => {
 
 test("a reload with no palette reply keeps the colours the terminal gave before", async () => {
   const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import("../src/tui/theme.ts");
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   const builtIn = () => {
     setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
     setStageColour("plan", "#8b5cf6");
@@ -1092,7 +1092,7 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   // No trailing number, no suffix.
   expect(rail()).toMatch(/T4 .*\n.*\n  review *\n/);
 
-  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Ratchet", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
+  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Orbit", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
   expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · #148 *\n/);
 });
@@ -1169,7 +1169,7 @@ test("? types once the input has text", async () => {
   expect(sent).toEqual(["why?"]);
 });
 
-test("Ratchet's lines in the chat mark good outcomes with a check and bad ones with a cross", async () => {
+test("Orbit's lines in the chat mark good outcomes with a check and bad ones with a cross", async () => {
   const t = await setup(130, 40);
   t.model.notice("T9 merged: https://example.com/pull/1", "good");
   t.model.notice("T8 is blocked at build. It's waiting in its thread.", "bad");
@@ -1421,7 +1421,7 @@ test("answering a message moves on to the next task that needs you, wrapping, an
   const m = createModel();
   const T = (id: string): Task => ({ id, title: id, stage: "build", status: "needs-you", owned: [] });
   m.setTasks([T("T1"), T("T2"), T("T3")]);
-  const base = { stage: "build" as const, from: "Ratchet", summary: "" };
+  const base = { stage: "build" as const, from: "Orbit", summary: "" };
   m.message({ ...base, id: "T1-m", taskId: "T1", title: "a", at: 1 });
   m.message({ ...base, id: "T2-m", taskId: "T2", title: "b", at: 2 });
   m.message({ ...base, id: "T3-m", taskId: "T3", title: "c", at: 3 });
@@ -1649,7 +1649,7 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   expect(sent).toEqual(["/nope is a message"]);
 });
 
-test("/resume and /new show in the / menu, and Ratchet's win over the agent's own", async () => {
+test("/resume and /new show in the / menu, and Orbit's win over the agent's own", async () => {
   const model = createModel();
   model.setCommands([{ name: "resume", desc: "agent's resume" }, { name: "new", desc: "agent's new" }, { name: "compact", desc: "agent's compact" }]);
   const commands: [string, string | undefined][] = [];
@@ -2144,7 +2144,7 @@ test("the orchestrator's thread history skips progress lines, and labels and tri
   expect(history).toBe("Brief: Do a.\n\nReview from codex · changes · medium risk:\n" + "x".repeat(1500) + "…");
 });
 
-test("/ lists Ratchet's commands then the agent's, and a later list replaces it", async () => {
+test("/ lists Orbit's commands then the agent's, and a later list replaces it", async () => {
   const model = createModel({ planning: false });
   const sent: string[] = [];
   const commands: string[] = [];
@@ -2262,7 +2262,7 @@ test("a long / list is capped and cut to fit", async () => {
 test("the rule's tokens are the latest context reading, not the run's total", async () => {
   const { startRuntime } = await import("../src/runtime.ts");
   const { TaskStore } = await import("../src/tasks/store.ts");
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main`.cwd(dir);
   new TaskStore(dir).addOrchestratorTokens({ input: 900_000, output: 0, cacheRead: 0, cacheWrite: 0 });
   let emit!: Parameters<StartAgent>[0]["onEvent"];
@@ -2506,7 +2506,7 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
 // The dock: the open ask and its evidence, built from what the task record and thread hold.
 import { dockOf, editedFile, liveParts, midCut, onStep, specDiff } from "../src/tui/dock.ts";
 
-const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Ratchet", title, summary, at: 1 });
+const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Orbit", title, summary, at: 1 });
 const base = { id: "T1", title: "Add a", stage: "review" as const, status: "needs-you" as const, owned: ["src/a.ts"] };
 
 test("a review ask with no PR shows only the rows it has data for", () => {
@@ -2586,7 +2586,7 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
   t.model.openThread("T6");
   await until(t, "┃ rounds");
   const f = t.captureCharFrame();
-  expect(f).toMatch(/┃ blocked · from Ratchet/);
+  expect(f).toMatch(/┃ blocked · from Orbit/);
   expect(f).toMatch(/┃ errors {4}src\/tui\/keys\.ts:41:7/);
   expect(f).toMatch(/┃ rounds {4}2\/2/);
   // The dock sits just above the keys.
@@ -2685,7 +2685,7 @@ test("a path is cut in the middle: as many leading folders as fit, then …, the
   expect(pathCut("src/tui/deeply/nested/file3.ts", 14)).toBe("src/…/file3.ts");
   expect(pathCut("src/a/very-long-file-name.ts", 14)).toBe("…-file-name.ts");
   // An absolute path keeps its first folder.
-  expect(pathCut("/Users/oli/work/ratchet/src/app.tsx", 24)).toBe("/Users/oli/…/app.tsx");
+  expect(pathCut("/Users/oli/work/orbit/src/app.tsx", 24)).toBe("/Users/oli/…/app.tsx");
   for (const n of [8, 14, 20, 30]) expect(Bun.stringWidth(pathCut("src/tui/deeply/nested/file3.ts", n))).toBeLessThanOrEqual(n);
 });
 
@@ -2910,7 +2910,7 @@ test("quiet folds an approved spec to one line, the full view shows it, and its 
   expect(span.attributes & 1).toBe(1);
 });
 
-test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens, and RATCHET between them", async () => {
+test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens, and ORBIT between them", async () => {
   const t = await chat();
   t.model.say("go");
   t.model.shell("ls", "a.ts", 0);
@@ -2928,7 +2928,7 @@ test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens
   expect(f).toMatch(/^ ORCHESTRATOR {2}\d\d:\d\d · 2k tokens$/m);
   // A loose list reads tight.
   expect(f).toMatch(/^ {3}- one\n {3}- two/m);
-  expect(f).toMatch(/^ RATCHET {2}\d\d:\d\d\n {3}✓ T1 merged/m);
+  expect(f).toMatch(/^ ORBIT {2}\d\d:\d\d\n {3}✓ T1 merged/m);
   // The orchestrator thinking: its own section, with the spinner under it.
   t.model.setBusy(true);
   await settle(t);
@@ -2986,7 +2986,7 @@ test("a record, notice or warning that lands mid-reply goes below the reply, whi
   }
   expect(seen.filter((l) => l.startsWith("Paragraph"))).toEqual(Array.from({ length: 40 }, (_, i) => para(i)));
   // Scrolled to the bottom: what landed mid-reply is below its last line.
-  expect(lines().join("\n")).toMatch(/Paragraph 39.*\n\nRATCHET.*\n.*You approved T1's spec\n.*T1 started\n.*a warning/);
+  expect(lines().join("\n")).toMatch(/Paragraph 39.*\n\nORBIT.*\n.*You approved T1's spec\n.*T1 started\n.*a warning/);
 });
 
 test("a new turn's reply doesn't join the last one across a notice", async () => {
@@ -3265,9 +3265,9 @@ async function setupPrompts(prompts: Prompts) {
   return { ...t, replies };
 }
 
-test("prompts are kept one JSON string per line under .ratchet/state, and read back", async () => {
+test("prompts are kept one JSON string per line under .orbit/state, and read back", async () => {
   const repo = await mkdtemp(join(tmpdir(), "prompts-"));
-  const path = join(repo, ".ratchet/state/prompts.jsonl");
+  const path = join(repo, ".orbit/state/prompts.jsonl");
   const c = await promptChat({ prompts: filePrompts(repo) });
   await c.send("hello");
   await c.type("two");
@@ -3501,7 +3501,7 @@ test("at hands-on on a build stage, the rule and key row say the worker", async 
 test("the key row shortens to i reply when short of room, and the rule's label is never cut", async () => {
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "needs-you", owned: [] });
-  model.message({ id: "T3-build-a", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "x", actions: ["approve with a long label", "reject with a long label"] });
+  model.message({ id: "T3-build-a", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "x", actions: ["approve with a long label", "reject with a long label"] });
   model.openThread("T3");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: 60, height: 30 });
   await settle(t);
@@ -3690,7 +3690,7 @@ async function convo(width: number, height = 40) {
   model.addThread("T3", { kind: "say", at: 3, from: "orchestrator", text: "Sure, **a map** it is." });
   model.addThread("T3", { kind: "say", at: 4, from: "orchestrator", text: "Second orchestrator line." });
   model.addThread("T3", { kind: "say", at: 5, from: "worker", text: "Done, it's a map now." });
-  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - PR held for you", summary: "held" });
+  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "held" });
   model.openThread("T3");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} onReply={(id, text) => recordReply(model, id, text)} />, { width, height });
   await settle(t);
@@ -3756,7 +3756,7 @@ test("a folded dock is one line for a block and a question too, cut with … whe
 
   const model = createModel({ quiet: false });
   model.upsertTask({ ...base, status: "blocked", failure: { cmd: "bun test", lines: ["boom"] } } as never);
-  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
+  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Orbit", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 40 });
   await settle(t);
@@ -3775,7 +3775,7 @@ const LONG_NOTE = "The worker stopped because the build fails in a way it cannot
 async function blockedLead(width: number, note = LONG_NOTE) {
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "blocked", owned: [], note });
-  model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "x" });
+  model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "x" });
   model.openThread("T3");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
   await settle(t);
@@ -3829,7 +3829,7 @@ for (const width of [100, 60]) {
     const t = await blockedLead(width);
     await t.press("x");
     expect(t.captureCharFrame()).toContain("x fold");
-    t.model.message({ id: "T3-blocked-b", taskId: "T3", stage: "build", from: "Ratchet", title: "T3 Add a - blocked", summary: "y" });
+    t.model.message({ id: "T3-blocked-b", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "y" });
     await settle(t);
     expect(t.captureCharFrame()).toContain("x expand");
     expect(t.captureCharFrame()).not.toContain("x fold");
@@ -3840,7 +3840,7 @@ for (const width of [100, 60]) {
 test("moving to another task starts the lead folded", async () => {
   const t = await blockedLead(100);
   t.model.upsertTask({ id: "T4", title: "Other", stage: "build", step: "build", status: "blocked", owned: [], note: LONG_NOTE });
-  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Ratchet", title: "T4 Other - blocked", summary: "x" });
+  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Orbit", title: "T4 Other - blocked", summary: "x" });
   await t.press("x");
   expect(t.captureCharFrame()).toContain("x fold");
   t.model.openThread("T4");
@@ -3895,7 +3895,7 @@ test("a build's screenshots are lines under its summary, a click opens the PNG, 
   const shots = [{ name: "thread folded", size: "130x36", path: "/state/T1/shots/a.png" }, { name: "dock", path: "/state/T1/shots/b.png" }];
   first.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
   first.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots });
-  // What thread.jsonl holds, read back by a new Ratchet.
+  // What thread.jsonl holds, read back by a new Orbit.
   const model = createModel();
   model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: ["src/tui"] }]);
   model.loadThreads({ T1: saved });
@@ -3919,7 +3919,7 @@ test("a build's screenshots are lines under its summary, a click opens the PNG, 
 test("a folded dock's … is not bold when the ask is cut, and the ask's own words are", async () => {
   const model = createModel({ quiet: false });
   model.upsertTask({ ...base, status: "blocked", failure: { cmd: "bun test", lines: ["boom"] } } as never);
-  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Ratchet", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
+  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Orbit", title: "T1 Add a - blocked, with a very long ask that will not fit in a narrow dock at all", summary: "x" });
   model.openThread("T1");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 40 });
   await settle(t);
@@ -3937,7 +3937,7 @@ test("a folded dock's … is not bold when the ask is cut, and the ask's own wor
 test("opening another thread folds the lead again when you come back", async () => {
   const t = await blockedLead(100);
   t.model.upsertTask({ id: "T4", title: "Other", stage: "build", step: "build", status: "blocked", owned: [], note: LONG_NOTE });
-  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Ratchet", title: "T4 Other - blocked", summary: "x" });
+  t.model.message({ id: "T4-blocked-a", taskId: "T4", stage: "build", from: "Orbit", title: "T4 Other - blocked", summary: "x" });
   await t.press("x");
   expect(t.model.state.leadOpen).toBe("T3-blocked-a");
   t.model.openThread("T4");
@@ -3960,7 +3960,7 @@ test("+ N more lines counts the rows the expanded Markdown lead shows, not plain
 
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
-  model.message({ id: "T3-note-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - needs a look", summary: lead });
+  model.message({ id: "T3-note-a", taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - needs a look", summary: lead });
   model.openThread("T3");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: width + 2, height: 40 });
   await settle(t);
@@ -3990,7 +3990,7 @@ test("a speaker's run keeps one heading across the unread marker, and the lines 
   model.addThread("T3", { kind: "move", stage: "build", text: "Moved to build", at: 1 });
   model.addThread("T3", { kind: "say", at: 2, from: "orchestrator", text: "Seen before." });
   model.addThread("T3", { kind: "say", at: 3, from: "orchestrator", text: "Unread after." });
-  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Ratchet", title: "T3 Add a - PR held for you", summary: "held" });
+  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "held" });
   // The thread was last open after the first line.
   model.loadSeen({ T3: 2 });
   model.openThread("T3");

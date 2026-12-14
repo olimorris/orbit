@@ -56,7 +56,7 @@ test("the scan reads quotes, separators and substitutions", () => {
 test("the hook denies a Bash command with the reason, and still guards edits", () => {
   const out = JSON.parse(preToolUse({ cwd: "/repo/wt", tool_name: "Bash", tool_input: { command: "gh pr merge 3" } }, ["src"]));
   expect(out.hookSpecificOutput.permissionDecision).toBe("deny");
-  expect(out.hookSpecificOutput.permissionDecisionReason).toContain("Ratchet's own code");
+  expect(out.hookSpecificOutput.permissionDecisionReason).toContain("Orbit's own code");
   expect(preToolUse({ cwd: "/repo/wt", tool_name: "Bash", tool_input: { command: "bun test" } }, ["src"])).toBe("");
   expect(preToolUse({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path: "docs/a.md" } }, ["src"])).toContain("deny");
 });
@@ -68,7 +68,7 @@ test("the orchestrator may write ROADMAP.md and no other file", () => {
   expect(preToolUse({ cwd: "/repo", tool_name: "Bash", tool_input: { command: "git commit -am x" } }, ["ROADMAP.md"], "orchestrator")).toContain("deny");
 });
 
-test("guardSettings runs the hook with the runtime Ratchet runs on", () => {
+test("guardSettings runs the hook with the runtime Orbit runs on", () => {
   expect(guardSettings(["src"]).hooks.PreToolUse[0]!.hooks[0]!.command.startsWith(JSON.stringify(process.execPath) + " ")).toBe(true);
 });
 
@@ -95,7 +95,7 @@ test("an edit outside the owned paths is allowed when it matches owned.alsoEdita
 
 // A scratch repo for a live test: in the worker's task temp folder, with a local bare origin beside it.
 const made: string[] = [];
-const taskDir = () => { const d = mkdtempSync("/tmp/ratchet-abcdef12-t"); made.push(d); return d; };
+const taskDir = () => { const d = mkdtempSync("/tmp/orbit-abcdef12-t"); made.push(d); return d; };
 const sh = (cwd: string, ...a: string[]) => Bun.spawnSync(a, { cwd, stdout: "pipe", stderr: "pipe" });
 const scratch = (tmp: string, remote?: string) => {
   const repo = join(tmp, "t");
@@ -125,7 +125,7 @@ test("a worker may run any git in a scratch repo in its own temp folder with loc
 
 test("a worker stays blocked in its worktree, with a URL or outside remote, in another task's folder or without TMPDIR", () => {
   const tmp = taskDir(), other = taskDir();
-  const outside = mkdtempSync("/tmp/not-ratchet-"); made.push(outside);
+  const outside = mkdtempSync("/tmp/not-orbit-"); made.push(outside);
   const local = scratch(tmp, join(tmp, "o.git"));
   withTmp(tmp, () => {
     expect(worker("git push origin main", "/repo/wt")).toContain("blocked");
@@ -144,13 +144,13 @@ test("a worker stays blocked in its worktree, with a URL or outside remote, in a
     for (const c of CMDS) expect(worker(c, theirs)).toBeDefined();
     expect(worker(`git -C ${theirs} push origin main`, local)).toBeDefined();
   });
-  for (const v of [undefined, tmp + "/t", "/tmp", outside, "/tmp/ratchet-xyz-t1"]) withTmp(v, () => expect(worker("git push origin main", local)).toBeDefined());
+  for (const v of [undefined, tmp + "/t", "/tmp", outside, "/tmp/orbit-xyz-t1"]) withTmp(v, () => expect(worker("git push origin main", local)).toBeDefined());
 });
 
 test("in a scratch repo, commit messages and refspecs pass but outside paths, cd and GIT_ variables don't", () => {
   const tmp = taskDir();
   const repo = scratch(tmp, join(tmp, "t.origin.git"));
-  const outside = mkdtempSync("/tmp/not-ratchet-"); made.push(outside);
+  const outside = mkdtempSync("/tmp/not-orbit-"); made.push(outside);
   withTmp(tmp, () => {
     for (const c of ['git commit -m "fix: thing"', "git push origin HEAD:main", "git push origin HEAD:refs/heads/feature/x", "git show main:README.md", "git add src/a.ts && git commit -m x"])
       expect(worker(c, repo)).toBeUndefined();

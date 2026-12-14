@@ -1,4 +1,4 @@
-// A full restart (the supervisor went too): stage sessions are resumed by their saved ACP session ID, and Ratchet says so when it can't.
+// A full restart (the supervisor went too): stage sessions are resumed by their saved ACP session ID, and Orbit says so when it can't.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
@@ -50,7 +50,7 @@ function agents(refuse?: string) {
 }
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
   return dir;
@@ -85,7 +85,7 @@ test("after a full restart the worker's session is resumed, and its cut-off turn
   const old = await toWorker(repo, a);
   const first = a.of("implement")[0]!;
   expect(new TaskStore(repo).state("T1").seats?.worker?.sessionId).toBe(first.id);
-  // Ratchet quits with the turn running: the session closes, and its ID stays.
+  // Orbit quits with the turn running: the session closes, and its ID stays.
   old.engine.closeAll();
   expect(first.closed).toBe(true);
   expect(new TaskStore(repo).state("T1").seats?.worker?.sessionId).toBe(first.id);
@@ -99,7 +99,7 @@ test("after a full restart the worker's session is resumed, and its cut-off turn
   // The new session's link is the new engine's, not the old one's.
   expect(again.o.mcp![0]!.url).not.toBe(first.o.mcp![0]!.url);
   expect(again.prompts).toHaveLength(1);
-  expect(again.prompts[0]).toStartWith("Ratchet restarted during your last turn. Carry on from where you were.");
+  expect(again.prompts[0]).toStartWith("Orbit restarted during your last turn. Carry on from where you were.");
   expect(again.prompts[0]).toContain("Add a");
   expect(next.lines.filter((l) => l.includes("Couldn't resume"))).toEqual([]);
 
@@ -183,7 +183,7 @@ test("a session whose task wasn't mid-turn isn't told its turn was cut off, and 
   expect((next.engine as unknown as { resumable: Map<string, Map<string, { cutOff?: boolean }>> }).resumable.get("T1")?.get("worker")?.cutOff).toBeUndefined();
 });
 
-test("a done or dropped task's step.json holds no saved session IDs, even when Ratchet quit first", async () => {
+test("a done or dropped task's step.json holds no saved session IDs, even when Orbit quit first", async () => {
   const repo = await tempRepo();
   const a = agents();
   const old = await toWorker(repo, a);

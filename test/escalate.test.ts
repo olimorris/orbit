@@ -19,7 +19,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -29,7 +29,7 @@ const escalate: AgentRef = { agent: "claude", model: "opus", effort: "high" };
 /**
  * A worker that writes a.txt, and ok.txt only once a prompt says checks failed or the reviewers asked for changes.
  * Reviewers ask for changes in the first `changes` rounds. Every implement session's options are recorded, with
- * the prompts its worker got. A fake Codex worker also moves the branch, which Ratchet must catch.
+ * the prompts its worker got. A fake Codex worker also moves the branch, which Orbit must catch.
  */
 function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; commit?: boolean; changes?: number; reviewers?: AgentRef[] }) {
   const started: SessionOptions[] = [];
@@ -72,9 +72,9 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
 
 test("loadWorkflow reads implement.escalate, and leaves it undefined when unset", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n      escalate:\n        agent: claude\n        model: opus\n        effort: high\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n      escalate:\n        agent: claude\n        model: opus\n        effort: high\n");
   expect((await loadWorkflow(repo)).implement.escalate).toEqual({ agent: "claude", model: "opus", effort: "high" });
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n");
   expect((await loadWorkflow(repo)).implement.escalate).toBeUndefined();
   expect(defaultWorkflow.implement.escalate).toBeUndefined();
 });

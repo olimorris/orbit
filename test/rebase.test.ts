@@ -13,7 +13,7 @@ setDefaultTimeout(30_000);
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "ratchet-rebase-")); dirs.push(d); return d; };
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-rebase-")); dirs.push(d); return d; };
 
 /** A handover pausing the work, as the engine's Paused is. */
 class Handover extends Error {}
@@ -33,9 +33,9 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
   await $`git remote add origin ${bare} && git push -q origin main`.cwd(wt).quiet();
   const base = (await $`git rev-parse HEAD`.cwd(wt).text()).trim();
   await $`git clone -q ${bare} ${other} && git config user.email o@o && git config user.name o`.cwd(other).quiet();
-  await $`git checkout -qb ratchet/t1`.cwd(wt).quiet();
+  await $`git checkout -qb orbit/t1`.cwd(wt).quiet();
   const store = new TaskStore(await tmp());
-  const task: Task = { id: "T1", title: "Change a", stage: "merge", status: "working", owned: o.owned ?? ["a.txt"], worktree: wt, branch: "ratchet/t1", base };
+  const task: Task = { id: "T1", title: "Change a", stage: "merge", status: "working", owned: o.owned ?? ["a.txt"], worktree: wt, branch: "orbit/t1", base };
   await store.save(task);
   const turns: RebaseTurn[] = [];
   const thread: string[] = [];
@@ -118,7 +118,7 @@ test("checks that still fail after the worker's fix rounds throw, and stay owed"
   const h = await setup({ worker: resolves, checks: () => ["`ci` failed"] });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
-  await expect(h.rebase.onto(h.task, "main")).rejects.toThrow("Checks still fail after rebasing ratchet/t1 and 2 fix rounds");
+  await expect(h.rebase.onto(h.task, "main")).rejects.toThrow("Checks still fail after rebasing orbit/t1 and 2 fix rounds");
   expect(h.turns.map((t) => t.flow.then)).toEqual(["conflict", "rebaseCheck", "rebaseCheck"]);
   expect(h.turns[1]!).toMatchObject({ extra: ["a.txt"], joined: false, flow: { then: "rebaseCheck", round: 0 } });
   expect(h.turns[1]!.prompt).toContain("`ci` failed");
@@ -145,30 +145,30 @@ test("a file resolved outside the owned paths is reported, and the next commit m
 test("a branch whose origin copy has commits the task lacks isn't rebased or pushed", async () => {
   const h = await setup();
   await h.mine("a.txt", "mine\n");
-  await $`git push -q -u origin ratchet/t1`.cwd(h.wt).quiet();
+  await $`git push -q -u origin orbit/t1`.cwd(h.wt).quiet();
   // Someone else pushes to the task's branch on origin.
-  await $`git fetch -q origin && git checkout -q ratchet/t1 && echo extra > d.txt && git add . && git commit -qm extra && git push -q origin ratchet/t1`.cwd(h.other).quiet();
-  const pushed = (await $`git rev-parse ratchet/t1`.cwd(h.other).text()).trim();
+  await $`git fetch -q origin && git checkout -q orbit/t1 && echo extra > d.txt && git add . && git commit -qm extra && git push -q origin orbit/t1`.cwd(h.other).quiet();
+  const pushed = (await $`git rev-parse orbit/t1`.cwd(h.other).text()).trim();
   expect(await h.rebase.originKept(h.task)).toBe(false);
-  expect(h.thread).toEqual(["ratchet/t1 on origin has commits the task's branch lacks, so Ratchet didn't rebase the PR or push to it. It stays as it was."]);
-  expect((await $`git ls-remote origin ratchet/t1`.cwd(h.wt).text()).split("\t")[0]).toBe(pushed);
+  expect(h.thread).toEqual(["orbit/t1 on origin has commits the task's branch lacks, so Orbit didn't rebase the PR or push to it. It stays as it was."]);
+  expect((await $`git ls-remote origin orbit/t1`.cwd(h.wt).text()).split("\t")[0]).toBe(pushed);
   // One that only lags behind the task's branch is fine.
   const fresh = await setup();
   await fresh.mine("a.txt", "mine\n");
-  await $`git push -q -u origin ratchet/t1`.cwd(fresh.wt).quiet();
+  await $`git push -q -u origin orbit/t1`.cwd(fresh.wt).quiet();
   await fresh.mine("a.txt", "more\n");
   expect(await fresh.rebase.originKept(fresh.task)).toBe(true);
 });
 
 test("after a reload in the conflict turn, the rebase carries on from it without a new prompt", async () => {
-  // The old Ratchet hands over during the worker's turn: the rebase stays stopped.
+  // The old Orbit hands over during the worker's turn: the rebase stays stopped.
   let paused = true;
-  const h = await setup({ handover: () => true, worker: async (wt, turn) => { if (paused) throw new Handover("Ratchet is reloading"); await resolves(wt, turn); } });
+  const h = await setup({ handover: () => true, worker: async (wt, turn) => { if (paused) throw new Handover("Orbit is reloading"); await resolves(wt, turn); } });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
   await expect(h.rebase.onto(h.task, "main")).rejects.toBeInstanceOf(Handover);
   expect(await git.rebasing(h.wt)).toBe(true);
-  // The new Ratchet rejoins with the turn as it was saved. The worker resolves it in the running turn.
+  // The new Orbit rejoins with the turn as it was saved. The worker resolves it in the running turn.
   paused = false;
   const saved = h.turns[0]!.flow as RebaseRejoin;
   expect(await h.rebase.onto(h.task, "main", saved)).toBe(true);
@@ -187,7 +187,7 @@ test("after a reload in a turn fixing the checks, the checks carry on from the n
   await h.theirs("a.txt", "theirs\n");
   expect(await h.rebase.onto(h.task, "main")).toBe(true);
   expect(h.turns.map((t) => t.flow.then)).toEqual(["conflict", "rebaseCheck"]);
-  // As if Ratchet reloaded during that rebaseCheck turn: the checks are still owed, and the saved turn rejoins.
+  // As if Orbit reloaded during that rebaseCheck turn: the checks are still owed, and the saved turn rejoins.
   await h.store.write("T1", "rebase.json", JSON.stringify(["a.txt"]));
   const before = await h.head();
   const saved: RebaseRejoin = { then: "rebaseCheck", round: 0, extra: ["a.txt"] };

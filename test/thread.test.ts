@@ -15,7 +15,7 @@ const savedThreads = async (store: TaskStore, id: string, n: number) => {
 };
 
 test("a thread's events are saved to thread.jsonl and read back into a new model, answers included", async () => {
-  const store = new TaskStore(await mkdtemp(join(tmpdir(), "ratchet-thread-")));
+  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
   const first = createModel();
   first.onThread((id, e) => void store.thread(id, e));
   first.addThread("T1", { kind: "brief", text: "Do a." });
@@ -34,7 +34,7 @@ test("a thread's events are saved to thread.jsonl and read back into a new model
 });
 
 test("a reply is saved as your words, and the message comes back still waiting", async () => {
-  const store = new TaskStore(await mkdtemp(join(tmpdir(), "ratchet-thread-")));
+  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
   const first = createModel();
   first.onThread((id, e) => void store.thread(id, e));
   const card = { id: "T1-spec-1", taskId: "T1", stage: "spec" as const, from: "Spec agent", title: "T1 a - approve the spec", summary: "spec" };
@@ -86,7 +86,7 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
     { kind: "brief", at: 1, text: "secret brief" },
     move("build"), move("build", "Escalated to claude/opus"), move("review"), move("build"),
     { kind: "say", at: 2, from: "orchestrator", text: "secret words" },
-    { kind: "message", at: 3, message: { id: "m", taskId: "T4", stage: "build", from: "Ratchet", title: "secret title", summary: "secret summary", at: 3 } },
+    { kind: "message", at: 3, message: { id: "m", taskId: "T4", stage: "build", from: "Orbit", title: "secret title", summary: "secret summary", at: 3 } },
   ];
   expect(taskStatus(task("blocked", { note: "one\ntwo", reviews: 2 }), events)).toBe("build → review → build, 2 reviews · blocked: one two");
 });
@@ -151,7 +151,7 @@ test("an engine note sent as a move is its own line, and never a round or the la
     ev({ kind: "move", stage: "review", text: "Moved to review" }, 3),
     // The engine tags its notes "build", even mid-review.
     ev({ kind: "move", stage: "build", text: "Push failed, retrying" }, 4),
-    ev({ kind: "move", stage: "build", text: "Dropped, but Ratchet couldn't close the PR" }, 4.5),
+    ev({ kind: "move", stage: "build", text: "Dropped, but Orbit couldn't close the PR" }, 4.5),
     ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 5),
     ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
   ];
@@ -162,7 +162,7 @@ test("an engine note sent as a move is its own line, and never a round or the la
   expect(items[0]).toMatchObject({ stage: "build", parts: ["implement", "4k tokens"] });
   expect(items[2]).toMatchObject({ stage: "review", parts: [] });
   // Done ends its section with its note, in the same round.
-  expect(items[4]).toMatchObject({ text: "Dropped, but Ratchet couldn't close the PR" });
+  expect(items[4]).toMatchObject({ text: "Dropped, but Orbit couldn't close the PR" });
   expect(items[5]).toMatchObject({ stage: "merge", parts: [] });
   expect(items[6]).toMatchObject({ kind: "outcome", text: "Merged by hand", dropped: false });
 });

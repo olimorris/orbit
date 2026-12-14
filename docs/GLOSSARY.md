@@ -1,15 +1,15 @@
-# Ratchet
+# Orbit
 
-Ratchet runs coding agents through a development lifecycle the user defines. Agents do the work inside each stage, and code decides whether a task moves on.
+Orbit runs coding agents through a development lifecycle the user defines. Agents do the work inside each stage, and code decides whether a task moves on.
 
 ## People and agents
 
 **User**:
-The person running Ratchet. They set the vision and approve what the config reserves for them. They talk to the **Orchestrator** and to a task's **Spec agent**, and at **Hands-on** to a **Worker**.
+The person running Orbit. They set the vision and approve what the config reserves for them. They talk to the **Orchestrator** and to a task's **Spec agent**, and at **Hands-on** to a **Worker**.
 _Avoid_: owner (only in the factory metaphor), CEO, operator
 
 **Agent**:
-An existing coding agent, such as Claude Code, Codex or OpenCode, that Ratchet drives over ACP. Every **Orchestrator**, **Worker** and **Reviewer** is an agent session.
+An existing coding agent, such as Claude Code, Codex or OpenCode, that Orbit drives over ACP. Every **Orchestrator**, **Worker** and **Reviewer** is an agent session.
 _Avoid_: model, bot, LLM
 
 **Orchestrator**:
@@ -56,11 +56,11 @@ The **Level** where the **Orchestrator** makes **Delegated decisions** and the *
 _Avoid_: autopilot, auto mode, full auto
 
 **Delegated decision**:
-A decision the **Orchestrator** makes through a tool where Ratchet would otherwise have waited for the **User**, such as approving a **Spec**. It shows as `Decided for you`. A merge is never one. `advance: delegate` lets the orchestrator approve a spec.
+A decision the **Orchestrator** makes through a tool where Orbit would otherwise have waited for the **User**, such as approving a **Spec**. It shows as `Decided for you`. A merge is never one. `advance: delegate` lets the orchestrator approve a spec.
 _Avoid_: auto-approval (that's `advance: auto`, where nobody decides)
 
 **Worker message**:
-A reply the **User** sends to a **Worker** in its **Thread** at **Hands-on**. Ratchet's code saves it and sends it as a prompt in the worker's session. The **Orchestrator** reads it in its next updates.
+A reply the **User** sends to a **Worker** in its **Thread** at **Hands-on**. Orbit's code saves it and sends it as a prompt in the worker's session. The **Orchestrator** reads it in its next updates.
 _Avoid_: direct message, nudge
 
 **Routine**:
@@ -77,7 +77,7 @@ _Avoid_: notify, alert
 ## Work
 
 **Roadmap**:
-The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `docs/ROADMAP.md` by default. The `roadmap` setting moves it. Ratchet adds each new **Task**'s line to it.
+The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `docs/ROADMAP.md` by default. The `roadmap` setting moves it. Orbit adds each new **Task**'s line to it.
 _Avoid_: backlog, plan (the plan is a stage)
 
 **Task**:
@@ -85,7 +85,7 @@ One unit of work that moves through the **Lifecycle**, with its own **Spec**, br
 _Avoid_: job, ticket, issue, MCP task
 
 **Wake-up**:
-A turn Ratchet starts on the **Orchestrator** when a **Task** stops (done, dropped, blocked or waiting on the **User**), with the news in "[Ratchet updates]". Its answer goes in that task's **Thread**.
+A turn Orbit starts on the **Orchestrator** when a **Task** stops (done, dropped, blocked or waiting on the **User**), with the news in "[Orbit updates]". Its answer goes in that task's **Thread**.
 _Avoid_: notification, MCP task
 
 **Brief**:
@@ -104,7 +104,7 @@ An acceptance criterion the **Orchestrator** lets a **Task** skip, with a reason
 _Avoid_: skip, exemption
 
 **Owned paths**:
-The files a **Task**'s **Worker** may edit. Ratchet blocks any edit outside them before it happens.
+The files a **Task**'s **Worker** may edit. Orbit blocks any edit outside them before it happens.
 _Avoid_: scope, allowed files
 
 **Shared docs**:
@@ -112,7 +112,7 @@ Files any number of **Tasks** may own at once without waiting on each other, `GL
 _Avoid_: common files
 
 **Also editable**:
-Paths or globs in `owned.alsoEditable` that a **Worker** may edit outside its **Owned paths**. Ratchet lets the edit through and adds the changed files, by exact path, to the **Task**'s owned paths.
+Paths or globs in `owned.alsoEditable` that a **Worker** may edit outside its **Owned paths**. Orbit lets the edit through and adds the changed files, by exact path, to the **Task**'s owned paths.
 _Avoid_: auto-widen
 
 **First in line**:
@@ -140,30 +140,30 @@ The small process you start. It holds every **Agent** session and the MCP listen
 _Avoid_: daemon, server, parent
 
 **Reloadable part**:
-Everything else of Ratchet, such as the engine and the TUI or `ratchet serve`. A **Reload** replaces it while the **Supervisor** keeps running.
+Everything else of Orbit, such as the engine and the TUI or `orbit serve`. A **Reload** replaces it while the **Supervisor** keeps running.
 _Avoid_: client (only in the wire code), child
 
 **Slash command**:
-A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
+A command typed after `/` in the chat's input, such as `/reload`. It goes to Orbit, never to the **Orchestrator**.
 
 **Model pick**:
-What `/model` and `/agents` set for the **Orchestrator**: its **Agent**, model and effort, for this run of Ratchet. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
+What `/model` and `/agents` set for the **Orchestrator**: its **Agent**, model and effort, for this run of Orbit. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
 _Avoid_: model switch, saved model
 
 **Image**:
 A picture pasted into the chat's input or a thread reply, shown as `[Image N]` and sent to the **Orchestrator** or **Spec agent** as an ACP `image` block with the message. An **Agent** that doesn't advertise image support is sent nothing.
 
 **Shot**:
-A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots`. It's a PNG from `bun run shot`, with a sidecar `.json` holding its name and size. Ratchet keeps them in the task's `shots/` folder, lists them in the **Thread** and the PR, and gives their paths to **Reviewers**.
+A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots`. It's a PNG from `bun run shot`, with a sidecar `.json` holding its name and size. Orbit keeps them in the task's `shots/` folder, lists them in the **Thread** and the PR, and gives their paths to **Reviewers**.
 
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 
 **Access**:
-What a session may do to files: `read-only` (the **Orchestrator**, **Spec agent**, **Build steps** before implement and **Reviewers**) or `workspace-write` (a **Worker**, in its worktree). Claude's hook enforces it, Codex's sandbox mode does, and Ratchet checks the worktree after each turn.
+What a session may do to files: `read-only` (the **Orchestrator**, **Spec agent**, **Build steps** before implement and **Reviewers**) or `workspace-write` (a **Worker**, in its worktree). Claude's hook enforces it, Codex's sandbox mode does, and Orbit checks the worktree after each turn.
 
 **Run**:
-Everything Ratchet does for one **Roadmap**, from the first **Task** to the last, across restarts.
+Everything Orbit does for one **Roadmap**, from the first **Task** to the last, across restarts.
 _Avoid_: session, job
 
 **Definition of done**:
@@ -192,11 +192,11 @@ One step of a **Lifecycle**, with a name and a **Stage kind**. It passes only on
 _Avoid_: phase
 
 **Stage kind**:
-What a **Stage** does: `spec`, `report`, `build`, `review` or `merge`. Ratchet's code fixes each kind's access, **Hand-in** and built-in **Check**.
+What a **Stage** does: `spec`, `report`, `build`, `review` or `merge`. Orbit's code fixes each kind's access, **Hand-in** and built-in **Check**.
 _Avoid_: stage type
 
 **Named workflow**:
-A list of read-only steps the **User** runs on demand with `ratchet run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**. A named workflow isn't a **Named lifecycle**, and the two may share a name (ADR 0025).
+A list of read-only steps the **User** runs on demand with `orbit run <name>`, such as a PR review. It makes no **Task** and merges nothing. One execution is a workflow run, not a **Run**. `workflow.yaml` holds both these and the **Lifecycle**. A named workflow isn't a **Named lifecycle**, and the two may share a name (ADR 0025).
 _Avoid_: lifecycle, pipeline
 
 **Build step**:
@@ -204,7 +204,7 @@ One of the three parts of the build in the **Default lifecycle**: research, desi
 _Avoid_: sub-stage
 
 **Check**:
-A command that must exit 0, or one of Ratchet's built-in rules. Only checks can pass or fail a **Stage**. Ratchet runs each command at low CPU priority, in a **Check slot**. A **Worker** runs the done checks with `run_checks`, and a passing run is reused at its **Hand-in** if no file has changed since.
+A command that must exit 0, or one of Orbit's built-in rules. Only checks can pass or fail a **Stage**. Orbit runs each command at low CPU priority, in a **Check slot**. A **Worker** runs the done checks with `run_checks`, and a passing run is reused at its **Hand-in** if no file has changed since.
 _Avoid_: gate, test (a test is one kind of check)
 
 **Check slot**:
@@ -216,11 +216,11 @@ What a stage agent session may hand in, and the private MCP link it hands in thr
 _Avoid_: token (that's only its link's secret), permission
 
 **Hand-in**:
-How a stage agent gives Ratchet its result: it calls the tool for its **Stage kind** (`spec`: `submit_spec`, `report`: `submit_report`, `build`: `submit_build`, `review`: `submit_verdict`), and Ratchet checks it against a schema. `merge` has no agent and no tool. Research and design are `report`s. Ratchet never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
+How a stage agent gives Orbit its result: it calls the tool for its **Stage kind** (`spec`: `submit_spec`, `report`: `submit_report`, `build`: `submit_build`, `review`: `submit_verdict`), and Orbit checks it against a schema. `merge` has no agent and no tool. Research and design are `report`s. Orbit never reads an agent's reply as a result. An agent that can't go on calls `report_blocked`, which makes the **Task** **Blocked**.
 _Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
 
 **Dock**:
-The open **Message** pinned above the key row in a **Task**'s thread, with its evidence under it: a bar in the ask's colour, the ask and who sent it, then one row per piece of evidence. History scrolls above it and it never scrolls. Ratchet's code builds it from the task record, never from an agent's words.
+The open **Message** pinned above the key row in a **Task**'s thread, with its evidence under it: a bar in the ask's colour, the ask and who sent it, then one row per piece of evidence. History scrolls above it and it never scrolls. Orbit's code builds it from the task record, never from an agent's words.
 _Avoid_: footer, banner, pinned message
 
 **Live line**:
@@ -236,7 +236,7 @@ A **Move** that returns a stopped **Task**, at any stage after spec (merge inclu
 _Avoid_: reject (that's the **User**'s answer), retry
 
 **Drop**:
-Ending a **Task** without merging it. Ratchet closes its open PR and deletes its remote branch. The local branch stays.
+Ending a **Task** without merging it. Orbit closes its open PR and deletes its remote branch. The local branch stays.
 _Avoid_: cancel, abandon
 
 **Blocked**:
@@ -276,7 +276,7 @@ The screen that shows the open task's **Thread** beside the **Rail**, which list
 _Avoid_: Inbox, queue, to-do list
 
 **Message**:
-An item in a **Thread** that needs the **User**, such as a review, a **Spec** to approve or a request for a **Release**. **Workers**, **Reviewers** and Ratchet send them.
+An item in a **Thread** that needs the **User**, such as a review, a **Spec** to approve or a request for a **Release**. **Workers**, **Reviewers** and Orbit send them.
 _Avoid_: notification, alert
 
 **Answer**:
@@ -300,7 +300,7 @@ Line 2 of the open **Thread**'s header: all five **Stages** in order, each with 
 _Avoid_: progress bar, breadcrumb
 
 **Stage section**:
-The part of a **Thread** for one **Move**, under a heading: the stage name in its colour, the time, then the build step, the reviewer count, the round and, on the latest heading of a stage, its tokens, ruled to the edge. What happened in that stage is indented under it. The chat has sections too, one per turn: `YOU`, `ORCHESTRATOR` and `RATCHET`.
+The part of a **Thread** for one **Move**, under a heading: the stage name in its colour, the time, then the build step, the reviewer count, the round and, on the latest heading of a stage, its tokens, ruled to the edge. What happened in that stage is indented under it. The chat has sections too, one per turn: `YOU`, `ORCHESTRATOR` and `ORBIT`.
 _Avoid_: stage line, divider, separator
 
 **Track**:
@@ -314,5 +314,5 @@ _Avoid_: status line, divider
 ## Headless
 
 **Headless run**:
-Ratchet with no **TUI**: `ratchet serve` runs it, and `ratchet say`, `status`, `decide`, `wait` and the rest drive it from a shell. It exists so an agent can test Ratchet end to end.
+Orbit with no **TUI**: `orbit serve` runs it, and `orbit say`, `status`, `decide`, `wait` and the rest drive it from a shell. It exists so an agent can test Orbit end to end.
 _Avoid_: daemon, server mode

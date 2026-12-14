@@ -33,7 +33,7 @@ export const autonomyTable: Record<Autonomy, Level> = {
   },
   "hands-off": {
     advance: { spec: "delegate", report: "auto", build: "auto", review: "auto" },
-    merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".ratchet/**"], maxLines: 400, maxFiles: 15, perRun: 10 },
+    merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, perRun: 10 },
     foundIssues: "task",
     reviewNits: "roadmap",
     alsoEditable: ["test/**", "README.md"],
@@ -44,7 +44,7 @@ export const isAutonomy = (raw: unknown): raw is Autonomy => autonomyLevels.incl
 
 /**
  * The level from the two config files, the personal one winning. Unset in both, balanced. A bad value counts as balanced
- * here: checkConfig reports it, and Ratchet refuses to launch.
+ * here: checkConfig reports it, and Orbit refuses to launch.
  */
 export function autonomyOf(team: { autonomy?: unknown }, mine: { autonomy?: unknown }): Autonomy {
   const raw = mine.autonomy ?? team.autonomy;

@@ -6,12 +6,12 @@ export type StartAwake = (cmd: string[]) => { kill(): void };
 
 const spawn: StartAwake = (cmd) => {
   const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  // It must never be what keeps Ratchet running.
+  // It must never be what keeps Orbit running.
   p.unref();
   return p;
 };
 
-/** Whether Ratchet can keep this machine awake: macOS with caffeinate. */
+/** Whether Orbit can keep this machine awake: macOS with caffeinate. */
 export const canKeepAwake = (platform: string = process.platform, which: (cmd: string) => string | null = Bun.which) =>
   platform === "darwin" && !!which("caffeinate");
 
@@ -33,7 +33,7 @@ export function createAwake(opts: { on: boolean; supported?: boolean; start?: St
       if (!tasks.some((t) => t.status === "working")) return release();
       if (held) return;
       try {
-        // -w ends it with this process, so a killed Ratchet leaves nothing behind.
+        // -w ends it with this process, so a killed Orbit leaves nothing behind.
         held = (opts.start ?? spawn)(["caffeinate", "-is", "-w", String(process.pid)]);
         log("engine", "awake_held");
       } catch (e) {

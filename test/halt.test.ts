@@ -6,10 +6,10 @@ import { haltCommand } from "../src/commands/halt.ts";
 import { halt, haltFile, haltRefusal, lift, loadHalt } from "../src/halt/state.ts";
 
 const dirs: string[] = [];
-const repo = async () => { const d = await mkdtemp(join(tmpdir(), "ratchet-halt-")); dirs.push(d); return d; };
+const repo = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-halt-")); dirs.push(d); return d; };
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
 
-test("nothing is halted until ratchet halt writes halt.json", async () => {
+test("nothing is halted until orbit halt writes halt.json", async () => {
   const dir = await repo();
   expect(loadHalt(dir)).toBeUndefined();
   expect(haltRefusal(dir)).toBeUndefined();
@@ -33,9 +33,9 @@ test("a halt file that can't be read still halts", async () => {
   expect(haltRefusal(dir)).toContain("an unknown time");
 });
 
-test("ratchet halt and ratchet halt --lift print what happened", async () => {
+test("orbit halt and orbit halt --lift print what happened", async () => {
   const dir = await repo();
-  expect(haltCommand(dir, []).join("\n")).toContain("Halted Ratchet");
+  expect(haltCommand(dir, []).join("\n")).toContain("Halted Orbit");
   expect(haltCommand(dir, []).join("\n")).toContain("already halted");
   expect(haltCommand(dir, ["--lift"]).join("\n")).toContain("Lifted the halt");
   expect(haltCommand(dir, ["--lift"]).join("\n")).toContain("nothing to lift");

@@ -40,7 +40,7 @@ const delegatedSpecRule = `The user talks to the spec agent about a spec still w
   - Call \`approve_spec\` (task id and a one-line reason) when the spec is routine. It moves on as the user's approval does.
   - Call \`revise_spec\` (task id, a note and a reason) to send it back to the spec agent, when it can be made routine with a change.
   - End your turn with neither, and say why in one line, when it isn't routine. The spec goes to the user.
-  A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Ratchet refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
+  A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Orbit refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
 
 const foundIssuesRule: Record<FoundIssues, string> = {
   ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task, and say what the issue is in the question. Do neither until they answer.",
@@ -54,12 +54,12 @@ const reviewNitsRule: Record<ReviewNits, string> = {
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
-/** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Ratchet's own repo. */
+/** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Orbit's own repo. */
 async function fitRepo(text: string, cwd: string, shared: string[]) {
-  // Ratchet's own repo is the one whose package.json is named ratchet.
-  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "ratchet", () => false);
-  const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Ratchet sorts out their merge conflicts.` : "";
-  return text.replace("{{shared}}", () => docs).replace(/^\{\{ratchet-repo\}\}(.*\n)/m, own ? "$1" : "");
+  // Orbit's own repo is the one whose package.json is named orbit.
+  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "orbit", () => false);
+  const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Orbit sorts out their merge conflicts.` : "";
+  return text.replace("{{shared}}", () => docs).replace(/^\{\{orbit-repo\}\}(.*\n)/m, own ? "$1" : "");
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -119,7 +119,7 @@ type News = { text: string; task?: string; hold?: string; stopped?: string };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
 type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string } };
 
-const queueFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-queue.json");
+const queueFile = (repo: string) => join(repo, ".orbit/state/orchestrator-queue.json");
 
 function readQueue(repo: string): Saved {
   try {
@@ -132,10 +132,10 @@ function readQueue(repo: string): Saved {
 }
 
 /** The chat, and the supervisor session of the orchestrator it was with. */
-const chatFile = (repo: string) => join(repo, ".ratchet/state/chat.json");
+const chatFile = (repo: string) => join(repo, ".orbit/state/chat.json");
 
 /** The agent's own ID for the orchestrator's session, and which agent it is. It survives a full restart, so the session can be resumed. */
-const sessionFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-session.json");
+const sessionFile = (repo: string) => join(repo, ".orbit/state/orchestrator-session.json");
 
 function readSessionId(repo: string): { sessionId: string; agent?: string } | undefined {
   try {
@@ -146,8 +146,8 @@ function readSessionId(repo: string): { sessionId: string; agent?: string } | un
   }
 }
 
-/** What /model picked, for this run of Ratchet. A reload reads it back. A fresh start removes it, so workflow.yaml's settings apply again. */
-const pickFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-pick.json");
+/** What /model picked, for this run of Orbit. A reload reads it back. A fresh start removes it, so workflow.yaml's settings apply again. */
+const pickFile = (repo: string) => join(repo, ".orbit/state/orchestrator-pick.json");
 
 function readPick(repo: string): { agent?: string; model?: string; effort?: string } | undefined {
   try { return JSON.parse(readFileSync(pickFile(repo), "utf8")); }
@@ -165,7 +165,7 @@ function readChat(repo: string, session: string, acp = false): SavedChat | undef
 }
 
 /** Every orchestrator session's chat, one file each, named by the agent's session ID. What /resume lists and brings back. */
-const chatsDir = (repo: string) => join(repo, ".ratchet/state/orchestrator-chats");
+const chatsDir = (repo: string) => join(repo, ".orbit/state/orchestrator-chats");
 type PastChat = SavedChat & { acp: string; agent: string; at: number; first: string };
 
 function readPastChats(repo: string, agent: string): PastChat[] {
@@ -206,9 +206,9 @@ function writeState(file: string, value: unknown) {
 }
 
 /** The supervisor session of the orchestrator, and the fingerprint of the prompt and tools it started with. */
-const fingerprintFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-fingerprint.json");
+const fingerprintFile = (repo: string) => join(repo, ".orbit/state/orchestrator-fingerprint.json");
 
-/** A hash of the orchestrator's prompt and its Ratchet tools, as tools/list returns them. */
+/** A hash of the orchestrator's prompt and its Orbit tools, as tools/list returns them. */
 export const fingerprint = (instructions: string, tools: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify([instructions, tools])).digest("hex");
 
 /** The fingerprint this session started with. Nothing when none was saved for it. */
@@ -230,21 +230,21 @@ const restartNotice = (files: string[]) =>
 const MCP_USAGE = "Usage: /mcp add <name> <url>, /mcp add <name> <command> [args...], or /mcp agent on|off. /mcp lists them.";
 
 /**
- * Everything Ratchet does that isn't drawing: config, log, model, engine, MCP server, halt watcher and the
- * orchestrator. The TUI draws it, and `ratchet serve` lets an agent drive it with no screen.
+ * Everything Orbit does that isn't drawing: config, log, model, engine, MCP server, halt watcher and the
+ * orchestrator. The TUI draws it, and `orbit serve` lets an agent drive it with no screen.
  */
 export async function startRuntime(opts: {
   cwd: string;
   demo: boolean;
-  /** With demo: load the worst case (`ratchet --demo heavy`) instead of the sample tasks. */
+  /** With demo: load the worst case (`orbit --demo heavy`) instead of the sample tasks. */
   heavy?: boolean;
-  /** With demo: open in a header state that stops work (`ratchet --demo halted`). */
+  /** With demo: open in a header state that stops work (`orbit --demo halted`). */
   state?: DemoState;
   /** Replaces the agent processes. Tests pass fakes. `start` runs workers, reviewers and spec agents, `orchestrator` the orchestrator. */
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
   /** Where the personal config lives. Tests pass a temp directory. */
   home?: string;
-  /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Ratchet. */
+  /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Orbit. */
   /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
   probe?: (agent: AgentKind) => Promise<Probed>;
   supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> & Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
@@ -318,7 +318,7 @@ export async function startRuntime(opts: {
   // Why the orchestrator didn't start, repeated on each message you send after.
   let startError: string | undefined;
   let orchestratorTurn = "";
-  // True while a turn is running. Every turn is Ratchet's: your messages, thread replies, and wake-ups when a task stops.
+  // True while a turn is running. Every turn is Orbit's: your messages, thread replies, and wake-ups when a task stops.
   let inTurn = false;
   // The task whose thread the running turn answers in. Undefined for a turn about the chat.
   let routed: string | undefined;
@@ -328,7 +328,7 @@ export async function startRuntime(opts: {
   let pending = 0;
   // One orchestrator turn at a time: your messages and wake-ups queue behind each other. Each resolves to what the orchestrator said.
   let queue: Promise<string> = Promise.resolve("");
-  // Set by reload(): no new orchestrator turn starts, so the new Ratchet's orchestrator hears the news instead.
+  // Set by reload(): no new orchestrator turn starts, so the new Orbit's orchestrator hears the news instead.
   let reloading = false;
   // Every unit of work in flight, the orchestrator's turns included, so a reload without a supervisor waits for them.
   const inFlight = new Reload();
@@ -442,7 +442,7 @@ export async function startRuntime(opts: {
           save();
           // The news is gone with the turn, so a spec it held goes to the user.
           void handBack(news);
-          if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Ratchet.`, "bad");
+          if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Orbit.`, "bad");
           setBusy(false);
           return "";
         }
@@ -462,11 +462,11 @@ export async function startRuntime(opts: {
         leave();
         running = { thread };
         save();
-        const header = news.length ? `[Ratchet updates]\n${lines.join("\n")}\n\n` : "";
+        const header = news.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
-        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Ratchet's own note about it is already in front of them, so don't repeat it."), images, { command })
+        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
           // A slash command may run no model, so it has no tokens to report.
           .then(() => (metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run")), warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
@@ -493,7 +493,7 @@ export async function startRuntime(opts: {
   if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
   for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
   const noImages = () => note(`The orchestrator (${agentName(settings.orchestrator)}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
-  // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
+  // Every agent but the orchestrator gets Orbit's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   /** Starts a stage agent in the supervisor, with the meta that lets the next runtime take it over. */
   const startHeld: StartAgent | undefined = supervisor && (async (o: StageSessionOptions) => {
@@ -503,7 +503,7 @@ export async function startRuntime(opts: {
     return { ...session, setMeta };
   });
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
-  const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "ratchet") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "ratchet", url: knowledgeUrl }] : [])] });
+  const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
@@ -528,14 +528,14 @@ export async function startRuntime(opts: {
   engine.autonomy = () => {
     try {
       const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-      return autonomyOf(read(join(opts.cwd, ".ratchet/config.json")), read(join(home, ".config/ratchet/config.json")));
+      return autonomyOf(read(join(opts.cwd, ".orbit/config.json")), read(join(home, ".config/orbit/config.json")));
     } catch { return "balanced"; }
   };
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
-  // MCP calls the supervisor delivered and Ratchet hasn't answered yet.
+  // MCP calls the supervisor delivered and Orbit hasn't answered yet.
   const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
   const hosted = () => {
@@ -558,7 +558,7 @@ export async function startRuntime(opts: {
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
   if (reloaded) log("engine", "reloaded");
   if (!opts.demo && !host) void engine.resume();
-  // ratchet halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
+  // orbit halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
   model.setOutOfDate(!!restart);
@@ -567,7 +567,7 @@ export async function startRuntime(opts: {
   // The header shows the run's tokens against its budget.
   const showUsage = () => { if (!opts.demo) void engine.usage().then((u) => model.setRun(u.tokens, u.budget)).catch(() => {}); };
   showUsage();
-  // ratchet budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
+  // orbit budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
   let baseline = store.baseline();
   // Says when the running code or local main is behind origin. Runs in the background, so start-up isn't held up.
   const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => note(text) });
@@ -584,7 +584,7 @@ export async function startRuntime(opts: {
     halted = now;
     model.setHalted(now);
     log("tui", now ? "halted" : "halt_lifted");
-    if (now) { engine.halt(); note("Halted by ratchet halt: agents stopped, nothing starts or merges. Run ratchet halt --lift to carry on."); }
+    if (now) { engine.halt(); note("Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on."); }
     else void engine.lifted();
   }), 2000);
 
@@ -620,7 +620,7 @@ export async function startRuntime(opts: {
     }
     else if (e.kind === "usage") {
       if (opts.demo) return;
-      // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and ratchet summary.
+      // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and orbit summary.
       model.setTokens(e.used);
       if (!(e.size > 0)) return;
       sized = true;
@@ -630,9 +630,9 @@ export async function startRuntime(opts: {
       chunks.flush();
       setBusy(false);
       // Fails closed: no size, no context part on the rule, and the chat says why.
-      if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; note(`${settings.orchestrator.agent} doesn't report its context size, so Ratchet can't show how full it is.`); }
+      if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; note(`${settings.orchestrator.agent} doesn't report its context size, so Orbit can't show how full it is.`); }
     }
-    else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Ratchet's
+    else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Orbit's
     else if (e.kind === "error") { chunks.flush(); if (!shown) note("Orchestrator error: " + e.message, "bad"); setBusy(false); }
     // The client acks what it delivers, so what arrives after the last save is saved at once.
     if (stopped && reloading) saveChat();
@@ -651,9 +651,9 @@ export async function startRuntime(opts: {
     access: "read-only",
     owned: [],
     guardRole: "orchestrator",
-    // Your hooks still load, but without the terminal's identity, so none can rename or act on Ratchet's tab.
+    // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
     headless: true,
-    mcp: mcp ? [{ name: "ratchet", url: mcp.url }, ...servers] : [],
+    mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...servers] : [],
     agentMcp,
     onEvent,
   }).then(async (s) => {
@@ -696,7 +696,7 @@ export async function startRuntime(opts: {
     orchestrator = supervisor!.attach(session, onEvent, (ended, error) => { if (ended === live) { warnLimit(error); rejoined.resolve(); } });
     log("engine", "orchestrator_rejoined", { session, turn: live });
     try {
-      // The answer comes after everything the supervisor kept, so a turn that ended while Ratchet was down has all arrived.
+      // The answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has all arrived.
       await supervisor!.setMeta(session, meta);
       chatSession = session;
       saveChat();
@@ -738,7 +738,7 @@ export async function startRuntime(opts: {
     },
   });
   if (host) {
-    // Its answer comes after everything the supervisor kept, so a turn that ended while Ratchet was down has arrived.
+    // Its answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has arrived.
     await opened;
     await engine.resume(host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession));
     host.ready();
@@ -753,8 +753,8 @@ export async function startRuntime(opts: {
   /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
   const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
     // Refused before it's recorded, so the question stays open.
-    if (reloading && !supervisor) { note("Ratchet is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
-    if (restarting) { note("Ratchet is restarting, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (reloading && !supervisor) { note("Orbit is reloading, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
+    if (restarting) { note("Orbit is restarting, so the orchestrator didn't get that. Answer again once it's back."); return ""; }
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return ""; }
     chunks.flush();
     const about = model.answerPlan(text)!;
@@ -770,8 +770,8 @@ export async function startRuntime(opts: {
     // While a plan question is open, your message answers it. An agent command runs as usual.
     if (model.state.plan && !command) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
-    if (reloading && !supervisor) { note("Ratchet is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
-    if (restarting) { note("Ratchet is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    if (reloading && !supervisor) { note("Orbit is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
+    if (restarting) { note("Orbit is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
     chunks.flush();
@@ -785,7 +785,7 @@ export async function startRuntime(opts: {
   /** The autonomy level now, from the config files, so a change takes effect on the next reply. */
   const autonomyNow = (): Autonomy => {
     const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-    return autonomyOf(read(join(opts.cwd, ".ratchet/config.json")), read(join(home, ".config/ratchet/config.json")));
+    return autonomyOf(read(join(opts.cwd, ".orbit/config.json")), read(join(home, ".config/orbit/config.json")));
   };
   /** Whether the orchestrator has a question open on the task, which a reply answers. */
   const openQuestion = (taskId: string) => { const m = model.waiting().filter((x) => x.taskId === taskId).at(-1); return !!m && isQuestion(m); };
@@ -807,7 +807,7 @@ export async function startRuntime(opts: {
       if (sent === false) note(`${taskId}'s spec is no longer waiting, so the spec agent didn't get your reply.`);
       return { to: "spec agent", sent: sent === true, text: "" };
     }
-    // At hands-on you can talk to a worker (ADR 0024): a reply on a build stage goes to it, unless the orchestrator's question is open. Ratchet's code sends it, so the orchestrator hears of it only in its next updates.
+    // At hands-on you can talk to a worker (ADR 0024): a reply on a build stage goes to it, unless the orchestrator's question is open. Orbit's code sends it, so the orchestrator hears of it only in its next updates.
     if (!images?.length && (await toWorker(taskId))) {
       const about = record();
       log("tui", "thread_route", { to: "worker", message: about?.id }, taskId);
@@ -843,7 +843,7 @@ export async function startRuntime(opts: {
   const newCommand = () => {
     const refuse = (why: string) => note(why, "bad");
     if (opts.demo) return refuse("The demo can't start a new conversation.");
-    if (reloading) return refuse("Ratchet is reloading. Run /new once it's back.");
+    if (reloading) return refuse("Orbit is reloading. Run /new once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
     leaveChat();
@@ -865,7 +865,7 @@ export async function startRuntime(opts: {
   const cantRun = (kind: AgentKind): string | undefined => {
     const a = AGENTS[kind] as { label: string; guard: string; protocol?: number };
     if (a.guard === "none") return `${a.label} can't be kept in bounds, so it can't run the orchestrator.`;
-    if (a.protocol === 1) return `${a.label} speaks ACP v1, which Ratchet can't run yet.`;
+    if (a.protocol === 1) return `${a.label} speaks ACP v1, which Orbit can't run yet.`;
     if (agentMcp && !keepsAgentMcp(kind)) return `${a.label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
   };
 
@@ -873,7 +873,7 @@ export async function startRuntime(opts: {
   /** /model and /agents: open the picker on its models or its agents. The running agent's list comes from its live session, every other agent's from a probe. */
   const openPicker = (view: "models" | "agents", name: string) => {
     const refuse = (why: string) => note(why, "bad");
-    if (reloading) return refuse(`Ratchet is reloading. Run /${name} once it's back.`);
+    if (reloading) return refuse(`Orbit is reloading. Run /${name} once it's back.`);
     if (!opts.demo && !isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
     const run = ++pickerRun;
     const now = orchestratorNow();
@@ -893,11 +893,11 @@ export async function startRuntime(opts: {
   const modelCommand = () => openPicker("models", "model");
   const agentsCommand = () => openPicker("agents", "agents");
 
-  /** Enter in the /model picker: changes the orchestrator for this run of Ratchet, and writes no config. */
+  /** Enter in the /model picker: changes the orchestrator for this run of Orbit, and writes no config. */
   const pickModel = async (pick: ModelPick) => {
     const refuse = (why: string) => note(why, "bad");
     if (opts.demo) return refuse("The demo can't change the orchestrator's model.");
-    if (reloading) return refuse("Ratchet is reloading. Run /model once it's back.");
+    if (reloading) return refuse("Orbit is reloading. Run /model once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
     const now = orchestratorNow();
     const sameAgent = pick.agent === now.agent;
@@ -943,7 +943,7 @@ export async function startRuntime(opts: {
   /** Why a switch can't happen now, as a notice, or undefined when it can. */
   const resumeRefusal = () => {
     if (opts.demo) return "The demo can't resume a conversation.";
-    if (reloading) return "Ratchet is reloading. Run /resume once it's back.";
+    if (reloading) return "Orbit is reloading. Run /resume once it's back.";
     if (!isIdle()) return "The orchestrator is busy, so it keeps this conversation. Try again when it's idle.";
   };
 
@@ -977,7 +977,7 @@ export async function startRuntime(opts: {
     if ((value !== "on" && value !== "off") || extra !== undefined) return refuse(MCP_USAGE);
     const on = value === "on";
     if (opts.demo) return refuse("The demo can't change MCP servers.");
-    if (reloading) return refuse("Ratchet is reloading. Change it once it's back.");
+    if (reloading) return refuse("Orbit is reloading. Change it once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so the setting wasn't changed. Try again when it's idle.");
     if (on === agentMcp) return note(`The agent's own MCP servers are already ${value}.`);
     // Saved, it would stop the orchestrator starting, now and on every later launch.
@@ -1006,11 +1006,11 @@ export async function startRuntime(opts: {
       return;
     }
     if (verb !== "add" || !serverName || !target) return refuse(MCP_USAGE);
-    if (serverName.toLowerCase() === "ratchet") return refuse(`The name "${serverName}" is Ratchet's own server. Pick another.`);
+    if (serverName.toLowerCase() === "orbit") return refuse(`The name "${serverName}" is Orbit's own server. Pick another.`);
     const isUrl = /^https?:\/\//i.test(target);
     if (isUrl && rest.length) return refuse(MCP_USAGE);
     if (opts.demo) return refuse("The demo can't add MCP servers.");
-    if (reloading) return refuse("Ratchet is reloading. Add the server once it's back.");
+    if (reloading) return refuse("Orbit is reloading. Add the server once it's back.");
     if (!isIdle()) return refuse(`The orchestrator is busy, so ${serverName} wasn't added. Try again when it's idle.`);
     // A command that isn't there would stop the orchestrator starting, now and on every later launch.
     if (!isUrl && !findCommand(target, opts.cwd)) return refuse(`There's no command "${target}", so ${serverName} wasn't added.`);
@@ -1038,12 +1038,12 @@ export async function startRuntime(opts: {
     reloaded,
     /** The notice to restart in full, while the supervisor runs files that have since changed. */
     restartNotice: restart,
-    /** What the latest check found: the running Ratchet or local main behind origin. */
+    /** What the latest check found: the running Orbit or local main behind origin. */
     behind: () => behind?.latest() ?? {},
-    /** Sets what runs when a merge changes Ratchet's own source: the same path as /reload. */
+    /** Sets what runs when a merge changes Orbit's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
-    /** Switches a task at spec to another lifecycle, for the s key and for `ratchet lifecycle` alike. Throws with why when it can't. */
+    /** Switches a task at spec to another lifecycle, for the s key and for `orbit lifecycle` alike. Throws with why when it can't. */
     async switchLifecycle(taskId: string, name: string) {
       if (opts.demo) throw new Error("The demo can't switch a lifecycle.");
       return engine.switchLifecycle(taskId, name);
@@ -1057,7 +1057,7 @@ export async function startRuntime(opts: {
     /** Resolves when the orchestrator session has started, or failed to. */
     get ready() { return ready; },
     /**
-     * Answers a waiting message, for the a, r and e keys and for `ratchet decide` alike: the thread and the chat record it,
+     * Answers a waiting message, for the a, r and e keys and for `orbit decide` alike: the thread and the chat record it,
      * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
      * Returns the message, or undefined when nothing by that ID is waiting.
      */
@@ -1068,7 +1068,7 @@ export async function startRuntime(opts: {
       return msg;
     },
     /**
-     * Replies in a task's thread, for typing in it and for `ratchet reply` alike: the thread records it, then it goes
+     * Replies in a task's thread, for typing in it and for `orbit reply` alike: the thread records it, then it goes
      * on to the spec agent or the orchestrator. A waiting message stays waiting. The recording happens before the first await.
      */
     /** Whether a reply in the task's thread goes to its worker, which takes it at once. Ask before userReply: recording the reply closes an open question. */
@@ -1077,9 +1077,9 @@ export async function startRuntime(opts: {
       return reply(taskId, text, () => recordReply(model, taskId, text), images);
     },
     /**
-     * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Ratchet
-     * and starts it again. With a supervisor agents keep running there, so no turn is waited for: only Ratchet's own work
-     * in hand. Without one they stop with Ratchet, so their turns finish first.
+     * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Orbit
+     * and starts it again. With a supervisor agents keep running there, so no turn is waited for: only Orbit's own work
+     * in hand. Without one they stop with Orbit, so their turns finish first.
      */
     async reload() {
       if (reloading) return;
@@ -1121,11 +1121,11 @@ export async function startRuntime(opts: {
      * Asks for a restart in full. From now on no task, session or prompt starts, and running turns finish. Resolves
      * `done` to true once every turn has ended, tasks are parked and the chat has said so: the caller exits with
      * RESTART_EXIT. It resolves to false if cancelRestart() ended the wait. Returns "already" while one waits, and
-     * `refused` when Ratchet is reloading.
+     * `refused` when Orbit is reloading.
      */
     restart(): { already: true } | { refused: string } | { waitingFor: number; done: Promise<boolean> } {
       if (restarting) return { already: true };
-      if (reloading) return { refused: "Ratchet is reloading." };
+      if (reloading) return { refused: "Orbit is reloading." };
       const wait: Restart = { gate: Promise.withResolvers(), cancel: Promise.withResolvers(), cancelled: false, committed: false };
       restarting = wait;
       log("engine", "restart_requested");
@@ -1148,7 +1148,7 @@ export async function startRuntime(opts: {
     /** Ends a restart's wait: work carries on as before it. Says so when none waits. Returns whether one was cancelled. */
     cancelRestart(): boolean {
       const wait = restarting;
-      if (!wait || wait.committed) { note(wait ? "Ratchet is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
+      if (!wait || wait.committed) { note(wait ? "Orbit is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
       restarting = undefined;
       wait.cancelled = true;
       wait.cancel.resolve();
@@ -1158,7 +1158,7 @@ export async function startRuntime(opts: {
       void engine.undrain().catch((e) => logError("engine", "undrain", e));
       return true;
     },
-    /** Ratchet owns shutdown: stops every agent and the MCP server. The caller exits the process. */
+    /** Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
       stopped = true;
       // Whatever came since reload(), such as the turn's own text, goes to disk before this process exits.

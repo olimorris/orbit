@@ -3,7 +3,7 @@ import { basename, relative, resolve } from "node:path";
 import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
 
 /**
- * Which commands an agent session may run in Bash. Only Ratchet's own code merges, pushes, pulls, commits and approves,
+ * Which commands an agent session may run in Bash. Only Orbit's own code merges, pushes, pulls, commits and approves,
  * so no session may, and the orchestrator can only read the repo. This is a best-effort scan of the command line, with
  * the quotes understood: a commit message or a report that only mentions `git push` still runs. A script file or an
  * alias that pushes isn't seen.
@@ -67,7 +67,7 @@ const NEVER_PR = new Set(["merge", "review", "ready", "close", "reopen", "create
 const READ_GH = new Set(["pr view", "pr list", "pr diff", "pr checks", "pr status", "issue view", "issue list", "issue status", "repo view", "run list", "run view", "auth status", "--version", "help"]);
 const WRITERS = new Set(["rm", "rmdir", "mv", "cp", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "ln", "install", "dd", "unlink", "rsync", "patch"]);
 
-const WHY = "Only Ratchet's own code merges, pushes, pulls, commits and approves PRs. Don't run it another way. If the user wants it done by hand, they run it themselves.";
+const WHY = "Only Orbit's own code merges, pushes, pulls, commits and approves PRs. Don't run it another way. If the user wants it done by hand, they run it themselves.";
 
 const writesApi = (args: string[]) => args.some((a, i) => /^(-X|--method)$/.test(a) && !/^get$/i.test(args[i + 1] ?? "") || /^(-f|-F|--field|--raw-field|--input)$/.test(a) || /^--(method|field|raw-field|input)=/.test(a) && !/^--method=get$/i.test(a))
   || args.some((a) => /\/(merge|reviews?)(\/|\?|$)/.test(a));

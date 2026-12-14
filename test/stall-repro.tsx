@@ -13,7 +13,7 @@ import { createModel } from "../src/tui/model.ts";
 import { flushLog, initLog, stopLog, timed, watchStalls } from "../src/log.ts";
 
 const seconds = Number(process.argv[2] ?? 8);
-const dir = mkdtempSync(join(tmpdir(), "ratchet-stall-"));
+const dir = mkdtempSync(join(tmpdir(), "orbit-stall-"));
 const file = join(dir, "log.jsonl");
 const model = createModel({ quiet: false });
 loadHeavyDemo(model);

@@ -13,9 +13,9 @@ const temp = () => mkdtemp("/tmp/ra-");
 async function load(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);
-  if (files.workflow) await Bun.write(join(repo, ".ratchet/workflow.yaml"), files.workflow);
-  if (files.team) await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify(files.team));
-  if (files.mine) await Bun.write(join(home, ".config/ratchet/config.json"), JSON.stringify(files.mine));
+  if (files.workflow) await Bun.write(join(repo, ".orbit/workflow.yaml"), files.workflow);
+  if (files.team) await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify(files.team));
+  if (files.mine) await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify(files.mine));
   const workflow = await loadWorkflow(repo, home);
   const { orchestrator } = await loadSettings(repo, home);
   return { repo, home, workflow, orchestrator, advances: workflow.lifecycle.flatMap((s): string[][] => (s.kind === "merge" ? [] : [[s.kind, s.advance]])) };
@@ -24,7 +24,7 @@ async function load(files: { workflow?: string; team?: object; mine?: object } =
 const steps = "stages:\n  build:\n    research: {}\n    design: {}\n";
 const written = "lifecycle:\n  - kind: spec\n  - kind: report\n    name: research\n  - kind: report\n    name: design\n  - kind: build\n  - kind: review\n  - kind: merge\n";
 const all = (spec: string, rest: string) => [["spec", spec], ["report", rest], ["report", rest], ["build", rest], ["review", "auto"]];
-const handsOff = { maxRisk: "low", protect: [".github/**", ".ratchet/**"], maxLines: 400, maxFiles: 15, perRun: 10, cooldown: 0, checkRetries: 1, withoutChecks: false } as const;
+const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, perRun: 10, cooldown: 0, checkRetries: 1, withoutChecks: false } as const;
 
 test("the level comes from the two config files, the personal one winning, and a bad value counts as balanced", () => {
   expect(autonomyOf({}, {})).toBe("balanced");
@@ -99,8 +99,8 @@ test("a bad merge value turns merging off at every level", async () => {
 test("a bad autonomy in either file stops launch, naming the file, and doctor fails it", async () => {
   const levels = "hands-on, balanced or hands-off";
   const cases = [
-    [{ team: { autonomy: "handsoff" } }, ".ratchet/config.json"],
-    [{ team: { autonomy: "hands-off" }, mine: { autonomy: "handson" } }, "~/.config/ratchet/config.json"],
+    [{ team: { autonomy: "handsoff" } }, ".orbit/config.json"],
+    [{ team: { autonomy: "hands-off" }, mine: { autonomy: "handson" } }, "~/.config/orbit/config.json"],
   ] as const;
   for (const [files, file] of cases) {
     const { repo, home } = await load(files);
@@ -121,9 +121,9 @@ test("delegate is allowed on the spec stage only", async () => {
   expect((await checkConfig(r.repo, r.home)).lifecycle).toEqual([]);
 });
 
-test("ratchet refuses to launch with a bad autonomy", async () => {
+test("orbit refuses to launch with a bad autonomy", async () => {
   const { repo, home } = await load({ team: { autonomy: "full" } });
-  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow('.ratchet/config.json: autonomy is "full"');
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow('.orbit/config.json: autonomy is "full"');
 });
 
 test("the level fills every named lifecycle too", async () => {

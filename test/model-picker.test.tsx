@@ -201,7 +201,7 @@ test("typing while the picker is open doesn't reach the input", async () => {
   expect(f).not.toContain("hello");
 });
 
-test("/model is Ratchet's own: it's in the menu once, and an agent's /model is dropped", () => {
+test("/model is Orbit's own: it's in the menu once, and an agent's /model is dropped", () => {
   const model = createModel();
   model.setCommands([{ name: "model", desc: "the agent's own" }, { name: "compact", desc: "squash" }]);
   expect(model.state.commands.map((c) => c.name)).toEqual(["compact"]);
@@ -210,7 +210,7 @@ test("/model is Ratchet's own: it's in the menu once, and an agent's /model is d
   expect(shown).toHaveLength(1);
   expect(shown[0]).toMatchObject({ name: "model", desc: "pick the orchestrator's model and effort" });
   expect(shown[0]!.agent).toBeUndefined();
-  // /agents is Ratchet's own too.
+  // /agents is Orbit's own too.
   model.setCommands([{ name: "agents", desc: "the agent's own" }]);
   expect(model.state.commands).toEqual([]);
   expect(slashMatches("/agents", model.state.commands)).toMatchObject([{ name: "agents", desc: "pick the orchestrator's agent" }]);

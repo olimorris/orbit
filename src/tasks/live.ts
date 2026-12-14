@@ -18,7 +18,7 @@ export type LiveSession = {
   meta: SessionMeta;
   /**
    * Takes the session over, sending its events to onEvent, replayed ones first. turn is the running turn, or one that
-   * ended while Ratchet was down: it resolves at the turn's end and rejects with its error.
+   * ended while Orbit was down: it resolves at the turn's end and rejects with its error.
    */
   attach(onEvent: (e: LiveEvent) => void): { session: StageSession; turn?: Promise<void> };
 };
@@ -31,9 +31,9 @@ export type RebaseFlow =
   | { then: "conflict"; onto: string; files: string[]; dirty: string[]; round: number }
   | { then: "rebaseCheck"; round: number };
 
-/** What Ratchet compares against after a worker's turn. */
+/** What Orbit compares against after a worker's turn. */
 export type TurnMarks = {
-  /** The turn is the one reminder after Ratchet put out-of-bounds edits back. */
+  /** The turn is the one reminder after Orbit put out-of-bounds edits back. */
   putBack?: boolean;
   /** A Codex worker's branch before the turn. */
   codex?: { head?: string; pushed?: string };
@@ -41,7 +41,7 @@ export type TurnMarks = {
   extra?: string[];
 };
 
-/** Which turn a worker is on, and what Ratchet compares against after it. A rebase's turn also says how its merge got there. */
+/** Which turn a worker is on, and what Orbit compares against after it. A rebase's turn also says how its merge got there. */
 export type WorkerFlow = ({ then: "build" } | { then: "review" } | (RebaseFlow & { merge: MergeFlow })) & TurnMarks;
 
 export type SpecFlow = { round: number; revised: boolean };
@@ -55,12 +55,12 @@ export type TurnRecord = {
   /** A read-only session's worktree before the turn. */
   before?: { dirty: string[]; head?: string };
   flow?: WorkerFlow | SpecFlow | StepFlow | ReviewFlow;
-  /** Set while the prompt hasn't been sent, since Ratchet was handing over. */
+  /** Set while the prompt hasn't been sent, since Orbit was handing over. */
   prompt?: string;
   images?: Image[];
   /** What the session handed in during the turn. */
   got?: Handoff;
-  /** The turn ended while Ratchet was handing over. */
+  /** The turn ended while Orbit was handing over. */
   ended?: { error?: string };
 };
 
@@ -68,14 +68,14 @@ export type SeatRecord = {
   agent?: AgentKind;
   /** The agent's own (ACP) ID for the seat's session. It survives a full restart, so the session can be resumed. Removed when the session closes for good. */
   sessionId?: string;
-  /** Set on a restart: a turn was running when Ratchet went down, so the resumed session is told to carry on. */
+  /** Set on a restart: a turn was running when Orbit went down, so the resumed session is told to carry on. */
   cutOff?: boolean; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
 
 /** A task's step.json: what the engine otherwise holds only in memory. Read only when taking live sessions over. */
 export type StepState = {
   /** The orchestrator's note for the worker's next turn. */
   note?: string;
-  /** The build stages that have escalated. true from an older Ratchet. */
+  /** The build stages that have escalated. true from an older Orbit. */
   escalated?: boolean | string[];
   /** The draft on the newest spec card. */
   draft?: string;

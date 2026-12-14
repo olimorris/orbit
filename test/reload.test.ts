@@ -15,7 +15,7 @@ function agentTurn() {
   return { run: () => promise, end: resolve, fail: reject };
 }
 
-test("drain waits for running turns and Ratchet's own work", async () => {
+test("drain waits for running turns and Orbit's own work", async () => {
   const r = new Reload();
   const a = agentTurn();
   const turn = r.turn(a.run);
@@ -40,7 +40,7 @@ test("drain leaves hooks to its caller", async () => {
   expect(await settled(r.idle("hook"))).toBe(false);
 });
 
-test("handOver waits for Ratchet's own work, not turns, and cuts the turn's wait loose", async () => {
+test("handOver waits for Orbit's own work, not turns, and cuts the turn's wait loose", async () => {
   const r = new Reload();
   const a = agentTurn();
   const turn = r.turn(a.run);
@@ -89,11 +89,11 @@ test("a turn that ends after close throws, so a partial reply isn't used", async
   expect(r.closing).toBe(true);
   expect(r.noTurns(true)).toBe(true);
   a.end();
-  await expect(turn).rejects.toThrow("Ratchet is closing");
+  await expect(turn).rejects.toThrow("Orbit is closing");
   const b = agentTurn();
   const failed = r.turn(b.run);
   b.fail(new Error("ACP connection closed"));
-  await expect(failed).rejects.toThrow("Ratchet is closing");
+  await expect(failed).rejects.toThrow("Orbit is closing");
 });
 
 test("work is released when it throws", async () => {

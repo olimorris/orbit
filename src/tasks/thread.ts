@@ -12,12 +12,12 @@ export type Actions = [string, string, string?];
 /** How a message was answered: a key, a written reply, or the orchestrator dealt with it. */
 export type Answer = { kind: "yes" | "no" | "reply" | "handled"; text: string };
 
-/** Something that needs you, in a task's thread. Workers, reviewers and Ratchet send them. */
+/** Something that needs you, in a task's thread. Workers, reviewers and Orbit send them. */
 export type Message = {
   id: string;
   taskId: string;
   stage: Stage;
-  /** Who it's from, like "Reviewers" or "Ratchet". */
+  /** Who it's from, like "Reviewers" or "Orbit". */
   from: string;
   title: string;
   summary: string;
@@ -30,11 +30,11 @@ export type Message = {
 /** A question from the orchestrator: no a and r, answered by a written reply. */
 export const isQuestion = (m: Pick<Message, "id">): boolean => m.id.split("-")[1] === "question";
 
-/** The orchestrator's open question about the plan, saved to .ratchet/state/plan-question.json until you answer it. */
+/** The orchestrator's open question about the plan, saved to .orbit/state/plan-question.json until you answer it. */
 export type PlanQuestion = { id: string; text: string; at: number };
 
 /**
- * One line of a task's record, saved to .ratchet/state/tasks/<id>/thread.jsonl. A message is saved when it arrives
+ * One line of a task's record, saved to .orbit/state/tasks/<id>/thread.jsonl. A message is saved when it arrives
  * and its answer when you give it, so the file reads in order and replays into the same thread.
  */
 export type ThreadEvent =
@@ -63,7 +63,7 @@ export function resultLabel(e: Extract<ThreadEvent, { kind: "result" }>): string
 
 /**
  * What has happened to a task, like "build → review, 1 review", and where it stands, like "waiting on you".
- * It reads only Ratchet's own state: the task record and the stages of its move events, never anything said.
+ * It reads only Orbit's own state: the task record and the stages of its move events, never anything said.
  */
 export function statusParts(task: Task, events: ThreadEvent[]): { happened: string; stands: string } {
   // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row counts once.

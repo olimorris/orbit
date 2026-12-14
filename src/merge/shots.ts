@@ -1,11 +1,11 @@
-// A task's screenshots in its PR: pushed to the ratchet/shots branch on origin, linked from the PR body.
+// A task's screenshots in its PR: pushed to the orbit/shots branch on origin, linked from the PR body.
 import { $ } from "bun";
 import { basename } from "node:path";
 import { log, logError } from "../log.ts";
 import { shotLabel, type Shot } from "../tasks/shots.ts";
 
 /** The branch the screenshots live on. No task branch or main ever holds an image. */
-export const SHOTS_BRANCH = "ratchet/shots";
+export const SHOTS_BRANCH = "orbit/shots";
 
 /** "owner/repo" from a GitHub remote URL, or undefined for any other remote. */
 export function githubSlug(url: string): string | undefined {
@@ -21,11 +21,11 @@ async function git(cwd: string, args: string[], env: Record<string, string> = {}
 const out = (r: { stdout: Buffer }) => r.stdout.toString().trim();
 
 /**
- * Commits the task's PNGs under <task id>/ on ratchet/shots and pushes it, with git plumbing: the worktree, the task
+ * Commits the task's PNGs under <task id>/ on orbit/shots and pushes it, with git plumbing: the worktree, the task
  * branch and main are untouched. Returns the new commit's sha, or why it failed.
  */
 export async function pushShots(cwd: string, taskId: string, shots: Shot[]): Promise<{ sha: string } | { error: string }> {
-  const who: Record<string, string> = (await git(cwd, ["config", "user.email"])).exitCode === 0 ? {} : { GIT_AUTHOR_NAME: "Ratchet", GIT_AUTHOR_EMAIL: "ratchet@localhost", GIT_COMMITTER_NAME: "Ratchet", GIT_COMMITTER_EMAIL: "ratchet@localhost" };
+  const who: Record<string, string> = (await git(cwd, ["config", "user.email"])).exitCode === 0 ? {} : { GIT_AUTHOR_NAME: "Orbit", GIT_AUTHOR_EMAIL: "orbit@localhost", GIT_COMMITTER_NAME: "Orbit", GIT_COMMITTER_EMAIL: "orbit@localhost" };
   for (let attempt = 0; attempt < 2; attempt++) {
     // The branch as origin has it, or nothing yet. FETCH_HEAD holds it, so no ref in the repo changes.
     const fetched = await git(cwd, ["fetch", "-q", "origin", `refs/heads/${SHOTS_BRANCH}`]);

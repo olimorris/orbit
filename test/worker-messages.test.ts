@@ -30,7 +30,7 @@ const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-wm-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-wm-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -138,7 +138,7 @@ test("a message on a task stopped at build runs a turn, and a turn that changes 
   expect(after.note).toBe(before.note);
   expect(after.rounds ?? 0).toBe(0);
   expect((await h.said(h.id)).filter((e) => e.from === "worker").map((e) => e.text)).toEqual(["Because of X."]);
-  // The runtime's hook puts it in the live thread too, or ratchet thread and the TUI show it only after a reload.
+  // The runtime's hook puts it in the live thread too, or orbit thread and the TUI show it only after a reload.
   expect(h.shown).toEqual(["Because of X."]);
 });
 
@@ -153,10 +153,10 @@ test("a message on a stopped task whose turn changes files gets the usual hand-i
   expect((await h.store.load(h.id))!.sentBack ?? 0).toBe(0);
 });
 
-test("a message saved but not sent when Ratchet reloads is delivered to a new worker with the task's usual prompt", async () => {
+test("a message saved but not sent when Orbit reloads is delivered to a new worker with the task's usual prompt", async () => {
   const first = await stopped(async () => {});
   first.engine.closeAll();
-  // Saved, and never sent: Ratchet went down in between.
+  // Saved, and never sent: Orbit went down in between.
   first.store.addWorkerMessage(first.id, "Use tabs");
   const seen: Seen = [];
   const h = harness(first.repo, fake(async (_text, o) => { o.onEvent({ kind: "text", text: "Noted." }); }, seen));

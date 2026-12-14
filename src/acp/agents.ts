@@ -1,5 +1,5 @@
 /**
- * Every agent Ratchet runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
+ * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
  * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, add an entry.
  */
 
@@ -9,7 +9,7 @@ export type Guard = "hook" | "sandbox" | "none";
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
   label: string;
-  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin in node_modules/.bin, run from Ratchet's folder. */
+  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin in node_modules/.bin, run from Orbit's folder. */
   command: string[];
   /** The npm package of the adapter. Pinned exactly in package.json, and doctor fails when the installed version isn't the pin. None: the command comes from PATH. */
   package?: string;
@@ -20,7 +20,7 @@ export type AgentSpec = {
   effortId: string;
   /** Whether the agent echoes a prompt's user message back, so a turn can be tied to its prompt. */
   echoesPrompt: boolean;
-  /** Whether it can keep its own MCP servers in a session Ratchet starts. */
+  /** Whether it can keep its own MCP servers in a session Orbit starts. */
   keepsMcp: boolean;
   /** Whether the adapter reads its system prompt, plugins and settings from the new-session request's _meta, as claude-agent-acp does. */
   meta?: boolean;
@@ -61,7 +61,7 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
 /** The names as a sentence list: "claude, codex or gemini". */
 export const agentList = () => `${agentNames.slice(0, -1).join(", ")} or ${agentNames.at(-1)}`;
 
-/** The command that starts an agent: a packaged adapter's bin installed beside Ratchet, so it runs whatever the cwd. */
+/** The command that starts an agent: a packaged adapter's bin installed beside Orbit, so it runs whatever the cwd. */
 export function agentCommand(kind: AgentKind): string[] {
   const { command, package: pkg } = AGENTS[kind] as AgentSpec;
   if (!pkg) return [...command];

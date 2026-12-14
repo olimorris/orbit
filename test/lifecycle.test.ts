@@ -23,7 +23,7 @@ const offline = async (): Promise<never> => { throw new Error("offline"); };
 const forge: Forge = { open: offline, view: offline, required: offline, merge: offline, close: offline };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(dir);
   return dir;
 }
@@ -59,7 +59,7 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}, loaded: 
     return {
       async prompt(text: string) {
         const p = { who, model: o.model, instructions: o.instructions ?? "", access: o.access, text };
-        const listed = await rpc(o.mcp!.find((s) => s.name === "ratchet")!.url!, "tools/list");
+        const listed = await rpc(o.mcp!.find((s) => s.name === "orbit")!.url!, "tools/list");
         tools.push(`${who}: ${listed.result.tools.map((t: { name: string }) => t.name).filter((n: string) => n.startsWith("submit_")).join()}`);
         if (who === "spec agent") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
         else {
@@ -283,12 +283,12 @@ const written = `lifecycle:
 
 test("a written lifecycle: runs one task from spec to the merge gate", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
   await $`git init -q --bare -b main`.cwd(origin).quiet();
   await githubOrigin(repo, origin);
   await $`git push -q origin main`.cwd(repo).quiet();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), written);
-  await $`git add .ratchet && git ${"commit"} -qm workflow && git push -q origin main`.cwd(repo).quiet();
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), written);
+  await $`git add .orbit && git ${"commit"} -qm workflow && git push -q origin main`.cwd(repo).quiet();
   const home = join(repo, "home");
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   const workflow = await loadWorkflow(repo, home);
@@ -333,8 +333,8 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
 
 test("lifecycles: loads each name's when and stages, and the default one fills the workflow", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), `defaultLifecycle: bugfix
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), `defaultLifecycle: bugfix
 lifecycles:
   feature:
     when: New behaviour.
@@ -365,7 +365,7 @@ lifecycles:
   expect(w.merge.maxRisk).toBe("low");
 
   // Without lifecycles:, neither field is there.
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "defaultLifecycle: bugfix\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "defaultLifecycle: bugfix\n");
   const plain = await loadWorkflow(repo, home);
   expect("lifecycles" in plain || "defaultLifecycle" in plain).toBe(false);
   expect(plain.lifecycle).toEqual(defaultWorkflow.lifecycle);
@@ -392,12 +392,12 @@ lifecycles:
 
 test("two lifecycles run end to end: a task with no name gets the default, and each merges on its own policy", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "ratchet-origin-"));
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
   await $`git init -q --bare -b main`.cwd(origin).quiet();
   await githubOrigin(repo, origin);
   await $`git ${"push"} -q origin main`.cwd(repo).quiet();
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), twoLifecycles);
-  await $`git add .ratchet && git ${"commit"} -qm workflow && git ${"push"} -q origin main`.cwd(repo).quiet();
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), twoLifecycles);
+  await $`git add .orbit && git ${"commit"} -qm workflow && git ${"push"} -q origin main`.cwd(repo).quiet();
   const home = join(repo, "home");
   expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const workflow = await loadWorkflow(repo, home);

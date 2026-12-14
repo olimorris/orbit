@@ -17,7 +17,7 @@ import { withStages } from "./fixtures/lifecycle.ts";
 setDefaultTimeout(60_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
-const tmp = () => mkdtemp(join(tmpdir(), "ratchet-br-"));
+const tmp = () => mkdtemp(join(tmpdir(), "orbit-br-"));
 const until = async (f: () => boolean | Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
@@ -106,7 +106,7 @@ for (const how of ["sent back", "retried"]) {
 /** A task blocked with work on README.md, which main then changes too. The worker writes `resolution` over the conflict. */
 async function conflicting(resolution: string, owned?: string[]) {
   const s = await setup(async (t, n) => {
-    if (t.text.includes("Ratchet is rebasing")) return void (await Bun.write(join(t.cwd, "README.md"), resolution));
+    if (t.text.includes("Orbit is rebasing")) return void (await Bun.write(join(t.cwd, "README.md"), resolution));
     if (n === 1) { await Bun.write(join(t.cwd, "README.md"), "task\n"); return "block"; }
   });
   await create(s.engine);
@@ -124,7 +124,7 @@ async function conflicting(resolution: string, owned?: string[]) {
 test("a conflict goes to the worker, then the build carries on with the note, even for a file it doesn't own", async () => {
   const s = await conflicting("both\n", ["a.txt"]);
   await s.held();
-  expect(s.turns[1]!.text).toContain("Ratchet is rebasing");
+  expect(s.turns[1]!.text).toContain("Orbit is rebasing");
   expect(s.turns[1]!.text).toContain("conflict markers: README.md");
   expect(s.turns[2]!.text).toContain("use the new name");
   expect(await Bun.file(join(s.task.worktree!, "README.md")).text()).toBe("both\n");
@@ -155,7 +155,7 @@ test("a send-back after a failed rebase rebases again", async () => {
   await until(async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"));
   await s.engine.sendBack("T1", "try again");
   await until(() => s.turns.length === 3);
-  expect(s.turns[2]!.text).toContain("Ratchet is rebasing");
+  expect(s.turns[2]!.text).toContain("Orbit is rebasing");
   await until(async () => (await s.load()).status === "blocked" && (await s.store.read("T1", "rebase-due.json")) === "");
 });
 
