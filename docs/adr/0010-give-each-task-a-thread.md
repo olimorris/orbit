@@ -24,6 +24,6 @@ The orchestrator also wrote every spec itself. The orchestrator is a conductor: 
 
 - Easier: one place holds a task's whole history, and the chat stays about the roadmap.
 - Easier: the spec stage can use its own model, skills and template, and the orchestrator's context stays small.
-- Harder: the orchestrator writes in two places, the chat and threads, so Ratchet has to route each of its turns to the right one.
+- Harder: the orchestrator writes in two places, the chat and threads, so Orbit has to route each of its turns to the right one.
 - Harder: every message needs its own ID. A revised spec reusing the old card's ID broke approval in the live test.
 - Open: whether one agent may do every stage, keeping a task in the chat.

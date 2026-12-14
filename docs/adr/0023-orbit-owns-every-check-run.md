@@ -1,4 +1,4 @@
-# Ratchet owns every check run
+# Orbit owns every check run
 
 ## Status
 
@@ -6,17 +6,17 @@ Accepted, 2026-12-11.
 
 ## Context
 
-Every check ran as soon as it was asked for. With two workers running, load passed 100. Ratchet runs any repo, so the fix can't depend on a project's test command or its parallel flags. Ratchet starts every check itself, so it can limit them itself.
+Every check ran as soon as it was asked for. With two workers running, load passed 100. Orbit runs any repo, so the fix can't depend on a project's test command or its parallel flags. Orbit starts every check itself, so it can limit them itself.
 
 ## Decision
 
-Ratchet owns every check run.
+Orbit owns every check run.
 
 - **Shared slots.** All tasks share a fixed number of check slots, `checks.concurrency`, 1 by default. A check takes one, or waits in line for one. It gives the slot back when it ends, whether it passes, fails or times out.
 - **Low priority.** Checks run under `nice -n 10`, so agents and the TUI stay responsive.
 - **The timer starts at the slot.** `checks.minutes` counts from when a check gets its slot. Waiting doesn't count.
 
-Workers run checks through Ratchet too, instead of in their own shell.
+Workers run checks through Orbit too, instead of in their own shell.
 
 - **`run_checks`.** A worker's MCP tool. It runs `done.checks` in the task's worktree, through the same slots, at the same priority and with the same timer. It isn't a hand-in.
 - **A 45-second answer.** A call answers within 45 seconds, so it doesn't hit an agent's tool-call timeout. A run that isn't finished carries on, and the next call waits on that same run.

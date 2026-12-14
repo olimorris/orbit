@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [0012](0012-wake-the-orchestrator-from-ratchet.md), 2026-12-06
+Superseded by [0012](0012-wake-the-orchestrator-from-orbit.md), 2026-12-06
 
 ## Context
 
@@ -12,10 +12,10 @@ Claude Code can follow MCP tasks: a tool answers with a task handle, the turn en
 
 ## Decision
 
-`create_task`, `follow_task` and `send_back` answer at once with an MCP task handle, and the orchestrator ends its turn. When the Ratchet task next stops, the handle completes and the orchestrator wakes with the news. Ratchet sets `CLAUDE_AUTO_BACKGROUND_TASKS=1` for the orchestrator. An agent that can't follow MCP tasks gets the news as a "[Ratchet updates]" prompt instead.
+`create_task`, `follow_task` and `send_back` answer at once with an MCP task handle, and the orchestrator ends its turn. When the Orbit task next stops, the handle completes and the orchestrator wakes with the news. Orbit sets `CLAUDE_AUTO_BACKGROUND_TASKS=1` for the orchestrator. An agent that can't follow MCP tasks gets the news as a "[Orbit updates]" prompt instead.
 
 ## Consequences
 
 - Easier: the orchestrator stays idle and spends nothing while workers build.
 - Harder: a wake-up turn arrives with no `session/prompt` open and no stop reason, so the TUI can't rely on a prompt's reply to know a turn ended.
-- Harder: the behaviour depends on an environment variable in one adapter, so an upgrade can break it. `ratchet doctor` should check it.
+- Harder: the behaviour depends on an environment variable in one adapter, so an upgrade can break it. `orbit doctor` should check it.

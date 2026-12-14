@@ -15,5 +15,5 @@ Budgets are set per task and per run in tokens, counting input, cache writes and
 ## Consequences
 
 - Easier: one budget works whatever agent, model and login a stage uses.
-- Easier: Ratchet records tokens per stage and step, so you can see where they go.
+- Easier: Orbit records tokens per stage and step, so you can see where they go.
 - Harder: a budget means different money on different models. A run mixing Haiku and Opus spends it unevenly.

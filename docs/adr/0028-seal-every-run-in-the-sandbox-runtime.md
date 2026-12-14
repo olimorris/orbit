@@ -26,7 +26,7 @@ Anthropic's sandbox runtime (`srt`) holds a process tree to one policy at the OS
 
 Every agent, in every role, is spawned inside `srt`. `src/acp/session.ts` wraps the spawn with the `srt` CLI, not its Node library. Each role gets its own policy file, compiled from the task when the session starts. Nothing outside `src/acp/session.ts` learns which agent runs (0015).
 
-The agents' own sandboxes are turned off inside it. Nested sandboxes break, and `srt` is the one that counts. For Codex that means a `mode` that doesn't sandbox, since `srt` already does. Ratchet's own `bun` and `git` commands run outside `srt`, as now.
+The agents' own sandboxes are turned off inside it. Nested sandboxes break, and `srt` is the one that counts. For Codex that means a `mode` that doesn't sandbox, since `srt` already does. Orbit's own `bun` and `git` commands run outside `srt`, as now.
 
 ### Filesystem policy
 
@@ -35,16 +35,16 @@ The agents' own sandboxes are turned off inside it. Nested sandboxes break, and 
 | Worker | its owned paths, temp, the tool caches builds need (bun, npm) and the agent's own config folder | the repo |
 | Every other role | temp and the agent's own config folder only | the repo |
 
-- **Always denied, for every role:** `.ratchet/`, the `.git` internals and Ratchet's socket. A worker's worktree sits under `.ratchet/state/worktrees/`, so the worktree is re-allowed by path (`allowRead` beats `denyRead`) and `.ratchet/` stays denied around it.
-- **Allowed explicitly:** the port of Ratchet's `submit_*` MCP listener (0013). A role with no grant to it can't hand in.
-- **Mandatory denies:** `srt` also blocks writes to shell config, `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/commands` and `.claude/agents`, even inside an allowed path. Ratchet doesn't turn these off.
+- **Always denied, for every role:** `.orbit/`, the `.git` internals and Orbit's socket. A worker's worktree sits under `.orbit/state/worktrees/`, so the worktree is re-allowed by path (`allowRead` beats `denyRead`) and `.orbit/` stays denied around it.
+- **Allowed explicitly:** the port of Orbit's `submit_*` MCP listener (0013). A role with no grant to it can't hand in.
+- **Mandatory denies:** `srt` also blocks writes to shell config, `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/commands` and `.claude/agents`, even inside an allowed path. Orbit doesn't turn these off.
 - **Owned paths:** compiled into `allowWrite`. The hook and the diff check stay. The hook gives early feedback, and the diff check catches what the policy can't say, such as a write inside an owned glob that the task didn't mean.
 
 ### No config hashing and no hash-chained log
 
-Decided: Ratchet won't hash the config after each turn, read back each agent's config options, or chain the entries in `log.jsonl`.
+Decided: Orbit won't hash the config after each turn, read back each agent's config options, or chain the entries in `log.jsonl`.
 
-The reason: the sandbox already denies `.ratchet/`, so an agent can't touch the config or the log. A hash would only catch a write the OS already refuses. If a bug let one through, the end-of-build diff and the log would show it anyway.
+The reason: the sandbox already denies `.orbit/`, so an agent can't touch the config or the log. A hash would only catch a write the OS already refuses. If a bug let one through, the end-of-build diff and the log would show it anyway.
 
 The roadmap's "halt on tampering" and "hash-chain `log.jsonl`" items are dropped for this reason. A later receipt may hash the policy and the log's last entry. That is a separate decision.
 
@@ -53,8 +53,8 @@ The roadmap's "halt on tampering" and "hash-chain `log.jsonl`" items are dropped
 Budgets, rounds, the merge policy, owned paths and autonomy have to be fixed for the length of a run, so a mid-run edit can't loosen them. ADR 0019 keeps task logic out of the supervisor and lists the modules on each side. Three options:
 
 1. **Hold them in the supervisor.** The supervisor reads them once when a run starts and refuses a change. It's the one process that never reloads. But it would have to know what a budget or a round is. That is task logic, and 0019 says no. It would also grow what a reload can't update, and the supervisor's files already need a full restart to change.
-2. **Keep them in the reloadable part, as now.** Reloading re-reads `workflow.yaml`, so an edit mid-run takes effect. Agents can't make that edit, because the sandbox denies `.ratchet/` and the config lives there. Only the user can, and the user may mean it.
-3. **Keep them in the reloadable part, with a snapshot.** When a run starts, Ratchet writes the limits it will use to a plain file under `.ratchet/state/`. The engine reads that file, not the live config, for the rest of the run. A change to the live config applies to the next run. Changing a running run takes a command the user confirms, which rewrites the snapshot and logs it.
+2. **Keep them in the reloadable part, as now.** Reloading re-reads `workflow.yaml`, so an edit mid-run takes effect. Agents can't make that edit, because the sandbox denies `.orbit/` and the config lives there. Only the user can, and the user may mean it.
+3. **Keep them in the reloadable part, with a snapshot.** When a run starts, Orbit writes the limits it will use to a plain file under `.orbit/state/`. The engine reads that file, not the live config, for the rest of the run. A change to the live config applies to the next run. Changing a running run takes a command the user confirms, which rewrites the snapshot and logs it.
 
 **Recommendation: option 3.** The sandbox already stops agents, which is the threat, so the supervisor adds nothing against them. Option 3 stops the one remaining case, an edit or a reload changing a limit under a run, without putting task logic in the supervisor. It's a plain file (0002) and survives a reload.
 
@@ -73,7 +73,7 @@ The `submit_*` port and the MCP servers a role is given are listed too. An allow
 Each blocked access is logged to `log.jsonl` and shown in the task's thread.
 
 - **macOS:** `srt` reads the system's sandbox violation log, so each violation names the path or host and the process.
-- **Linux:** bubblewrap reports nothing. Ratchet detects `EPERM` in the agent's output and tool results, and logs it as a probable violation without the path where it can't tell. This is a weaker signal than macOS's, and the thread says so.
+- **Linux:** bubblewrap reports nothing. Orbit detects `EPERM` in the agent's output and tool results, and logs it as a probable violation without the path where it can't tell. This is a weaker signal than macOS's, and the thread says so.
 
 A violation isn't a failure. The agent sees the denial and carries on. A run with repeated violations is flagged for the orchestrator to read.
 
@@ -83,9 +83,9 @@ The sandbox lets Gemini run roles even though its guard is `none`. Its guard bec
 
 ### Quiet before hand-in
 
-Ratchet refuses a `submit_*` call, and doesn't start a stage's checks, while the ACP v2 `background` list shows anything still running. A leftover process can't write after the checks pass, and a check can't run against a tree still changing. The refusal tells the agent to wait or stop what it started.
+Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the ACP v2 `background` list shows anything still running. A leftover process can't write after the checks pass, and a check can't run against a tree still changing. The refusal tells the agent to wait or stop what it started.
 
-### `ratchet doctor`
+### `orbit doctor`
 
 `doctor` checks that `srt` is installed and its version, and on Linux that bubblewrap is too. `srt` also needs `socat` and `ripgrep` on Linux, and `ripgrep` on macOS, so `doctor` checks those. A missing one fails closed: no agent starts, with a clear error and a `doctor` line (AGENTS.md, "Agent-agnostic").
 
@@ -115,23 +115,23 @@ Ratchet refuses a `submit_*` call, and doesn't start a stage's checks, while the
 1. **ACP over `srt`.** That `srt <command>` passes stdin and stdout through untouched, so an ACP agent's JSON-RPC works, and that it cleans up the child on exit and on a kill. Check the CLI's `--settings` flag and one policy file per spawn.
 2. **The `submit_*` port.** The listener is on localhost. On macOS `allowLocalBinding` or an IP-literal entry should allow it. On Linux the sandbox's loopback isn't the host's, so the agent may not reach the host's port at all. Check whether the proxy route with an IP-literal allow reaches it. If not, the listener needs a unix socket, which Linux can't allow by path. This could change the design.
 3. **Agents' own sandboxes inside `srt`.** That Codex runs with its sandbox off, and that Claude's own sandbox is off by default and stays off. That macOS Seatbelt inside Seatbelt fails in the way expected for any agent that doesn't turn it off.
-4. **`.ratchet/` denied, the worktree allowed.** That `denyRead: [".ratchet"]` with `allowRead` on the task's worktree gives the agent the tree and nothing else around it, on both OSes. On Linux a denied directory becomes a tmpfs, so check that the worktree's `.git` file and the main repo's `.git` it points to still let `git status` and `git diff` read.
-5. **Owned paths as globs on Linux.** `allowWrite` takes no patterns on Linux. An owned path such as `docs/guide/**` would be dropped to `docs/guide`, and a file glob such as `src/*.ts` skipped. Check how the spec's owned paths compile there, and whether Ratchet must expand them to concrete paths at spawn.
-6. **Files created later.** On Linux, `denyRead` takes the files that exist when the command is wrapped, and a deny on a path that doesn't exist hides nothing. Check that `.ratchet/` and the socket always exist at spawn, or that the always-denied list is written as literal paths.
+4. **`.orbit/` denied, the worktree allowed.** That `denyRead: [".orbit"]` with `allowRead` on the task's worktree gives the agent the tree and nothing else around it, on both OSes. On Linux a denied directory becomes a tmpfs, so check that the worktree's `.git` file and the main repo's `.git` it points to still let `git status` and `git diff` read.
+5. **Owned paths as globs on Linux.** `allowWrite` takes no patterns on Linux. An owned path such as `docs/guide/**` would be dropped to `docs/guide`, and a file glob such as `src/*.ts` skipped. Check how the spec's owned paths compile there, and whether Orbit must expand them to concrete paths at spawn.
+6. **Files created later.** On Linux, `denyRead` takes the files that exist when the command is wrapped, and a deny on a path that doesn't exist hides nothing. Check that `.orbit/` and the socket always exist at spawn, or that the always-denied list is written as literal paths.
 7. **Tool caches.** Which cache and config paths bun, npm, `git`, Claude, Codex and Gemini need to write, and that a build runs with only those. Check the `~/.claude` and `~/.codex` folders on both OSes, and that the mandatory denies don't stop the agent's own config use.
 8. **Network allowlists per agent.** The exact model API domains for Claude, Codex and Gemini, and that each agent runs with only its own listed. Check the proxy with agents that ignore `HTTP_PROXY`, since the docs say Linux relies on those variables.
-9. **Violation signals.** That the macOS log gives the path and the process for an agent's blocked write, and that a Linux `EPERM` reaches Ratchet through the ACP stream. Check how often an `EPERM` has another cause.
+9. **Violation signals.** That the macOS log gives the path and the process for an agent's blocked write, and that a Linux `EPERM` reaches Orbit through the ACP stream. Check how often an `EPERM` has another cause.
 10. **Overhead.** The spawn time and the Linux wrap cost with a large worktree, since the `ripgrep` scan and the deny expansion run at each wrap.
 11. **`background` in ACP v2.** That the list is in the agents' protocol and says what the roadmap assumes, for Claude and Codex. A feature one agent lacks fails closed.
-12. **Windows.** `srt` has a Windows alpha. Ratchet doesn't run there today, and this ADR doesn't change that.
+12. **Windows.** `srt` has a Windows alpha. Orbit doesn't run there today, and this ADR doesn't change that.
 
 ## Consequences
 
 - Easier: one policy and one mechanism for every agent. A new agent needs no hook or mode, only to run under `srt`.
 - Easier: Gemini can run roles.
 - Easier: a worker that writes outside its paths with a script, `sed`, a symlink or a subagent fails the same way as one that uses an edit tool.
-- Easier: no hashing or chain to maintain. `.ratchet/` is out of the agent's reach.
-- Harder: Ratchet depends on `srt`, a research preview whose config may change. `doctor` must pin and check its version.
+- Easier: no hashing or chain to maintain. `.orbit/` is out of the agent's reach.
+- Harder: Orbit depends on `srt`, a research preview whose config may change. `doctor` must pin and check its version.
 - Harder: Linux is weaker than macOS: owned paths can't be globs there, violations are guesses, and the `submit_*` route is unverified.
 - Harder: an agent that sandboxes itself with user namespaces fails on Linux.
 - Harder: a spawn is a little slower and has one more thing to go wrong, so a startup error must say it came from the sandbox.

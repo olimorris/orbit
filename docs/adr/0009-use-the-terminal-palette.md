@@ -6,11 +6,11 @@ Accepted, 2026-12-04
 
 ## Context
 
-Ratchet runs in the user's own terminal, light or dark, with their theme. A fixed truecolor palette looks the same everywhere, but clashes with or disappears on some themes, and light themes would need a second palette.
+Orbit runs in the user's own terminal, light or dark, with their theme. A fixed truecolor palette looks the same everywhere, but clashes with or disappears on some themes, and light themes would need a second palette.
 
 ## Decision
 
-Ratchet draws on the terminal's background and text colour, and maps each stage to one of the 16 ANSI colours: plan 5, spec 4, build 6, review 13, merge 2, needs you 3, blocked 1, dim 8. A theme file will let you override the mapping.
+Orbit draws on the terminal's background and text colour, and maps each stage to one of the 16 ANSI colours: plan 5, spec 4, build 6, review 13, merge 2, needs you 3, blocked 1, dim 8. A theme file will let you override the mapping.
 
 ## Consequences
 

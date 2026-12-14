@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted, 2026-12-06. Supersedes the routing bullet of [0012](0012-wake-the-orchestrator-from-ratchet.md).
+Accepted, 2026-12-06. Supersedes the routing bullet of [0012](0012-wake-the-orchestrator-from-orbit.md).
 
 ## Context
 
-0012 sent the orchestrator's answer to a wake-up about one task into that task's thread. In a live run the user asked for a task in the chat, and the orchestrator said there it would report back. When the task merged, its report went to the task's thread. The user was in the chat, saw only Ratchet's one-line notices, and had to ask whether it was done.
+0012 sent the orchestrator's answer to a wake-up about one task into that task's thread. In a live run the user asked for a task in the chat, and the orchestrator said there it would report back. When the task merged, its report went to the task's thread. The user was in the chat, saw only Orbit's one-line notices, and had to ask whether it was done.
 
 The orchestrator is one conversation partner. Splitting its words across the chat and every thread makes the user hunt for them.
 
