@@ -11,19 +11,16 @@ export type HookVars = { task: string; title?: string; branch?: string; pr?: str
 const NAMES: Record<keyof HookVars, string> = {
   task: "ORBIT_TASK", title: "ORBIT_TITLE", branch: "ORBIT_BRANCH", pr: "ORBIT_PR", base: "ORBIT_BASE", sha: "ORBIT_SHA", note: "ORBIT_NOTE",
 };
-/** The old product's names for the same variables, set too for one release. They go in a later release. */
-const legacy = (name: string) => name.replace(/^ORBIT_/, "RATCHET_");
 /** The most output read back from a hook. Only its end is shown and logged. */
 const READ = 16_000;
 
 function envFor(event: HookEvent, vars: HookVars) {
-  const env: Record<string, string | undefined> = { ...process.env, ORBIT_EVENT: event, [legacy("ORBIT_EVENT")]: event };
+  const env: Record<string, string | undefined> = { ...process.env, ORBIT_EVENT: event };
   // A value the parent happens to have, as when a hook starts Orbit, never stands in for one that doesn't apply.
   for (const [key, name] of Object.entries(NAMES)) {
     delete env[name];
-    delete env[legacy(name)];
     const value = vars[key as keyof HookVars];
-    if (value !== undefined) env[name] = env[legacy(name)] = value;
+    if (value !== undefined) env[name] = value;
   }
   return env;
 }

@@ -1,4 +1,3 @@
-import { folders, folderState } from "../migrate.ts";
 import { $ } from "bun";
 import { canKeepAwake } from "../awake.ts";
 import { homedir } from "node:os";
@@ -69,15 +68,6 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
-
-  // The old and new folders (ADR 0029). Both is a problem only the user can sort out.
-  for (const f of folders(repo, home)) {
-    const label = f.kind === "repo" ? "Repo folder" : "Config folder";
-    const state = folderState(f);
-    if (state === "both") add(false, label, `both ${f.old} and ${f.now} exist`, `Merge what you need from ${f.old} into ${f.now}, then remove ${f.old}.`);
-    else if (state === "old-only") add("warn", label, `${f.old} moves to ${f.now} when Orbit starts`);
-    else add(true, label, `${f.now} is the one Orbit uses`);
-  }
 
   const inRepo = await exec(["git", "rev-parse", "--is-inside-work-tree"], repo);
   if (!inRepo.ok) { add(false, "Git", "not a git repo", "Run orbit inside a git repo."); return checks; }

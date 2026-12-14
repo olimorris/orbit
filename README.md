@@ -143,12 +143,6 @@ Paste an image into the chat or a thread's input and it shows as `[Image N]`. N 
 
 To look around first, with sample tasks and nothing running, use `orbit --demo`. [First run](docs/guide/getting-started.md) says more.
 
-## Coming from Ratchet
-
-Orbit was called Ratchet until [ADR 0029](docs/adr/0029-rename-ratchet-to-orbit.md). On start, Orbit moves an old `.ratchet/` in the repo to `.orbit/`, and `~/.config/ratchet/` to `~/.config/orbit/`, once, and logs it. If both an old and a new folder exist, Orbit stops and names them: merge or remove one. If an old Ratchet is still running in the repo, Orbit moves nothing. Stop it first.
-
-Event commands (`postMerge`, `taskDone` and the rest) get `ORBIT_EVENT`, `ORBIT_TASK` and the rest. For one release they also get the same values as `RATCHET_EVENT`, `RATCHET_TASK` and so on. The `RATCHET_*` names will go, so switch your commands to `ORBIT_*`.
-
 ## Docs
 
 - [First run](docs/guide/getting-started.md)

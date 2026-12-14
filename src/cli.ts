@@ -75,17 +75,6 @@ if (cmd === "--version" || cmd === "-v") {
   process.exit(0);
 }
 
-// Move the old folders over once (see migrate.ts), before anything reads them (ADR 0029).
-{
-  const { migrate } = await import("./migrate.ts");
-  const { homedir } = await import("node:os");
-  const { folders, folderState } = await import("./migrate.ts");
-  const problem = migrate(process.cwd(), homedir());
-  // doctor reports both folders existing as its own failing line, so it goes on to do that.
-  const doctorReports = cmd === "doctor" && folders(process.cwd(), homedir()).some((f) => folderState(f) === "both");
-  if (problem && !doctorReports) { console.error(problem); process.exit(1); }
-}
-
 if (cmd === "init") {
   const { init } = await import("./commands/init.ts");
   const r = await init(process.cwd(), rest.includes("--force"), rest.includes("--lifecycle"), rest.includes("--lifecycles"));
