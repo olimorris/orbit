@@ -4044,3 +4044,13 @@ test("chat scroll keys: ctrl+u/d and End when the input is empty, PgUp/PgDn alwa
   expect(f).not.toContain("hello");
   expect(f.split("\n").slice(0, 10)).toEqual(held.split("\n").slice(0, 10));
 });
+
+test("resumeLine pads the number so 10+ rows keep their columns", async () => {
+  const { resumeLine, when } = await import("../src/tui/resume.ts");
+  const c = { acp: "a", at: Date.UTC(2026, 11, 14, 12, 0), first: "hello" };
+  const d = when(c.at);
+  expect(resumeLine(c, 0, 80, 12)).toBe(` 1. ${d}  hello`);
+  expect(resumeLine(c, 9, 80, 12)).toBe(`10. ${d}  hello`);
+  expect(resumeLine(c, 0, 80, 9)).toBe(`1. ${d}  hello`);
+  expect(resumeLine(c, 0, 80)).toBe(`1. ${d}  hello`);
+});

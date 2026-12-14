@@ -18,7 +18,7 @@ export const when = (at: number) => {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
-/** One row: the number, when it was last used and the first message, cut with … to the width. */
-export function resumeLine(c: ResumeChat, i: number, width: number) {
-  return clip(`${i + 1}. ${when(c.at)}  ${c.first.replace(/\s+/g, " ")}`, width);
+/** One row: the number, when it was last used and the first message, cut with … to the width. The number is padded to the widest in a list of `count`, so the columns line up. */
+export function resumeLine(c: ResumeChat, i: number, width: number, count = i + 1) {
+  return clip(`${String(i + 1).padStart(String(count).length)}. ${when(c.at)}  ${c.first.replace(/\s+/g, " ")}`, width);
 }
