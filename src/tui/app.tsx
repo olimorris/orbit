@@ -549,7 +549,16 @@ function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
  * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
  * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
  */
-function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId }) {
+/** How the one-column key list fits: `visible` lines show when it's `tall`, the rest scroll. Two rows are kept for the above and below lines. */
+export function helpFit(groups: HelpGroup[], width: number, height: number) {
+  const total = groups.reduce((n, g) => n + 1 + g.keys.length, 0) + Math.max(0, groups.length - 1);
+  const room = Math.max(3, height - 3 - 2 - 2);
+  const tall = width < 72 && total > room;
+  const visible = tall ? Math.max(1, room - 2) : total;
+  return { total, tall, visible, max: tall ? total - visible : 0 };
+}
+
+function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId; scroll: number }) {
   const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
     ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },
     ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
@@ -572,18 +581,21 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
   // Under 72 columns two columns don't fit the longest row, so it's one.
   const oneColumn = () => props.width < 72;
   // The box ends above the last row: top 3, two borders, the gap and the footer leave the rest for lines. A list
-  // that's taller than that is cut, with a dim line saying how many keys are left out.
-  const room = () => Math.max(3, props.height - 3 - 2 - 2);
-  const tall = () => oneColumn() && lines().length > room();
+  // that's taller than that scrolls, with dim lines saying how many lines are above and below.
+  const fit = () => helpFit(props.groups, props.width, props.height);
+  const tall = () => fit().tall;
+  const top = () => Math.min(Math.max(0, props.scroll), fit().max);
+  const below = () => fit().total - top() - fit().visible;
   const col2 = () => { const rest = oneColumn() ? [] : lines().slice(split()); return rest[0]?.kind === "gap" ? rest.slice(1) : rest; };
   return (
     <box id={overlayId(props.id)} position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={boxWidth()}
       border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
+      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}</text></Show>
       <box flexDirection="row">
-        <HelpColumn lines={oneColumn() ? lines().slice(0, tall() ? room() - 1 : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
+        <HelpColumn lines={oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
         <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
       </box>
-      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{` … ${lines().length - room() + 1} more lines`}</text></Show>
+      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${below()} more line${below() === 1 ? "" : "s"}` : " "}</text></Show>
       <text fg={colour.faint} marginTop={1}>any key closes this</text>
     </box>
   );
@@ -795,7 +807,9 @@ export function App(props: AppProps) {
     measureInput();
   };
   const [copied, setCopied] = createSignal(false);
-  const [help, setHelp] = createSignal(false);
+  const [help, setHelpOpen] = createSignal(false);
+  const [helpScroll, setHelpScroll] = createSignal(0);
+  const setHelp = (v: boolean) => { setHelpScroll(0); setHelpOpen(v); };
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
@@ -1176,6 +1190,13 @@ export function App(props: AppProps) {
     }, { priority: 110 }),
     keymap.intercept("key", (ctx) => {
       if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
+      const fit = helpFit(helpGroups(), dims().width, dims().height);
+      const step = ctx.event.name === "down" || ctx.event.name === "j" ? 1 : ctx.event.name === "up" || ctx.event.name === "k" ? -1 : 0;
+      if (fit.tall && step && !ctx.event.ctrl && !ctx.event.meta) {
+        setHelpScroll((n) => Math.min(fit.max, Math.max(0, n + step)));
+        ctx.consume();
+        return;
+      }
       setHelp(false);
       ctx.consume();
     }, { priority: 100 }),
@@ -1341,7 +1362,7 @@ export function App(props: AppProps) {
       </box>
 
       <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={help()}><Help groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
+      <Show when={help()}><Help scroll={helpScroll()} groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
       </box>
     </box>
     </MarkdownStyle.Provider>
