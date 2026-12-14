@@ -475,7 +475,12 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
     // (The char frame keeps what's under the box in cells the box leaves blank, so the footer's own words can blur.)
     const bottom = lines.findIndex((l) => l.includes("└") && l.includes("┘"));
     expect(bottom).toBeGreaterThan(0);
-    expect(lines[bottom - 1]).toMatch(/│.+│/);
+    // The footer, read from the spans rather than the blurred char frame: the box's last line.
+    const footer = t.captureSpans().lines[bottom - 1]!.spans.map((x) => x.text).join("");
+    // Only the box's blank cells blur, so its letters are all there, in order.
+    let at = 0;
+    for (const ch of "anykeyclosesthis") at = footer.indexOf(ch, at) + 1 || Infinity;
+    expect(at).toBeLessThan(Infinity);
     expect(f).toContain("Anywhere");
     expect(f).toContain("ctrl+c");
     for (const [name, mark] of Object.entries(KEY_MARKS)) expect(f.includes(mark)).toBe(name === screen);
