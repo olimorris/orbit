@@ -497,3 +497,23 @@ test("a local origin counts only in a task temp folder, and only when it points 
   await $`mkdir ${plain} && cd ${plain} && git init -q -b main && git remote add origin ${join(elsewhere, "r.origin.git")}`.cwd(elsewhere).quiet();
   expect((await originProblem(plain))?.problem).toContain("isn't on GitHub");
 });
+
+test("commitFiles commits staged and plain deletions, and leaves out files it wasn't given", async () => {
+  const dir = await repo();
+  await $`mkdir test && echo t > test/bench.test.ts && echo x > other.txt && echo y > gone.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
+  // T231: moved, untracked and ignored.
+  await $`mkdir bench && git mv test/bench.test.ts bench/bench.test.ts && git rm -r -q --cached bench && echo bench/ >> .gitignore`.cwd(dir).quiet();
+  await $`rm gone.txt && echo z > other.txt && git add other.txt`.cwd(dir).quiet();
+  const files = (await dirtyFiles(dir)).filter((f) => f !== "gone.txt" && f !== "other.txt");
+  expect(files.sort()).toEqual([".gitignore", "test/bench.test.ts"]);
+  expect(await commitFiles(dir, files, "chore: untrack bench")).toBe(true);
+  const changed = (await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim().split("\n").sort();
+  expect(changed).toEqual(["A\t.gitignore", "D\ttest/bench.test.ts"]);
+  expect(await Bun.file(join(dir, "bench/bench.test.ts")).exists()).toBe(true);
+  // The other staged file was unstaged, and the other deletion is still on disk only.
+  expect((await $`git diff --cached --name-only`.cwd(dir).quiet().text()).trim()).toBe("");
+  expect(await $`git status --porcelain`.cwd(dir).quiet().text()).toContain(" D gone.txt");
+  // A plain `rm` deletion is committed when named.
+  expect(await commitFiles(dir, ["gone.txt"], "chore: drop gone")).toBe(true);
+  expect(await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).toBe("D\tgone.txt\n");
+});
