@@ -24,6 +24,8 @@ Usage:
                      The worst case: 32 tasks, long titles, full threads, tokens in the millions
   orbit --demo halted|spent|reloading|outdated
                      The header in a state that stops work. Add heavy for the worst case
+  orbit -v, --version
+                   Print Orbit's version and the git commit it runs from
   orbit init       Write .orbit/workflow.yaml and .orbit/config.json (--force overwrites).
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
                      --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
@@ -58,6 +60,18 @@ Headless, for an agent to run a live test with no TUI:
 
 if (cmd === "--help" || cmd === "-h" || cmd === "help") {
   console.log(help);
+  process.exit(0);
+}
+
+if (cmd === "--version" || cmd === "-v") {
+  const dir = import.meta.dir;
+  const pkg = await Bun.file(`${dir}/../package.json`).json();
+  let commit = "";
+  try {
+    const p = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--short", "HEAD"], { stdout: "pipe", stderr: "ignore" });
+    if (p.exitCode === 0) commit = p.stdout.toString().trim();
+  } catch {}
+  console.log(`orbit ${pkg.version}${commit ? ` (${commit})` : ""}`);
   process.exit(0);
 }
 
