@@ -1,5 +1,5 @@
 // The orbit view (ADR 0026): the whole run as rings around the orchestrator. Geometry is in orbit.ts.
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { BoxRenderable } from "@opentui/core";
 import { TextAttributes } from "@opentui/core";
 import type { StageKind } from "../config/lifecycle.ts";
@@ -60,8 +60,11 @@ export function ringOf(t: Task, rings: readonly Ring[]): Ring | undefined {
   return rings.find((r) => r.name === name) ?? rings.find((r) => r.kind === ringKind(t)) ?? rings.find((r) => r.kind === "build");
 }
 
-/** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. */
-export function orbitRows(input: FrameInput): Run[][] | undefined {
+/** Where a task is drawn: the middle of its label on a ring, or its row in the Queued list. */
+export type OrbitSpot = { id: string; row: number; col: number; queued: boolean };
+
+/** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. Pass `spots` to collect where each selectable task is drawn. */
+export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | undefined {
   const { size, groups } = input;
   const stages = input.stages ?? repoLifecycle();
   if (!fits(size, stages)) return undefined;
@@ -114,6 +117,7 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
     const markFg = asked.has(t.id) ? askColour(t) : markColour(t);
     const needs = asked.has(t.id);
     clear(row, col - 1, col + 1 + t.id.length + 2);
+    spots?.push({ id: t.id, row, col: col + (t.id.length + 2) / 2, queued: false });
     write(row, col, markOf + " ", { fg: markFg });
     write(row, col + 2, t.id, { fg: needs ? markFg : t.status === "queued" ? colour.dim : (colour.text ?? undefined), bold: true });
     select(markOf + " " + t.id, row, col, t.id);
@@ -166,6 +170,7 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
       shown.forEach((t, i) => {
         const row = 1 + i;
         write(row, listCol, t.id, { fg: colour.dim, bold: true });
+        spots?.push({ id: t.id, row, col: listCol + t.id.length / 2, queued: true });
         const space = room - t.id.length - 1;
         let end = listCol + t.id.length;
         if (space >= 1) {
@@ -191,6 +196,22 @@ export function orbitRows(input: FrameInput): Run[][] | undefined {
     }
     return runs;
   });
+}
+
+/** The nearest spot from `from` in a direction, judged on screen. Rows count double a column, as a cell is about twice as tall. Straying sideways costs more than distance along. */
+export function nearestSpot(spots: readonly OrbitSpot[], from: OrbitSpot, dir: "left" | "right" | "up" | "down"): OrbitSpot | undefined {
+  let best: OrbitSpot | undefined;
+  let bestCost = Infinity;
+  for (const s of spots) {
+    if (s.id === from.id) continue;
+    const dx = s.col - from.col, dy = (s.row - from.row) * CELL_ASPECT;
+    const along = dir === "right" ? dx : dir === "left" ? -dx : dir === "down" ? dy : -dy;
+    const aside = Math.abs(dir === "left" || dir === "right" ? dy : dx);
+    if (along <= 0) continue;
+    const cost = along + 2 * aside;
+    if (cost < bestCost) { best = s; bestCost = cost; }
+  }
+  return best;
 }
 
 export type CountPart = { text: string; fg: string };
@@ -253,6 +274,8 @@ export type OrbitProps = {
   width: number;
   height: number;
   doneAt: (t: Task) => number | undefined;
+  /** Told where each selectable task is drawn, each time the layout changes. */
+  onSpots?: (spots: OrbitSpot[]) => void;
 };
 
 /** The Orbit tab: the rings, then a card for the selected task (three rows) and the counts. */
@@ -265,7 +288,9 @@ export function OrbitView(props: OrbitProps) {
   const [measured, setMeasured] = createSignal<{ width: number; height: number }>();
   const area = () => measured() ?? props;
   const size = (): Size => ({ cols: area().width, rows: Math.max(1, area().height - CARD_ROWS - 1) });
-  const rows = createMemo(() => orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt }));
+  const layout = createMemo(() => { const spots: OrbitSpot[] = []; const rows = orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt }, spots); return { rows, spots }; });
+  const rows = () => layout().rows;
+  createEffect(() => props.onSpots?.(layout().spots));
   const selected = () => [...props.groups.waiting, ...props.groups.running, ...props.groups.queued].find((t) => t.id === props.selected);
   const left = () => props.groups.finished.length - leaving(props.groups, drift(), props.doneAt).length;
   const counts = createMemo(() => orbitCounts(props.groups, left(), area().width));

@@ -22,7 +22,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
-import { OrbitView } from "./orbit.tsx";
+import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
@@ -987,11 +987,20 @@ export function App(props: AppProps) {
   };
   /** c and o on the Orbit tab open the selected task's thread first, then its cost or review view. */
   const orbitThen = (f: () => void) => { const id = orbitSelected(); if (!id) return; openTask(id); f(); };
-  const moveOrbit = (dir: 1 | -1) => {
-    const order = orbitOrder();
-    if (!order.length) return;
-    const at = order.findIndex((t) => t.id === orbitSelected());
-    m.selectTask(order[Math.max(0, Math.min(order.length - 1, at + dir))]!.id);
+  // Where the orbit last drew each task. h/j/k/l move by it.
+  let orbitSpots: OrbitSpot[] = [];
+  /** h, j, k, l: the nearest task in that direction on screen. Inside the Queued list, j and k step through the queue. Nothing there, nothing moves. */
+  const moveOrbit = (dir: "left" | "right" | "up" | "down") => {
+    const from = orbitSpots.find((p) => p.id === orbitSelected());
+    if (!from) { const first = orbitSpots[0]; if (first) m.selectTask(first.id); return; }
+    if (from.queued && (dir === "up" || dir === "down")) {
+      const queue = groups().queued;
+      const next = queue[queue.findIndex((t) => t.id === from.id) + (dir === "down" ? 1 : -1)];
+      if (next) m.selectTask(next.id);
+      return;
+    }
+    const to = nearestSpot(orbitSpots, from, dir);
+    if (to) m.selectTask(to.id);
   };
   const openOrbitTask = () => { const id = orbitSelected(); if (id) openTask(id); };
   // When each task finished while you watched, so the orbit can drift it out. A task already done on first sight has stepAt.
@@ -1142,16 +1151,17 @@ export function App(props: AppProps) {
     ] },
     // The Orbit tab's own keys, while the input isn't focused.
     { enabled: () => s.screen === "orbit" && !m.typing(), bindings: [
-      { key: "up", cmd: () => moveOrbit(-1), desc: "move between tasks", group: "Orbit" },
-      { key: "down", cmd: () => moveOrbit(1), desc: "move between tasks", group: "Orbit" },
-      { key: "k", cmd: () => moveOrbit(-1) },
-      { key: "j", cmd: () => moveOrbit(1) },
+      { key: "h", cmd: () => moveOrbit("left"), desc: "task to the left", group: "Orbit" },
+      { key: "j", cmd: () => moveOrbit("down"), desc: "task below", group: "Orbit" },
+      { key: "k", cmd: () => moveOrbit("up"), desc: "task above", group: "Orbit" },
+      { key: "l", cmd: () => moveOrbit("right"), desc: "task to the right", group: "Orbit" },
+      { key: "up", cmd: () => moveOrbit("up") },
+      { key: "down", cmd: () => moveOrbit("down") },
       { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
       { key: "space", cmd: openOrbitTask },
       { key: "c", cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
       { key: "o", cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
       { key: "i", cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
-      { key: "l", cmd: () => m.closeOrbit(), desc: "back where you were", group: "Orbit" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Orbit" },
       { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
     ] },
@@ -1268,7 +1278,7 @@ export function App(props: AppProps) {
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "orbit"}>
-            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} />
+            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
           </Show>
           {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
