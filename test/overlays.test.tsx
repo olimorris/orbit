@@ -28,6 +28,7 @@ const openers: Record<OverlayId, Opener> = {
   "keys-tasks": { open: (m) => m.toggleScreen(), keys: "?", footer: "any key closes this" },
   "keys-orbit": { open: (m) => m.openOrbit(), keys: "?", footer: "any key closes this" },
   model: { open: (m) => m.openModelPicker(picker), footer: "↑/↓ navigate" },
+  resume: { open: (m) => m.openResumePicker(Array.from({ length: 40 }, (_, i) => ({ acp: `a${i}`, at: Date.UTC(2026, 0, 1) + i * 3600_000, first: `Message number ${i + 1} ` + "long ".repeat(30) }))), footer: "enter resume" },
   slash: { open: (m) => m.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `extra${i}`, desc: "An agent command" }))), keys: "/", footer: "more, type to narrow" },
   lifecycle: { open: (m) => { m.openThread("T7"); m.openPicker("T7"); }, footer: "cancel" },
 };
@@ -146,4 +147,26 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   expect(wide.captureCharFrame()).toContain("any key closes this");
   wide.mockInput.pressKey("j"); await Bun.sleep(40); await wide.renderOnce();
   expect(wide.captureCharFrame()).not.toContain("any key closes this");
+});
+
+test("the resume picker keeps the cursor row in view while it scrolls", async () => {
+  for (const size of sizes) {
+    useMode("dark");
+    const model = createModel({ planning: false });
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
+    open.push(t);
+    await Bun.sleep(20);
+    await t.renderOnce();
+    openers.resume.open(model);
+    await Bun.sleep(20);
+    await t.renderOnce();
+    for (let i = 0; i < 39; i++) t.mockInput.pressKey("ARROW_DOWN");
+    await Bun.sleep(80);
+    await t.renderOnce();
+    const frame = t.captureCharFrame();
+    expect(frame).toContain("40. ");
+    expect(frame).toContain("enter resume");
+    const box = find(t.renderer.root as unknown as Node, overlayId("resume"))!;
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+  }
 });

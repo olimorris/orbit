@@ -1658,18 +1658,56 @@ test("/resume and /new show in the / menu, and Ratchet's win over the agent's ow
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).toContain("start a fresh orchestrator conversation");
-  expect(f).toContain("list past orchestrator conversations, or switch to one");
+  expect(f).toContain("pick a past orchestrator conversation to resume");
   expect(f).not.toContain("agent's resume");
   expect(f).not.toContain("agent's new");
   expect(f).toContain("agent's compact");
-  await t.mockInput.typeText("resume 2");
+  await t.mockInput.typeText("resume");
   t.mockInput.pressEnter();
   await settle(t);
-  await t.mockInput.typeText("/resume");
-  t.mockInput.pressEnter();
-  await settle(t);
-  expect(commands).toEqual([["resume", "2"], ["resume", undefined]]);
+  expect(commands).toEqual([["resume", undefined]]);
   expect(sent).toEqual([]);
+});
+
+test("the /resume picker moves with ↑/↓, enter resumes the row, esc closes without resuming", async () => {
+  const model = createModel();
+  const picked: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onResume={(a) => picked.push(a)} />, { width: 80, height: 24 });
+  await t.renderOnce();
+  model.openResumePicker([{ acp: "a1", at: Date.UTC(2026, 11, 14, 12, 0), first: "first thing" }, { acp: "a2", at: Date.UTC(2026, 11, 13, 12, 0), first: "second thing " + "x".repeat(120) }]);
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("Resume a conversation");
+  expect(f).toContain("Past conversations, newest first");
+  expect(f).toContain("1. ");
+  expect(f).toContain("first thing");
+  expect(f).toContain("…");
+  expect(f).toMatch(/↑\/↓ move · enter.resume · esc cancel/);
+  t.mockInput.pressKey("ARROW_DOWN");
+  await settle(t);
+  expect(model.state.resumePicker!.row).toBe(1);
+  t.mockInput.pressEscape();
+  await Bun.sleep(80);
+  await t.renderOnce();
+  expect(model.state.resumePicker).toBeUndefined();
+  expect(picked).toEqual([]);
+  model.openResumePicker([{ acp: "a1", at: 1, first: "one" }, { acp: "a2", at: 0, first: "two" }]);
+  await settle(t);
+  t.mockInput.pressKey("ARROW_DOWN");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(picked).toEqual(["a2"]);
+  expect(model.state.resumePicker).toBeUndefined();
+});
+
+test("the /resume picker with nothing to resume says so", async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 24 });
+  await t.renderOnce();
+  model.openResumePicker([]);
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/No past.conversations.to resume\./);
+  expect(t.captureCharFrame()).toContain("esc close");
 });
 
 test("/mcp with arguments is a command, never a message, and / lists it", async () => {

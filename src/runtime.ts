@@ -937,23 +937,31 @@ export async function startRuntime(opts: {
     restoredItems = 0;
   };
 
-  /** /resume lists this agent's past orchestrator sessions. /resume <n> switches to session n, chat and context. */
-  const resumeCommand = (args = "") => {
-    const refuse = (why: string) => note(why, "bad");
-    if (opts.demo) return refuse("The demo can't resume a conversation.");
-    if (reloading) return refuse("Ratchet is reloading. Run /resume once it's back.");
-    if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
+  /** The past conversations /resume offers: this agent's, newest first, less the one you're in. */
+  const pastChats = () => readPastChats(opts.cwd, settings.orchestrator.agent).filter((c) => c.acp !== chatAcp);
+
+  /** Why a switch can't happen now, as a notice, or undefined when it can. */
+  const resumeRefusal = () => {
+    if (opts.demo) return "The demo can't resume a conversation.";
+    if (reloading) return "Ratchet is reloading. Run /resume once it's back.";
+    if (!isIdle()) return "The orchestrator is busy, so it keeps this conversation. Try again when it's idle.";
+  };
+
+  /** /resume opens a picker of this agent's past orchestrator conversations. Enter in it calls resumeSession. */
+  const resumeCommand = () => {
+    const why = resumeRefusal();
+    if (why) return note(why, "bad");
     saveChat();
-    const past = readPastChats(opts.cwd, settings.orchestrator.agent);
-    const arg = args.trim();
-    if (!arg) {
-      if (!past.length) return note("No past conversations to resume.");
-      note(["Past conversations, newest first. /resume <n> switches to one.", ...past.map((c, i) => `${i + 1}. ${new Date(c.at).toLocaleString()}  ${c.first}`)].join("\n"));
-      return;
-    }
-    const n = /^\d+$/.test(arg) ? Number(arg) : 0;
-    const pick = past[n - 1];
-    if (!pick) return refuse(`Usage: /resume <n>, where n is 1 to ${past.length || 1}. /resume lists them.`);
+    model.openResumePicker(pastChats().map((c) => ({ acp: c.acp, at: c.at, first: c.first })));
+  };
+
+  /** Switches to a past conversation by its agent session ID: its chat comes back and the orchestrator resumes its context. */
+  const resumeSession = (acp: string) => {
+    const why = resumeRefusal();
+    if (why) return note(why, "bad");
+    saveChat();
+    const pick = pastChats().find((c) => c.acp === acp);
+    if (!pick) return note("That conversation is gone.", "bad");
     log("engine", "orchestrator_resume", { sessionId: pick.acp });
     leaveChat();
     model.loadChat(pick);
@@ -1022,6 +1030,7 @@ export async function startRuntime(opts: {
     mcpCommand,
     newCommand,
     resumeCommand,
+    resumeSession,
     engine,
     orchestratorName,
     agentFor,
