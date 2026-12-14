@@ -361,6 +361,12 @@ export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
   return mySettings(home).tui?.threads === "full" ? "full" : "quiet";
 }
 
+/** pruneAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
+export function pruneAfterDays(home = homedir()): number {
+  const v = mySettings(home).pruneAfterDays;
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 30;
+}
+
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));

@@ -1,5 +1,5 @@
 import { mkdir, readdir, appendFile, readFile, rename, stat } from "node:fs/promises";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { PlanQuestion, ThreadEvent } from "./thread.ts";
@@ -264,9 +264,28 @@ export class TaskStore {
     writeFileSync(tmp, JSON.stringify({ baseline }, null, 2) + "\n");
     renameSync(tmp, file);
   }
-  async nextId(): Promise<string> {
+  /** Saves the highest task ID used so far in .orbit/state/next-task-id, so a prune never lets an ID come back. Returns it. */
+  async lastId(): Promise<number> {
+    const file = join(this.repo, ".orbit/state/next-task-id");
+    let last = 0;
+    try { last = parseInt(readFileSync(file, "utf8")) || 0; } catch { /* no counter yet */ }
     const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);
-    return "T" + (Math.max(0, ...n) + 1);
+    const top = Math.max(last, 0, ...n);
+    if (top !== last || !existsSync(file)) {
+      mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
+      const tmp = `${file}.${process.pid}.${saves++}.tmp`;
+      writeFileSync(tmp, String(top));
+      renameSync(tmp, file);
+    }
+    return top;
+  }
+  async nextId(): Promise<string> {
+    const top = (await this.lastId()) + 1;
+    const file = join(this.repo, ".orbit/state/next-task-id");
+    const tmp = `${file}.${process.pid}.${saves++}.tmp`;
+    writeFileSync(tmp, String(top));
+    renameSync(tmp, file);
+    return "T" + top;
   }
   async write(id: string, name: string, text: string) {
     await mkdir(this.dir(id), { recursive: true });

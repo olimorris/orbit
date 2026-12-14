@@ -4,7 +4,8 @@ import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
-import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { autoPrune } from "./commands/prune.ts";
+import { addMcpServer, checkConfig, loadSettings, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -281,6 +282,10 @@ export async function startRuntime(opts: {
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
   ] as const;
+  // Old done and dropped tasks go on start, with no prompt. It never stops a start.
+  if (!opts.demo) {
+    try { await autoPrune(opts.cwd, pruneAfterDays(home)); } catch (e) { logError("engine", "auto_prune", e); }
+  }
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
     initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });

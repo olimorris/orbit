@@ -37,6 +37,8 @@ Usage:
                      Run a named workflow from workflow.yaml on one PR. Exit 0 approved, 3 changes wanted, 1 not finished
   orbit reset      Remove task worktrees, orbit/t* branches and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Orbit runs here
+  orbit prune      Remove done and dropped tasks older than --days N (default pruneAfterDays, else 30), with their
+                     worktrees and local branches, after you confirm (--yes skips it). Refuses while Orbit runs here
 
 Headless, for an agent to run a live test with no TUI:
   orbit serve                       Run Orbit with no screen, in this repo. Leave it running
@@ -117,6 +119,29 @@ if (cmd === "reset") {
     if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
   }
   try { console.log((await reset(repo, plan)).join("\n")); process.exit(0); }
+  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+}
+
+if (cmd === "prune") {
+  const { describe, isEmpty, prune, prunePlan } = await import("./commands/prune.ts");
+  const { runningOrbit } = await import("./commands/reset.ts");
+  const { pruneAfterDays } = await import("./config/workflow.ts");
+  const repo = process.cwd();
+  const raw = flag("--days");
+  // 0 turns auto-prune off, so by hand it falls back to 30 rather than meaning "everything".
+  const days = raw === undefined ? pruneAfterDays() || 30 : Number(raw);
+  if (raw !== undefined && !/^\d+$/.test(raw)) { console.error("Usage: orbit prune [--days N] [--yes]  (N is a whole number of 0 or more)"); process.exit(1); }
+  const other = runningOrbit(repo);
+  if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`); process.exit(1); }
+  const plan = await prunePlan(repo, days);
+  if (isEmpty(plan)) { console.log("Nothing to prune: no done or dropped tasks older than " + days + " days."); process.exit(0); }
+  console.log(describe(repo, plan).join("\n"));
+  if (!rest.includes("--yes")) {
+    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run orbit prune --yes to confirm without a prompt."); process.exit(1); }
+    const answer = prompt("\nType yes to remove these:");
+    if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
+  }
+  try { console.log((await prune(repo, plan)).join("\n")); process.exit(0); }
   catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
 }
 
