@@ -502,54 +502,81 @@ type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
 
 /**
  * The key list, built from the same bindings the keymap runs, so it can't drift from them. Bindings that share a
- * group and a desc share a row, like j/k.
+ * group and a desc share a row, like j/k. Only the groups in `titles` show, in that order, and a key and label that
+ * an earlier group already shows is left out of a later one.
  */
-export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}): HelpGroup[] {
-  const titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit", "Rail"];
+export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit", "Rail"]): HelpGroup[] {
+  const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
+  const seen = new Set<string>();
   return titles.map((title) => {
     const rows = new Map<string, string[]>();
     for (const [k, desc] of extra[title] ?? []) rows.set(desc, [k]);
     for (const b of layers.flatMap((l) => l.bindings)) {
       if (b.group !== title || !b.desc) continue;
       const keys = rows.get(b.desc) ?? [];
-      const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
       const shown = names[b.key] ?? b.key;
       if (!keys.includes(shown)) keys.push(shown);
       rows.set(b.desc, keys);
     }
-    return { title, keys: [...rows].map(([desc, keys]) => [keys.join("/"), desc] as [string, string]) };
+    const out: [string, string][] = [];
+    for (const [desc, keys] of rows) {
+      const fresh = keys.filter((k) => !seen.has(k + "\0" + desc));
+      for (const k of fresh) seen.add(k + "\0" + desc);
+      if (fresh.length) out.push([fresh.join("/").replace(/\/ctrl\+/g, "/"), desc]);
+    }
+    return { title, keys: out };
   });
 }
 
 const HELP_WIDTH = 84;
 
-function KeyGroup(props: { group: HelpGroup; current: boolean; first: boolean }) {
+type HelpLine = { kind: "head"; title: string } | { kind: "row"; key: string; label: string } | { kind: "gap" };
+
+function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
   return (
-    <box flexDirection="column" marginTop={props.first ? 0 : 1}>
-      <text fg={props.current ? colour.text : colour.dim} attributes={TextAttributes.BOLD}>{props.group.title}</text>
-      <For each={props.group.keys}>
-        {([k, label]) => <text fg={colour.dim}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + k.padEnd(13)}</span>{label}</text>}
+    <box flexDirection="column" width={props.width}>
+      <For each={props.lines}>
+        {(l) => l.kind === "head" ? <text fg={colour.text} attributes={TextAttributes.BOLD}>{l.title}</text>
+          : l.kind === "gap" ? <text>{" "}</text>
+          : <text fg={colour.dim}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + l.key.padEnd(props.pad)}</span>{l.label}</text>}
       </For>
     </box>
   );
 }
 
-/** The key list: two columns, centred over the screen. */
-function Help(props: { groups: HelpGroup[]; screen: string; panel: boolean; width: number }) {
-  // The rail's keys show when the rail does, and the Orbit tab's only on it.
-  const groups = () => props.groups.filter((g) => (props.panel || g.title !== "Rail") && (props.screen === "orbit" || g.title !== "Orbit"));
-  const half = () => Math.ceil(groups().length / 2);
-  const col = (gs: HelpGroup[]) => (
-    <box flexDirection="column" width={(HELP_WIDTH - 4) / 2}>
-      <For each={gs}>{(g, i) => <KeyGroup group={g} current={g.title.toLowerCase() === props.screen} first={i() === 0} />}</For>
-    </box>
-  );
+/**
+ * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
+ * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
+ */
+function Help(props: { groups: HelpGroup[]; width: number }) {
+  const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
+    ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },
+    ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
+  ]);
+  const split = () => {
+    const all = lines();
+    let best = 0, cost = Infinity;
+    for (let i = 1; i < all.length; i++) {
+      // A gap at the top of the second column is dropped, and a cut inside a group costs a little more.
+      const first = all.slice(0, i).length, second = all.slice(i).filter((l, j) => j || l.kind !== "gap").length;
+      const c = Math.max(first, second) + (all[i]!.kind === "row" ? 0.5 : 0);
+      if (c < cost) { cost = c; best = i; }
+    }
+    return best;
+  };
+  // The keys column is as wide as the longest key and a space, the same in both columns.
+  const pad = () => Math.max(1, ...props.groups.flatMap((g) => g.keys.map(([k]) => k.length))) + 1;
+  const boxWidth = () => Math.min(HELP_WIDTH, props.width);
+  const colWidth = () => Math.floor((boxWidth() - 4) / 2);
+  // Under 72 columns two columns don't fit the longest row, so it's one.
+  const oneColumn = () => props.width < 72;
+  const col2 = () => { const rest = oneColumn() ? [] : lines().slice(split()); return rest[0]?.kind === "gap" ? rest.slice(1) : rest; };
   return (
-    <box position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={Math.min(HELP_WIDTH, props.width)}
+    <box position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={boxWidth()}
       border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
       <box flexDirection="row">
-        {col(groups().slice(0, half()))}
-        {col(groups().slice(half()))}
+        <HelpColumn lines={oneColumn() ? lines() : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
+        <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
       </box>
       <text fg={colour.faint} marginTop={1}>any key closes this</text>
     </box>
@@ -1006,14 +1033,14 @@ export function App(props: AppProps) {
         // With arguments typed, the name is already complete, and completing would drop them.
         if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
         m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
-      }, desc: "chat, tasks, orbit", group: "Anywhere" },
-      { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold or show tool calls", group: "Anywhere" },
-      { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear input, or quit (x2)", group: "Anywhere" },
+      }, desc: "switch screen", group: "Anywhere" },
+      { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
+      { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
     ] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [
-      { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "move through the / list", group: "Chat" },
-      { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "move through the / list", group: "Chat" },
+      { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "pick a / command", group: "Chat" },
+      { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "pick a / command", group: "Chat" },
     ] },
     // Otherwise, from the input's first or last line, they go through past prompts.
     { enabled: () => talking() && m.typing() && !slash().length, bindings: [
@@ -1026,7 +1053,7 @@ export function App(props: AppProps) {
     ] },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
     { enabled: () => talking() && s.focus === "input", bindings: [
-      { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list (empty input)", group: "Anywhere" },
+      { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list", group: "Anywhere" },
       { key: "ctrl+u", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
       { key: "ctrl+d", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
       { key: "pageup", cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
@@ -1043,29 +1070,29 @@ export function App(props: AppProps) {
       { key: "j", cmd: () => moveTask(1) },
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Rail" },
       { key: "space", cmd: openCurrent },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Rail" },
-      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Rail" },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Rail" },
+      { key: "l", cmd: openOrbit, desc: "orbit", group: "Rail" },
       { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Rail" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Rail" },
     ] },
     { enabled: reading, bindings: [
-      { key: "j", cmd: () => moveThread(1), desc: "next or previous task", group: "Tasks" },
-      { key: "k", cmd: () => moveThread(-1), desc: "next or previous task", group: "Tasks" },
+      { key: "j", cmd: () => moveThread(1), desc: "move between tasks", group: "Tasks" },
+      { key: "k", cmd: () => moveThread(-1), desc: "move between tasks", group: "Tasks" },
       { key: "down", cmd: () => moveThread(1) },
       { key: "up", cmd: () => moveThread(-1) },
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
-      { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full threads", group: "Tasks" },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
+      { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
       { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
-      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Tasks" },
-      { key: "x", cmd: toggleLead, desc: "expand or fold dock text", group: "Tasks" },
+      { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
+      { key: "x", cmd: toggleLead, desc: "expand dock text", group: "Tasks" },
       { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
       { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
       { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
-      ...(s.lifecycles ? [{ key: SWITCH_KEY, cmd: openPicker, desc: "switch lifecycle, at spec", group: "Tasks" as const }] : []),
+      ...(s.lifecycles ? [{ key: SWITCH_KEY, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
@@ -1085,8 +1112,8 @@ export function App(props: AppProps) {
       { key: "j", cmd: () => moveTask(1) },
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Tasks" },
       { key: "space", cmd: openCurrent },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done tasks", group: "Tasks" },
-      { key: "l", cmd: openOrbit, desc: "the run as rings (orbit)", group: "Tasks" },
+      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
+      { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
       { key: "escape", cmd: () => m.openTab("chat") },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
@@ -1112,7 +1139,12 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
   ];
-  const helpGroups = keyList(layers, { Chat: INPUT_HELP, Anywhere: [["ctrl+u/d", "chat half page (empty)"], ["PgUp/PgDn", "chat a page"], ["End", "chat to latest (empty)"]], Tasks: [["a, b, c…", "answer a question"]], Rail: [["click", "go in, or open a task"]] });
+  // Each screen's own keys, then Anywhere, then the rail's while it shows.
+  const helpGroups = () => keyList(layers, {
+    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["End", "scroll to latest"]],
+    Tasks: [["a, b, c…", "answer a question"]],
+    Rail: [["click", "go in, or open a task"]],
+  }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere", ...(showPanel() ? ["Rail" as const] : [])]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
@@ -1299,7 +1331,7 @@ export function App(props: AppProps) {
       </box>
 
       <Show when={s.modelPicker}>{(p) => <ModelPicker picker={p()} width={dims().width} />}</Show>
-      <Show when={help()}><Help groups={helpGroups} screen={s.screen} panel={showPanel()} width={dims().width} /></Show>
+      <Show when={help()}><Help groups={helpGroups()} width={dims().width} /></Show>
       </box>
     </box>
     </MarkdownStyle.Provider>

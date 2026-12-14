@@ -7,7 +7,7 @@ One screen shows the whole run, in your terminal's colours.
 | Key | What it does |
 | --- | --- |
 | `tab` | Go round the tabs: Chat, Tasks, Orbit |
-| `?` | Show every key, when the input is empty or keys don't type. Any key closes the list |
+| `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. Any key closes the list |
 | `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
 | `r` | Reject, in Tasks, such as drop or leave it |
 | `e` | Run checks again, in Tasks, on a message that offers it |
@@ -83,7 +83,7 @@ Type `/` for Ratchet's commands, followed by the orchestrator's own, such as Cla
 | `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
 | `/mcp add <name> <url or command>` | Add an MCP server. The orchestrator starts a fresh conversation |
 | `/mcp agent on` or `off` | Let the orchestrator use the agent's own MCP servers too. Off by default. The orchestrator starts a fresh conversation |
-| `/keys` | Show every key |
+| `/keys` | Show the keys for the screen you're on |
 | `/quit` | Quit Ratchet |
 
 `/mcp add` takes an `http://` or `https://` URL, or else a stdio command with its arguments. Quotes keep an argument with spaces together. It saves the server to `orchestrator.mcpServers` in `~/.config/ratchet/config.json`, replacing one of the same name. It writes nothing when the line is incomplete, the name is `ratchet`, a URL has extra arguments, the command doesn't exist, a config file doesn't parse, the orchestrator is busy, Ratchet is reloading or this is the demo. To remove or edit a server, edit the file.

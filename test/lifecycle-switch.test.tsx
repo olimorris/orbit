@@ -252,7 +252,7 @@ test("the spec approval's dock names the lifecycle, and the key row has the key 
   expect(f).toMatch(/┃ lifecycle +feature · s to switch/);
   expect(f).toContain("s switch lifecycle");
   expect(f).toMatch(/feature  ✓?.*spec ── · build ── · review ── · merge/);
-  expect(await t.press("?")).toContain("switch lifecycle, at spec");
+  expect(await t.press("?")).toMatch(/s\s+switch lifecycle/);
 });
 
 test("s picks another lifecycle by name, and esc changes nothing", async () => {

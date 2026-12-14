@@ -248,6 +248,12 @@ For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk 
 
 A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`, and in the full view `· editing <file>`. The time ticks each second. The file is the newest edit or write tool call, cut in the middle, and dropped when there's no room. Until the quiet view exists, a thread is always full, so the file always shows.
 
+### Key list
+
+`?` or `/keys` opens a box over the screen with only the keys for where you are: that screen's own group (Chat, Tasks or Orbit), then Anywhere, then Rail while the rail shows (wide, and not on Orbit). Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box, so a row the rail shares with Tasks (`q quit`, `d`, `l`) shows under the first group only. Rows that only act on one screen sit in that screen's group. Labels are short.
+
+The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
+
 ### Key row
 
 One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.

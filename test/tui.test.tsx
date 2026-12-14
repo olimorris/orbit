@@ -440,17 +440,51 @@ test("background steps share one block, apart from what you read", async () => {
     .toEqual([{ activity: false, items: [0] }, { activity: true, items: [1, 2, 3] }, { activity: false, items: [4] }, { activity: true, items: [5] }, { activity: false, items: [6] }]);
 });
 
-test("? in an empty input lists every key, and any key closes it", async () => {
+test("? lists the keys for the screen you're on, and any key closes it", async () => {
   const t = await setup(130);
   await t.renderOnce();
   expect(t.captureCharFrame().split("\n")[0]).toContain("? keys");
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toContain("reply in the thread");
+  const chat = t.captureCharFrame();
+  expect(chat).toContain("run a shell command");
+  expect(chat).not.toContain("reply in the thread");
   t.mockInput.pressKey("q");
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("any key closes this");
+  await toTasks(t);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  const tasks = t.captureCharFrame();
+  expect(tasks).toContain("reply in the thread");
+  expect(tasks).not.toContain("run a shell command");
 });
+
+// Each screen's own marker row, and the rows of the screens it must not show.
+const KEY_MARKS = { chat: "scroll to latest", tasks: "reply in the thread", orbit: "type to the orch" } as const;
+for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] as const) {
+  test(`? on ${screen} at ${width}x24 shows its group and Anywhere, whole, with no row twice`, async () => {
+    const t = await setup(width, 24);
+    if (screen !== "chat") t.model.openTab(screen);
+    await settle(t);
+    t.mockInput.pressKey("?");
+    await settle(t);
+    const f = t.captureCharFrame();
+    const lines = f.split("\n");
+    // The whole box: its last line and its bottom border are on screen.
+    // (The char frame keeps what's under the box in cells the box leaves blank, so the footer's own words can blur.)
+    const bottom = lines.findIndex((l) => l.includes("└") && l.includes("┘"));
+    expect(bottom).toBeGreaterThan(0);
+    expect(lines[bottom - 1]).toMatch(/│.+│/);
+    expect(f).toContain("Anywhere");
+    expect(f).toContain("ctrl+c");
+    for (const [name, mark] of Object.entries(KEY_MARKS)) expect(f.includes(mark)).toBe(name === screen);
+    // The rail's keys show only while the rail does.
+    expect(f.includes("go in, or")).toBe(width >= 100 && screen !== "orbit");
+    // No key and label pair twice.
+    for (const row of [/\bq +quit/g, /\bd +show or fold done/g, /\bl +orbit/g, /move between tasks/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
+  });
+}
 
 /** The input's rule: the row just above the input. */
 const ruleOf = (f: string) => { const rows = f.trimEnd().split("\n"); return rows[rows.length - 2]!; };
@@ -3788,7 +3822,7 @@ test("the ? list shows x", async () => {
   const t = await blockedLead(100);
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/x\s+expand or fold dock text/);
+  expect(t.captureCharFrame()).toMatch(/x\s+expand dock text/);
   t.renderer.destroy();
 });
 
