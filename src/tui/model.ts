@@ -6,6 +6,7 @@ import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
+import { cursorAt, effortOf, isCurrent, rowsOf, type PickGroup, type PickerState } from "./picker.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -20,6 +21,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
   { name: "restart", desc: "restart Ratchet in full once turns end; cancel stops" },
   { name: "new", desc: "start a fresh orchestrator conversation" },
+  { name: "model", desc: "pick the orchestrator's agent, model and effort" },
   { name: "resume", desc: "list past orchestrator conversations, or switch to one" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
@@ -86,6 +88,10 @@ export type State = {
   listed: boolean;
   /** The orchestrator agent's slash commands, less any named like one of Ratchet's. Not saved. */
   commands: SlashCommand[];
+  /** The orchestrator's agent, model and effort as the header shows them, once /model has changed them. Not saved. */
+  agent?: string;
+  /** The open /model picker. Not saved. */
+  modelPicker?: PickerState;
   items: ChatItem[];
   /** The tokens each orchestrator turn counted, by turn. Its reply's heading shows them. Not saved. */
   replies: Record<number, number>;
@@ -366,6 +372,44 @@ export function createModel(init: Partial<State> = {}) {
     unlist() { if (!state.listed) return; set("listed", false); if (state.screen === "tasks") enter(); },
     /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
+    setAgent(name: string) { set("agent", name); },
+    /** Opens the /model picker. */
+    openModelPicker(picker: PickerState) { set("modelPicker", picker); },
+    closeModelPicker() { set("modelPicker", undefined); },
+    /** A group's rows, or why it has none, as its probe answers. Ignored once the picker is closed. */
+    setModelGroup(agent: string, patch: Partial<PickGroup>) {
+      if (!state.modelPicker) return;
+      set("modelPicker", "groups", (g) => g.agent === agent, patch);
+      // The cursor starts on what runs now, and on the first row when that isn't there.
+      if (!state.modelPicker.cursor) {
+        const rows = rowsOf(state.modelPicker);
+        const here = rows.find((r) => isCurrent(state.modelPicker!, r)) ?? rows[0];
+        if (here) set("modelPicker", "cursor", { agent: here.agent, model: here.model.value });
+      }
+    },
+    /** ↑ and ↓ across every row that can be picked. */
+    moveModelPicker(by: number) {
+      if (!state.modelPicker) return;
+      const rows = rowsOf(state.modelPicker);
+      const to = rows[Math.min(rows.length - 1, Math.max(0, cursorAt(state.modelPicker) + by))];
+      if (to) set("modelPicker", "cursor", { agent: to.agent, model: to.model.value });
+    },
+    /** Jumps to row n (1-based). */
+    jumpModelPicker(n: number) {
+      if (!state.modelPicker) return;
+      const to = rowsOf(state.modelPicker)[n - 1];
+      if (to) set("modelPicker", "cursor", { agent: to.agent, model: to.model.value });
+    },
+    /** ← and →: the next or last effort of the cursor's agent. */
+    cycleModelEffort(by: number) {
+      const p = state.modelPicker;
+      const row = p && rowsOf(p)[cursorAt(p)];
+      const group = p && p.groups.find((g) => g.agent === row?.agent);
+      if (!p || !row || !group || !group.efforts.length) return;
+      const at = group.efforts.findIndex((e) => e.value === effortOf(p, row.agent));
+      const next = group.efforts[(Math.max(at, 0) + by + group.efforts.length) % group.efforts.length]!;
+      set("modelPicker", "efforts", row.agent, next.value);
+    },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text, at: Date.now() }]); touched(); },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.

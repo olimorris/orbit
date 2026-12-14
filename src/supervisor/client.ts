@@ -1,5 +1,5 @@
 // The reloadable part's end of the supervisor's socket (ADR 0019).
-import type { AgentEvent, AgentSession, SessionOptions } from "../acp/session.ts";
+import type { AgentEvent, AgentSession, OfferedOption, SessionOptions } from "../acp/session.ts";
 import { logError } from "../log.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import { PROTOCOL, receiver, sender, type ClientMessage, type SessionMeta, type SupervisorMessage } from "./wire.ts";
@@ -176,26 +176,33 @@ export async function connect(path: string): Promise<SupervisorClient> {
     }
   };
 
-  const proxy = (id: string, images?: boolean, acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed"> = {}): ClientSession => ({
-    id,
-    images,
-    ...acp,
-    prompt: (text, images, opts) =>
-      new Promise<void>((resolve, reject) => {
-        const turn = crypto.randomUUID();
-        turns.set(turn, { resolve, reject, session: id });
-        request({ kind: "session.prompt", session: id, turn, text, images, command: opts?.command }).catch((e) => {
-          turns.delete(turn);
-          reject(e);
-        });
-      }),
-    cancel: () => done({ kind: "session.cancel", session: id }),
-    close: () => {
-      forget(id);
-      ackDelivered();
-      done({ kind: "session.close", session: id }).catch((e) => logError("acp", "supervisor_close_failed", e));
-    },
-  });
+  const proxy = (id: string, images?: boolean, acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed" | "options"> = {}): ClientSession => {
+    const session: ClientSession = {
+      id,
+      images,
+      ...acp,
+      setOption: async (what, value) => {
+        const ok = await request({ kind: "session.config", session: id, what, value });
+        if (ok.options) session.options = ok.options;
+      },
+      prompt: (text, images, opts) =>
+        new Promise<void>((resolve, reject) => {
+          const turn = crypto.randomUUID();
+          turns.set(turn, { resolve, reject, session: id });
+          request({ kind: "session.prompt", session: id, turn, text, images, command: opts?.command }).catch((e) => {
+            turns.delete(turn);
+            reject(e);
+          });
+        }),
+      cancel: () => done({ kind: "session.cancel", session: id }),
+      close: () => {
+        forget(id);
+        ackDelivered();
+        done({ kind: "session.close", session: id }).catch((e) => logError("acp", "supervisor_close_failed", e));
+      },
+    };
+    return session;
+  };
 
   return {
     welcome,
@@ -206,7 +213,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
       sessions.set(id, { onEvent });
       try {
         const ok = await request({ kind: "session.start", session: id, options, meta });
-        return proxy(id, ok.images, { sessionId: ok.sessionId, resumed: ok.resumed, ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}) });
+        return proxy(id, ok.images, { options: ok.options, sessionId: ok.sessionId, resumed: ok.resumed, ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}) });
       } catch (e) {
         sessions.delete(id);
         throw e;
@@ -220,7 +227,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
       for (const m of mine) deliver(m);
       ackDelivered();
       const info = welcome.sessions.find((s) => s.session === id);
-      return proxy(id, info?.images, { sessionId: info?.sessionId });
+      return proxy(id, info?.images, { options: info?.options, sessionId: info?.sessionId });
     },
     setMeta: (session, meta) => done({ kind: "session.meta", session, meta }),
     openPath: (path) => done({ kind: "mcp.open", path }),

@@ -1,7 +1,9 @@
 import { createModel, recordDecision, recordReply, agentCommand, type SavedChat } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
-import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, type Image, type McpServer } from "./acp/session.ts";
+import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
+import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
+import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
@@ -58,6 +60,20 @@ async function fitRepo(text: string, cwd: string, shared: string[]) {
   const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "ratchet", () => false);
   const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Ratchet sorts out their merge conflicts.` : "";
   return text.replace("{{shared}}", () => docs).replace(/^\{\{ratchet-repo\}\}(.*\n)/m, own ? "$1" : "");
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** An agent's model option: the one named "model", or in the model category. */
+const modelOptionOf = (options: OfferedOption[]) => options.find((o) => o.id === "model") ?? options.find((o) => o.category === "model");
+
+/** A picker group's rows and effort from the config options an agent offers. */
+function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> {
+  const named = (o: OfferedOption | undefined): PickChoice[] => (o?.choices ?? o?.values.map((value) => ({ value })) ?? []).map((c) => ({ value: c.value, name: (c as { name?: string }).name ?? c.value, ...((c as { description?: string }).description ? { desc: (c as { description?: string }).description } : {}) }));
+  const models = named(modelOptionOf(options));
+  if (!models.length) return { state: "unavailable", reason: `${AGENTS[kind].label} offers no models to pick.` };
+  const effort = options.find((o) => o.id === AGENTS[kind].effortId);
+  return { state: "ready", models, efforts: named(effort), effort: effort?.current };
 }
 
 const agentName = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
@@ -128,6 +144,14 @@ function readSessionId(repo: string): { sessionId: string; agent?: string } | un
   } catch (e) {
     if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_session", e);
   }
+}
+
+/** What /model picked, for this run of Ratchet. A reload reads it back. A fresh start removes it, so workflow.yaml's settings apply again. */
+const pickFile = (repo: string) => join(repo, ".ratchet/state/orchestrator-pick.json");
+
+function readPick(repo: string): { agent?: string; model?: string; effort?: string } | undefined {
+  try { return JSON.parse(readFileSync(pickFile(repo), "utf8")); }
+  catch (e) { if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_pick", e); }
 }
 
 /** The saved chat, when it was with this supervisor session (a reload) or with this agent session (a resume after a restart). */
@@ -221,6 +245,8 @@ export async function startRuntime(opts: {
   /** Where the personal config lives. Tests pass a temp directory. */
   home?: string;
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Ratchet. */
+  /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
+  probe?: (agent: AgentKind) => Promise<Probed>;
   supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> & Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
   const home = opts.home ?? homedir();
@@ -243,6 +269,13 @@ export async function startRuntime(opts: {
     loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
   ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
+  // A reload keeps what /model picked. Any other start goes back to workflow.yaml's settings.
+  if (!opts.demo) {
+    const picked = held ? readPick(opts.cwd) : undefined;
+    if (picked?.agent && isAgent(picked.agent)) Object.assign(settings.orchestrator, { agent: picked.agent, model: picked.model, effort: picked.effort });
+    else try { rmSync(pickFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_pick", e); }
+    if (picked) model.setAgent(agentName(settings.orchestrator));
+  }
   let stopStalls = () => {};
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
@@ -459,7 +492,7 @@ export async function startRuntime(opts: {
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
   if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
   for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
-  const noImages = () => note(`The orchestrator (${orchestratorName}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
+  const noImages = () => note(`The orchestrator (${agentName(settings.orchestrator)}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Ratchet's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   /** Starts a stage agent in the supervisor, with the meta that lets the next runtime take it over. */
@@ -819,6 +852,78 @@ export async function startRuntime(opts: {
     restartOrchestrator();
   };
 
+  /** The model and effort the orchestrator runs now: the live session's, else what the settings say. */
+  const orchestratorNow = () => {
+    const kind = settings.orchestrator.agent as AgentKind;
+    const live = orchestrator?.options;
+    const modelOption = live && modelOptionOf(live);
+    const effortOption = live?.find((o) => o.id === AGENTS[kind]?.effortId);
+    return { agent: kind as string, model: modelOption?.current ?? settings.orchestrator.model, effort: effortOption?.current ?? settings.orchestrator.effort };
+  };
+
+  /** What can't run the orchestrator, in a line, or undefined when it can. */
+  const cantRun = (kind: AgentKind): string | undefined => {
+    const a = AGENTS[kind] as { label: string; guard: string; protocol?: number };
+    if (a.guard === "none") return `${a.label} can't be kept in bounds, so it can't run the orchestrator.`;
+    if (a.protocol === 1) return `${a.label} speaks ACP v1, which Ratchet can't run yet.`;
+    if (agentMcp && !keepsAgentMcp(kind)) return `${a.label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
+  };
+
+  let pickerRun = 0;
+  /** /model: opens the picker. The running agent's list comes from its live session, every other agent's from a probe. */
+  const modelCommand = () => {
+    const refuse = (why: string) => note(why, "bad");
+    if (opts.demo) return refuse("The demo can't change the orchestrator's model.");
+    if (reloading) return refuse("Ratchet is reloading. Run /model once it's back.");
+    if (!isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
+    const run = ++pickerRun;
+    const now = orchestratorNow();
+    const probe = opts.probe ?? ((kind: AgentKind) => probeAgent(kind, opts.cwd));
+    const groups: PickGroup[] = agentNames.map((kind) => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
+    model.openModelPicker({ groups, efforts: {}, running: now });
+    const show = (kind: AgentKind, patch: Partial<PickGroup>) => { if (run === pickerRun) model.setModelGroup(kind, patch); };
+    for (const kind of agentNames) {
+      const why = cantRun(kind);
+      if (why) { show(kind, { state: "unavailable", reason: why }); continue; }
+      if (kind === now.agent && orchestrator?.options?.length) { show(kind, groupOf(kind, orchestrator.options)); continue; }
+      probe(kind).then((p) => show(kind, groupOf(kind, p.options)), (e) => show(kind, { state: "unavailable", reason: oneLine(e instanceof Error ? e.message : String(e)) }));
+    }
+  };
+
+  /** Enter in the /model picker: changes the orchestrator for this run of Ratchet, and writes no config. */
+  const pickModel = async (pick: ModelPick) => {
+    const refuse = (why: string) => note(why, "bad");
+    if (reloading) return refuse("Ratchet is reloading. Run /model once it's back.");
+    if (!isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
+    const now = orchestratorNow();
+    const sameAgent = pick.agent === now.agent;
+    const modelChanged = pick.model !== now.model;
+    const effortChanged = pick.effort !== undefined && pick.effort !== now.effort;
+    if (sameAgent && !modelChanged && !effortChanged) return;
+    log("engine", "orchestrator_pick", { agent: pick.agent, model: pick.model, effort: pick.effort, sameAgent });
+    const ref = { agent: pick.agent, model: pick.model, effort: pick.effort ?? (sameAgent ? now.effort : undefined) };
+    const keep = () => {
+      Object.assign(settings.orchestrator, ref);
+      model.setAgent(agentName(settings.orchestrator));
+      try { writeState(pickFile(opts.cwd), ref); } catch (e) { logError("engine", "save_orchestrator_pick", e); }
+    };
+    const runs = `${sameAgent ? "" : AGENTS[pick.agent as AgentKind].label + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
+    // The same agent, and it offers the option: set it on the session, so the chat and its context stay.
+    if (sameAgent && orchestrator?.setOption) {
+      try {
+        if (modelChanged) await orchestrator.setOption("model", pick.model);
+        if (effortChanged) await orchestrator.setOption("effort", pick.effort!);
+        keep();
+        return note(`The orchestrator now runs ${runs}.`);
+      } catch (e) { logError("acp", "orchestrator_set_option", e); }
+    }
+    keep();
+    leaveChat();
+    note(`The orchestrator now runs ${runs}. It started a fresh conversation to switch.`);
+    model.resetImages();
+    restartOrchestrator();
+  };
+
   /** Keeps the chat you're leaving, then empties it. Nothing saves into the next one until its session starts. */
   const leaveChat = () => {
     saveChat();
@@ -907,6 +1012,8 @@ export async function startRuntime(opts: {
 
   return {
     model,
+    modelCommand,
+    pickModel,
     mcpCommand,
     newCommand,
     resumeCommand,

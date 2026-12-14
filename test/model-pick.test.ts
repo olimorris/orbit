@@ -1,0 +1,218 @@
+// /model: the picker's lists, and what enter does. Fake agents stand in for real ones.
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startRuntime } from "../src/runtime.ts";
+import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
+import type { AgentKind } from "../src/acp/agents.ts";
+import { rowsOf } from "../src/tui/picker.ts";
+import type { SupervisorClient } from "../src/supervisor/client.ts";
+import type { SessionInfo } from "../src/supervisor/wire.ts";
+
+setDefaultTimeout(30_000);
+type Runtime = Awaited<ReturnType<typeof startRuntime>>;
+const live: Runtime[] = [];
+afterEach(() => { for (const r of live.splice(0)) r.stop(); });
+
+const claudeOptions = (model = "opus", effort = "medium"): OfferedOption[] => [
+  { id: "model", category: "model", current: model, values: ["opus", "sonnet"], choices: [{ value: "opus", name: "Opus", description: "Most capable" }, { value: "sonnet", description: "Fast and capable" }] },
+  { id: "effort", current: effort, values: ["low", "medium", "high"], choices: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+];
+const codexProbe: Probed = { images: false, options: [
+  { id: "model", category: "model", current: "gpt-5", values: ["gpt-5"], choices: [{ value: "gpt-5", name: "GPT-5", description: "Frontier" }] },
+  { id: "reasoning_effort", current: "high", values: ["medium", "high"], choices: [{ value: "medium" }, { value: "high" }] },
+] };
+
+/** The orchestrator's fake: it records each set option, and refuses them all when `fixed`. */
+function fake(fixed = false) {
+  const started: SessionOptions[] = [];
+  const closed: number[] = [];
+  const set: string[] = [];
+  const start = async (o: SessionOptions): Promise<AgentSession> => {
+    const n = started.push(o);
+    let options = o.agent === "codex" ? codexProbe.options : claudeOptions(o.model, o.effort);
+    return {
+      get options() { return options; },
+      ...(fixed ? {} : { async setOption(what: "model" | "effort", value: string) {
+        set.push(`${what}=${value}`);
+        options = options.map((x) => (x.id === (what === "model" ? "model" : "effort") ? { ...x, current: value } : x));
+      } }),
+      prompt: () => new Promise<void>(() => {}), async cancel() {}, close() { closed.push(n); },
+    };
+  };
+  return { started, closed, set, start };
+}
+
+async function setup(opts: { fixed?: boolean; supervisor?: Parameters<typeof startRuntime>[0]["supervisor"]; dir?: string; probe?: (k: AgentKind) => Promise<Probed> } = {}) {
+  const dir = opts.dir ?? await mkdtemp(join(tmpdir(), "ratchet-pick-"));
+  if (!opts.dir) {
+    await $`git init -q -b main`.cwd(dir);
+    await mkdir(join(dir, ".ratchet"));
+  }
+  // The orchestrator's settings, which a pick never writes.
+  const workflow = join(dir, ".ratchet/config.json");
+  if (!existsSync(workflow)) await Bun.write(workflow, JSON.stringify({ orchestrator: { agent: "claude", model: "opus", effort: "medium" } }));
+  const orchestrator = fake(opts.fixed);
+  const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: orchestrator.start }, supervisor: opts.supervisor, probe: opts.probe ?? (async (k) => { if (k === "codex") return codexProbe; throw new Error("not logged in"); }) });
+  live.push(rt);
+  await rt.ready;
+  const notices = () => rt.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+  const picker = () => rt.model.state.modelPicker!;
+  const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+  const group = (agent: string) => JSON.parse(JSON.stringify(picker().groups.find((g) => g.agent === agent)!)) as ReturnType<typeof picker>["groups"][number];
+  const until = async (f: () => unknown) => { for (let i = 0; i < 400 && !f(); i++) await Bun.sleep(5); expect(f()).toBeTruthy(); };
+  return { dir, workflow, rt, orchestrator, notices, picker, group, until, plain };
+}
+
+test("the picker lists the running agent from its live session, and probes the others", async () => {
+  const t = await setup();
+  t.rt.modelCommand();
+  // The running agent is known at once, with names and descriptions. A value with no name keeps its value.
+  expect(t.group("claude")).toMatchObject({ state: "ready", effort: "medium", models: [{ value: "opus", name: "Opus", desc: "Most capable" }, { value: "sonnet", name: "sonnet", desc: "Fast and capable" }] });
+  expect(t.plain(t.picker().running)).toEqual({ agent: "claude", model: "opus", effort: "medium" });
+  expect(t.plain(t.picker().cursor)).toEqual({ agent: "claude", model: "opus" });
+  await t.until(() => t.group("codex").state !== "checking");
+  expect(t.group("codex")).toMatchObject({ state: "ready", effort: "high", models: [{ value: "gpt-5", name: "GPT-5", desc: "Frontier" }] });
+  // Gemini can't run: guard "none". It isn't probed, and has no rows to pick.
+  expect(t.group("gemini")).toMatchObject({ state: "unavailable", reason: expect.stringContaining("can't be kept in bounds") });
+});
+
+test("an agent whose probe fails shows why and has nothing to pick", async () => {
+  const t = await setup({ probe: async () => { throw new Error("not logged in"); } });
+  t.rt.modelCommand();
+  await t.until(() => t.group("codex").state !== "checking");
+  expect(t.group("codex")).toMatchObject({ state: "unavailable", reason: "not logged in", models: [] });
+  expect(rowsOf(t.plain(t.picker())).map((r) => r.agent)).toEqual(["claude", "claude"]);
+});
+
+test("a new model and effort on the same agent are set on the live session: no new session, the chat stays", async () => {
+  const t = await setup();
+  const before = await Bun.file(t.workflow).text();
+  t.rt.model.say("keep me");
+  await t.rt.pickModel({ agent: "claude", model: "sonnet", effort: "high" });
+  expect(t.orchestrator.set).toEqual(["model=sonnet", "effort=high"]);
+  expect(t.orchestrator.started).toHaveLength(1);
+  expect(t.orchestrator.closed).toEqual([]);
+  expect(t.rt.model.state.items.some((i) => i.kind === "you" && i.text === "keep me")).toBe(true);
+  expect(t.notices()).toContain("The orchestrator now runs sonnet at high effort.");
+  expect(t.rt.model.state.agent).toBe("claude (sonnet, high)");
+  // The next picker shows the new pick as what runs now.
+  t.rt.modelCommand();
+  expect(t.plain(t.picker().running)).toEqual({ agent: "claude", model: "sonnet", effort: "high" });
+  // workflow.yaml is untouched.
+  expect(await Bun.file(t.workflow).text()).toBe(before);
+});
+
+test("only the effort changing sets only the effort", async () => {
+  const t = await setup();
+  await t.rt.pickModel({ agent: "claude", model: "opus", effort: "low" });
+  expect(t.orchestrator.set).toEqual(["effort=low"]);
+  expect(t.notices()).toContain("The orchestrator now runs opus at low effort.");
+});
+
+test("picking what already runs closes with no change", async () => {
+  const t = await setup();
+  const before = t.rt.model.state.items.length;
+  await t.rt.pickModel({ agent: "claude", model: "opus", effort: "medium" });
+  expect(t.orchestrator.set).toEqual([]);
+  expect(t.orchestrator.started).toHaveLength(1);
+  expect(t.rt.model.state.items).toHaveLength(before);
+});
+
+test("another agent always starts a fresh orchestrator session on it", async () => {
+  const t = await setup();
+  const before = await Bun.file(t.workflow).text();
+  t.rt.model.say("old chat");
+  await t.rt.pickModel({ agent: "codex", model: "gpt-5", effort: "high" });
+  await t.rt.ready;
+  expect(t.orchestrator.set).toEqual([]);
+  expect(t.orchestrator.closed).toEqual([1]);
+  expect(t.orchestrator.started).toHaveLength(2);
+  expect(t.orchestrator.started[1]).toMatchObject({ agent: "codex", model: "gpt-5", effort: "high", role: "orchestrator" });
+  expect(t.rt.model.state.items.some((i) => i.kind === "you")).toBe(false);
+  expect(t.notices()).toContain("The orchestrator now runs Codex gpt-5 at high effort. It started a fresh conversation to switch.");
+  expect(t.rt.model.state.agent).toBe("codex (gpt-5, high)");
+  expect(await Bun.file(t.workflow).text()).toBe(before);
+});
+
+test("the same agent starts fresh when it can't switch in the session, or setting it fails", async () => {
+  const fixed = await setup({ fixed: true });
+  await fixed.rt.pickModel({ agent: "claude", model: "sonnet", effort: "medium" });
+  await fixed.rt.ready;
+  expect(fixed.orchestrator.started).toHaveLength(2);
+  expect(fixed.orchestrator.started[1]).toMatchObject({ agent: "claude", model: "sonnet", effort: "medium" });
+  expect(fixed.notices()).toContain("The orchestrator now runs sonnet at medium effort. It started a fresh conversation to switch.");
+
+  // A session whose setOption rejects.
+  const dir = await mkdtemp(join(tmpdir(), "ratchet-pick-"));
+  await $`git init -q -b main`.cwd(dir);
+  const started: SessionOptions[] = [];
+  const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: async (o) => {
+    started.push(o);
+    return { options: claudeOptions(), async setOption() { throw new Error("the agent refused"); }, prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} };
+  } } });
+  live.push(rt);
+  await rt.ready;
+  await rt.pickModel({ agent: "claude", model: "sonnet" });
+  await rt.ready;
+  expect(started).toHaveLength(2);
+  expect(started[1]).toMatchObject({ agent: "claude", model: "sonnet" });
+});
+
+test("/model refuses with a note while the orchestrator is busy, in the demo, and while reloading", async () => {
+  const t = await setup();
+  void t.rt.say("work");
+  await t.until(() => !t.rt.isIdle() || t.rt.model.state.busy);
+  t.rt.modelCommand();
+  expect(t.rt.model.state.modelPicker).toBeUndefined();
+  expect(t.notices().at(-1)).toBe("The orchestrator is busy, so its model stays. Try again when it's idle.");
+
+  const demo = await startRuntime({ cwd: t.dir, demo: true });
+  live.push(demo);
+  demo.modelCommand();
+  expect(demo.model.state.modelPicker).toBeUndefined();
+  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", text: "The demo can't change the orchestrator's model.", tone: "bad" });
+
+  const r = await setup();
+  void r.rt.reload();
+  r.rt.modelCommand();
+  expect(r.rt.model.state.modelPicker).toBeUndefined();
+  expect(r.notices().at(-1)).toBe("Ratchet is reloading. Run /model once it's back.");
+});
+
+/** A fake supervisor client that keeps one orchestrator session, as a reload finds it. */
+function supervisor(sessions: SessionInfo[], fakeAgent: ReturnType<typeof fake>) {
+  const client: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> = {
+    welcome: { protocol: 1, mcp: "", changed: [], sessions },
+    start: fakeAgent.start as never,
+    attach: ((id: string) => ({ id, ...(fakeAgent.started.length ? {} : {}), prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} })) as never,
+    async setMeta() {},
+  };
+  return client;
+}
+
+test("the pick survives a reload, and a fresh start goes back to workflow.yaml", async () => {
+  const first = await setup({ supervisor: supervisor([], fake()) });
+  await first.rt.pickModel({ agent: "codex", model: "gpt-5", effort: "high" });
+  await first.rt.ready;
+  const pick = join(first.dir, ".ratchet/state/orchestrator-pick.json");
+  expect(JSON.parse(readFileSync(pick, "utf8"))).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
+  first.rt.stop();
+
+  // A reload: the supervisor still holds the orchestrator's session.
+  const held: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, images: true };
+  const reloaded = await setup({ dir: first.dir, supervisor: supervisor([held], fake()) });
+  expect(reloaded.rt.model.state.agent).toBe("codex (gpt-5, high)");
+  expect(reloaded.rt.agentFor({ stage: "plan" } as never)).toBe("codex (gpt-5, high)");
+  expect(existsSync(pick)).toBe(true);
+  reloaded.rt.stop();
+
+  // A fresh start: no session is held, so workflow.yaml applies again and the pick is gone.
+  const fresh = await setup({ dir: first.dir, supervisor: supervisor([], fake()) });
+  expect(fresh.rt.model.state.agent).toBeUndefined();
+  expect(fresh.orchestrator.started[0]).toMatchObject({ agent: "claude", model: "opus", effort: "medium" });
+  expect(existsSync(pick)).toBe(false);
+});

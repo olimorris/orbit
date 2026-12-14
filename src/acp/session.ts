@@ -120,6 +120,13 @@ export type AgentSession = {
   resumeFailed?: string;
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
+  /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
+  options?: OfferedOption[];
+  /**
+   * Sets the session's model or effort now, through session/set_config_option, so the conversation stays. Throws, saying
+   * why, when the agent doesn't offer the option or the value. Missing: the session can't switch in place.
+   */
+  setOption?(what: "model" | "effort", value: string): Promise<void>;
   /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection, and with UsageLimitError when the agent hit its usage limit or quota. One turn at a time: callers queue. */
   /** command: the text is one of the agent's slash commands, so nothing goes in front of it. */
   prompt(text: string, images?: Image[], opts?: { command?: boolean }): Promise<void>;
@@ -247,17 +254,34 @@ function offered(option: object): string[] {
   return all.flatMap((o) => (o.options ? o.options.map((x) => x.value) : o.value !== undefined ? [o.value] : []));
 }
 
+/** What one select option's value is called: its name, and a short description when the agent gives one. */
+type Offered = { value: string; name?: string; description?: string };
+
+/** The values a select config option offers with their names and descriptions, flattened out of its groups. */
+function offeredChoices(option: object): Offered[] {
+  type Item = { value?: string; name?: string; description?: string | null; options?: Item[] };
+  const all = ((option as { options?: unknown }).options ?? []) as Item[];
+  const one = (o: Item): Offered[] => (o.value === undefined ? [] : [{ value: o.value, ...(o.name ? { name: o.name } : {}), ...(o.description ? { description: o.description } : {}) }]);
+  return all.flatMap((o) => (o.options ? o.options.flatMap(one) : one(o)));
+}
+
+/** An option as OfferedOption: its values, and their names and descriptions. */
+function describeOption(o: { id?: string; configId?: string; category?: string | null; currentValue?: string }): OfferedOption {
+  return { id: (o.configId ?? o.id)!, ...(o.category ? { category: o.category } : {}), current: o.currentValue, values: offered(o), choices: offeredChoices(o) };
+}
+
 type Choice = { id: string; category?: string; noun: string; plural: string };
 const MODEL: Choice = { id: "model", category: "model", noun: "model", plural: "models" };
 
 /** Sets one of the session's select config options. Throws, naming the options, when the agent doesn't offer the option or the value. */
-async function choose(session: acp.ActiveSession, what: Choice, value: string, missing = `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`) {
+async function choose(session: acp.ActiveSession, what: Choice, value: string, missing = `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`): Promise<string> {
   const option = session.configOptions?.find((o) => o.type === "select" && o.configId === what.id) ?? (what.category ? session.configOptions?.find((o) => o.type === "select" && o.category === what.category) : undefined);
   const values = option ? offered(option) : [];
   if (!option) throw new Error(missing);
   if (!values.includes(value)) throw new Error(`The agent doesn't offer the ${what.noun} "${value}". Its ${what.plural}: ${values.join(", ")}.`);
-  if ((option as { currentValue?: string }).currentValue === value) return;
+  if ((option as { currentValue?: string }).currentValue === value) return option.configId;
   await session.setConfigOption({ configId: option.configId, type: "id", value });
+  return option.configId;
 }
 
 /** Sets the session's model through its "model" config option, the same way for every agent. */
@@ -497,8 +521,18 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // The connection ended (the agent exited, or Ratchet closed it): a turn still waiting will never end.
   void conn.closed.then(async () => { closed = true; const tail = await stderr.settled(); turn?.fail(new Error(withStderr("The agent's connection closed.", tail))); });
 
+  const readOptions = () => (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
+  let liveOptions = readOptions();
   const api: AgentSession = {
     images,
+    get options() { return liveOptions; },
+    async setOption(what, value) {
+      if (closed) throw new Error("The session is closed.");
+      const id = what === "model" ? await chooseModel(session, value) : await chooseEffort(session, kind, value);
+      // The adapter's own list may not follow a change, so the new value is put in by hand.
+      liveOptions = readOptions().map((o) => (o.id === id ? { ...o, current: value } : o));
+      note("set_option", { what, value });
+    },
     sessionId: session.sessionId,
     resumed,
     ...(resumeFailed ? { resumeFailed } : {}),
@@ -554,8 +588,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   return api;
 }
 
-/** One select config option an agent offers: its ID, its current value and every value. */
-export type OfferedOption = { id: string; current?: string; values: string[] };
+/** One select config option an agent offers: its ID, its current value and every value. choices: the same values with their names and descriptions. */
+export type OfferedOption = { id: string; category?: string; current?: string; values: string[]; choices?: { value: string; name?: string; description?: string }[] };
 
 /** What probeAgent reads: the config options an agent offers, whether it takes images in a prompt, and which MCP transports it takes. */
 export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean } };
@@ -568,7 +602,7 @@ async function probeV1(conn: ReturnType<ReturnType<typeof acp1.client>["connect"
   const init = await conn.agent.request("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: { name: "ratchet", version: pkg.version }, clientCapabilities: {} } as never) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
   const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
   const options = ((session.newSessionResponse.configOptions ?? []) as { type?: string; id?: string; currentValue?: string; options?: unknown }[])
-    .filter((o) => o.type === "select" && o.id).map((o) => ({ id: o.id!, current: o.currentValue, values: offered(o as never) }));
+    .filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
   session.dispose();
   const caps = init.agentCapabilities;
   return { options, images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: false } };
@@ -597,7 +631,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
         const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
         const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
-        const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => ({ id: o.configId, current: (o as { currentValue?: string }).currentValue, values: offered(o) }));
+        const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
         session.dispose();
         return { options, images: !!init.capabilities?.session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null } };
       })(),

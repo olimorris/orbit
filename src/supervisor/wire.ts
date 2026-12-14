@@ -1,5 +1,5 @@
 // What the supervisor and the reloadable part send each other (ADR 0019): one JSON object per line, in UTF-8.
-import type { AgentCommand, AgentEvent, Image, SessionOptions } from "../acp/session.ts";
+import type { AgentCommand, AgentEvent, Image, OfferedOption, SessionOptions } from "../acp/session.ts";
 import type { GrantContext, StageRole } from "../tasks/stages.ts";
 
 /** Raise it when a change means an old supervisor and a new client can't talk. */
@@ -30,6 +30,8 @@ export type ClientMessage =
   | (Request & { kind: "session.meta"; session: string; meta: SessionMeta })
   | (Request & { kind: "session.prompt"; session: string; turn: string; text: string; images?: Image[]; command?: boolean })
   | (Request & { kind: "session.cancel"; session: string })
+  /** Sets the session's model or effort through its config option, so its conversation stays. The ok carries the options as they stand. */
+  | (Request & { kind: "session.config"; session: string; what: "model" | "effort"; value: string })
   | (Request & { kind: "session.close"; session: string })
   | (Request & { kind: "mcp.open"; path: string })
   | (Request & { kind: "mcp.close"; path: string })
@@ -47,6 +49,7 @@ export type SessionInfo = {
   /** The running turn's ID, if one is running. */
   turn?: string;
   images?: boolean;
+  options?: OfferedOption[];
   commands?: AgentCommand[];
   /** The agent's own ID for the session (ACP), saved so a full restart can resume it. */
   sessionId?: string;
@@ -61,7 +64,7 @@ export type SupervisorMessage =
   /** Why this client can't connect. */
   | { kind: "refused"; reason: string }
   /** images answers session.start: whether the agent takes images in a prompt. */
-  | { kind: "ok"; req: number; images?: boolean; sessionId?: string; resumed?: boolean; resumeFailed?: string }
+  | { kind: "ok"; req: number; images?: boolean; options?: OfferedOption[]; sessionId?: string; resumed?: boolean; resumeFailed?: string }
   | { kind: "failed"; req: number; error: string }
   /** No turn: the agent said it between turns, such as its commands at the start. */
   | (Buffered & { kind: "event"; turn?: string; event: AgentEvent })
