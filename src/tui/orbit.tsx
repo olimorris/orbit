@@ -9,7 +9,7 @@ import { kindOf, repoLifecycle } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
 import { ago } from "./thread.tsx";
 import { clip } from "./tools.ts";
-import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
+import { CELL_ASPECT, angleFor, cellOf, fits, halfWidth, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
 
 /** How long a finished task drifts out past the outer ring before it folds into "✓ N left", in ms. */
 export const DONE_DRIFT_MS = 5000;
@@ -151,7 +151,7 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   const queued = groups.queued;
   if (queued.length) {
     const widest = Math.max(...[...queued, ...active, ...groups.finished].map((t) => t.id.length)) + 2;
-    let listCol = centre.col + Math.ceil(outer.radius * CELL_ASPECT) + Math.ceil(widest / 2) + 2;
+    let listCol = centre.col + Math.ceil(halfWidth(outer)) + Math.ceil(widest / 2) + 2;
     for (const t of leaving(groups, input.drift, input.doneAt)) {
       const w = Bun.stringWidth(statusMark(t) + " " + t.id);
       for (let k = 0; k <= 1; k += 0.1) {

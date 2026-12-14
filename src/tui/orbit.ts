@@ -8,6 +8,8 @@ export const ANGLE_TAU_MS = 10 * 60 * 1000;
 
 const INNER_ROWS = 2.5;
 const RIGHT_MARGIN_COLS = 8;
+/** Columns kept free right of the oval for the Queued list: label clearance, drift and an ID with a usable title. */
+export const RIGHT_RESERVE_COLS = 26;
 export const MIN_RING_GAP_ROWS = 1.5;
 
 export type Size = { cols: number; rows: number };
@@ -19,6 +21,8 @@ export type Ring = {
   kind: StageKind;
   /** Radius in rows. */
   radius: number;
+  /** Horizontal stretch over the round ring, 1 or more. The same for every ring. Missing means 1. */
+  stretch?: number;
   cx: number;
   cy: number;
 };
@@ -32,8 +36,19 @@ const outerRadius = ({ cols, rows }: Size) => Math.min(rows / 2 - 0.5, (cols / 2
 export function ringsFor(size: Size, stages: readonly RingStage[]): Ring[] {
   const outer = outerRadius(size);
   const step = stages.length > 1 ? (outer - INNER_ROWS) / (stages.length - 1) : 0;
-  return stages.map(({ name, kind }, i) => ({ name, kind, radius: INNER_ROWS + step * i, cx: size.cols, cy: size.rows * 2 }));
+  const stretch = stretchFor(size);
+  return stages.map(({ name, kind }, i) => ({ name, kind, radius: INNER_ROWS + step * i, stretch, cx: size.cols, cy: size.rows * 2 }));
 }
+
+/** How far the rings stretch sideways: the outer ring's half-width grows to the width left after the right reserve, never below round. */
+function stretchFor(size: Size): number {
+  const round = outerRadius(size) * CELL_ASPECT;
+  if (!(round > 0)) return 1;
+  return Math.max(1, (size.cols / 2 - RIGHT_RESERVE_COLS) / round);
+}
+
+/** A ring's half-width in columns. */
+export const halfWidth = (ring: Ring) => ring.radius * CELL_ASPECT * (ring.stretch ?? 1);
 
 /** Whether the rings fit: each neighbouring pair is at least 1.5 rows apart, and all sit inside the area. */
 export function fits(size: Size, stages: readonly RingStage[]): boolean {
@@ -48,7 +63,7 @@ export function fits(size: Size, stages: readonly RingStage[]): boolean {
 export function pointAt(ring: Ring, degrees: number): Dot {
   const a = (degrees * Math.PI) / 180;
   const r = ring.radius * 4;
-  return { x: ring.cx + r * Math.sin(a) * (CELL_ASPECT / 2), y: ring.cy - r * Math.cos(a) };
+  return { x: ring.cx + r * Math.sin(a) * (CELL_ASPECT / 2) * (ring.stretch ?? 1), y: ring.cy - r * Math.cos(a) };
 }
 
 /** The cell a point falls in. */
@@ -56,7 +71,7 @@ export const cellOf = (dot: Dot) => ({ col: Math.floor(dot.x / 2), row: Math.flo
 
 /** The dots of a ring: the dot nearest each point, stepped finely, with no repeats. */
 export function plotRing(ring: Ring): Dot[] {
-  const stepDeg = Math.min(0.4, 20 / (ring.radius * 4 * Math.max(1, CELL_ASPECT / 2)));
+  const stepDeg = Math.min(0.4, 20 / (ring.radius * 4 * Math.max(1, (CELL_ASPECT / 2) * (ring.stretch ?? 1))));
   const seen = new Set<string>();
   const out: Dot[] = [];
   for (let d = 0; d < 360; d += stepDeg) {
