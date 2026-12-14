@@ -53,7 +53,7 @@ export type AppProps = {
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
   onOpenUrl?: (url: string) => void;
-  /** A slash command typed in the chat, by name: reload, restart, new, halt, summary, mcp or quit. keys is handled here. Only mcp and `restart cancel` take args. */
+  /** A slash command typed in the chat, by name: reload, restart, new, halt, summary, resume, mcp or quit. keys is handled here. Only mcp, resume and `restart cancel` take args. */
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
   prompts?: Prompts;
@@ -667,8 +667,10 @@ export function App(props: AppProps) {
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
     const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
-    const matches = talking() && mcpArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
-    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
+    // /resume <n> is the third.
+    const resumeArgs = talking() ? /^\/resume\s+(\S[\s\S]*)$/.exec(text)?.[1] : undefined;
+    const matches = talking() && mcpArgs === undefined && resumeArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
+    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : resumeArgs !== undefined ? { name: "resume", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
       const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
@@ -686,6 +688,7 @@ export function App(props: AppProps) {
       log("tui", "slash", { name: cmd.name });
       if (cmd.name === "keys") setHelp(true);
       else if (mcpArgs !== undefined) props.onCommand?.(cmd.name, mcpArgs);
+      else if (resumeArgs !== undefined) props.onCommand?.(cmd.name, resumeArgs.trim());
       else if (restartCancel) props.onCommand?.(cmd.name, "cancel");
       else props.onCommand?.(cmd.name);
       return;

@@ -105,6 +105,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     log("tui", "slash", { name });
     if (name === "mcp") return rt.mcpCommand(args);
     if (name === "new") return rt.newCommand();
+    if (name === "resume") return rt.resumeCommand(args);
     if (name === "reload") return reload();
     if (name === "restart") return restart(args === "cancel");
     if (name === "quit") return quit();

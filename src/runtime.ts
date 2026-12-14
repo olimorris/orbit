@@ -5,7 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, startAgent, type AgentSession, 
 import { addMcpServer, checkConfig, loadSettings, loadWorkflow, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
 import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
@@ -139,6 +139,31 @@ function readChat(repo: string, session: string, acp = false): SavedChat | undef
     if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
   }
 }
+
+/** Every orchestrator session's chat, one file each, named by the agent's session ID. What /resume lists and brings back. */
+const chatsDir = (repo: string) => join(repo, ".ratchet/state/orchestrator-chats");
+type PastChat = SavedChat & { acp: string; agent: string; at: number; first: string };
+
+function readPastChats(repo: string, agent: string): PastChat[] {
+  let names: string[] = [];
+  try { names = readdirSync(chatsDir(repo)); }
+  catch (e) { if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_past_chats", e); }
+  const out: PastChat[] = [];
+  for (const n of names) {
+    if (!n.endsWith(".json")) continue;
+    try {
+      const c = JSON.parse(readFileSync(join(chatsDir(repo), n), "utf8"));
+      if (c.agent === agent && typeof c.acp === "string" && Array.isArray(c.items) && typeof c.first === "string" && c.first) out.push({ acp: c.acp, agent, at: Number(c.at) || 0, first: c.first, items: c.items, turn: c.turn ?? 0, images: typeof c.images === "number" ? c.images : 0 });
+    } catch (e) { logError("engine", "read_past_chat", e); }
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** A past chat's first message from you, cut to one line. */
+const firstLine = (text: string) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 60 ? line.slice(0, 59) + "…" : line;
+};
 
 /** Writes a state file whole, so a reader never finds half of one. */
 function writeState(file: string, value: unknown) {
@@ -292,6 +317,13 @@ export async function startRuntime(opts: {
     if (!chatSession) return;
     try { writeState(chatFile(opts.cwd), { session: chatSession, acp: chatAcp, ...model.chat() }); }
     catch (e) { logError("engine", "save_chat", e); }
+    // Kept per agent session too, so /resume can bring it back. One with nothing from you isn't worth listing.
+    const chat = model.chat();
+    const first = chat.items.find((i) => i.kind === "you");
+    if (chatAcp && first && first.kind === "you") {
+      try { writeState(join(chatsDir(opts.cwd), encodeURIComponent(chatAcp) + ".json"), { acp: chatAcp, agent: settings.orchestrator.agent, at: Date.now(), first: firstLine(first.text), ...chat }); }
+      catch (e) { logError("engine", "save_past_chat", e); }
+    }
   };
   // Streamed text changes the chat many times a second, so changes are saved together. A reload saves at once.
   if (supervisor) model.onChat(() => { chatTimer ??= setTimeout(saveChat, 500); });
@@ -739,13 +771,13 @@ export async function startRuntime(opts: {
   const decide = async (id: string, choice: Choice) => { if (!opts.demo) await engine.decide(id, choice); };
 
   /** Replaces the orchestrator's session. Turns wait on ready, so a message sent now goes to the new one. */
-  const restartOrchestrator = () => {
+  const restartOrchestrator = (resume?: string) => {
     ready = ready.then(async () => {
       orchestrator?.close();
       orchestrator = undefined;
       // A new conversation: the old session isn't resumed later, even if this start fails.
       try { rmSync(sessionFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_session", e); }
-      if (!stopped) await startOrchestrator();
+      if (!stopped) await startOrchestrator(resume);
     });
   };
 
@@ -756,9 +788,44 @@ export async function startRuntime(opts: {
     if (reloading) return refuse("Ratchet is reloading. Run /new once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
+    leaveChat();
     note("The orchestrator starts a fresh conversation.");
     model.resetImages();
     restartOrchestrator();
+  };
+
+  /** Keeps the chat you're leaving, then empties it. Nothing saves into the next one until its session starts. */
+  const leaveChat = () => {
+    saveChat();
+    chatSession = undefined;
+    chatAcp = undefined;
+    model.unloadChat(model.state.items.length);
+    restoredItems = 0;
+  };
+
+  /** /resume lists this agent's past orchestrator sessions. /resume <n> switches to session n, chat and context. */
+  const resumeCommand = (args = "") => {
+    const refuse = (why: string) => note(why, "bad");
+    if (opts.demo) return refuse("The demo can't resume a conversation.");
+    if (reloading) return refuse("Ratchet is reloading. Run /resume once it's back.");
+    if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
+    saveChat();
+    const past = readPastChats(opts.cwd, settings.orchestrator.agent);
+    const arg = args.trim();
+    if (!arg) {
+      if (!past.length) return note("No past conversations to resume.");
+      note(["Past conversations, newest first. /resume <n> switches to one.", ...past.map((c, i) => `${i + 1}. ${new Date(c.at).toLocaleString()}  ${c.first}`)].join("\n"));
+      return;
+    }
+    const n = /^\d+$/.test(arg) ? Number(arg) : 0;
+    const pick = past[n - 1];
+    if (!pick) return refuse(`Usage: /resume <n>, where n is 1 to ${past.length || 1}. /resume lists them.`);
+    log("engine", "orchestrator_resume", { sessionId: pick.acp });
+    leaveChat();
+    model.loadChat(pick);
+    restoredItems = pick.items.length;
+    note(`Resuming the conversation "${pick.first}".`);
+    restartOrchestrator(pick.acp);
   };
 
   /** /mcp agent on|off. Like adding a server, it saves to your config and starts a fresh orchestrator session. */
@@ -816,6 +883,7 @@ export async function startRuntime(opts: {
     model,
     mcpCommand,
     newCommand,
+    resumeCommand,
     engine,
     orchestratorName,
     agentFor,
