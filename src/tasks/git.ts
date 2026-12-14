@@ -234,7 +234,11 @@ export async function remoteHead(worktree: string, branch: string): Promise<stri
 /** Stages the given files and commits them, and nothing else. Returns whether a commit was made. */
 export async function commitFiles(worktree: string, files: string[], message: string): Promise<boolean> {
   if (!files.length) return false;
-  await logged(worktree, "git add", $`git add -- ${files}`.cwd(worktree).quiet());
+  // A path gone from disk can't go through `git add`: it errors when the index lacks it too. Stage its deletion instead.
+  const here = files.filter((f) => lstatSync(join(worktree, f), { throwIfNoEntry: false }));
+  const gone = files.filter((f) => !here.includes(f));
+  if (here.length) await logged(worktree, "git add", $`git add -- ${here}`.cwd(worktree).quiet());
+  if (gone.length) await logged(worktree, "git rm", $`git rm -q -r --cached --ignore-unmatch -- ${gone}`.cwd(worktree).quiet());
   const index = async () => (await $`git diff --cached --name-only --no-renames -z`.cwd(worktree).quiet().text()).split("\0").filter(Boolean);
   // Something else may have staged more, such as a setup command or the worker's `git add -A`.
   const others = (await index()).filter((f) => !files.includes(f));
