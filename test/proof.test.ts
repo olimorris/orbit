@@ -71,13 +71,13 @@ test("a new test that passes on the base fails the proof, naming the file", asyn
   expect(r.files[0]!.base.map((x) => x.kind)).toEqual(["green", "green", "green"]);
 });
 
-test("a base failure that is a syntax error, nothing collected or a timeout is broken, not red", async () => {
-  const cases: [string, string, string][] = [
-    ["syntax", "import { test } from 'bun:test';\ntest('x', () => { expect(\n", "didn't run cleanly"],
-    ["empty", "export {};\n", "no test was collected or run"],
-    ["slow", "await Bun.sleep(60000);\n", "timed out"],
-  ];
-  for (const [name, text, said] of cases) {
+const brokenCases: [string, string, string][] = [
+  ["syntax", "import { test } from 'bun:test';\ntest('x', () => { expect(\n", "didn't run cleanly"],
+  ["empty", "export {};\n", "no test was collected or run"],
+  ["slow", "await Bun.sleep(60000);\n", "timed out"],
+];
+for (const [name, text, said] of brokenCases) {
+  test(`a base failure that is a ${name} case is broken, not red`, async () => {
     const s = await scratch({ "src/lib.ts": lib }, { [`test/${name}.test.ts`]: text });
     const r = await proveIn(s, name === "slow" ? { minutes: 0.02 } : {});
     expect(r.status).toBe("fail");
@@ -85,8 +85,8 @@ test("a base failure that is a syntax error, nothing collected or a timeout is b
     expect(r.reason).toContain("broken on the base commit");
     expect(r.reason).toContain(said);
     expect(r.files[0]!.base.every((x) => x.kind === "broken")).toBe(true);
-  }
-});
+  }, 60_000);
+}
 
 test("a test red on the base in some runs and green in others is flaky and fails", async () => {
   const counter = join(await temp(), "count");
