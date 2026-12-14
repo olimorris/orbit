@@ -548,10 +548,6 @@ function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
   );
 }
 
-/**
- * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
- * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
- */
 /** How the one-column key list fits: `visible` lines show when it's `tall`, the rest scroll. Two rows are kept for the above and below lines. */
 export function helpFit(groups: HelpGroup[], width: number, height: number) {
   const total = groups.reduce((n, g) => n + 1 + g.keys.length, 0) + Math.max(0, groups.length - 1);
@@ -561,6 +557,10 @@ export function helpFit(groups: HelpGroup[], width: number, height: number) {
   return { total, tall, visible, max: tall ? total - visible : 0 };
 }
 
+/**
+ * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
+ * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
+ */
 function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId; scroll: number }) {
   const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
     ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },

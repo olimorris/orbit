@@ -17,7 +17,7 @@ export function ResumePicker(props: { picker: ResumeState; width: number; height
   const empty = () => !props.picker.chats.length;
   const room = () => Math.max(1, props.height - pickerTop(props.height) - 1 - CHROME);
   const start = () => windowStart(props.picker.chats.length, room(), props.picker.row);
-  const shown = () => props.picker.chats.map((c, i) => ({ i, text: resumeLine(c, i, inner() - 2) })).slice(start(), start() + room());
+  const shown = () => props.picker.chats.map((c, i) => ({ i, text: resumeLine(c, i, inner() - 2, props.picker.chats.length) })).slice(start(), start() + room());
   const blank = () => " ".repeat(inner());
   const fill = (s: string) => clip(" " + s, inner()).padEnd(inner());
   return (

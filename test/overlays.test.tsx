@@ -138,7 +138,18 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   await press(t, "?");
   f = t.captureCharFrame();
   expect([above(f), below(f)]).toEqual([0, total]);
-  // ctrl+c passes through rather than being swallowed: the list stays open on the way out only if the app handles it.
+  // ctrl+c isn't swallowed by the list: it arms the quit and leaves the list open, and a second press quits.
+  let quits = 0;
+  const cc = await testRender(() => { const m = createModel({ planning: false }); loadHeavyDemo(m); return <App model={m} onSubmit={() => {}} onQuit={() => { quits++; }} />; }, { width: 60, height: 16 });
+  open.push(cc);
+  await Bun.sleep(20); await cc.renderOnce();
+  await press(cc, "?");
+  expect(cc.captureCharFrame()).toContain(" keys ");
+  cc.mockInput.pressKey("c", { ctrl: true }); await Bun.sleep(40); await cc.renderOnce();
+  expect(quits).toBe(0);
+  expect(cc.captureCharFrame()).toContain(" keys ");
+  cc.mockInput.pressKey("c", { ctrl: true }); await Bun.sleep(40); await cc.renderOnce();
+  expect(quits).toBe(1);
   // A list that fits closes on every key, arrows included.
   const wide = await testRender(() => { const m = createModel({ planning: false }); return <App model={m} onSubmit={() => {}} onQuit={() => {}} />; }, { width: 60, height: 50 });
   open.push(wide);
