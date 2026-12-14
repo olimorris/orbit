@@ -266,7 +266,8 @@ Every popup and picker has the same anatomy, top to bottom:
 - **Heading.** Says what the window is.
 - **Subtitle.** One line.
 - **Rows.** Numbered. They scroll inside the window when there are too many. The selection band spans the full row. Marks (the current choice) sit in their own fixed column.
-- **Footer.** Fixed. Names the keys. `esc` closes.
+- **Footer.** Fixed. Names the keys. `esc` closes. Names `←`/`→` when there's another page to move to.
+- **Pages.** A window with more than one page uses `←`/`→` to move between pages. `↑`/`↓` move within a page. The `/agents` and `/model` picker is the example: agents ← → models. In the picker, `tab` changes effort.
 
 The window fits 80x24 and clears the area it covers. The fit test and the overflow rule are in [Overflow](#overflow).
 
