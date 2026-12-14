@@ -10,73 +10,106 @@ const testRender: typeof render = async (...args) => { const t = await render(..
 afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
 
 const efforts = [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }];
-const state = (): PickerState => ({
-  running: { agent: "claude", model: "opus", effort: "medium" },
+const many = (n: number) => Array.from({ length: n }, (_, i) => ({ value: `m${i + 1}`, name: `m${i + 1}`, desc: `Model number ${i + 1}` }));
+const state = (view: "agents" | "models" = "models", models = [{ value: "opus", name: "opus", desc: "Most capable" }, { value: "sonnet", name: "sonnet", desc: "Fast and capable" }], running = "opus"): PickerState => ({
+  view,
+  agent: "claude",
+  running: { agent: "claude", model: running, effort: "medium" },
   efforts: {},
   groups: [
-    { agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models: [{ value: "opus", name: "opus", desc: "Most capable" }, { value: "sonnet", name: "sonnet", desc: "Fast and capable" }] },
+    { agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models },
     { agent: "codex", label: "Codex", state: "checking", models: [], efforts: [] },
     { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator.", models: [], efforts: [] },
   ],
 });
 
-async function setup(width = 100) {
+async function setup(picker = state(), size = { width: 100, height: 30 }) {
   useMode("dark");
   const model = createModel();
   const picks: Pick[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onPick={(p) => picks.push(p)} />, { width, height: 30 });
-  model.openModelPicker(state());
-  model.setModelGroup("claude", {});
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onPick={(p) => picks.push(p)} />, size);
+  model.openModelPicker(picker);
   await Bun.sleep(10);
   await t.renderOnce();
   const frame = async () => { await Bun.sleep(60); await t.renderOnce(); return t.captureCharFrame(); };
   return { model, picks, frame, ...t };
 }
 
-test("the picker draws its heading, groups, rows, check, cursor, effort line and footer", async () => {
+test("the models view draws its heading, rows, ✓ after the name, cursor, effort line and footer", async () => {
   const t = await setup();
   const f = await t.frame();
   expect(f).toContain("Select model");
-  expect(f).toContain("Pick the orchestrator's agent and model for this session.");
-  expect(f).toMatch(/Claude[^\n]*\n[^\n]*❯ 1\. opus\s+✓\s+Most capable[^\n]*\n[^\n]*2\. sonnet\s+Fast and capable/);
-  expect(f).toMatch(/Codex[^\n]*\n[^\n]*checking…/);
-  expect(f).toMatch(/Gemini[^\n]*\n[^\n]*can't be kept in bounds/);
-  expect(f).toContain("◐ Medium effort (default) ←/→ to adjust");
-  expect(f).toContain("↑/↓ to navigate · enter to use · esc to cancel");
-  expect(f).not.toMatch(/default\b.*save|save as default/i);
+  expect(f).toContain("Pick the orchestrator's model on Claude for this session.");
+  expect(f).toMatch(/❯ 1\. opus ✓ +Most capable[^\n]*\n[^\n]*2\. sonnet +Fast and capable/);
+  expect(f).toContain("◐ Medium effort (default) tab to adjust");
+  expect(f).toContain("↑/↓ navigate · enter use · tab effort · ← agents · esc close");
 });
 
-test("↑/↓ move the cursor over the rows that can be picked, and ←/→ change the effort", async () => {
+test("the agents view lists every agent, with checking… and the reason it can't run", async () => {
+  const t = await setup(state("agents"));
+  const f = await t.frame();
+  expect(f).toContain("Select agent");
+  expect(f).toMatch(/❯ 1\. Claude ✓ +2 models/);
+  expect(f).toMatch(/2\. Codex +checking…/);
+  expect(f).toMatch(/3\. Gemini +Gemini can't be kept in bounds/);
+  expect(f).toContain("→/enter models");
+  // The effort line is for the models view.
+  expect(f).not.toContain("effort (default)");
+});
+
+test("→ and enter open an agent's models, ← goes back to that agent, and a checking agent can't be opened", async () => {
+  const t = await setup(state("agents"));
+  t.mockInput.pressArrow("down");
+  t.mockInput.pressArrow("right");
+  expect(await t.frame()).toContain("Select agent");
+  t.mockInput.pressEnter();
+  expect(await t.frame()).toContain("Select agent");
+  t.mockInput.pressArrow("down");
+  t.mockInput.pressArrow("right");
+  expect(await t.frame()).toContain("Select agent");
+  t.mockInput.pressArrow("up");
+  t.mockInput.pressArrow("up");
+  t.mockInput.pressArrow("right");
+  expect(await t.frame()).toContain("Select model");
+  t.mockInput.pressArrow("down");
+  t.mockInput.pressArrow("left");
+  const f = await t.frame();
+  expect(f).toContain("Select agent");
+  expect(f).toMatch(/❯ 1\. Claude/);
+  t.mockInput.pressEnter();
+  expect(await t.frame()).toContain("Select model");
+});
+
+test("↑/↓ move over the models, 1-9 jump, and tab cycles the effort", async () => {
   const t = await setup();
   t.mockInput.pressArrow("down");
-  let f = await t.frame();
-  expect(f).toMatch(/❯ 2\. sonnet/);
+  expect(await t.frame()).toMatch(/❯ 2\. sonnet/);
   t.mockInput.pressArrow("down");
   expect(await t.frame()).toMatch(/❯ 2\. sonnet/);
-  t.mockInput.pressArrow("right");
-  f = await t.frame();
+  t.mockInput.pressTab();
   // Medium is what runs now, so only it says (default).
-  expect(f).toContain("● High effort ←/→ to adjust");
-  t.mockInput.pressArrow("left");
-  t.mockInput.pressArrow("left");
-  expect(await t.frame()).toContain("○ Low effort ←/→ to adjust");
-  t.mockInput.pressArrow("up");
+  expect(await t.frame()).toContain("● High effort tab to adjust");
+  t.mockInput.pressTab();
+  expect(await t.frame()).toContain("○ Low effort tab to adjust");
+  t.mockInput.pressKey("1");
   expect(await t.frame()).toMatch(/❯ 1\. opus/);
 });
 
-test("a group's rows arrive when its probe answers, and numbering carries on across groups", async () => {
-  const t = await setup();
-  t.model.setModelGroup("codex", { state: "ready", models: [{ value: "gpt-5", name: "gpt-5", desc: "Frontier" }], efforts, effort: "high" });
+test("an agent's rows arrive when its probe answers", async () => {
+  const t = await setup(state("agents"));
+  t.model.setModelGroup("codex", { state: "ready", models: many(3), efforts, effort: "high" });
+  expect(await t.frame()).toMatch(/2\. Codex +3 models/);
+  t.mockInput.pressKey("2");
+  t.mockInput.pressArrow("right");
   const f = await t.frame();
-  expect(f).toMatch(/Codex[^\n]*\n[^\n]*3\. gpt-5\s+Frontier/);
-  t.mockInput.pressKey("3");
-  expect(await t.frame()).toContain("● High effort ←/→ to adjust");
+  expect(f).toMatch(/❯ 1\. m1/);
+  expect(f).toContain("● High effort tab to adjust");
 });
 
-test("enter applies the pick and closes the picker, esc closes it with no pick", async () => {
+test("enter on a model applies agent, model and effort and closes the picker, esc closes it with no pick", async () => {
   const t = await setup();
   t.mockInput.pressArrow("down");
-  t.mockInput.pressArrow("right");
+  t.mockInput.pressTab();
   await t.frame();
   t.mockInput.pressEnter();
   await t.frame();
@@ -84,13 +117,79 @@ test("enter applies the pick and closes the picker, esc closes it with no pick",
   expect(t.model.state.modelPicker).toBeUndefined();
 
   t.model.openModelPicker(state());
-  t.model.setModelGroup("claude", {});
   await t.frame();
   t.mockInput.pressEscape();
   await t.frame();
   expect(t.model.state.modelPicker).toBeUndefined();
   expect(t.picks).toHaveLength(1);
 });
+
+test("the models view shows the main models and More models; enter on it unfolds the rest", async () => {
+  const t = await setup(state("models", many(9), "m1"));
+  let f = await t.frame();
+  expect(f).toMatch(/5\. m5/);
+  expect(f).not.toMatch(/6\. m6/);
+  expect(f).toMatch(/6\. More models +4 more/);
+  t.mockInput.pressKey("6");
+  t.mockInput.pressEnter();
+  f = await t.frame();
+  expect(f).not.toContain("More models");
+  // The cursor moves to the first model that was hidden.
+  expect(f).toMatch(/❯ 6\. m6/);
+  expect(f).toMatch(/9\. m9/);
+  expect(t.picks).toEqual([]);
+});
+
+test("the running model shows even when it isn't a main one", async () => {
+  const t = await setup(state("models", many(9), "m8"));
+  const f = await t.frame();
+  expect(f).toMatch(/❯ 6\. m8 ✓/);
+  expect(f).toMatch(/7\. More models +3 more/);
+  expect(f).not.toMatch(/m6\b/);
+});
+
+for (const size of [{ width: 80, height: 24 }, { width: 130, height: 36 }]) {
+  for (const view of ["models", "agents"] as const) {
+    test(`at ${size.width}x${size.height} the ${view} view stays on screen, keeps the cursor in view, and nothing shows through`, async () => {
+      // 40 models, all unfolded; and for the agents view, 40 agents.
+      const picker = state("models", many(40), "m1");
+      picker.more = true;
+      if (view === "agents") {
+        picker.view = "agents";
+        picker.groups = Array.from({ length: 40 }, (_, i) => ({ agent: `a${i + 1}`, label: `Agent ${i + 1}`, state: "ready" as const, efforts: [], models: many(2) }));
+        picker.agent = "a1";
+      }
+      const t = await setup(picker, size);
+      // Chat text that must not show through the panel.
+      for (let i = 0; i < 40; i++) t.model.say("CHATTEXT ".repeat(12));
+      await t.frame();
+      const check = (cursor: number) => {
+        const lines = t.captureCharFrame().replace(/\n$/, "").split("\n");
+        expect(lines).toHaveLength(size.height);
+        const top = lines.findIndex((l) => l.includes(view === "models" ? "Select model" : "Select agent")) - 1;
+        const bottom = lines.findIndex((l) => l.includes("esc close"));
+        // The border's bottom is the line under the footer, and it's on screen.
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeGreaterThan(top);
+        expect(lines[bottom + 1]).toMatch(/└─+┘/);
+        expect(lines.findIndex((l) => new RegExp(`❯ +${cursor}\\.`).test(l))).toBeGreaterThan(top);
+        if (view === "models") expect(lines.slice(top, bottom + 2).join("\n")).toContain("effort");
+        // No chat text inside the panel's width and height.
+        const left = lines[top]!.indexOf("┌");
+        const right = lines[top]!.lastIndexOf("┐");
+        for (const l of lines.slice(top, bottom + 2)) expect(l.slice(left, right + 1)).not.toContain("CHATTEXT");
+        for (const l of lines.slice(top, bottom + 2)) expect(l.slice(left + 1, right).includes("TEXT")).toBe(false);
+      };
+      check(1);
+      for (let i = 2; i <= 40; i++) { t.mockInput.pressArrow("down"); if (i % 7 === 0 || i === 40) { await t.frame(); check(i); } }
+      await t.frame();
+      check(40);
+      for (let i = 39; i >= 1; i--) t.mockInput.pressArrow("up");
+      await t.frame();
+      check(1);
+    });
+  }
+}
 
 test("typing while the picker is open doesn't reach the input", async () => {
   const t = await setup();
@@ -109,8 +208,12 @@ test("/model is Ratchet's own: it's in the menu once, and an agent's /model is d
   expect(SLASH_COMMANDS.some((c) => c.name === "model")).toBe(true);
   const shown = slashMatches("/model", model.state.commands);
   expect(shown).toHaveLength(1);
-  expect(shown[0]).toMatchObject({ name: "model", desc: "pick the orchestrator's agent, model and effort" });
+  expect(shown[0]).toMatchObject({ name: "model", desc: "pick the orchestrator's model and effort" });
   expect(shown[0]!.agent).toBeUndefined();
+  // /agents is Ratchet's own too.
+  model.setCommands([{ name: "agents", desc: "the agent's own" }]);
+  expect(model.state.commands).toEqual([]);
+  expect(slashMatches("/agents", model.state.commands)).toMatchObject([{ name: "agents", desc: "pick the orchestrator's agent" }]);
 });
 
 test("typing /model opens the command, not a message to the agent", async () => {

@@ -6,7 +6,7 @@ import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
-import { cursorAt, effortOf, isCurrent, rowsOf, type PickGroup, type PickerState } from "./picker.ts";
+import { cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -21,7 +21,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
   { name: "restart", desc: "restart Ratchet in full once turns end; cancel stops" },
   { name: "new", desc: "start a fresh orchestrator conversation" },
-  { name: "model", desc: "pick the orchestrator's agent, model and effort" },
+  { name: "model", desc: "pick the orchestrator's model and effort" },
+  { name: "agents", desc: "pick the orchestrator's agent" },
   { name: "resume", desc: "list past orchestrator conversations, or switch to one" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
@@ -190,6 +191,14 @@ export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
     planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
   });
+
+  /** Moves the picker's cursor to the 0-based row, kept to the view's list. */
+  const pickerTo = (p: PickerState, row: number) => {
+    if (!listSize(p)) return;
+    const to = Math.min(listSize(p) - 1, Math.max(0, row));
+    if (p.view === "agents") set("modelPicker", "agent", p.groups[to]!.agent);
+    else set("modelPicker", "row", to);
+  };
 
   /** Waiting on you, oldest first. */
   const waiting = (): Waiting[] => state.messages.filter((x) => !x.answer).sort((a, b) => a.at - b.at);
@@ -373,42 +382,48 @@ export function createModel(init: Partial<State> = {}) {
     /** The orchestrator agent's whole list. Ratchet's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     setAgent(name: string) { set("agent", name); },
-    /** Opens the /model picker. */
+    /** Opens the /model and /agents picker, on its view. */
     openModelPicker(picker: PickerState) { set("modelPicker", picker); },
     closeModelPicker() { set("modelPicker", undefined); },
-    /** A group's rows, or why it has none, as its probe answers. Ignored once the picker is closed. */
+    /** An agent's rows, or why it has none, as its probe answers. Ignored once the picker is closed. */
     setModelGroup(agent: string, patch: Partial<PickGroup>) {
       if (!state.modelPicker) return;
       set("modelPicker", "groups", (g) => g.agent === agent, patch);
-      // The cursor starts on what runs now, and on the first row when that isn't there.
-      if (!state.modelPicker.cursor) {
-        const rows = rowsOf(state.modelPicker);
-        const here = rows.find((r) => isCurrent(state.modelPicker!, r)) ?? rows[0];
-        if (here) set("modelPicker", "cursor", { agent: here.agent, model: here.model.value });
-      }
     },
-    /** ↑ and ↓ across every row that can be picked. */
-    moveModelPicker(by: number) {
-      if (!state.modelPicker) return;
-      const rows = rowsOf(state.modelPicker);
-      const to = rows[Math.min(rows.length - 1, Math.max(0, cursorAt(state.modelPicker) + by))];
-      if (to) set("modelPicker", "cursor", { agent: to.agent, model: to.model.value });
+    /** ↑ and ↓ in the view's list. */
+    moveModelPicker(by: number) { const p = state.modelPicker; if (p) pickerTo(p, cursorOf(p) + by); },
+    /** Moves to row n (1-based), kept to the list. */
+    jumpModelPicker(n: number) { const p = state.modelPicker; if (p) pickerTo(p, n - 1); },
+    /** → in the agents view: opens the agent's models, unless it's checking or can't run. */
+    openPickerModels() {
+      const p = state.modelPicker;
+      if (!p || p.view !== "agents" || groupFor(p, p.agent)?.state !== "ready") return;
+      set("modelPicker", { view: "models", row: undefined, more: false });
     },
-    /** Jumps to row n (1-based). */
-    jumpModelPicker(n: number) {
-      if (!state.modelPicker) return;
-      const to = rowsOf(state.modelPicker)[n - 1];
-      if (to) set("modelPicker", "cursor", { agent: to.agent, model: to.model.value });
+    /** ← in the models view: back to the agents, on the agent. */
+    closePickerModels() {
+      if (state.modelPicker?.view === "models") set("modelPicker", { view: "agents", row: undefined, more: false });
     },
-    /** ← and →: the next or last effort of the cursor's agent. */
+    /** enter in the models view: on a model, its pick; on "More models", unfolds the rest and moves to the first new row. */
+    enterPickerRow(): ModelPick | undefined {
+      const p = state.modelPicker;
+      if (!p || p.view !== "models") return undefined;
+      const rows = modelRows(p);
+      if (rows[modelAt(p)]?.kind !== "more") return pickOf(p);
+      const seen = new Set(rows.flatMap((r) => (r.kind === "model" ? [r.model.value] : [])));
+      set("modelPicker", "more", true);
+      const next = modelRows(state.modelPicker!).findIndex((r) => r.kind === "model" && !seen.has(r.model.value));
+      set("modelPicker", "row", Math.max(0, next));
+      return undefined;
+    },
+    /** tab: the next or last effort of the agent shown. */
     cycleModelEffort(by: number) {
       const p = state.modelPicker;
-      const row = p && rowsOf(p)[cursorAt(p)];
-      const group = p && p.groups.find((g) => g.agent === row?.agent);
-      if (!p || !row || !group || !group.efforts.length) return;
-      const at = group.efforts.findIndex((e) => e.value === effortOf(p, row.agent));
+      const group = p && groupFor(p, p.agent);
+      if (!p || p.view !== "models" || !group || !group.efforts.length) return;
+      const at = group.efforts.findIndex((e) => e.value === effortOf(p, p.agent));
       const next = group.efforts[(Math.max(at, 0) + by + group.efforts.length) % group.efforts.length]!;
-      set("modelPicker", "efforts", row.agent, next.value);
+      set("modelPicker", "efforts", p.agent, next.value);
     },
     say(text: string) { set("items", (xs) => [...xs, { kind: "you", text, at: Date.now() }]); touched(); },
     notice(text: string, tone?: Tone) {

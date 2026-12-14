@@ -95,12 +95,18 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "model picker": { setup: (m) => {
     const long = "A very long description of what this model is best at, which never fits beside its name in a narrow terminal";
     const efforts = [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }];
-    m.openModelPicker({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: {}, groups: [
+    m.openModelPicker({ view: "models", agent: "claude", running: { agent: "claude", model: "opus", effort: "medium" }, efforts: {}, groups: [
       { agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models: [{ value: "opus", name: "opus", desc: long }, { value: "a-model-with-a-very-long-name-indeed-more-than-forty-columns", name: "a-model-with-a-very-long-name-indeed-more-than-forty-columns", desc: long }] },
       { agent: "codex", label: "Codex", state: "checking", models: [], efforts: [] },
       { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator, and this reason runs on well past any width", models: [], efforts: [] },
     ] });
-    m.setModelGroup("claude", {});
+  } },
+  "agents picker": { setup: (m) => {
+    m.openModelPicker({ view: "agents", agent: "claude", running: { agent: "claude", model: "opus", effort: "medium" }, efforts: {}, groups: [
+      { agent: "claude", label: "Claude", state: "ready", efforts: [], models: [{ value: "opus", name: "opus" }] },
+      { agent: "codex", label: "Codex", state: "checking", models: [], efforts: [] },
+      { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator, and this reason runs on well past any width", models: [], efforts: [] },
+    ] });
   } },
   // The orbit: the heavy run's 32 tasks on rings, as the third tab, from Chat and from a thread. Under its minimum size it's the notice.
   orbit: { setup: (m) => m.openOrbit() },

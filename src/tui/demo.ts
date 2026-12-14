@@ -1,4 +1,5 @@
 import type { Model, Task } from "./model.ts";
+import type { PickGroup } from "./picker.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { defaultWorkflow } from "../config/workflow.ts";
 import type { Stage as LifecycleStage, StageKind } from "../config/lifecycle.ts";
@@ -316,3 +317,19 @@ function heavyExtras(m: Model) {
   for (const id of ["T29", "T30", "T31", "T32", "T18", "T9", "T26", "T25", "T17", "T16", "T15"]) m.notice(`The spec agent drafted ${id}'s spec. It's queued: waiting for a free worker. 2 are busy.`);
   m.addThread("T24", { kind: "progress", stage: "review", role: "review", text: "The track width was read from the theme before the palette loaded, so every track came out one column short at 80 columns. Moved the read into the render, and asked for src/tui/theme.ts, which this task doesn't own." });
 }
+
+/** What the demo's picker shows as running. */
+export const demoRunning = { agent: "claude", model: "claude-opus-4-7", effort: "medium" };
+
+const demoEfforts = [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }, { value: "xhigh", name: "Extra high" }];
+const demoModel = (value: string, desc: string) => ({ value, name: value, desc });
+
+/** The sample agents and models for /model and /agents in the demo. The demo refuses to apply a pick. */
+export const demoPickGroups: PickGroup[] = [
+  { agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts: demoEfforts, models: [
+    demoModel("claude-fable-5-2", "Most capable, for the hardest work"), demoModel("claude-opus-4-7", "Capable, for complex work"), demoModel("claude-sonnet-5-5", "Fast and capable for everyday work"),
+    demoModel("claude-haiku-5-5", "Fastest, for quick answers"), demoModel("claude-opus-4-6", "Previous Opus"), demoModel("claude-sonnet-4-6", "Previous Sonnet"), demoModel("claude-opus-4-5", "Older Opus"), demoModel("claude-haiku-4-5", "Older Haiku"),
+  ] },
+  { agent: "codex", label: "Codex", state: "ready", effort: "high", efforts: demoEfforts.slice(0, 3), models: [demoModel("gpt-5.5", "Frontier model for coding"), demoModel("gpt-5.5-mini", "Smaller and faster")] },
+  { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator.", models: [], efforts: [] },
+];

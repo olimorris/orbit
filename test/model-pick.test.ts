@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
 import type { AgentKind } from "../src/acp/agents.ts";
-import { rowsOf } from "../src/tui/picker.ts";
+import { modelRows } from "../src/tui/picker.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 
@@ -73,11 +73,18 @@ test("the picker lists the running agent from its live session, and probes the o
   // The running agent is known at once, with names and descriptions. A value with no name keeps its value.
   expect(t.group("claude")).toMatchObject({ state: "ready", effort: "medium", models: [{ value: "opus", name: "Opus", desc: "Most capable" }, { value: "sonnet", name: "sonnet", desc: "Fast and capable" }] });
   expect(t.plain(t.picker().running)).toEqual({ agent: "claude", model: "opus", effort: "medium" });
-  expect(t.plain(t.picker().cursor)).toEqual({ agent: "claude", model: "opus" });
+  expect(t.picker()).toMatchObject({ view: "models", agent: "claude" });
   await t.until(() => t.group("codex").state !== "checking");
   expect(t.group("codex")).toMatchObject({ state: "ready", effort: "high", models: [{ value: "gpt-5", name: "GPT-5", desc: "Frontier" }] });
   // Gemini can't run: guard "none". It isn't probed, and has no rows to pick.
   expect(t.group("gemini")).toMatchObject({ state: "unavailable", reason: expect.stringContaining("can't be kept in bounds") });
+});
+
+test("/agents opens the picker on the agents, on the running agent", async () => {
+  const t = await setup();
+  t.rt.agentsCommand();
+  expect(t.picker()).toMatchObject({ view: "agents", agent: "claude" });
+  expect(t.picker().groups.map((g) => g.agent)).toContain("codex");
 });
 
 test("an agent whose probe fails shows why and has nothing to pick", async () => {
@@ -85,7 +92,13 @@ test("an agent whose probe fails shows why and has nothing to pick", async () =>
   t.rt.modelCommand();
   await t.until(() => t.group("codex").state !== "checking");
   expect(t.group("codex")).toMatchObject({ state: "unavailable", reason: "not logged in", models: [] });
-  expect(rowsOf(t.plain(t.picker())).map((r) => r.agent)).toEqual(["claude", "claude"]);
+  expect(modelRows(t.plain(t.picker())).map((r) => r.kind)).toEqual(["model", "model"]);
+  // The agent that failed has no models to open.
+  t.rt.model.jumpModelPicker(1);
+  t.rt.model.closePickerModels();
+  t.rt.model.jumpModelPicker(2);
+  t.rt.model.openPickerModels();
+  expect(t.picker().view).toBe("agents");
 });
 
 test("a new model and effort on the same agent are set on the live session: no new session, the chat stays", async () => {
@@ -162,7 +175,7 @@ test("the same agent starts fresh when it can't switch in the session, or settin
   expect(started[1]).toMatchObject({ agent: "claude", model: "sonnet" });
 });
 
-test("/model refuses with a note while the orchestrator is busy, in the demo, and while reloading", async () => {
+test("/model refuses with a note while the orchestrator is busy, a demo pick, and while reloading", async () => {
   const t = await setup();
   void t.rt.say("work");
   await t.until(() => !t.rt.isIdle() || t.rt.model.state.busy);
@@ -172,9 +185,11 @@ test("/model refuses with a note while the orchestrator is busy, in the demo, an
 
   const demo = await startRuntime({ cwd: t.dir, demo: true });
   live.push(demo);
+  // The demo opens the picker with sample agents, and refuses to apply a pick.
   demo.modelCommand();
-  expect(demo.model.state.modelPicker).toBeUndefined();
-  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", text: "The demo can't change the orchestrator's model.", tone: "bad" });
+  expect(demo.model.state.modelPicker).toMatchObject({ view: "models" });
+  await demo.pickModel({ agent: "claude", model: "claude-haiku-5-5" });
+  expect(demo.model.state.items).toContainEqual(expect.objectContaining({ kind: "notice", text: "The demo can't change the orchestrator's model.", tone: "bad" }));
 
   const r = await setup();
   void r.rt.reload();

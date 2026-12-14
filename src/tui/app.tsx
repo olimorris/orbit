@@ -22,8 +22,8 @@ import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView } from "./orbit.tsx";
-import { ModelPicker } from "./picker.tsx";
-import { pickOf, type Pick } from "./picker.ts";
+import { Picker } from "./picker.tsx";
+import type { Pick } from "./picker.ts";
 import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -1148,19 +1148,23 @@ export function App(props: AppProps) {
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
-    // The /model picker takes every key while it's open: the arrows and enter act, esc closes it, the rest do nothing.
+    // The /model and /agents picker takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept("key", (ctx) => {
       if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
       const name = ctx.event.name;
       if (name === "up") m.moveModelPicker(-1);
       else if (name === "down") m.moveModelPicker(1);
-      else if (name === "left") m.cycleModelEffort(-1);
-      else if (name === "right") m.cycleModelEffort(1);
+      else if (name === "left") m.closePickerModels();
+      else if (name === "right") m.openPickerModels();
+      else if (name === "tab") m.cycleModelEffort(ctx.event.shift ? -1 : 1);
       else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
       else if (name === "escape") m.closeModelPicker();
       else if (name === "return" || name === "enter") {
-        const pick = pickOf(m.state.modelPicker);
-        if (pick) { m.closeModelPicker(); props.onPick?.(pick); }
+        if (m.state.modelPicker.view === "agents") m.openPickerModels();
+        else {
+          const pick = m.enterPickerRow();
+          if (pick) { m.closeModelPicker(); props.onPick?.(pick); }
+        }
       }
       ctx.consume();
     }, { priority: 110 }),
@@ -1330,7 +1334,7 @@ export function App(props: AppProps) {
         </Show>
       </box>
 
-      <Show when={s.modelPicker}>{(p) => <ModelPicker picker={p()} width={dims().width} />}</Show>
+      <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
       <Show when={help()}><Help groups={helpGroups()} width={dims().width} /></Show>
       </box>
     </box>
