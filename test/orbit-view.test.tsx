@@ -275,7 +275,7 @@ test("a task sits on the ring named for its step, and an empty ring is dimmer, d
   const row = cells.findIndex((r) => r.some((c) => c.ch === "B"));
   expect(row).toBeGreaterThan(-1);
   const col = cells[row]!.findIndex((c) => c.ch === "B");
-  const dist = Math.hypot(((col * 2 + 1) - size.cols) / (CELL_ASPECT / 2), (row * 4 + 2) - size.rows * 2) / 4;
+  const dist = Math.hypot(((col * 2 + 1) - size.cols) / ((CELL_ASPECT / 2) * (rings[0]!.stretch ?? 1)), (row * 4 + 2) - size.rows * 2) / 4;
   const nearest = rings.reduce((best, r) => (Math.abs(r.radius - dist) < Math.abs(best.radius - dist) ? r : best));
   expect(nearest.name).toBe("design");
   // The dots of an empty ring are dimmer than those of the occupied one.
@@ -511,3 +511,33 @@ test("in the list, j and k move one task in queue order, even past +N more", () 
   expect(nearestSpot(spots, q[0]!, "down")!.id).toBe(q[1]!.id);
   expect(nearestSpot(spots, q[1]!, "up")!.id).toBe(q[0]!.id);
 });
+
+test("the rings are ovals: the outer ring is wider than today's round one and leaves the Queued list its room", () => {
+  const size = { cols: 170, rows: 45 };
+  const rings = ringsFor(size, fiveStages);
+  const outer = rings[rings.length - 1]!;
+  const cols = (r: typeof outer) => { const xs = plotRing(r).map((d) => d.x); return (Math.max(...xs) - Math.min(...xs)) / 2; };
+  const round = cols({ ...outer, stretch: 1 });
+  expect(round).toBeGreaterThan(90);
+  expect(round).toBeLessThan(100);
+  expect(cols(outer)).toBeGreaterThan(round + 12);
+  // Vertical radius is unchanged by the stretch.
+  expect(outer.radius).toBe(ringsFor(size, fiveStages).at(-1)!.radius);
+});
+
+for (const size of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }]) {
+  test(`at ${size.cols}x${size.rows} nothing draws over the Queued list or past the last column`, () => {
+    const rows = frameOf(crowded(queuedTasks(4)), { size });
+    const ls = lines(rows);
+    const col = listCol(rows);
+    expect(col).toBeGreaterThan(size.cols / 2);
+    for (const l of ls) {
+      expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
+      // No ring dot or label in the list's columns, left of its heading column by one.
+      expect(l.slice(col - 1)).not.toMatch(/[⠁-⣿]/);
+    }
+    for (const t of crowd) expect(ls.join("\n")).toContain(t.id);
+    expect(ls.slice(1, 5).map((l) => l.slice(col).trimEnd())[0]).toBe("Q1 Queued job 1");
+    expect(ls.slice(1, 5).map((l) => l.slice(0, col - 1)).join("")).not.toMatch(/Q\d/);
+  });
+}
