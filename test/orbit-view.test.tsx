@@ -4,7 +4,7 @@ import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import { DONE_DRIFT_MS, leaving, orbitCounts, orbitRows, ringKind, ringOf, selectedLine, type FrameInput } from "../src/tui/orbit.tsx";
+import { DONE_DRIFT_MS, leaving, nearestSpot, orbitCounts, orbitRows, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
 import { CELL_ASPECT, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
@@ -71,7 +71,7 @@ test("the Orbit tab fills the window: no rail, no strip, the header and the inpu
   expect(f).toMatch(/▸ \d working · ◆ 1 needs you · ■ 1 blocked/);
 });
 
-test("l goes to Orbit from Chat's rail and Tasks, and back to where you came from; esc goes to Chat", async () => {
+test("l opens Orbit from Chat's rail and Tasks and stays there; tab and esc leave", async () => {
   const { model, press } = await start(loadDemo, 130, 36);
   await press("l");
   expect(model.state.screen).toBe("chat");
@@ -79,13 +79,14 @@ test("l goes to Orbit from Chat's rail and Tasks, and back to where you came fro
   await press("l");
   expect(model.state.screen).toBe("orbit");
   await press("l");
+  expect(model.state.screen).toBe("orbit");
+  await press("tab");
   expect(model.state.screen).toBe("chat");
   model.toggleScreen();
   await press("l");
   expect(model.state.screen).toBe("orbit");
   await press("l");
-  expect(model.state.screen).toBe("tasks");
-  await press("l");
+  expect(model.state.screen).toBe("orbit");
   await press("escape");
   expect(model.state.screen).toBe("chat");
 });
@@ -105,21 +106,15 @@ test("the cost view and the review view open the selected task's thread", async 
   expect(model.state.reviewing).toBe(true);
 });
 
-test("j and k walk the rail's order, the card follows and enter opens the thread", async () => {
+test("the card follows the selection and enter opens the thread", async () => {
   const { t, model, press, frame } = await start(loadDemo, 130, 36);
   model.toggleScreen();
   await press("l");
   const order = model.taskOrder().filter((t) => t.status !== "done");
   expect(frame()).toContain(order[0]!.id + "  ");
-  await press("j");
-  expect(model.state.selectedTask).toBe(order[1]!.id);
-  await press("j");
-  await press("k");
-  expect(model.state.selectedTask).toBe(order[1]!.id);
   // T4 is working in build: the card has its ID and title, then stage, step and time, and no need line.
   model.selectTask("T4");
-  await press("j");
-  await press("k");
+  await press("x");
   expect(model.state.selectedTask).toBe("T4");
   const rows = frame().split("\n");
   const at = rows.findIndex((l) => /^ T4 {2}\S/.test(l));
@@ -140,8 +135,7 @@ test("the card of a ◆ task says what it needs, in the ask's colour", async () 
   model.toggleScreen();
   await press("l");
   model.selectTask("T3");
-  await press("j");
-  await press("k");
+  await press("x");
   expect(model.state.selectedTask).toBe("T3");
   const rows = frame().split("\n");
   const at = rows.findIndex((l) => /^ T3 {2}\S/.test(l));
@@ -382,7 +376,7 @@ test("a queued task is in the list, then on its ring once it starts, with no lis
   expect(after).not.toContain("Start me");
 });
 
-test("j and k onto a queued task bands its list row and shows its card", async () => {
+test("l onto a queued task bands its list row and shows its card", async () => {
   const ctx = await start(loadDemo, 130, 36);
   const { model, press, frame } = ctx;
   model.toggleScreen();
@@ -390,7 +384,7 @@ test("j and k onto a queued task bands its list row and shows its card", async (
   const queued = model.taskGroups().queued;
   expect(queued.length).toBeGreaterThan(0);
   const target = queued[0]!;
-  for (let i = 0; i < 40 && model.state.selectedTask !== target.id; i++) await press("j");
+  for (let i = 0; i < 40 && model.state.selectedTask !== target.id; i++) await press(queued.some((q) => q.id === model.state.selectedTask) ? "k" : "l");
   expect(model.state.selectedTask).toBe(target.id);
   const rows = frame().split("\n");
   // The card: ID and title at the left, and the list row on the right.
@@ -421,4 +415,99 @@ test("the real Orbit tab at 130x36 on the heavy demo shows every waiting and run
   const seen = (f: string) => { for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■] ${t.id}(?!\\d)`)); };
   seen(frame());
   for (const t of [...g.waiting, ...g.running]) { model.selectTask(t.id); await press("x"); seen(frame()); }
+});
+
+// Moving by position.
+const spotsOf = (g: Groups, over: Partial<FrameInput> = {}) => {
+  const spots: OrbitSpot[] = [];
+  orbitRows({ size: { cols: 90, rows: 30 }, groups: g, now: 1_000_000, drift: 1_000_000, doneAt: () => undefined, ...over }, spots);
+  return spots;
+};
+const ringTasks = () => [
+  task("A", { stage: "spec", status: "needs-you", stepAt: 1_000_000 - 30_000 }),
+  task("B", { stage: "build", stepAt: 1_000_000 - 90_000 }),
+  task("C", { stage: "build", stepAt: 1_000_000 - 200_000 }),
+  task("D", { stage: "review", status: "needs-you", stepAt: 1_000_000 - 300_000 }),
+  task("E", { stage: "merge", stepAt: 1_000_000 - 150_000 }),
+];
+
+test("the spots come from the layout: one per drawn task, at its label", () => {
+  const g = groups({ waiting: [ringTasks()[0]!, ringTasks()[3]!], running: [ringTasks()[1]!, ringTasks()[2]!, ringTasks()[4]!] });
+  const spots = spotsOf(g);
+  const rows = text(frameOf(g)).split("\n");
+  expect(spots.map((s) => s.id).sort()).toEqual(["A", "B", "C", "D", "E"]);
+  for (const s of spots) expect(rows[s.row]).toContain(s.id);
+});
+
+test("each direction picks the nearest task that way on screen, and none leaves it", () => {
+  const ts = ringTasks();
+  const spots = spotsOf(groups({ waiting: [ts[0]!, ts[3]!], running: [ts[1]!, ts[2]!, ts[4]!] }));
+  for (const from of spots) {
+    for (const dir of ["left", "right", "up", "down"] as const) {
+      const to = nearestSpot(spots, from, dir);
+      if (!to) continue;
+      if (dir === "left") expect(to.col).toBeLessThan(from.col);
+      if (dir === "right") expect(to.col).toBeGreaterThan(from.col);
+      if (dir === "up") expect(to.row).toBeLessThan(from.row);
+      if (dir === "down") expect(to.row).toBeGreaterThan(from.row);
+    }
+  }
+  // Every direction is used somewhere, and the extremes have nowhere further to go.
+  const leftmost = [...spots].sort((a, b) => a.col - b.col)[0]!;
+  const topmost = [...spots].sort((a, b) => a.row - b.row)[0]!;
+  expect(nearestSpot(spots, leftmost, "left")).toBeUndefined();
+  expect(nearestSpot(spots, topmost, "up")).toBeUndefined();
+  expect(spots.some((s) => nearestSpot(spots, s, "right"))).toBe(true);
+  expect(spots.some((s) => nearestSpot(spots, s, "down"))).toBe(true);
+  expect(spots.some((s) => nearestSpot(spots, s, "up"))).toBe(true);
+  expect(spots.some((s) => nearestSpot(spots, s, "left"))).toBe(true);
+});
+
+test("a task straight to the right beats a nearer one far off to the side", () => {
+  const from = { id: "X", row: 10, col: 20, queued: false };
+  const spots = [from, { id: "near-off", row: 2, col: 24, queued: false }, { id: "straight", row: 10, col: 34, queued: false }];
+  expect(nearestSpot(spots, from, "right")!.id).toBe("straight");
+});
+
+test("the keys move the selection on Orbit, and stay put with nothing that way", async () => {
+  const { model, press } = await start(loadDemo, 130, 36);
+  model.openOrbit();
+  await press("x");
+  const seen = new Set<string>();
+  for (const key of ["h", "j", "k", "l"]) {
+    const before = model.state.selectedTask;
+    await press(key);
+    seen.add(String(model.state.selectedTask !== before));
+    expect(model.state.screen).toBe("orbit");
+  }
+  expect(seen.has("true")).toBe(true);
+  // Pressing one way until it stops: one more press changes nothing.
+  for (let i = 0; i < 20; i++) await press("h");
+  const stuck = model.state.selectedTask;
+  await press("h");
+  expect(model.state.selectedTask).toBe(stuck);
+});
+
+test("l from the right of the rings reaches the Queued list, where j and k step through the queue", async () => {
+  const { model, press } = await start(loadDemo, 130, 36);
+  model.openOrbit();
+  await press("x");
+  const queue = model.taskGroups().queued.map((q) => q.id);
+  expect(queue.length).toBeGreaterThan(0);
+  for (let i = 0; i < 20 && !queue.includes(model.state.selectedTask!); i++) await press("l");
+  expect(model.state.selectedTask).toBe(queue[0]!);
+  await press("j");
+  expect(model.state.selectedTask).toBe(queue[1] ?? queue[0]!);
+  await press("k");
+  expect(model.state.selectedTask).toBe(queue[0]!);
+});
+
+test("in the list, j and k move one task in queue order, even past +N more", () => {
+  const queued = Array.from({ length: 40 }, (_, i) => task("Q" + (i + 1), { status: "queued" }));
+  const spots = spotsOf(groups({ queued }), { size: { cols: 130, rows: 31 }, selected: "Q1" });
+  const q = spots.filter((s) => s.queued);
+  expect(q.length).toBeGreaterThan(1);
+  expect(q.map((s) => s.id)).toEqual(queued.slice(0, q.length).map((t) => t.id));
+  expect(nearestSpot(spots, q[0]!, "down")!.id).toBe(q[1]!.id);
+  expect(nearestSpot(spots, q[1]!, "up")!.id).toBe(q[0]!.id);
 });
