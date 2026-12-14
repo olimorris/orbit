@@ -496,7 +496,7 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
 /** The input's rule: the row just above the input. */
 const ruleOf = (f: string) => { const rows = f.trimEnd().split("\n"); return rows[rows.length - 2]!; };
 
-test("tokens sit on the input's rule, the keys hint in the header, and tasks working only when the rail is hidden", async () => {
+test("tokens sit on the input's rule, the keys hint in the header, and no running count", async () => {
   const wide = (await setup(130)).captureCharFrame();
   expect(wide.split("\n")[0]).toContain("? keys");
   // The header carries the run's tokens, and the rule the orchestrator's.
@@ -504,7 +504,8 @@ test("tokens sit on the input's rule, the keys hint in the header, and tasks wor
   expect(ruleOf(wide)).toContain("0 tokens");
   expect(ruleOf(wide)).not.toContain("running");
   const narrow = (await setup(80)).captureCharFrame();
-  expect(ruleOf(narrow)).toMatch(/4 running · 0 tokens/);
+  expect(ruleOf(narrow)).not.toContain("running");
+  expect(narrow.split("\n")[0]).toContain("4 running");
 });
 
 test("there's no status line: the input is the last thing on screen", async () => {
@@ -513,7 +514,7 @@ test("there's no status line: the input is the last thing on screen", async () =
   expect(rows.at(-1)).toContain("Tell the orchestrator what to build");
 });
 
-test("a short rule drops working first, then the model, and keeps tokens", async () => {
+test("a short rule drops the model first, and keeps tokens", async () => {
   const { ruleStatus, shortTokens } = await import("../src/tui/app.tsx");
   expect(shortTokens(950)).toBe("950");
   expect(shortTokens(45_200)).toBe("45k");
@@ -524,9 +525,9 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   const { shortTokens: fromDock } = await import("../src/tui/dock.ts");
   expect(fromDock).toBe(shortTokens);
   const a = "claude (opus)";
-  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 running · claude (opus) · 1.2M tokens");
-  expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
-  expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
+  expect(ruleStatus(80, 1_234_567, a)).toBe("claude (opus) · 1.2M tokens");
+  expect(ruleStatus(32, 1_234_567, a)).toBe("claude (opus) · 1.2M tokens");
+  expect(ruleStatus(20, 1_234_567, a)).toBe("1.2M tokens");
 });
 
 /** Where each of the words starts on screen. */
@@ -769,12 +770,12 @@ test("threads saved on disk come back, with the messages that were answered but 
   expect(m.waiting()).toEqual([]);
 });
 
-test("the rule ends with how full the context is, and drops it after working and the agent", async () => {
+test("the rule ends with how full the context is, and drops it after the agent", async () => {
   const { ruleStatus } = await import("../src/tui/app.tsx");
   const a = "claude (opus)";
-  const status = (room: number, context?: number) => ruleStatus(room, 3, 45_000, a, "⠋", context);
-  expect(status(80, 38)).toBe("⠋ 3 running · claude (opus) · 45k tokens · 38% context");
-  expect(status(80)).toBe("⠋ 3 running · claude (opus) · 45k tokens");
+  const status = (room: number, context?: number) => ruleStatus(room, 45_000, a, context);
+  expect(status(80, 38)).toBe("claude (opus) · 45k tokens · 38% context");
+  expect(status(80)).toBe("claude (opus) · 45k tokens");
   expect(status(80, 0)).toEndWith("· 0% context");
   expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
   expect(status(30, 38)).toBe("45k tokens · 38% context");
@@ -2380,11 +2381,11 @@ const stateCases: [string, (m: ReturnType<typeof createModel>) => void, RegExp][
   ["a supervisor out of date", (m) => m.setOutOfDate(true), /◆ supervisor out of date/],
 ];
 for (const [name, set, want] of stateCases) {
-  test(`${name} shows in the header in place of the run state`, async () => {
+  test(`${name} shows in the header beside the run state`, async () => {
     const t = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working"), T("T3", "queued")]); set(m); });
     const head = headerOf(t.captureCharFrame());
     expect(head).toMatch(want);
-    expect(head).not.toContain("running");
+    expect(head).toContain("1 running");
     expect(head).toContain("? keys");
   });
 }
@@ -2395,9 +2396,28 @@ test("a state that stops work keeps its glyph and colour, and goes short before 
   const base = { running: 1, queued: 1, tokens: 100, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
   const full = headerRun(80, base);
   expect(full[0]).toEqual({ text: "◆ supervisor out of date", fg: colour.needsYou });
-  expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart");
+  expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart · ⠋ 1");
+  expect(headerRun(10, base).map((p) => p.text).join("")).toBe("◆ restart");
   expect(headerRun(4, base)).toEqual([]);
   expect(headerRun(80, { ...base, outOfDate: false, halted: true })[0]).toEqual({ text: "■ halted", fg: colour.blocked });
+});
+
+test("a stopping state sits beside the counts, and they drop in order as room shrinks", async () => {
+  const { headerRun } = await import("../src/tui/header.tsx");
+  const s = { running: 3, queued: 2, tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
+  const text = (room: number, o = {}) => headerRun(room, { ...s, ...o }).map((p) => p.text).join("");
+  const both = text(80, { queued: 0 });
+  expect(both).toContain("◆ supervisor out of date");
+  expect(both).toContain("3 running");
+  expect(text(90)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued · 1.2M / 5M tokens");
+  expect(text(60)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued");
+  expect(text(50)).toBe("◆ supervisor out of date · ⠋ 3 running");
+  expect(text(40)).toBe("◆ supervisor out of date · ⠋ 3");
+  expect(text(20)).toBe("◆ restart · ⠋ 3");
+  expect(text(12)).toBe("◆ restart");
+  expect(text(4)).toBe("");
+  expect(text(100, { halted: true })).toStartWith("■ halted · ⠋ 3 running");
+  expect(text(100, { halted: true, reloading: true })).toStartWith("⠋ reloading · ⠋ 3 running");
 });
 
 test("a budget of a trillion tokens reads 1T in the header", async () => {
@@ -4057,7 +4077,7 @@ test("resumeLine pads the number so 10+ rows keep their columns", async () => {
   expect(resumeLine(c, 0, 80)).toBe(`1. ${d}  hello`);
 });
 
-test("one task working in its spec stage counts 1 in the header and on the rule", async () => {
+test("one task working in its spec stage counts 1 in the header only", async () => {
   const model = createModel({ quiet: false });
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   model.setTasks([{ id: "T1", title: "a", stage: "spec", status: "working", owned: [] }]);
@@ -4065,5 +4085,5 @@ test("one task working in its spec stage counts 1 in the header and on the rule"
   await t.renderOnce();
   const f = t.captureCharFrame();
   expect(f.split("\n")[0]).toContain("1 running");
-  expect(ruleOf(f)).toMatch(/1 running · /);
+  expect(ruleOf(f)).not.toContain("running");
 });

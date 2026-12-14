@@ -49,7 +49,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◆` | Needs you |
 | `■` | Blocked |
 | `▸` | Working, still, in the stage's colour |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: the header, the input rule and the orchestrator thinking. One shared timer. Never on a task's row |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: the header and the orchestrator thinking. One shared timer. Never on a task's row |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
@@ -89,9 +89,9 @@ Every glyph is one cell wide. No emoji.
 
 One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: the run state, the run's tokens against its budget, `? keys`.
 
-- Run state: `⠋ 3 running · ◌ 2 queued`, counts with their glyphs. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
+- Run state: `⠋ 3 running · ◌ 2 queued`, counts with their glyphs. It is the only place the running and queued counts show, on every screen. A stopping state sits before the counts when both fit: `◆ supervisor out of date · ⠋ 3 running · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
 - A state that stops work replaces the run state, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
-- It never wraps. When room runs out it drops the tokens, then the queued count, then the words beside the counts (`⠋ 3`). A stopping state goes short (`■ spent`, `◆ restart`) after the tokens. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
+- It never wraps. When room runs out it drops the tokens, then the queued count, then the words beside the counts (`⠋ 3`). With a stopping state, the stopping state goes short (`■ spent`, `◆ restart`) after the words, and then the counts go. Its short form is the last thing left. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
 
 ### Rail
 
@@ -118,7 +118,7 @@ ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third
 - Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
 - Done tasks leave past the outer ring on a short spiral for about 5 seconds, then fold to `✓ N left`.
 - `h`/`j`/`k`/`l` move to the nearest task left, down, up and right, by where the orbit draws it (a label on its ring, or a row in the Queued list), from the orbit's own layout. `↑`/`↓` work like `k`/`j`. With none that way, the selection stays. `l` from the rings can reach the list; inside it `j`/`k` step through the queue, including tasks folded into `+N more`. The selected one sits on the band. Under the rings is a card for it, three rows: its ID (bold) and title, then `stage · step · time` (`build · implement · 4m`) dim, then, for a `◆` or `■` task, what it needs from you in the ask's colour, with the ask's mark, as the rail's ask line. The row stays blank for any other task. `enter` opens its thread in Tasks.
-- One line under the card counts what's there with its glyphs: `▸ 4 running · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It shortens like the header.
+- One line under the card counts what's there with its glyphs: `◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. Running and queued counts are the header's, not here. With none of these the line is empty. Words go first, then the line is cut.
 - The rings are ovals stretched sideways to use the width. `CELL_ASPECT` (cell height over width) is 2.2 and gives the round shape. One horizontal stretch, the same for every ring, widens them until a right reserve is left. With tasks queued, the reserve is the Queued list's widest row (the ID, a space and the full title, with the heading and `+N more` counting as rows) plus the widest label's clearance. With nothing queued, it is the clearance alone. While a done task drifts out, six more columns are kept. A long title stops the stretch at round, and the list cuts it with `…`. The centre and vertical radius don't change, and no ring is narrower than the round one. Checked by screenshot at 130x36 and 170x45.
 - Below the size its rings need, it shows "Make the terminal larger to see the orbit", centred.
 
@@ -285,7 +285,7 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 
 ### Input
 
-- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It drops tasks running first, then the adapter and model, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker.
+- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker.
 - What you type grows to 6 lines, then scrolls inside itself. Once there's more than one line, the rule shows the line count first (`3 lines · 1.2M tokens`).
 - A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
 

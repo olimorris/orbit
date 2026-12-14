@@ -232,16 +232,13 @@ export function nearestSpot(spots: readonly OrbitSpot[], from: OrbitSpot, dir: "
 export type CountPart = { text: string; fg: string };
 const SEP = " · ";
 
-/** What's there, with its glyphs. It shortens the way the header does: words go, then queued, then it's cut. */
+/** What's there, with its glyphs. It shortens the way the header does: words go, then it's cut. */
 export function orbitCounts(groups: Groups, left: number, room: number): CountPart[] {
-  const working = groups.running.filter((t) => t.status === "working").length;
   const needs = groups.waiting.filter((t) => t.status !== "blocked").length;
   const blocked = groups.waiting.length - needs;
-  const queued = groups.queued.length;
-  const build = (words: boolean, withQueued: boolean) => {
+  const build = (words: boolean) => {
     const items: [string, number, string, string][] = [
-      ["▸", working, "running", stageColour.plan], ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
-      ...(withQueued ? [["◌", queued, "queued", colour.dim] as [string, number, string, string]] : []),
+      ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
       ["✓", left, "left", stageColour.merge],
     ];
     const parts: CountPart[] = [];
@@ -253,11 +250,11 @@ export function orbitCounts(groups: Groups, left: number, room: number): CountPa
     return parts;
   };
   const width = (ps: CountPart[]) => ps.reduce((n, p) => n + Bun.stringWidth(p.text), 0);
-  const steps = [build(true, true), build(false, true), build(false, false)];
+  const steps = [build(true), build(false)];
   const fit = steps.find((ps) => width(ps) <= room);
   if (fit) return fit;
   // Even the shortest is too wide: cut it.
-  const last = steps[2]!;
+  const last = steps[1]!;
   const out: CountPart[] = [];
   let used = 0;
   for (const p of last) {
@@ -309,7 +306,6 @@ export function OrbitView(props: OrbitProps) {
   const selected = () => [...props.groups.waiting, ...props.groups.running, ...props.groups.queued].find((t) => t.id === props.selected);
   const left = () => props.groups.finished.length - leaving(props.groups, drift(), props.doneAt).length;
   const counts = createMemo(() => orbitCounts(props.groups, left(), area().width));
-  const idle = () => (counts().length ? "" : "Nothing running");
   const title = () => { const t = selected(); return t ? [t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const : undefined; };
   const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now()), area().width) : ""; };
   const need = () => { const t = selected(); const ask = t && props.groups.waiting.some((w) => w.id === t.id) ? props.asks[t.id] : undefined; return t && ask ? { fg: askColour(t), text: clip(askMark(t) + " " + ask, area().width) } : undefined; };
@@ -336,7 +332,6 @@ export function OrbitView(props: OrbitProps) {
             <text wrapMode="none" fg={need()?.fg}>{need()?.text ?? ""}</text>
             <text wrapMode="none" fg={colour.dim}>
               <For each={counts()}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
-              {idle()}
             </text>
           </>
         )}

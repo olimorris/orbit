@@ -271,14 +271,14 @@ function Welcome(props: { width: number }) {
 export { shortTokens };
 
 /**
- * What sits on the input's rule: tasks running, the orchestrator's adapter and model, the tokens in its context now, and how full that
- * context is. When the rule is short, "running" goes first, then the adapter and model, then the context. Tokens stay.
+ * What sits on the input's rule: the orchestrator's adapter and model, the tokens in its context now, and how full that
+ * context is. When the rule is short, the adapter and model go first, then the context. Tokens stay.
  */
-export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋", context?: number): string {
-  const parts = (withW: boolean, withAgent: boolean, withContext: boolean) =>
-    [withW && working ? `${spin} ${working} running` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
-  const fits = [parts(true, true, true), parts(false, true, true), parts(false, false, true)].find((p) => p.length + 2 <= room);
-  return fits ?? parts(false, false, false);
+export function ruleStatus(room: number, tokens: number, agent = "", context?: number): string {
+  const parts = (withAgent: boolean, withContext: boolean) =>
+    [withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
+  const fits = [parts(true, true), parts(false, true), parts(false, false)].find((p) => p.length + 2 <= room);
+  return fits ?? parts(false, false);
 }
 
 /** Orbit's and the orchestrator's background steps: tool calls, notices and records of your answers. */
@@ -1232,8 +1232,7 @@ export function App(props: AppProps) {
   // Working tasks show in the header only when the rail, which already shows them, is hidden.
   // The counts change only when a task does, so they're memos: the spinner's tick reads them without walking the tasks.
   const counts = createMemo(() => ({ running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
-  const working = () => (showPanel() ? 0 : counts().running);
-  // One timer turns the spinner on the rule while tasks are working.
+  // One timer turns the spinner in the header while tasks are working.
   const [spin, setSpin] = createSignal(0);
   const spinTimer = setInterval(() => { if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
@@ -1241,7 +1240,7 @@ export function App(props: AppProps) {
   const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, s.agent ?? props.agent, spinnerFrames[spin()], s.context);
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
