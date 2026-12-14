@@ -7,6 +7,7 @@ import { cardKind } from "../tasks/moves.ts";
 import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
 import { cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
+import type { ResumeChat, ResumeState } from "./resume.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
@@ -23,7 +24,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "new", desc: "start a fresh orchestrator conversation" },
   { name: "model", desc: "pick the orchestrator's model and effort" },
   { name: "agents", desc: "pick the orchestrator's agent" },
-  { name: "resume", desc: "list past orchestrator conversations, or switch to one" },
+  { name: "resume", desc: "pick a past orchestrator conversation to resume" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
   { name: "keys", desc: "the key list" },
@@ -93,6 +94,8 @@ export type State = {
   agent?: string;
   /** The open /model picker. Not saved. */
   modelPicker?: PickerState;
+  /** The open /resume picker: the past conversations and the cursor's row. Not saved. */
+  resumePicker?: ResumeState;
   items: ChatItem[];
   /** The tokens each orchestrator turn counted, by turn. Its reply's heading shows them. Not saved. */
   replies: Record<number, number>;
@@ -385,6 +388,13 @@ export function createModel(init: Partial<State> = {}) {
     /** Opens the /model and /agents picker, on its view. */
     openModelPicker(picker: PickerState) { set("modelPicker", picker); },
     closeModelPicker() { set("modelPicker", undefined); },
+    /** Opens the /resume picker on its past conversations, newest first. */
+    openResumePicker(chats: ResumeChat[]) { set("resumePicker", { chats, row: 0 }); },
+    closeResumePicker() { set("resumePicker", undefined); },
+    moveResumePicker(by: number) {
+      const p = state.resumePicker;
+      if (p?.chats.length) set("resumePicker", "row", Math.min(p.chats.length - 1, Math.max(0, p.row + by)));
+    },
     /** An agent's rows, or why it has none, as its probe answers. Ignored once the picker is closed. */
     setModelGroup(agent: string, patch: Partial<PickGroup>) {
       if (!state.modelPicker) return;

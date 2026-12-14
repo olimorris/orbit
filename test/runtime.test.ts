@@ -765,7 +765,9 @@ async function twoChats() {
 }
 const texts = (r: Runtime) => items(r).map((i: { text?: string }) => i.text);
 
-test("/new empties the chat, and the chat it left is listed by /resume", async () => {
+const picker = (r: Runtime) => r.model.state.resumePicker;
+
+test("/new empties the chat, and the chat it left is in the /resume picker, without a notice", async () => {
   const { r, sup } = await twoChats();
   expect(r.model.state.items.some((i) => i.kind === "you")).toBe(false);
   expect(texts(r)).not.toContain("hello one");
@@ -773,49 +775,46 @@ test("/new empties the chat, and the chat it left is listed by /resume", async (
   await until(() => sup.prompts.length === 2);
   sup.end();
   await r.idle();
+  const before = items(r).length;
   r.resumeCommand();
-  const listing = r.model.state.items.at(-1);
-  expect(listing).toMatchObject({ kind: "notice", text: expect.stringContaining("1. ") });
-  const lines = (listing as { text: string }).text.split("\n");
-  expect(lines[1]).toContain("hello two");
-  expect(lines[2]).toMatch(/^2\. .*hello one$/);
+  // The conversation you're in isn't listed.
+  expect(picker(r)!.chats.map((c) => c.first)).toEqual(["hello one"]);
+  expect(items(r).length).toBe(before);
 });
 
-test("/resume with no past conversations says so", async () => {
+test("/resume with no past conversations opens an empty picker", async () => {
   const r = await start(await repo(), supervisor([], [], { id: "acp-1" }));
   r.resumeCommand();
-  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", text: "No past conversations to resume." });
+  expect(picker(r)).toEqual({ chats: [], row: 0 });
 });
 
-test("/resume <n> shows that chat and resumes that agent session", async () => {
+test("resuming a session shows that chat and resumes that agent session", async () => {
   const { dir, sup, r } = await twoChats();
   void r.say("hello two");
   await until(() => sup.prompts.length === 2);
   sup.end();
   await r.idle();
-  r.resumeCommand("2");
+  r.resumeSession("acp-1");
   await r.ready;
   expect(sup.starts.at(-1)!.resume).toBe("acp-1");
   expect(texts(r)).toContain("hello one");
   expect(texts(r)).not.toContain("hello two");
   expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
   expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
-  // The chat left behind is still listed.
+  // The chat left behind is in the picker now.
   r.resumeCommand();
-  expect((r.model.state.items.at(-1) as { text: string }).text).toContain("hello two");
+  expect(picker(r)!.chats.map((c) => c.first)).toEqual(["hello two"]);
 });
 
-test("a bad or missing /resume number gets a usage line and changes nothing", async () => {
+test("resuming an unknown session says so and changes nothing", async () => {
   const { sup, r } = await twoChats();
   void r.say("hello two");
   await until(() => sup.prompts.length === 2);
   sup.end();
   await r.idle();
   const before = sup.starts.length;
-  for (const arg of ["0", "9", "x", "-1"]) {
-    r.resumeCommand(arg);
-    expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("Usage: /resume <n>") });
-  }
+  r.resumeSession("nope");
+  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "That conversation is gone." });
   await r.ready;
   expect(sup.starts.length).toBe(before);
   expect(texts(r)).toContain("hello two");
@@ -829,7 +828,7 @@ test("a /resume that can't resume starts fresh with an empty chat", async () => 
   await r.idle();
   acp.fails = "session not found";
   acp.id = "acp-3";
-  r.resumeCommand("2");
+  r.resumeSession("acp-1");
   await r.ready;
   expect(texts(r)).toContain("Couldn't resume the orchestrator's session: session not found. Started a fresh one.");
   expect(texts(r)).not.toContain("hello one");
@@ -837,24 +836,27 @@ test("a /resume that can't resume starts fresh with an empty chat", async () => 
   expect(r.model.state.items.some((i) => i.kind === "you")).toBe(false);
 });
 
-test("/resume is refused while busy, while reloading and in the demo", async () => {
+test("/resume is refused while busy, while reloading and in the demo, and no picker opens", async () => {
   const { sup, r } = await twoChats();
   const last = () => r.model.state.items.at(-1);
   void r.say("hello two");
   await until(() => sup.prompts.length === 2);
-  r.resumeCommand("1");
+  r.resumeCommand();
   expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("busy") });
+  expect(picker(r)).toBeUndefined();
   sup.end();
   await r.idle();
   const starts = sup.starts.length;
   await r.reload();
-  r.resumeCommand("1");
+  r.resumeCommand();
   expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("reloading") });
+  expect(picker(r)).toBeUndefined();
   expect(sup.starts.length).toBe(starts);
   const demo = await startRuntime({ cwd: await repo(), demo: true, home: await repo(), agents: { orchestrator: async () => agent().session } });
   running.push(demo);
   demo.resumeCommand();
   expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't resume a conversation." });
+  expect(picker(demo)).toBeUndefined();
 });
 
 test("after /resume a full restart resumes that session and shows its chat", async () => {
@@ -863,7 +865,7 @@ test("after /resume a full restart resumes that session and shows its chat", asy
   await until(() => sup.prompts.length === 2);
   sup.end();
   await r.idle();
-  r.resumeCommand("2");
+  r.resumeSession("acp-1");
   await r.ready;
   await r.reload();
   r.stop();

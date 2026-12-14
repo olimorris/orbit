@@ -9,6 +9,7 @@ export const OVERLAYS = [
   { id: "keys-tasks", what: "the ? key list on the Tasks screen" },
   { id: "keys-orbit", what: "the ? key list on the Orbit screen" },
   { id: "model", what: "the /model and /agents picker" },
+  { id: "resume", what: "the /resume picker of past conversations" },
   { id: "slash", what: "the / command list over the input" },
   { id: "lifecycle", what: "the lifecycle picker in a task thread" },
 ] as const;
