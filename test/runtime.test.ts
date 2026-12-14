@@ -718,6 +718,23 @@ test("a rejoin after a reload saves the held session's ID and the chat's link to
   expect(texts).toContain("After the reload.");
 });
 
+test("when the saved session ID disagrees with the one the chat was with, the chat's is resumed", async () => {
+  const dir = await repo();
+  const first = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, first);
+  a.model.notice("Before the restart.");
+  await a.reload();
+  a.stop();
+  running.splice(0);
+  // Something saved an ID the chat never talked to.
+  writeFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), JSON.stringify({ sessionId: "wrong-id", agent: "claude" }));
+
+  const second = supervisor([], [], { id: "acp-2" });
+  const b = await start(dir, second);
+  expect(second.starts[0]!.resume).toBe("acp-1");
+  expect(items(b).some((i: { text?: string }) => i.text === "Before the restart.")).toBe(true);
+});
+
 test("/new forgets the saved session, so a restart doesn't resume the old conversation", async () => {
   const dir = await repo();
   const sup = supervisor([], [], { id: "acp-1" });

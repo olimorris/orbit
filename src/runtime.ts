@@ -164,6 +164,15 @@ const firstLine = (text: string) => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > 60 ? line.slice(0, 59) + "…" : line;
 };
+/** The agent session the saved chat says it was with. */
+function readChatAcp(repo: string): string | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
+    return typeof saved.acp === "string" ? saved.acp : undefined;
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
+  }
+}
 
 /** Writes a state file whole, so a reader never finds half of one. */
 function writeState(file: string, value: unknown) {
@@ -248,6 +257,12 @@ export async function startRuntime(opts: {
   // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
   // With no session kept, a saved agent session ID is resumed, so its chat comes back too.
   const resumeFrom = !held && !opts.demo ? readSessionId(opts.cwd) : undefined;
+  // The chat records the session it was really with. When the session file disagrees, the chat is the one to trust.
+  const chatWith = resumeFrom ? readChatAcp(opts.cwd) : undefined;
+  if (resumeFrom && chatWith && chatWith !== resumeFrom.sessionId) {
+    log("engine", "orchestrator_session_mismatch", { saved: resumeFrom.sessionId, chat: chatWith });
+    resumeFrom.sessionId = chatWith;
+  }
   const resuming = resumeFrom && resumeFrom.agent === settings.orchestrator.agent ? resumeFrom.sessionId : undefined;
   const restored = held ? readChat(opts.cwd, held.session) : resuming ? readChat(opts.cwd, resuming, true) : undefined;
   let restoredItems = restored?.items.length ?? 0;
@@ -589,6 +604,8 @@ export async function startRuntime(opts: {
     // The client acks what it delivers, so what arrives after the last save is saved at once.
     if (stopped && reloading) saveChat();
   };
+  // The session a /resume picked. Its chat was put on screen for that pick alone, so it goes if the pick can't be resumed.
+  let picked: string | undefined;
   const startOrchestrator = (resume?: string) => (startError = undefined, chatSession = undefined, chatAcp = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
     resume,
     cwd: opts.cwd,
@@ -618,7 +635,11 @@ export async function startRuntime(opts: {
     else if (resume) {
       const why = s.resumeFailed ?? "the agent started a new session";
       log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
-      // The chat stays on screen above the fresh session, which starts with an empty context.
+      // A startup resume keeps the saved chat on screen above the fresh session, which starts with an empty context.
+      if (picked === resume) {
+        model.unloadChat(restoredItems);
+        restoredItems = 0;
+      }
       model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
     }
     if (!supervisor) return;
@@ -828,6 +849,7 @@ export async function startRuntime(opts: {
     leaveChat();
     model.loadChat(pick);
     restoredItems = pick.items.length;
+    picked = pick.acp;
     note(`Resuming the conversation "${pick.first}".`);
     restartOrchestrator(pick.acp);
   };
