@@ -12,6 +12,11 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 - **Prose wraps, everything else is one line.** Prose is what a person or agent wrote to be read. Every other element is a **one-line element** with a **width budget** and a set way to shrink.
 - **Every state has a glyph and a colour.** Never colour alone. The same state looks the same everywhere: rail, header, thread, dock, keys.
 - **The terminal's own colours.** Draw on the terminal's background and foreground, with the 16 ANSI colours (ADR 0009).
+- **Every window fits the screen, from 80x24 up.** A long list scrolls inside the window. Its heading and footer never move. See [Overflow](#overflow).
+- **A reference the user gives is the spec.** A screenshot or another app sets the layout, columns and keys. Any change from it is named in the hand-in.
+- **Curate, don't dump.** A list from an agent or other outside source shows the few that matter. The rest fold under "More" or "+N".
+- **A window clears and owns its area.** Nothing behind it shows through.
+- **Marks sit in a fixed place in their column.** The selection band spans the full row.
 
 ## Colour and emphasis
 
@@ -254,6 +259,23 @@ A working task with no open message has no dock. It has one line in the dock's p
 
 The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
 
+### Window
+
+Every popup and picker has the same anatomy, top to bottom:
+
+- **Heading.** Says what the window is.
+- **Subtitle.** One line.
+- **Rows.** Numbered. They scroll inside the window when there are too many. The selection band spans the full row. Marks (the current choice) sit in their own fixed column.
+- **Footer.** Fixed. Names the keys. `esc` closes.
+
+The window fits 80x24 and clears the area it covers. The fit test and the overflow rule are in [Overflow](#overflow).
+
+Example, the `/model` and `/agents` picker:
+
+- **Models view.** The heading names the current agent. Rows are numbered models. The rest fold under `More models (N)`. An effort line sits below them: `tab` cycles low, medium, high. The footer reads `↑/↓ move · ← agents · enter use · esc cancel`.
+- **Agents view.** Lists each agent with its model count.
+- Picking an agent opens its models. The switch happens only when a model is picked there.
+
 ### Key row
 
 One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.
@@ -293,4 +315,5 @@ Quiet keeps the header, ladder, brief, one line per stage, results, messages to 
 2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`ratchet --demo`) shows the usual case. The heavy demo (`ratchet --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `ratchet --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/ratchet --demo halted`.
 3. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
 4. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.
-5. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.
+5. Compare the 80x24 and 130x36 screenshots against the user's reference, when there is one, before hand-in. The reviewer looks at the screenshots too.
+6. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.
