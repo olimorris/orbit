@@ -517,3 +517,24 @@ test("commitFiles commits staged and plain deletions, and leaves out files it wa
   expect(await commitFiles(dir, ["gone.txt"], "chore: drop gone")).toBe(true);
   expect(await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).toBe("D\tgone.txt\n");
 });
+
+test("commitFiles commits the deletions of an untracked, ignored folder given by name", async () => {
+  const dir = await repo();
+  await $`mkdir bench && echo a > bench/answers.ts && echo b > bench/run.ts && echo o > other.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
+  await $`git rm -r -q --cached bench && echo bench/ >> .gitignore && echo z > other.txt && git add other.txt`.cwd(dir).quiet();
+  expect(await commitFiles(dir, ["bench", ".gitignore"], "chore: untrack bench")).toBe(true);
+  const changed = (await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim().split("\n").sort();
+  expect(changed).toEqual(["A\t.gitignore", "D\tbench/answers.ts", "D\tbench/run.ts"]);
+  expect(await Bun.file(join(dir, "bench/answers.ts")).exists()).toBe(true);
+  expect(await Bun.file(join(dir, "bench/run.ts")).exists()).toBe(true);
+  expect((await $`git diff --cached --name-only`.cwd(dir).quiet().text()).trim()).toBe("");
+});
+
+test("commitFiles counts a staged file under a listed folder as the task's, not a name prefix", async () => {
+  const dir = await repo();
+  await $`mkdir bench && echo a > bench/a.ts && echo n > benchmark.ts && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
+  await $`echo a2 > bench/a.ts && echo n2 > benchmark.ts && git add -A`.cwd(dir).quiet();
+  expect(await commitFiles(dir, ["bench"], "feat: bench")).toBe(true);
+  expect((await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim()).toBe("M\tbench/a.ts");
+  expect((await $`git diff --cached --name-only`.cwd(dir).quiet().text()).trim()).toBe("");
+});
