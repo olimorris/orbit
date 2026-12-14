@@ -63,8 +63,11 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
 {
   const { migrate } = await import("./migrate.ts");
   const { homedir } = await import("node:os");
+  const { folders, folderState } = await import("./migrate.ts");
   const problem = migrate(process.cwd(), homedir());
-  if (problem) { console.error(problem); process.exit(1); }
+  // doctor reports both folders existing as its own failing line, so it goes on to do that.
+  const doctorReports = cmd === "doctor" && folders(process.cwd(), homedir()).some((f) => folderState(f) === "both");
+  if (problem && !doctorReports) { console.error(problem); process.exit(1); }
 }
 
 if (cmd === "init") {

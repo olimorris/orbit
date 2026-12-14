@@ -145,3 +145,17 @@ test("a hook gets the ORBIT_ names and the old RATCHET_ names, with equal values
   }
   expect(lines[0]).toBe("EVENT=postMerge|postMerge");
 });
+
+test("orbit doctor on the CLI still runs with both folders, and fails on them", async () => {
+  const { repo, home } = setup();
+  for (const d of [join(repo, ".ratchet"), join(repo, ".orbit")]) mkdirSync(d, { recursive: true });
+  const cli = join(import.meta.dir, "../src/cli.ts");
+  const run = (args: string[]) => Bun.spawnSync([process.execPath, cli, ...args], { cwd: repo, env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+  const doc = run(["doctor"]);
+  expect(doc.stdout.toString()).toContain("Repo folder");
+  expect(doc.exitCode).toBe(1);
+  // Any other command still stops with the migration error.
+  const status = run(["status"]);
+  expect(status.stderr.toString()).toContain("Merge what you need");
+  expect(status.exitCode).toBe(1);
+});
