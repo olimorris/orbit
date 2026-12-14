@@ -12,8 +12,7 @@
     "typecheck": "tsc --noEmit",
     "dev": "bun src/cli.ts",
     "scaffold": "bun scripts/scaffold.ts",
-    "shot": "bun scripts/shot.ts",
-    "bench": "bun bench/cli.ts"
+    "shot": "bun scripts/shot.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.114.0",
