@@ -304,6 +304,12 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 
 Set `wrapMode="none"` on every one-line element.
 
+### Windows
+
+No window runs past the bottom of the terminal, from 80x24 up. A window that can't fit scrolls inside itself, with the cursor (the highlighted row) in view. Its footer always shows. A window with no cursor, like the `?` key list, cuts its list and says how many lines are left out.
+
+Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opener in `test/overlays.test.tsx`. That test opens each one at 80x24 and 130x50 with enough content to overflow. It fails when a window ends past the last row, when its footer is missing, or when a registry entry has no opener. Give the window's outer box the id `overlay-<id>`.
+
 ## Quiet view
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/ratchet/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).

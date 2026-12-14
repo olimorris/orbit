@@ -9,6 +9,7 @@ import type { Image } from "../acp/session.ts";
 import type { Draft } from "./draft.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
+import { overlayId, type OverlayId } from "./overlays.ts";
 import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
@@ -548,7 +549,7 @@ function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
  * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
  * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
  */
-function Help(props: { groups: HelpGroup[]; width: number }) {
+function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId }) {
   const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
     ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },
     ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
@@ -570,14 +571,19 @@ function Help(props: { groups: HelpGroup[]; width: number }) {
   const colWidth = () => Math.floor((boxWidth() - 4) / 2);
   // Under 72 columns two columns don't fit the longest row, so it's one.
   const oneColumn = () => props.width < 72;
+  // The box ends above the last row: top 3, two borders, the gap and the footer leave the rest for lines. A list
+  // that's taller than that is cut, with a dim line saying how many keys are left out.
+  const room = () => Math.max(3, props.height - 3 - 2 - 2);
+  const tall = () => oneColumn() && lines().length > room();
   const col2 = () => { const rest = oneColumn() ? [] : lines().slice(split()); return rest[0]?.kind === "gap" ? rest.slice(1) : rest; };
   return (
-    <box position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={boxWidth()}
+    <box id={overlayId(props.id)} position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={boxWidth()}
       border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
       <box flexDirection="row">
-        <HelpColumn lines={oneColumn() ? lines() : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
+        <HelpColumn lines={oneColumn() ? lines().slice(0, tall() ? room() - 1 : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
         <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
       </box>
+      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{` … ${lines().length - room() + 1} more lines`}</text></Show>
       <text fg={colour.faint} marginTop={1}>any key closes this</text>
     </box>
   );
@@ -1285,7 +1291,7 @@ export function App(props: AppProps) {
           </Show>
           </box>
           <Show when={slash().length}>
-            <box flexDirection="column" flexShrink={0}>
+            <box id={overlayId("slash")} flexDirection="column" flexShrink={0}>
               <Index each={slashShown().rows}>
                 {(c) => (
                   <text wrapMode="none" fg={colour.text}>
@@ -1335,7 +1341,7 @@ export function App(props: AppProps) {
       </box>
 
       <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={help()}><Help groups={helpGroups()} width={dims().width} /></Show>
+      <Show when={help()}><Help groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
       </box>
     </box>
     </MarkdownStyle.Provider>
