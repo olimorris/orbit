@@ -106,6 +106,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "mcp") return rt.mcpCommand(args);
     if (name === "new") return rt.newCommand();
     if (name === "model") return rt.modelCommand();
+    if (name === "agents") return rt.agentsCommand();
     if (name === "resume") return rt.resumeCommand(args);
     if (name === "reload") return reload();
     if (name === "restart") return restart(args === "cancel");

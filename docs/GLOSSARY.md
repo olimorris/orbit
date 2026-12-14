@@ -147,7 +147,7 @@ _Avoid_: client (only in the wire code), child
 A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
 
 **Model pick**:
-What `/model` sets for the **Orchestrator**: its **Agent**, model and effort, for this run of Ratchet. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
+What `/model` and `/agents` set for the **Orchestrator**: its **Agent**, model and effort, for this run of Ratchet. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
 _Avoid_: model switch, saved model
 
 **Image**:

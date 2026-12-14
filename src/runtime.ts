@@ -1,5 +1,5 @@
 import { createModel, recordDecision, recordReply, agentCommand, type SavedChat } from "./tui/model.ts";
-import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
+import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
@@ -870,17 +870,18 @@ export async function startRuntime(opts: {
   };
 
   let pickerRun = 0;
-  /** /model: opens the picker. The running agent's list comes from its live session, every other agent's from a probe. */
-  const modelCommand = () => {
+  /** /model and /agents: open the picker on its models or its agents. The running agent's list comes from its live session, every other agent's from a probe. */
+  const openPicker = (view: "models" | "agents", name: string) => {
     const refuse = (why: string) => note(why, "bad");
-    if (opts.demo) return refuse("The demo can't change the orchestrator's model.");
-    if (reloading) return refuse("Ratchet is reloading. Run /model once it's back.");
-    if (!isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
+    if (reloading) return refuse(`Ratchet is reloading. Run /${name} once it's back.`);
+    if (!opts.demo && !isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
     const run = ++pickerRun;
     const now = orchestratorNow();
+    // The demo reads no agent: it shows sample ones, and pick refuses to apply.
+    if (opts.demo) return model.openModelPicker({ groups: demoPickGroups, view, agent: demoRunning.agent, efforts: {}, running: demoRunning });
     const probe = opts.probe ?? ((kind: AgentKind) => probeAgent(kind, opts.cwd));
     const groups: PickGroup[] = agentNames.map((kind) => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
-    model.openModelPicker({ groups, efforts: {}, running: now });
+    model.openModelPicker({ groups, view, agent: now.agent, efforts: {}, running: now });
     const show = (kind: AgentKind, patch: Partial<PickGroup>) => { if (run === pickerRun) model.setModelGroup(kind, patch); };
     for (const kind of agentNames) {
       const why = cantRun(kind);
@@ -889,10 +890,13 @@ export async function startRuntime(opts: {
       probe(kind).then((p) => show(kind, groupOf(kind, p.options)), (e) => show(kind, { state: "unavailable", reason: oneLine(e instanceof Error ? e.message : String(e)) }));
     }
   };
+  const modelCommand = () => openPicker("models", "model");
+  const agentsCommand = () => openPicker("agents", "agents");
 
   /** Enter in the /model picker: changes the orchestrator for this run of Ratchet, and writes no config. */
   const pickModel = async (pick: ModelPick) => {
     const refuse = (why: string) => note(why, "bad");
+    if (opts.demo) return refuse("The demo can't change the orchestrator's model.");
     if (reloading) return refuse("Ratchet is reloading. Run /model once it's back.");
     if (!isIdle()) return refuse("The orchestrator is busy, so its model stays. Try again when it's idle.");
     const now = orchestratorNow();
@@ -1013,6 +1017,7 @@ export async function startRuntime(opts: {
   return {
     model,
     modelCommand,
+    agentsCommand,
     pickModel,
     mcpCommand,
     newCommand,
