@@ -312,7 +312,7 @@ The five cells on a **Rail** row, one for each **Stage**. Stages passed are `━
 _Avoid_: progress bar, pipeline
 
 **Rule**:
-The line above the input, tinted in the current **Stage**'s colour, that holds the working count, the **Orchestrator**'s **Adapter** and model, and tokens.
+The line above the input, tinted in the current **Stage**'s colour, that holds the running count, the **Orchestrator**'s **Adapter** and model, and tokens.
 _Avoid_: status line, divider
 
 ## Headless

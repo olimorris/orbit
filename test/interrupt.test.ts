@@ -211,7 +211,7 @@ test("a task the orchestrator holds is not in Needs you, and is again once hande
 
 test("waiting with no signal reports only once nothing is running", () => {
   // A held PR waits while a task is worked or the orchestrator is busy.
-  expect(programStatus({ busy: false, working: 2, waiting: 0, waits: 1 })).toMatchObject({ state: "working", message: "2 tasks working" });
+  expect(programStatus({ busy: false, working: 2, waiting: 0, waits: 1 })).toMatchObject({ state: "working", message: "2 tasks running" });
   expect(programStatus({ busy: true, working: 0, waiting: 0, waits: 1 })).toMatchObject({ state: "working", message: "thinking" });
   // Nothing left running: it signals.
   expect(programStatus({ busy: false, working: 0, waiting: 0, waits: 1 })).toMatchObject({ state: "blocked", message: "1 task needs you" });

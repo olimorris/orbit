@@ -11,7 +11,7 @@ export function programStatus(r: { busy: boolean; working: number; waiting: numb
   const plural = (n: number) => (n === 1 ? "task" : "tasks");
   if (r.plan && !r.waiting) return { state: "blocked", kind: "question", app, message: "a plan question needs you" };
   if (r.waiting > 0) return { state: "blocked", kind: "question", app, message: `${r.waiting} ${plural(r.waiting)} need${r.waiting === 1 ? "s" : ""} you` };
-  if (r.working > 0) return { state: "working", app, message: `${r.working} ${plural(r.working)} working` };
+  if (r.working > 0) return { state: "working", app, message: `${r.working} ${plural(r.working)} running` };
   if (r.busy) return { state: "working", app, message: "thinking" };
   return { state: "idle", app };
 }

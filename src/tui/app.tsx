@@ -14,7 +14,7 @@ import { applyColours, colour, rainbow, stageColour, type ColourStore, type Term
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
-import { Rail, Strip, STRIP_COLUMNS, askOf, beingWorked, fitIds, railWidth } from "./panel.tsx";
+import { Rail, Strip, STRIP_COLUMNS, askOf, fitIds, railWidth } from "./panel.tsx";
 import { SWITCH_KEY, dockOf, foldLead, shortTokens } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -271,12 +271,12 @@ function Welcome(props: { width: number }) {
 export { shortTokens };
 
 /**
- * What sits on the input's rule: tasks working, the orchestrator's adapter and model, the tokens in its context now, and how full that
- * context is. When the rule is short, "working" goes first, then the adapter and model, then the context. Tokens stay.
+ * What sits on the input's rule: tasks running, the orchestrator's adapter and model, the tokens in its context now, and how full that
+ * context is. When the rule is short, "running" goes first, then the adapter and model, then the context. Tokens stay.
  */
 export function ruleStatus(room: number, working: number, tokens: number, agent = "", spin = "⠋", context?: number): string {
   const parts = (withW: boolean, withAgent: boolean, withContext: boolean) =>
-    [withW && working ? `${spin} ${working} working` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
+    [withW && working ? `${spin} ${working} running` : "", withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
   const fits = [parts(true, true, true), parts(false, true, true), parts(false, false, true)].find((p) => p.length + 2 <= room);
   return fits ?? parts(false, false, false);
 }
@@ -1231,11 +1231,11 @@ export function App(props: AppProps) {
   const mdStyle = createMarkdownStyle();
   // Working tasks show in the header only when the rail, which already shows them, is hidden.
   // The counts change only when a task does, so they're memos: the spinner's tick reads them without walking the tasks.
-  const counts = createMemo(() => ({ worked: s.tasks.filter(beingWorked).length, running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
-  const working = () => (showPanel() ? 0 : counts().worked);
+  const counts = createMemo(() => ({ running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
+  const working = () => (showPanel() ? 0 : counts().running);
   // One timer turns the spinner on the rule while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (counts().worked || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => { if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
   const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");

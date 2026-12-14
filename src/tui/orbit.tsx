@@ -240,7 +240,7 @@ export function orbitCounts(groups: Groups, left: number, room: number): CountPa
   const queued = groups.queued.length;
   const build = (words: boolean, withQueued: boolean) => {
     const items: [string, number, string, string][] = [
-      ["▸", working, "working", stageColour.plan], ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
+      ["▸", working, "running", stageColour.plan], ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
       ...(withQueued ? [["◌", queued, "queued", colour.dim] as [string, number, string, string]] : []),
       ["✓", left, "left", stageColour.merge],
     ];

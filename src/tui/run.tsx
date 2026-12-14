@@ -5,7 +5,6 @@ import { runShell } from "./shell.ts";
 import { App } from "./app.tsx";
 import { filePrompts } from "./prompts.ts";
 import { fileColours } from "./theme.ts";
-import { beingWorked } from "./panel.tsx";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log } from "../log.ts";
@@ -64,7 +63,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   // Tell the terminal what Orbit is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
   const report = statusReporter((s) => { log("tui", "program_status", { ...s }); renderer.setProgramStatus(s); });
   createRoot(() => createEffect(() => report(programStatus({
-    busy: model.state.busy, working: model.state.tasks.filter(beingWorked).length, waiting: model.waiting().filter((m) => !m.waits).length, waits: model.waiting().filter((m) => m.waits).length, plan: !!model.state.plan,
+    busy: model.state.busy, working: model.state.tasks.filter((t) => t.status === "working").length, waiting: model.waiting().filter((m) => !m.waits).length, waits: model.waiting().filter((m) => m.waits).length, plan: !!model.state.plan,
   }))));
   let quitting = false;
   let reloading = false;

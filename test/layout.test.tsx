@@ -198,7 +198,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         if (name === "orbit short") expect(f).toContain("Make the terminal larger to see the orbit");
         else {
           expect(f).toContain("◉");
-          expect(f).toMatch(/▸ \d+( working)? · /);
+          expect(f).toMatch(/▸ \d+( running)? · /);
         }
       }
       if (name === "breakdown") {
