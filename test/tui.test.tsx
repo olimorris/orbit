@@ -502,9 +502,9 @@ test("tokens sit on the input's rule, the keys hint in the header, and tasks wor
   // The header carries the run's tokens, and the rule the orchestrator's.
   expect(wide.split("\n")[0]).toContain("480k tokens");
   expect(ruleOf(wide)).toContain("0 tokens");
-  expect(ruleOf(wide)).not.toContain("working");
+  expect(ruleOf(wide)).not.toContain("running");
   const narrow = (await setup(80)).captureCharFrame();
-  expect(ruleOf(narrow)).toMatch(/3 working · 0 tokens/);
+  expect(ruleOf(narrow)).toMatch(/4 running · 0 tokens/);
 });
 
 test("there's no status line: the input is the last thing on screen", async () => {
@@ -524,7 +524,7 @@ test("a short rule drops working first, then the model, and keeps tokens", async
   const { shortTokens: fromDock } = await import("../src/tui/dock.ts");
   expect(fromDock).toBe(shortTokens);
   const a = "claude (opus)";
-  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 working · claude (opus) · 1.2M tokens");
+  expect(ruleStatus(80, 3, 1_234_567, a, "⠋")).toBe("⠋ 3 running · claude (opus) · 1.2M tokens");
   expect(ruleStatus(32, 3, 1_234_567, a, "⠋")).toBe("claude (opus) · 1.2M tokens");
   expect(ruleStatus(20, 3, 1_234_567, a, "⠋")).toBe("1.2M tokens");
 });
@@ -773,8 +773,8 @@ test("the rule ends with how full the context is, and drops it after working and
   const { ruleStatus } = await import("../src/tui/app.tsx");
   const a = "claude (opus)";
   const status = (room: number, context?: number) => ruleStatus(room, 3, 45_000, a, "⠋", context);
-  expect(status(80, 38)).toBe("⠋ 3 working · claude (opus) · 45k tokens · 38% context");
-  expect(status(80)).toBe("⠋ 3 working · claude (opus) · 45k tokens");
+  expect(status(80, 38)).toBe("⠋ 3 running · claude (opus) · 45k tokens · 38% context");
+  expect(status(80)).toBe("⠋ 3 running · claude (opus) · 45k tokens");
   expect(status(80, 0)).toEndWith("· 0% context");
   expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
   expect(status(30, 38)).toBe("45k tokens · 38% context");
@@ -4055,4 +4055,15 @@ test("resumeLine pads the number so 10+ rows keep their columns", async () => {
   expect(resumeLine(c, 9, 80, 12)).toBe(`10. ${d}  hello`);
   expect(resumeLine(c, 0, 80, 9)).toBe(`1. ${d}  hello`);
   expect(resumeLine(c, 0, 80)).toBe(`1. ${d}  hello`);
+});
+
+test("one task working in its spec stage counts 1 in the header and on the rule", async () => {
+  const model = createModel({ quiet: false });
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  model.setTasks([{ id: "T1", title: "a", stage: "spec", status: "working", owned: [] }]);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 80, height: 30 });
+  await t.renderOnce();
+  const f = t.captureCharFrame();
+  expect(f.split("\n")[0]).toContain("1 running");
+  expect(ruleOf(f)).toMatch(/1 running · /);
 });

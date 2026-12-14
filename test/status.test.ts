@@ -6,8 +6,8 @@ test("idle when nothing is going on", () => {
 });
 
 test("working counts tasks, or says thinking for the orchestrator alone", () => {
-  expect(programStatus({ busy: false, working: 3, waiting: 0 })).toMatchObject({ state: "working", message: "3 tasks working" });
-  expect(programStatus({ busy: true, working: 1, waiting: 0 })).toMatchObject({ message: "1 task working" });
+  expect(programStatus({ busy: false, working: 3, waiting: 0 })).toMatchObject({ state: "working", message: "3 tasks running" });
+  expect(programStatus({ busy: true, working: 1, waiting: 0 })).toMatchObject({ message: "1 task running" });
   expect(programStatus({ busy: true, working: 0, waiting: 0 })).toMatchObject({ state: "working", message: "thinking" });
 });
 
@@ -24,4 +24,10 @@ test("only sends when the report changes", () => {
   report({ state: "working", app: "orbit", message: "thinking" });
   report({ state: "idle", app: "orbit" });
   expect(sent).toEqual(["idle", "working", "idle"]);
+});
+
+test("a spec-stage working task counts in run.tsx's working count", async () => {
+  const src = await Bun.file(new URL("../src/tui/run.tsx", import.meta.url)).text();
+  expect(src).toContain('model.state.tasks.filter((t) => t.status === "working").length');
+  expect(src).not.toContain("beingWorked");
 });

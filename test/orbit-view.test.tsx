@@ -68,7 +68,7 @@ test("the Orbit tab fills the window: no rail, no strip, the header and the inpu
   expect(f).toMatch(/◆ T3/);
   expect(f).toMatch(/■ T6/);
   expect(f).toMatch(/✓ T1/);
-  expect(f).toMatch(/▸ \d working · ◆ 1 needs you · ■ 1 blocked/);
+  expect(f).toMatch(/▸ \d running · ◆ 1 needs you · ■ 1 blocked/);
 });
 
 test("l opens Orbit from Chat's rail and Tasks and stays there; tab and esc leave", async () => {
@@ -122,7 +122,7 @@ test("the card follows the selection and enter opens the thread", async () => {
   expect(rows[at]).toContain(model.state.tasks.find((x) => x.id === "T4")!.title);
   expect(rows[at + 1]).toMatch(/^ build( · \w[\w-]*)? · \d+m/);
   expect(rows[at + 2]!.trim()).toBe("");
-  expect(rows[at + 3]).toMatch(/^ ▸ \d working/);
+  expect(rows[at + 3]).toMatch(/^ ▸ \d running/);
   t.mockInput.pressEnter();
   await Bun.sleep(10);
   await t.renderOnce();
@@ -225,14 +225,14 @@ test("a done task drifts out for a few seconds, then counts in ✓ N left", () =
   expect(frame(at + 3000)).toMatch(/✓ T1/);
   expect(frame(at + 100)).not.toBe(frame(at + 3000));
   expect(frame(at + DONE_DRIFT_MS + 1)).not.toMatch(/✓ T1/);
-  expect(orbitCounts(g, 0, 80).map((p) => p.text).join("")).toBe("▸ 1 working");
-  expect(orbitCounts(g, 1, 80).map((p) => p.text).join("")).toBe("▸ 1 working · ✓ 1 left");
+  expect(orbitCounts(g, 0, 80).map((p) => p.text).join("")).toBe("▸ 1 running");
+  expect(orbitCounts(g, 1, 80).map((p) => p.text).join("")).toBe("▸ 1 running · ✓ 1 left");
 });
 
 test("the count line shortens instead of wrapping", () => {
   const g = groups({ running: [task("T1"), task("T2")], waiting: [task("T3", { status: "needs-you" }), task("T4", { status: "blocked" })], queued: [task("T5", { status: "queued" })] });
   const line = (room: number) => orbitCounts(g, 3, room).map((p) => p.text).join("");
-  expect(line(80)).toBe("▸ 2 working · ◆ 1 needs you · ■ 1 blocked · ◌ 1 queued · ✓ 3 left");
+  expect(line(80)).toBe("▸ 2 running · ◆ 1 needs you · ■ 1 blocked · ◌ 1 queued · ✓ 3 left");
   expect(line(40)).toBe("▸ 2 · ◆ 1 · ■ 1 · ◌ 1 · ✓ 3");
   expect(line(25)).toBe("▸ 2 · ◆ 1 · ■ 1 · ✓ 3");
   expect(Bun.stringWidth(line(8))).toBeLessThanOrEqual(8);
