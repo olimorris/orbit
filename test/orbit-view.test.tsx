@@ -4,8 +4,8 @@ import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import { DONE_DRIFT_MS, leaving, nearestSpot, orbitCounts, orbitRows, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
-import { CELL_ASPECT, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
+import { DONE_DRIFT_MS, leaving, nearestSpot, orbitCounts, orbitRows, reserveFor, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
+import { CELL_ASPECT, halfWidth, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
 import { colour, mix, stageColour } from "../src/tui/theme.ts";
@@ -270,7 +270,7 @@ test("a task sits on the ring named for its step, and an empty ring is dimmer, d
   expect(Math.abs(l(fgOf("research")!) - bg)).toBeLessThan(Math.abs(l(fgOf("design")!) - bg));
   // The task's label sits on the design ring, by its distance from the centre.
   const size = { cols: 90, rows: 30 };
-  const rings = ringsFor(size, fiveStages);
+  const rings = ringsFor(size, fiveStages, reserveFor(g));
   const cells = rows.map((r) => r.flatMap((x) => [...x.text].map((ch) => ({ ch, fg: x.fg }))));
   const row = cells.findIndex((r) => r.some((c) => c.ch === "B"));
   expect(row).toBeGreaterThan(-1);
@@ -290,7 +290,7 @@ test("a task sits on the ring named for its step, and an empty ring is dimmer, d
 
 test("a task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring", () => {
   const rings = [stage("spec", "spec"), stage("research", "report"), stage("build", "build"), stage("merge", "merge")];
-  const withRings = ringsFor({ cols: 130, rows: 36 }, rings);
+  const withRings = ringsFor({ cols: 130, rows: 36 }, rings, 26);
   const own = (name: string, kind: string) => task("X", { stage: "build", step: name, lifecycle: [stage("spec", "spec"), stage(name, kind), stage("build", "build"), stage("merge", "merge")] });
   expect(ringOf(own("threat-model", "report"), withRings)!.name).toBe("research");
   expect(ringOf(own("security", "review"), withRings)!.name).toBe("build");
@@ -512,32 +512,60 @@ test("in the list, j and k move one task in queue order, even past +N more", () 
   expect(nearestSpot(spots, q[1]!, "up")!.id).toBe(q[0]!.id);
 });
 
-test("the rings are ovals: the outer ring is wider than today's round one and leaves the Queued list its room", () => {
+test("the rings are ovals: the outer ring is wider than a round one and leaves the Queued list its room", () => {
   const size = { cols: 170, rows: 45 };
-  const rings = ringsFor(size, fiveStages);
+  const rings = ringsFor(size, fiveStages, 26);
   const outer = rings[rings.length - 1]!;
   const cols = (r: typeof outer) => { const xs = plotRing(r).map((d) => d.x); return (Math.max(...xs) - Math.min(...xs)) / 2; };
-  const round = cols({ ...outer, stretch: 1 });
+  const roundRing = { ...outer, stretch: 1 };
+  const round = cols(roundRing);
   expect(round).toBeGreaterThan(90);
   expect(round).toBeLessThan(100);
   expect(cols(outer)).toBeGreaterThan(round + 12);
-  // Vertical radius is unchanged by the stretch.
-  expect(outer.radius).toBe(ringsFor(size, fiveStages).at(-1)!.radius);
+  // The stretch is sideways only: the vertical radius matches an unstretched ring of the same size.
+  const unstretched = ringsFor(size, fiveStages, size.cols).at(-1)!;
+  expect(unstretched.stretch).toBe(1);
+  expect(outer.radius).toBe(unstretched.radius);
+});
+
+test("the outer ring grows with the room: 5+ columns over round at 130x36 with 4 queued, 15+ with none", () => {
+  const size = { cols: 130, rows: 36 };
+  const roundHalf = halfWidth(ringsFor(size, fiveStages, size.cols).at(-1)!);
+  const half = (g: Groups) => halfWidth(ringsFor(size, fiveStages, reserveFor(g)).at(-1)!);
+  expect(half(crowded(queuedTasks(4))) - roundHalf).toBeGreaterThanOrEqual(5);
+  expect(half(crowded([])) - roundHalf).toBeGreaterThanOrEqual(15);
+});
+
+test("a title too long to fit stops the stretch at round, keeps the ID whole and ends in …", () => {
+  const size = { cols: 130, rows: 36 };
+  const g = crowded(queuedTasks(2, () => "A very long title that cannot possibly fit in the margin on the right of the rings, however wide"));
+  expect(ringsFor(size, fiveStages, reserveFor(g)).at(-1)!.stretch).toBe(1);
+  const rows = frameOf(g, { size });
+  const l = lines(rows)[1]!;
+  expect(l.slice(listCol(rows))).toMatch(/^Q1 A very.*…$/);
+  expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
 });
 
 for (const size of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }]) {
-  test(`at ${size.cols}x${size.rows} nothing draws over the Queued list or past the last column`, () => {
-    const rows = frameOf(crowded(queuedTasks(4)), { size });
-    const ls = lines(rows);
-    const col = listCol(rows);
-    expect(col).toBeGreaterThan(size.cols / 2);
-    for (const l of ls) {
-      expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
-      // No ring dot or label in the list's columns, left of its heading column by one.
-      expect(l.slice(col - 1)).not.toMatch(/[⠁-⣿]/);
-    }
-    for (const t of crowd) expect(ls.join("\n")).toContain(t.id);
-    expect(ls.slice(1, 5).map((l) => l.slice(col).trimEnd())[0]).toBe("Q1 Queued job 1");
-    expect(ls.slice(1, 5).map((l) => l.slice(0, col - 1)).join("")).not.toMatch(/Q\d/);
-  });
+  for (const queued of [4, 0]) {
+    test(`at ${size.cols}x${size.rows} with ${queued} queued nothing draws over the Queued list or past the last column`, () => {
+      const rows = frameOf(crowded(queuedTasks(queued)), { size });
+      const ls = lines(rows);
+      for (const l of ls) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
+      for (const t of crowd) expect(ls.join("\n")).toContain(t.id);
+      if (!queued) return expect(ls.join("\n")).not.toContain("Queued");
+      const col = listCol(rows);
+      expect(col).toBeGreaterThan(size.cols / 2);
+      for (const [r, l] of ls.entries()) {
+        // The list's columns, from one left of the heading: no ring dot, no ring label, no stage name.
+        const inList = l.slice(col - 1);
+        expect(inList).not.toMatch(/[⠁-⣿]/);
+        expect(inList).not.toMatch(/[▸◆■] \w/);
+        for (const name of ["spec", "research", "design", "build", "review", "merge"]) expect(inList).not.toContain(name);
+        if (r >= 1 && r <= queued) expect(inList.trim()).toMatch(new RegExp("^Q" + r + " "));
+      }
+      expect(ls[1]!.slice(col).trimEnd()).toBe("Q1 Queued job 1");
+      expect(ls.slice(1, 5).map((l) => l.slice(0, col - 1)).join("")).not.toMatch(/Q\d/);
+    });
+  }
 }
