@@ -618,9 +618,7 @@ export async function startRuntime(opts: {
     else if (resume) {
       const why = s.resumeFailed ?? "the agent started a new session";
       log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
-      // The chat was with the session that couldn't be resumed.
-      model.unloadChat(restoredItems);
-      restoredItems = 0;
+      // The chat stays on screen above the fresh session, which starts with an empty context.
       model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
     }
     if (!supervisor) return;
@@ -632,8 +630,14 @@ export async function startRuntime(opts: {
     catch (e) { logError("engine", "save_fingerprint", e); }
   }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); note("Couldn't start the orchestrator: " + String(e), "bad"); });
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
-  const adopt = async ({ session, meta, turn: live, commands }: SessionInfo) => {
+  const adopt = async ({ session, meta, turn: live, commands, sessionId }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });
+    // A rejoin starts no session, so what a start would save is saved here: without it, the chat is saved with no agent session and a full restart can't find it again.
+    chatAcp = sessionId;
+    if (sessionId) {
+      try { writeState(sessionFile(opts.cwd), { sessionId, agent: settings.orchestrator.agent }); }
+      catch (e) { logError("engine", "save_orchestrator_session", e); }
+    }
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
     orchestrator = supervisor!.attach(session, onEvent, (ended, error) => { if (ended === live) { warnLimit(error); rejoined.resolve(); } });
     log("engine", "orchestrator_rejoined", { session, turn: live });

@@ -379,3 +379,9 @@ Not seen live:
 - **A held PR at any level.** Opening a PR needs GitHub, so every run stopped at `Couldn't open a PR`. At hands-off the orchestrator then asked a question about the missing remote, which was Now, as ADR 0024 says for an outside error. The held PR (hands-on not merged, hands-off Needs you with no signal until nothing is running) is covered by `test/interrupt.test.ts` and `test/autonomy.test.ts`, with fakes.
 - **A reply while a worker is mid-turn, and a hand-in set aside.** Covered by `test/worker-messages.test.ts` only. The run's turns were too short to land a reply inside one.
 - **A `report` stage**, which the scratch lifecycle didn't have.
+
+## The orchestrator's chat was lost after a reload (T233)
+
+- **A rejoin never saved the agent session ID.** `startOrchestrator` set `chatAcp` (the chat's link to the agent session) and wrote `orchestrator-session.json`. `adopt`, which takes over the supervisor's kept session after `/reload`, did neither, so `chat.json` was saved with no `acp`. A full restart then resumed the session but `readChat(..., acp)` matched nothing, and the chat was gone. Fixed: `adopt` saves the ID from the supervisor's `welcome`.
+- **A failed resume threw the chat away.** It now stays on screen above the "Couldn't resume" notice. The fresh session gets no history.
+- **Not found: what wrote `3d2c57cb`.** On 2026-12-14 the saved ID was `3d2c57cb`, which has no transcript. Only `startOrchestrator` writes the file, from a started session's ID, and the log has no start for it. The real chat stayed on `5aba44ad`. `3d2c57cb` has only an empty `~/.claude/session-env` folder made at 20:54:07 on 13 Dec, during a reload. That fits a throwaway session: `claude-agent-acp` gives a probe or a fresh-context restart a random Claude session ID, and keeps the public ACP ID for the latter. I couldn't reproduce a write of it. A live headless run (start, chat, `/reload`, restart) kept one ID throughout and resumed it.

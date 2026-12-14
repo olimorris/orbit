@@ -684,9 +684,38 @@ test("an orchestrator session that can't be resumed starts fresh, with a line in
   expect(second.starts[0]!.resume).toBe("acp-1");
   const texts = items(b).map((i: { text?: string }) => i.text);
   expect(texts).toContain("Couldn't resume the orchestrator's session: session not found. Started a fresh one.");
-  // The old chat was with the session that's gone.
-  expect(texts).not.toContain("Before the restart.");
+  // The old chat stays readable above the notice, though its session is gone.
+  expect(texts.indexOf("Before the restart.")).toBeGreaterThanOrEqual(0);
+  expect(texts.indexOf("Before the restart.")).toBeLessThan(texts.indexOf("Couldn't resume the orchestrator's session: session not found. Started a fresh one."));
   expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-2" });
+});
+
+test("a rejoin after a reload saves the held session's ID and the chat's link to it, so a full restart resumes it", async () => {
+  const dir = await repo();
+  const first = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, first);
+  a.model.notice("Before the reload.");
+  await a.reload();
+  a.stop();
+  running.splice(0);
+
+  // The supervisor kept the session, so the new runtime starts none. Its welcome carries the agent's ID.
+  const second = supervisor([{ ...orchestratorSession, session: "new", sessionId: "acp-1" }]);
+  const b = await start(dir, second);
+  expect(second.starts).toEqual([]);
+  b.model.notice("After the reload.");
+  await b.reload();
+  b.stop();
+  running.splice(0);
+  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(chatFile(dir)).toMatchObject({ session: "new", acp: "acp-1" });
+
+  const third = supervisor([], [], { id: "acp-3" });
+  const c = await start(dir, third);
+  expect(third.starts[0]!.resume).toBe("acp-1");
+  const texts = items(c).map((i: { text?: string }) => i.text);
+  expect(texts).toContain("Before the reload.");
+  expect(texts).toContain("After the reload.");
 });
 
 test("/new forgets the saved session, so a restart doesn't resume the old conversation", async () => {
