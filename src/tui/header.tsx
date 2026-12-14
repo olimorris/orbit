@@ -32,17 +32,17 @@ const SEP = " · ";
 export const headerWidth = (parts: HeaderPart[]) => parts.reduce((w, p) => w + Bun.stringWidth(p.text), 0);
 
 /**
- * The header's run state, for `room` columns: what is running and queued (or the state that stops work), then the
+ * The header's run state, for `room` columns: the state that stops work, if any, then what is running and queued, then the
  * run's tokens against its budget. When room runs out it drops the tokens first, then the queued count, then the
- * words beside the counts. Empty when even the last form doesn't fit.
+ * words beside the counts, then the stopping state goes short, then the counts go. Empty when even the last form doesn't fit.
  */
 export function headerRun(room: number, s: HeaderState): HeaderPart[] {
   const stop = stopState(s);
   const tokens = shortTokens(s.tokens) + (s.budget ? " / " + shortTokens(s.budget).replace(".0", "") : "") + " tokens";
-  const build = (o: { tokens: boolean; queued: boolean; words: boolean; short: boolean }): HeaderPart[] => {
+  const build = (o: { tokens: boolean; queued: boolean; words: boolean; short: boolean; counts?: boolean }): HeaderPart[] => {
     const head: HeaderPart[] = [];
     if (stop) head.push({ text: o.short ? stop.short : stop.long, fg: stop.fg });
-    else {
+    if (o.counts !== false) {
       if (s.running) head.push({ text: s.spinner + " " + s.running + (o.words ? " running" : ""), fg: stageColour.plan });
       if (s.queued && o.queued) head.push({ text: "◌ " + s.queued + (o.words ? " queued" : ""), fg: colour.dim });
     }
@@ -57,6 +57,7 @@ export function headerRun(room: number, s: HeaderState): HeaderPart[] {
     { tokens: false, queued: false, words: true, short: false },
     { tokens: false, queued: false, words: false, short: false },
     { tokens: false, queued: false, words: false, short: true },
+    { tokens: false, queued: false, words: false, short: true, counts: false },
   ];
   return steps.map(build).find((ps) => headerWidth(ps) <= room) ?? [];
 }
