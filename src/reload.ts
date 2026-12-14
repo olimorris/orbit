@@ -6,14 +6,14 @@ import { join } from "node:path";
 
 /** The reloadable part's exit code that asks the supervisor for a new one, on the code on disk. */
 export const RELOAD_EXIT = 75;
-/** The exit code that asks for Ratchet to start again in full: the supervisor and the new code can't talk. */
+/** The exit code that asks for Orbit to start again in full: the supervisor and the new code can't talk. */
 export const RESTART_EXIT = 76;
 
-const marker = (repo: string) => join(repo, ".ratchet/state/reloaded");
+const marker = (repo: string) => join(repo, ".orbit/state/reloaded");
 
-/** Leaves a note for the new Ratchet, so it says it reloaded. */
+/** Leaves a note for the new Orbit, so it says it reloaded. */
 export function markReloaded(repo: string) {
-  mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+  mkdirSync(join(repo, ".orbit/state"), { recursive: true });
   writeFileSync(marker(repo), new Date().toISOString() + "\n");
 }
 
@@ -24,13 +24,13 @@ export function takeReloaded(repo: string): boolean {
   return true;
 }
 
-export const pidFile = (repo: string) => join(repo, ".ratchet/state/ratchet.pid");
+export const pidFile = (repo: string) => join(repo, ".orbit/state/orbit.pid");
 
-/** Marks this process as the Ratchet running in the repo, so reset can refuse. Cleared on exit. */
+/** Marks this process as the Orbit running in the repo, so reset can refuse. Cleared on exit. */
 export function claimRepo(repo: string) {
   const file = pidFile(repo);
   try {
-    mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+    mkdirSync(join(repo, ".orbit/state"), { recursive: true });
     writeFileSync(file, String(process.pid));
   } catch { return () => {}; }
   const release = () => {
@@ -41,10 +41,10 @@ export function claimRepo(repo: string) {
   return release;
 }
 
-/** Where a running ratchet serve in this repo says how to reach it. */
-export const serveFiles = (repo: string) => ({ socket: join(repo, ".ratchet/state/ratchet.sock"), info: join(repo, ".ratchet/state/serve.json") });
+/** Where a running orbit serve in this repo says how to reach it. */
+export const serveFiles = (repo: string) => ({ socket: join(repo, ".orbit/state/orbit.sock"), info: join(repo, ".orbit/state/serve.json") });
 
-/** The ID of a running ratchet serve in this repo, if its process is alive. */
+/** The ID of a running orbit serve in this repo, if its process is alive. */
 export function runningServe(repo: string): number | undefined {
   try {
     const { pid } = JSON.parse(readFileSync(serveFiles(repo).info, "utf8")) as { pid?: number };

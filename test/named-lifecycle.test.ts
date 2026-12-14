@@ -35,7 +35,7 @@ const named: Workflow = {
 const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
 
 async function setup(workflow: Workflow = named) {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const engineOn = (w: Workflow) => new Engine(repo, w, store, hangs, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
@@ -44,7 +44,7 @@ async function setup(workflow: Workflow = named) {
   const server = serveMcp(engine, store);
   servers.push(server);
   const call = async (name: string, args: object) => {
-    const res = await callTool({ mcp: [{ name: "ratchet", url: server.url }] } as never, name, args as never);
+    const res = await callTool({ mcp: [{ name: "orbit", url: server.url }] } as never, name, args as never);
     return JSON.stringify(res);
   };
   const make = (lifecycle?: string) => engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
@@ -115,7 +115,7 @@ test("recreate_task gives an unnamed task the default, and drops the name once l
   expect(plain.lifecycle).toEqual(defaultWorkflow.lifecycle);
 });
 
-test("list_tasks and ratchet status show the task's lifecycle name", async () => {
+test("list_tasks and orbit status show the task's lifecycle name", async () => {
   const h = await setup();
   await h.make("bugfix");
   expect(await h.call("list_tasks", {})).toContain("T1 Add a: spec, working, lifecycle bugfix");
@@ -129,7 +129,7 @@ test("list_tasks and ratchet status show the task's lifecycle name", async () =>
 
 test("the orchestrator's prompt lists the lifecycles only in a repo that has them", async () => {
   const text = await Bun.file(new URL("../prompts/orchestrator.md", import.meta.url)).text();
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const withNames = await fillOrchestratorPrompt(text, repo, named, defaultSettings);
   expect(withNames).toContain("## Lifecycles");
   expect(withNames).toContain("`create_task`'s `lifecycle`");

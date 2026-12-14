@@ -26,14 +26,14 @@ async function start(agent: "claude" | "codex") {
   const proc = Bun.spawn([bin], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd, env });
   void proc.exited.then((code) => say(`${agent} adapter exited`, code));
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
-  const conn = acp.client({ name: "ratchet-spike" })
+  const conn = acp.client({ name: "orbit-spike" })
     .onRequest("session/request_permission", async ({ params }: any) => {
       const allow = params.options.find((o: any) => o.kind === "allow_once") ?? params.options[0];
       emit(agent, { kind: "permission", text: params.title });
       return { outcome: { outcome: "selected" as const, optionId: allow.optionId } };
     })
     .connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
-  await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet-spike", version: "0" }, capabilities: {} });
+  await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "orbit-spike", version: "0" }, capabilities: {} });
   const session = await conn.agent.buildSession({ cwd, mcpServers: [], ...(agent === "claude" ? { _meta: { claudeCode: { options: { strictMcpConfig: true } } } } : {}) }).start();
   if (agent === "claude") await session.setConfigOption({ configId: "model", type: "id", value: "haiku" });
   say(`${agent} session ${session.sessionId} on pid ${proc.pid}`);

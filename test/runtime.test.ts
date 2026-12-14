@@ -19,11 +19,11 @@ const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });
 
 async function repo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-rt-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-rt-"));
   await $`git init -q -b main`.cwd(dir);
   return dir;
 }
-const file = (dir: string) => join(dir, ".ratchet/state/orchestrator-queue.json");
+const file = (dir: string) => join(dir, ".orbit/state/orchestrator-queue.json");
 const saved = (dir: string) => JSON.parse(readFileSync(file(dir), "utf8"));
 const seed = (dir: string, queue: object) => Bun.write(file(dir), JSON.stringify(queue));
 
@@ -119,7 +119,7 @@ test("a running turn is taken over, rebuilt in the chat and ended", async () => 
   expect(r.model.state.busy).toBe(true);
   sup.event({ kind: "text", text: "Done." });
   expect(chat(r)).toEqual(["Look", "tool Read completed", "ing. Done."]);
-  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator.json"), "utf8")).input).toBe(7);
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator.json"), "utf8")).input).toBe(7);
   sup.turnEnd("t1");
   await r.idle();
   expect(r.model.state.busy).toBe(false);
@@ -135,7 +135,7 @@ test("a thread reply's turn rebuilds in its thread and is saved once", async () 
   sup.turnEnd("t1");
   await r.idle();
   expect(chat(r)).toEqual([]);
-  const thread = join(dir, ".ratchet/state/tasks/T1/thread.jsonl");
+  const thread = join(dir, ".orbit/state/tasks/T1/thread.jsonl");
   await until(() => existsSync(thread));
   await Bun.sleep(50);
   const lines = readFileSync(thread, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -143,7 +143,7 @@ test("a thread reply's turn rebuilds in its thread and is saved once", async () 
   expect(saved(dir).running).toBeUndefined();
 });
 
-test("a turn that ended while Ratchet was down is closed, then the next message goes", async () => {
+test("a turn that ended while Orbit was down is closed, then the next message goes", async () => {
   const dir = await repo();
   await seed(dir, { turns: [{ text: "next" }], news: [], running: {} });
   const sup = supervisor([orchestratorSession], [{ kind: "text", text: "All done." }, { end: "t1" }]);
@@ -181,7 +181,7 @@ test("queued messages and news survive a reload and go in order after the rejoin
   await until(() => second.prompts.length === 2);
   second.end();
   await b.idle();
-  expect(second.prompts).toEqual(["[Ratchet updates]\n- T1 merged\n\ntwo", "three"]);
+  expect(second.prompts).toEqual(["[Orbit updates]\n- T1 merged\n\ntwo", "three"]);
   expect(saved(dir)).toEqual({ turns: [], news: [] });
 });
 
@@ -194,7 +194,7 @@ test("an update about a task ends with the moves it allows when the turn starts"
   const sup = supervisor();
   await start(dir, sup);
   await until(() => sup.prompts.length === 1);
-  expect(sup.prompts[0]).toBe("[Ratchet updates]\n- T1 is blocked. Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 1.\n- Main is red.\n- T9 went.\n\nhi");
+  expect(sup.prompts[0]).toBe("[Orbit updates]\n- T1 is blocked. Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 1.\n- Main is red.\n- T9 went.\n\nhi");
   sup.end();
 });
 
@@ -205,7 +205,7 @@ test("with no orchestrator session, a fresh one gets what was saved, and a quit 
   const r = await start(dir, sup);
   await until(() => sup.prompts.length === 1);
   expect(sup.starts.map((o) => o.role)).toEqual(["orchestrator"]);
-  expect(sup.prompts).toEqual(["[Ratchet updates]\n- T2 blocked\n\nhello"]);
+  expect(sup.prompts).toEqual(["[Orbit updates]\n- T2 blocked\n\nhello"]);
   sup.end();
   await r.idle();
   r.stop();
@@ -257,7 +257,7 @@ test("a thread line goes under the task's own stage, not always build", async ()
   expect(line).toMatchObject({ kind: "move", stage: "merge", text: 'The orchestrator waived "1. a": Not worth it' });
 });
 
-/** Runs a first Ratchet with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */
+/** Runs a first Orbit with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */
 async function reloadedChat(dir: string) {
   const first = supervisor();
   const a = await start(dir, first);
@@ -276,9 +276,9 @@ async function reloadedChat(dir: string) {
   first.event({ kind: "tool", id: "a", title: "Read", status: "completed" });
   return JSON.parse(JSON.stringify(a.model.state.items)) as Runtime["model"]["state"]["items"];
 }
-const chatFile = (dir: string) => JSON.parse(readFileSync(join(dir, ".ratchet/state/chat.json"), "utf8"));
+const chatFile = (dir: string) => JSON.parse(readFileSync(join(dir, ".orbit/state/chat.json"), "utf8"));
 const items = (r: Runtime) => JSON.parse(JSON.stringify(r.model.state.items));
-/** What the supervisor replays of that turn: all of it, the delivered part marked seen, then what came while Ratchet was down. */
+/** What the supervisor replays of that turn: all of it, the delivered part marked seen, then what came while Orbit was down. */
 const replayed: ClientEvent[] = [
   { kind: "text", text: "Looking. ", seen: true },
   { kind: "tool", id: "a", title: "Read", status: "in_progress", seen: true },
@@ -314,7 +314,7 @@ test("the chat comes back after a reload during a turn, with nothing shown twice
 test("the image count comes back with the chat, and starts again with a chat that doesn't", async () => {
   const dir = await repo();
   await reloadedChat(dir);
-  const file = join(dir, ".ratchet/state/chat.json");
+  const file = join(dir, ".orbit/state/chat.json");
   writeFileSync(file, JSON.stringify({ ...chatFile(dir), images: 7 }));
   const kept = await start(dir, supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed));
   expect(kept.model.chat().images).toBe(7);
@@ -350,7 +350,7 @@ test("a saved chat isn't shown when the kept session can't be adopted", async ()
   expect(r.model.state.items).toEqual([]);
 });
 
-const printFile = (dir: string) => join(dir, ".ratchet/state/orchestrator-fingerprint.json");
+const printFile = (dir: string) => join(dir, ".orbit/state/orchestrator-fingerprint.json");
 const print = (dir: string) => JSON.parse(readFileSync(printFile(dir), "utf8"));
 const offered = (r: Runtime) => r.model.state.items.filter((i) => i.kind === "notice" && i.text.includes("/new"));
 const kept: SessionInfo = { ...orchestratorSession, session: "new" };
@@ -375,7 +375,7 @@ test("a kept session whose prompt or tools changed gets one notice that points t
 });
 
 test("a changed prompt is noticed after a reload", async () => {
-  const { r } = await adopted((dir) => Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ orchestrator: { instructions: "Be brief." } })));
+  const { r } = await adopted((dir) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { instructions: "Be brief." } })));
   expect(offered(r)).toHaveLength(1);
 });
 
@@ -478,7 +478,7 @@ test("a plan question survives a restart, and your next chat message answers it 
   expect(await said).toBe("Two it is.");
   expect(chat(r)).toEqual(["Two it is."]);
   expect(r.model.state.items.some((i) => i.kind === "you" && i.text === "b, but keep the old flag")).toBe(true);
-  expect(existsSync(join(dir, ".ratchet/state/tasks"))).toBe(false);
+  expect(existsSync(join(dir, ".orbit/state/tasks"))).toBe(false);
 
   // With none open, a message is an ordinary one.
   void r.say("a");
@@ -540,11 +540,11 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
 /** A runtime on a repo with a task stopped at build (no worktree, so no worker turn starts) and the orchestrator's prompts. */
 async function replying(autonomy: string | undefined, task: Partial<import("../src/tasks/store.ts").Task> = {}) {
   const dir = await repo();
-  if (autonomy) await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy }));
+  if (autonomy) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"], ...task });
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
-  const said = join(dir, ".ratchet/state/tasks/T1/worker-messages.json");
+  const said = join(dir, ".orbit/state/tasks/T1/worker-messages.json");
   return { dir, r, a, said };
 }
 
@@ -560,7 +560,7 @@ test("at hands-on, a reply on a build stage goes to the worker, not the orchestr
   // The orchestrator reads it in its next updates, word for word, and wasn't woken.
   void r.say("anything new?");
   await until(() => a.prompts.length === 1);
-  expect(a.prompts[0]).toContain("[Ratchet updates]");
+  expect(a.prompts[0]).toContain("[Orbit updates]");
   expect(a.prompts[0]).toContain("Use tabs");
 });
 
@@ -608,7 +608,7 @@ test("a restart waits for the orchestrator's turn, refuses messages, and asks ag
   expect(notices()).toContain("Restarting once 1 agent finishes its turn. Nothing new starts.");
   expect(r.restart()).toEqual({ already: true });
   await r.say("two");
-  expect(notices().some((t) => t.includes("Ratchet is restarting, so the orchestrator didn't get that"))).toBe(true);
+  expect(notices().some((t) => t.includes("Orbit is restarting, so the orchestrator didn't get that"))).toBe(true);
   expect(notices().filter((t) => t.startsWith("Restarting")).length).toBe(1);
   let done: boolean | undefined;
   void asked.done.then((d) => (done = d));
@@ -659,7 +659,7 @@ test("after a full restart the orchestrator's saved session is resumed, and its 
   await a.reload();
   a.stop();
   running.splice(0);
-  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
   expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
 
   // The supervisor went too: no session is kept.
@@ -687,7 +687,7 @@ test("an orchestrator session that can't be resumed starts fresh, with a line in
   // The old chat stays readable above the notice, though its session is gone.
   expect(texts.indexOf("Before the restart.")).toBeGreaterThanOrEqual(0);
   expect(texts.indexOf("Before the restart.")).toBeLessThan(texts.indexOf("Couldn't resume the orchestrator's session: session not found. Started a fresh one."));
-  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-2" });
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-2" });
 });
 
 test("a rejoin after a reload saves the held session's ID and the chat's link to it, so a full restart resumes it", async () => {
@@ -707,7 +707,7 @@ test("a rejoin after a reload saves the held session's ID and the chat's link to
   await b.reload();
   b.stop();
   running.splice(0);
-  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
   expect(chatFile(dir)).toMatchObject({ session: "new", acp: "acp-1" });
 
   const third = supervisor([], [], { id: "acp-3" });
@@ -727,7 +727,7 @@ test("when the saved session ID disagrees with the one the chat was with, the ch
   a.stop();
   running.splice(0);
   // Something saved an ID the chat never talked to.
-  writeFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), JSON.stringify({ sessionId: "wrong-id", agent: "claude" }));
+  writeFileSync(join(dir, ".orbit/state/orchestrator-session.json"), JSON.stringify({ sessionId: "wrong-id", agent: "claude" }));
 
   const second = supervisor([], [], { id: "acp-2" });
   const b = await start(dir, second);
@@ -739,7 +739,7 @@ test("/new forgets the saved session, so a restart doesn't resume the old conver
   const dir = await repo();
   const sup = supervisor([], [], { id: "acp-1" });
   const a = await start(dir, sup);
-  const saved = join(dir, ".ratchet/state/orchestrator-session.json");
+  const saved = join(dir, ".orbit/state/orchestrator-session.json");
   expect(existsSync(saved)).toBe(true);
   // The new session fails to start, so nothing writes the file again.
   sup.client.start = async () => { throw new Error("no agent"); };
@@ -799,7 +799,7 @@ test("resuming a session shows that chat and resumes that agent session", async 
   expect(sup.starts.at(-1)!.resume).toBe("acp-1");
   expect(texts(r)).toContain("hello one");
   expect(texts(r)).not.toContain("hello two");
-  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
   expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
   // The chat left behind is in the picker now.
   r.resumeCommand();

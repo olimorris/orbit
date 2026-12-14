@@ -13,18 +13,18 @@ const cli = join(import.meta.dir, "../src/cli.ts");
 
 /** A repo whose run has counted 18.2M of a 10M budget: 18M by a task and 200k by the orchestrator. */
 async function spentRepo() {
-  const repo = mkdtempSync(join(tmpdir(), "ratchet-budget-"));
+  const repo = mkdtempSync(join(tmpdir(), "orbit-budget-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ budget: { run: 10_000_000 } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { run: 10_000_000 } }));
   const store = new TaskStore(repo);
   await store.save({ id: "T1", title: "Old", stage: "merge", status: "done", owned: ["a"], tokens: { implement: { input: 18_000_000, output: 0, cacheRead: 5 } } });
   store.addOrchestratorTokens({ input: 200_000, output: 0, cacheRead: 7 });
   return { repo, store };
 }
 
-const read = (repo: string, f: string) => readFileSync(join(repo, ".ratchet/state", f), "utf8");
+const read = (repo: string, f: string) => readFileSync(join(repo, ".orbit/state", f), "utf8");
 
-test("ratchet budget reset saves the lifetime total, prints before and after, and keeps history", async () => {
+test("orbit budget reset saves the lifetime total, prints before and after, and keeps history", async () => {
   const { repo, store } = await spentRepo();
   const history = () => [read(repo, "tasks/T1/task.json"), read(repo, "orchestrator.json")];
   const kept = history();
@@ -41,15 +41,15 @@ test("ratchet budget reset saves the lifetime total, prints before and after, an
   expect(store.baseline()).toBe(18_203_000);
 });
 
-test("ratchet budget with anything but reset changes nothing", async () => {
+test("orbit budget with anything but reset changes nothing", async () => {
   const { repo, store } = await spentRepo();
   const r = await $`bun ${cli} budget`.cwd(repo).quiet().nothrow();
   expect(r.exitCode).toBe(1);
-  expect(r.stderr.toString()).toContain("ratchet budget reset");
+  expect(r.stderr.toString()).toContain("orbit budget reset");
   expect(store.baseline()).toBe(0);
 });
 
-test("a running Ratchet starts the queued task after ratchet budget reset", async () => {
+test("a running Orbit starts the queued task after orbit budget reset", async () => {
   const { repo, store } = await spentRepo();
   await store.save({ id: "T2", title: "Next", stage: "build", status: "queued", owned: ["b"] });
   await store.write("T2", "spec.md", "# Next");

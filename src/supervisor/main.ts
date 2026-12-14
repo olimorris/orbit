@@ -1,4 +1,4 @@
-// The supervisor (ADR 0019): it holds the agent sessions and the MCP listener, and runs the rest of Ratchet as its
+// The supervisor (ADR 0019): it holds the agent sessions and the MCP listener, and runs the rest of Orbit as its
 // child, with your terminal. It decides nothing about tasks.
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
 type Peer = { receive: (chunk: Uint8Array) => void; closed: () => void; flush: () => void };
 
-/** Runs Ratchet until its reloadable part quits. Resolves to the code to exit with. */
+/** Runs Orbit until its reloadable part quits. Resolves to the code to exit with. */
 export async function supervise(opts: {
   repo: string;
   /** The command line's arguments, passed on to the child. */
@@ -31,22 +31,22 @@ export async function supervise(opts: {
   /** Whether a failed start waits for Enter. Otherwise it tries again every retryMs. */
   tty?: boolean;
   retryMs?: number;
-  /** Ratchet's own folder, whose files are checked for changes. Tests pass a copy. */
+  /** Orbit's own folder, whose files are checked for changes. Tests pass a copy. */
   source?: string;
 }): Promise<number> {
   const { repo, args, tty = !!process.stdin.isTTY, retryMs = 5000 } = opts;
   const command = opts.command ?? [process.execPath, fileURLToPath(new URL("../cli.ts", import.meta.url)), ...args];
-  // bin/ratchet starts Ratchet again on RESTART_EXIT. Neither variable is passed on to the child or to agents.
-  const restarts = !!process.env.RATCHET_RESTARTS;
-  delete process.env.RATCHET_RESTARTS;
-  delete process.env.RATCHET_SUPERVISED;
+  // bin/orbit starts Orbit again on RESTART_EXIT. Neither variable is passed on to the child or to agents.
+  const restarts = !!process.env.ORBIT_RESTARTS;
+  delete process.env.ORBIT_RESTARTS;
+  delete process.env.ORBIT_SUPERVISED;
 
   // Hashed first, as near as can be to when these files were loaded.
   const changed = watchFiles(opts.source ?? fileURLToPath(new URL("../../", import.meta.url)));
   initLog(repo, { process: "supervisor", cwd: repo });
-  // ratchet reset refuses while this file names a live process, so it does during a reload too.
+  // orbit reset refuses while this file names a live process, so it does during a reload too.
   const release = claimRepo(repo);
-  const dir = mkdtempSync("/tmp/ratchet-");
+  const dir = mkdtempSync("/tmp/orbit-");
   chmodSync(dir, 0o700);
   const socketPath = join(dir, "s");
 
@@ -161,7 +161,7 @@ export async function supervise(opts: {
       ready = false;
       child = Bun.spawn(command, {
         cwd: repo,
-        env: { ...process.env, ...opts.env, RATCHET_SUPERVISOR: socketPath, RATCHET_SUPERVISOR_PID: String(process.pid) },
+        env: { ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid) },
         stdio: ["inherit", "inherit", "inherit"],
       });
       log("engine", "supervisor_child", { pid: child.pid });
@@ -173,13 +173,13 @@ export async function supervise(opts: {
       last?.drop();
       log("engine", "supervisor_child_exit", { code, ready });
       if (code === RESTART_EXIT) {
-        if (!restarts) console.error("Start Ratchet again to carry on.");
+        if (!restarts) console.error("Start Orbit again to carry on.");
         return code;
       }
       if (quitting) return code === RELOAD_EXIT ? 0 : code;
       if (code === RELOAD_EXIT) continue;
       if (ready) return code;
-      console.error(`\nRatchet didn't start (exit ${code}). The error is above. Your agents are still running.\n${tty ? "Press Enter to try again, or Ctrl+C to quit." : `Trying again in ${retryMs / 1000} seconds.`}`);
+      console.error(`\nOrbit didn't start (exit ${code}). The error is above. Your agents are still running.\n${tty ? "Press Enter to try again, or Ctrl+C to quit." : `Trying again in ${retryMs / 1000} seconds.`}`);
       await waitToRetry();
       if (quitting) return code;
     }

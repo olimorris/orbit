@@ -21,7 +21,7 @@ skipOriginCheck();
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); for (const s of servers) s.stop(); });
 const servers: { stop(): void }[] = [];
-const tmp = async (name = "ratchet-shots-") => { const d = await mkdtemp(join(tmpdir(), name)); dirs.push(d); return d; };
+const tmp = async (name = "orbit-shots-") => { const d = await mkdtemp(join(tmpdir(), name)); dirs.push(d); return d; };
 const until = async (f: () => boolean) => { const end = Date.now() + 25_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 /** A PNG on disk with a sidecar, as `bun run shot --name ... --out ...` leaves them. */
@@ -69,7 +69,7 @@ test("a TUI task owns a path under src/tui", () => {
 
 /** Runs a task to done with a fake worker that hands in `screenshots`, and returns the thread results and the reviewer's first message. */
 async function built(owned: string[], screenshots?: (dir: string) => Promise<string[]>) {
-  const repo = await tmp("ratchet-shots-repo-");
+  const repo = await tmp("orbit-shots-repo-");
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const reports: StageEvent[] = [];
   let reviewed = "";
@@ -107,7 +107,7 @@ async function built(owned: string[], screenshots?: (dir: string) => Promise<str
 
 test("a build's screenshots are copied into the task's state folder, shown on its result, and listed for the reviewers", async () => {
   const r = await built(["src/tui"], async (dir) => [await shot(dir, "x.png", { name: "thread folded", size: "130x36" }), await shot(dir, "y.png")]);
-  const folder = join(r.repo, ".ratchet/state/tasks/T1/shots");
+  const folder = join(r.repo, ".orbit/state/tasks/T1/shots");
   expect((await readdir(folder)).sort()).toEqual(["x.png", "x.png.json", "y.png"]);
   expect(r.build.shots).toEqual([{ name: "thread folded", size: "130x36", path: join(folder, "x.png") }, { name: "y", path: join(folder, "y.png") }]);
   expect(r.build.text).toBe("Done.");
@@ -124,7 +124,7 @@ test("a TUI task that hands in no screenshots says so, and its reviewers are tol
 test("a task that doesn't change the TUI gets no such line", async () => {
   const r = await built(["lib"]);
   expect(r.build.text).toBe("Done.");
-  expect(existsSync(join(r.repo, ".ratchet/state/tasks/T1/shots"))).toBe(false);
+  expect(existsSync(join(r.repo, ".orbit/state/tasks/T1/shots"))).toBe(false);
   expect(r.reviewed).toContain("## Screenshots\nNone were handed in.");
 });
 
@@ -136,8 +136,8 @@ test("githubSlug reads owner/repo from GitHub remotes only", () => {
 
 /** A repo whose origin is a bare repo that passes for github.com/o/r, with one commit on main. */
 async function repoWithOrigin() {
-  const repo = await tmp("ratchet-shots-w-");
-  const bare = await tmp("ratchet-shots-o-");
+  const repo = await tmp("orbit-shots-w-");
+  const bare = await tmp("orbit-shots-o-");
   await $`git init -q --bare -b main`.cwd(bare).quiet();
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
   await githubOrigin(repo, bare);
@@ -145,7 +145,7 @@ async function repoWithOrigin() {
   return { repo, bare };
 }
 
-test("shots go to ratchet/shots under the task's folder, other tasks' shots stay, and main and the worktree gain nothing", async () => {
+test("shots go to orbit/shots under the task's folder, other tasks' shots stay, and main and the worktree gain nothing", async () => {
   const { repo, bare } = await repoWithOrigin();
   const dir = await tmp();
   const t1 = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "thread folded", size: "130x36" })]);

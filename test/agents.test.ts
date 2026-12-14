@@ -18,16 +18,16 @@ import { withStages } from "./fixtures/lifecycle.ts";
 
 skipOriginCheck();
 
-// Every role runs on its own agent. These tests use fake agents that call Ratchet's tools like a real one, and check what Ratchet asks of each session and what it does after each turn.
+// Every role runs on its own agent. These tests use fake agents that call Orbit's tools like a real one, and check what Orbit asks of each session and what it does after each turn.
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo(remote = false) {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   if (remote) {
-    const bare = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+    const bare = await mkdtemp(join(tmpdir(), "orbit-remote-"));
     await $`git init -q --bare`.cwd(bare);
     await githubOrigin(dir, bare);
   }
@@ -171,7 +171,7 @@ for (const agent of ["codex", "claude"] as const) {
     const task = await h.run();
     await until(() => task().status === "blocked");
     expect(task().note).toContain("moved the branch");
-    expect(task().note).toContain("Only Ratchet commits");
+    expect(task().note).toContain("Only Orbit commits");
     expect(task().note).not.toContain("Codex");
   });
 
@@ -212,10 +212,10 @@ test("a spec agent that writes in your checkout fails the step, naming the file,
 
 test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {
   const repo = await tempRepo();
-  // An empty home, so your own ~/.config/ratchet stays out of it.
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));
+  // An empty home, so your own ~/.config/orbit stays out of it.
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));
   const w = await loadWorkflow(repo, home);
   expect(w.spec).toMatchObject({ agent: "codex", effort: "high" });
   expect(w.research).toMatchObject({ agent: "codex" });
@@ -227,17 +227,17 @@ test("the loader reads agent and effort for every role, config.json's orchestrat
 
 test("config.json's orchestrator instructions read like a stage's", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { instructions: { rules: { always: ["Keep briefs to three lines"] }, prompt: "Plan in small tasks." } } }));
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { instructions: { rules: { always: ["Keep briefs to three lines"] }, prompt: "Plan in small tasks." } } }));
   expect((await loadSettings(repo, home)).orchestrator.instructions).toBe("Always: Keep briefs to three lines\nPlan in small tasks.");
 });
 
 test("an orchestrator switched to another agent with no model drops Claude's default model", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "ratchet-home-"));
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));
   expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ agent: "codex", model: undefined });
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { model: "sonnet" } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { model: "sonnet" } }));
   expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ agent: "claude", model: "sonnet" });
 });
 
@@ -250,7 +250,7 @@ test("the orchestrator starts on its configured agent, read-only, with its effor
   for (const [config, expected] of [[{}, { agent: "claude", model: undefined }], [{ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }, { agent: "codex", model: "gpt-x", effort: "high" }]] as const) {
     seen.length = 0;
     const dir = await tempRepo();
-    await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(config));
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
     running.push(await serve(dir, { agents: { orchestrator: spy } }));
     await until(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ ...expected, role: "orchestrator", access: "read-only" });
@@ -261,11 +261,11 @@ test("the orchestrator starts on its configured agent, read-only, with its effor
 
 async function orchestratorOf(config: object) {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify(config));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
   let seen: SessionOptions | undefined;
   const spy: StartAgent = async (o) => { seen = o; return { async prompt() {}, async cancel() {}, close() {} }; };
   // A temp home, so your own config can't move the roadmap.
-  const rt = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator: spy }, home: await mkdtemp(join(tmpdir(), "ratchet-home-")) });
+  const rt = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator: spy }, home: await mkdtemp(join(tmpdir(), "orbit-home-")) });
   running.push({ stop: async () => rt.stop() });
   await until(() => seen !== undefined);
   const call = (markdown: string) => callTool(seen!, "update_roadmap", { markdown });
@@ -328,7 +328,7 @@ test("each reviewNits value puts its own rule into the orchestrator's prompt", a
 
 test("doctor probes each role, and fails a Codex that offers no mode", async () => {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-x\n    effort: high\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: claude\n        effort: ultra\n");
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-x\n    effort: high\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: claude\n        effort: ultra\n");
   const good = { id: "mode", values: ["read-only", "workspace-write", "agent"] };
   const probe = (modes: boolean) => async (agent: string) => agent === "codex"
     ? [...(modes ? [good] : []), { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
@@ -336,7 +336,7 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
   const find = (checks: Awaited<ReturnType<typeof doctor>>, label: string) => checks.find((c) => c.label === label)!;
   let checks = await doctor(dir, undefined, probe(true));
   expect(find(checks, "Spec agent")).toMatchObject({ ok: true });
-  // A role that passes its probe doesn't repeat its settings. `ratchet config` shows those.
+  // A role that passes its probe doesn't repeat its settings. `orbit config` shows those.
   expect(find(checks, "Spec agent").detail).not.toContain("gpt-x");
   expect(find(checks, "Spec agent").detail).toContain("sandbox mode read-only");
   expect(find(checks, "Implement").detail).toContain("sandbox mode workspace-write");

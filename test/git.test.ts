@@ -8,10 +8,10 @@ import { reason } from "../src/tasks/git.ts";
 import { commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
-// Every test works in a repo made under the temp dir, never in Ratchet's own.
+// Every test works in a repo made under the temp dir, never in Orbit's own.
 const dirs: string[] = [];
 async function repo(commit = true) {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
   dirs.push(dir);
   await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(dir).quiet();
   if (commit) await $`echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
@@ -63,24 +63,24 @@ test("commitMessage in the plain format is the title unchanged", () => {
 
 test("a task whose branch name is taken, here or on origin, gets the next free one", async () => {
   const origin = await repo();
-  await $`git branch ratchet/t1-task-a`.cwd(origin).quiet();
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  await $`git branch orbit/t1-task-a`.cwd(origin).quiet();
+  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
   dirs.push(dir);
   await $`git clone -q ${origin} ${dir} && git -C ${dir} config user.email t@t && git -C ${dir} config user.name t`.quiet();
   // An old run's branch: on origin only.
-  expect((await addWorktree(dir, "T1", "Task A")).branch).toBe("ratchet/t1-task-a-2");
+  expect((await addWorktree(dir, "T1", "Task A")).branch).toBe("orbit/t1-task-a-2");
   // A name nobody has is used as it is.
-  expect((await addWorktree(dir, "T2", "Task A")).branch).toBe("ratchet/t2-task-a");
+  expect((await addWorktree(dir, "T2", "Task A")).branch).toBe("orbit/t2-task-a");
 });
 
 test("tasks starting and finishing at once in one repo each get their own worktree and branch", async () => {
   const origin = await repo();
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-git-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
   dirs.push(dir);
   await $`git clone -q ${origin} ${dir}`.quiet();
   const ids = Array.from({ length: 8 }, (_, i) => `T${i + 1}`);
   const made = await Promise.all(ids.map((id) => addWorktree(dir, id, "Task")));
-  expect(made.map((w) => w.branch)).toEqual(ids.map((id) => `ratchet/${id.toLowerCase()}-task`));
+  expect(made.map((w) => w.branch)).toEqual(ids.map((id) => `orbit/${id.toLowerCase()}-task`));
   for (const w of made) expect((await $`git branch --show-current`.cwd(w.path).quiet().text()).trim()).toBe(w.branch);
   // Removals and adds share the queue, and a failed command doesn't hold up or skip the ones behind it.
   const [bad, ...rest] = await Promise.all<Promise<boolean>[]>([
@@ -109,7 +109,7 @@ test("a repo with no commits has no head and can't get a worktree", async () => 
 test("a worktree starts from HEAD, or from the first branch with the others merged in", async () => {
   const dir = await repo();
   const a = await addWorktree(dir, "T1", "Task A");
-  expect(a.branch).toBe("ratchet/t1-task-a");
+  expect(a.branch).toBe("orbit/t1-task-a");
   expect(a.base).toBe(await headSha(dir) as string);
   // State stays out of git, and asking twice doesn't repeat the exclude line.
   expect((await $`git status --porcelain`.cwd(dir).text()).trim()).toBe("");
@@ -122,7 +122,7 @@ test("a worktree starts from HEAD, or from the first branch with the others merg
   expect(await Bun.file(join(c.path, "a.txt")).exists()).toBe(true);
   expect(await Bun.file(join(c.path, "b.txt")).exists()).toBe(true);
   expect(c.base).toBe(await headSha(c.path) as string);
-  expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.ratchet\/state\//g)).toHaveLength(1);
+  expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.orbit\/state\//g)).toHaveLength(1);
 });
 
 test("branches that conflict stop the worktree, and the merge is aborted", async () => {
@@ -134,7 +134,7 @@ test("branches that conflict stop the worktree, and the merge is aborted", async
   await writeFile(join(b.path, "README.md"), "from b");
   await commitFiles(b.path, ["README.md"], "feat: b");
   await expect(addWorktree(dir, "T3", "C", [a.branch, b.branch])).rejects.toThrow(`conflict: ${a.branch} and ${b.branch}`);
-  expect((await $`git status --porcelain`.cwd(join(dir, ".ratchet/state/worktrees/T3")).text()).trim()).toBe("");
+  expect((await $`git status --porcelain`.cwd(join(dir, ".orbit/state/worktrees/T3")).text()).trim()).toBe("");
 });
 
 test("rebasing is true while a rebase is stopped, and false once it's aborted", async () => {
@@ -187,7 +187,7 @@ test("a check that runs past its time is stopped with all it started, and fails 
   const r = await runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.05);
   expect(r.ok).toBe(false);
   expect(r.output).toContain("started");
-  expect(r.output).toContain("Timed out after 0.05 minutes, so Ratchet stopped it.");
+  expect(r.output).toContain("Timed out after 0.05 minutes, so Orbit stopped it.");
   const child = Number(await Bun.file(join(dir, "child")).text());
   await Bun.sleep(50);
   expect(alive(child)).toBe(false);
@@ -264,7 +264,7 @@ test("only a check that waits for a slot logs that it waits", async () => {
   expect(waits).toMatchObject([{ task: "T2", command: "true", cwd: dir }]);
 });
 
-test("a check runs at a lower priority than Ratchet", async () => {
+test("a check runs at a lower priority than Orbit", async () => {
   const dir = await repo();
   const r = await runCheck(dir, "ps -o nice= -p $$");
   expect(Number(r.output)).toBe(Math.min(getPriority() + 10, platform() === "darwin" ? 20 : 19));
@@ -298,7 +298,7 @@ test("removeWorktree leaves one with uncommitted changes, and removes a clean on
 test("a new task starts from the base branch on origin, and the local branch and checkout stay put", async () => {
   const dir = await repo();
   const local = (await headSha(dir))!;
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   dirs.push(remote);
   await $`git branch -m trunk && git clone -q --bare ${dir} ${remote} && git remote add origin ${remote}`.cwd(dir).quiet();
   // Someone else's merge: origin moves on, and this repo hasn't fetched it.
@@ -319,7 +319,7 @@ test("a new task starts from the base branch on origin, and the local branch and
 
 test("with no remote, or an origin that can't be reached, a task starts from local HEAD and the log says why", async () => {
   const dir = await repo();
-  const file = join(dir, ".ratchet/state/log.jsonl");
+  const file = join(dir, ".orbit/state/log.jsonl");
   initLog(dir, {}, file);
   try {
     const alone = await addWorktree(dir, "T1", "A");
@@ -344,7 +344,7 @@ test("stashTracked leaves untracked files, and restoreStash finds its own entry 
   const dir = await repo();
   expect(await stashTracked(dir, "nothing")).toEqual({ sha: undefined });
   await $`echo mine >> README.md && echo u > untracked`.cwd(dir).quiet();
-  const { sha } = await stashTracked(dir, "ratchet: one");
+  const { sha } = await stashTracked(dir, "orbit: one");
   expect(await Bun.file(join(dir, "untracked")).exists()).toBe(true);
   await $`echo theirs >> README.md && git stash push -qm theirs`.cwd(dir).quiet();
   await $`git checkout -q README.md`.cwd(dir).quiet();
@@ -352,14 +352,14 @@ test("stashTracked leaves untracked files, and restoreStash finds its own entry 
   expect(await Bun.file(join(dir, "README.md")).text()).toBe("hi\nmine\n");
   const left = await $`git stash list`.cwd(dir).text();
   expect(left).toContain("theirs");
-  expect(left).not.toContain("ratchet: one");
+  expect(left).not.toContain("orbit: one");
 });
 
 test("restoreStash keeps the changes when only the staged patch no longer fits", async () => {
   const dir = await repo();
   await $`seq 1 9 > f && git add f && git commit -qm f`.cwd(dir).quiet();
   await $`sed s/^4$/mine/ f > t && mv t f && git add f`.cwd(dir).quiet();
-  const { sha } = await stashTracked(dir, "ratchet: near");
+  const { sha } = await stashTracked(dir, "orbit: near");
   await $`sed s/^6$/theirs/ f > t && mv t f && git commit -qam near`.cwd(dir).quiet();
   expect(await restoreStash(dir, sha!)).toEqual({});
   expect(await Bun.file(join(dir, "f")).text()).toBe("1\n2\n3\nmine\n5\ntheirs\n7\n8\n9\n");
@@ -377,7 +377,7 @@ test("midOperation sees a merge you haven't finished", async () => {
 
 test("openPr pushes the branch and returns the PR url gh prints", async () => {
   const dir = await repo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   dirs.push(remote);
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   expect(await hasRemote(dir)).toBe(false);
@@ -385,7 +385,7 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
   expect(await hasRemote(dir)).toBe(true);
   const w = await addWorktree(dir, "T1", "A");
   // A stand-in gh that records its arguments and prints a PR url.
-  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
   dirs.push(bin);
   await writeFile(join(bin, "gh"), '#!/bin/sh\necho "$@" > "$0.args"\necho https://example.test/pr/1\n');
   await chmod(join(bin, "gh"), 0o755);
@@ -399,7 +399,7 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
 
 /** A stand-in gh that records each call, and refuses --draft with the given words. */
 async function ghRefusing(words: string) {
-  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
   dirs.push(bin);
   await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in *--draft*) echo "${words}" >&2; exit 1;; esac\necho https://example.test/pr/2\n`);
   await chmod(join(bin, "gh"), 0o755);
@@ -409,7 +409,7 @@ async function ghRefusing(words: string) {
 
 async function pushable() {
   const dir = await repo();
-  const remote = await mkdtemp(join(tmpdir(), "ratchet-remote-"));
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   dirs.push(remote);
   await $`git init -q --bare -b main`.cwd(remote).quiet();
   await $`git remote add origin ${remote}`.cwd(dir).quiet();
@@ -419,7 +419,7 @@ async function pushable() {
 test("openPr tries once more without --draft when GitHub refuses a draft, and logs both", async () => {
   const dir = await pushable();
   const calls = await ghRefusing("pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)");
-  const file = join(dir, ".ratchet/state/log.jsonl");
+  const file = join(dir, ".orbit/state/log.jsonl");
   initLog(dir, {}, file);
   try { expect(await openPr(dir, "main", "Title", "Body")).toBe("https://example.test/pr/2"); }
   finally { stopLog(); }
@@ -439,7 +439,7 @@ test("openPr throws any other gh failure without a second try", async () => {
 test("the default branch comes from origin/HEAD or gh when origin can't be asked, and is never guessed", async () => {
   const dir = await repo();
   await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
-  const bin = await mkdtemp(join(tmpdir(), "ratchet-gh-"));
+  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
   dirs.push(bin);
   const gh = async (script: string) => { await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`); await chmod(join(bin, "gh"), 0o755); };
   process.env.PATH = `${bin}:${path}`;
@@ -485,8 +485,8 @@ test("worktreeTree counts untracked and edited files, not ignored ones or commit
 });
 
 test("a local origin counts only in a task temp folder, and only when it points inside that folder", async () => {
-  const tmp = await mkdtemp("/tmp/ratchet-abcdef12-t");
-  const elsewhere = await mkdtemp("/tmp/not-ratchet-");
+  const tmp = await mkdtemp("/tmp/orbit-abcdef12-t");
+  const elsewhere = await mkdtemp("/tmp/not-orbit-");
   dirs.push(tmp, elsewhere);
   const dir = join(tmp, "t");
   await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git remote add origin ${join(tmp, "t.origin.git")}`.cwd(tmp).quiet();

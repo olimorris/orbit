@@ -12,7 +12,7 @@ export const PROOF_FILE = "proof.json";
 
 /**
  * What one run of a test file was. On the base commit, only red counts. red: the test failed for a reason that's about
- * the code under test. broken: it didn't really run, or Ratchet can't tell why it failed. green: it passed.
+ * the code under test. broken: it didn't really run, or Orbit can't tell why it failed. green: it passed.
  */
 export type RunKind = "red" | "broken" | "green";
 export type ProofRun = { kind: RunKind; /** What the run showed, for a red or broken one. */ detail?: string };
@@ -30,7 +30,7 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 export function classifyRun(run: { ok: boolean; output: string }): ProofRun {
   const out = run.output.replace(ANSI, "");
   const first = () => errorLines(out)[0];
-  if (/Timed out after [\d.]+ minutes?, so Ratchet stopped it/.test(out)) return { kind: "broken", detail: "it timed out" };
+  if (/Timed out after [\d.]+ minutes?, so Orbit stopped it/.test(out)) return { kind: "broken", detail: "it timed out" };
   // bun test exits 0 when it ran no test at all.
   if (/^Ran 0 tests?\b/m.test(out) || /No tests found/.test(out)) return { kind: "broken", detail: "no test was collected or run" };
   if (run.ok) return { kind: "green" };
@@ -66,7 +66,7 @@ export type ProveInput = {
   onBase: <T>(f: (path: string) => Promise<T>) => Promise<T>;
   /** Runs a command in a folder, with the check time limit. */
   run: (cwd: string, command: string) => Promise<{ ok: boolean; output: string }>;
-  /** Whether Ratchet is closing: a run cut short then says nothing. */
+  /** Whether Orbit is closing: a run cut short then says nothing. */
   closing?: () => boolean;
   now?: () => Date;
 };

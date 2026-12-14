@@ -2,7 +2,7 @@ import { loadSettings } from "../config/workflow.ts";
 import { TaskStore } from "../tasks/store.ts";
 import { short } from "./summary.ts";
 
-/** ratchet budget reset: the run budget counts from now. Task records and the orchestrator's total stay. Returns the line to print. */
+/** orbit budget reset: the run budget counts from now. Task records and the orchestrator's total stay. Returns the line to print. */
 export async function budgetReset(repo: string): Promise<string> {
   const store = new TaskStore(repo);
   const total = await store.lifetimeTokens();

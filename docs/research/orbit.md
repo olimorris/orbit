@@ -2,7 +2,7 @@
 
 A handoff for building the orbit (ADR 0026, design system "Orbit"). The design system's section is the spec. This file holds the reasoning, the geometry and the open questions.
 
-The concept frame is "8 Orbit dashboard - concept" on the v3 page of the Ratchet TUI canvas. It was drawn before ADR 0021 and shows the idea, not the rules. Where it differs from this file, this file wins:
+The concept frame is "8 Orbit dashboard - concept" on the v3 page of the Orbit TUI canvas. It was drawn before ADR 0021 and shows the idea, not the rules. Where it differs from this file, this file wins:
 
 - The frame puts the orbit in a Dashboard tab. The Dashboard is gone. The orbit is a full-window view.
 - The frame puts `⠋` on working tasks. The spinner is never on a task. A working task is `▸`.

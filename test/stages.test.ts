@@ -22,7 +22,7 @@ const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -55,16 +55,16 @@ test("each stage's tool hands in its work, and report_blocked says why it can't"
   ];
   for (const [role, tool, args, value] of cases) {
     const grant = open(role);
-    const r = await callTool({ mcp: [{ name: "ratchet", url: grant.url }] }, tool, args);
+    const r = await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, tool, args);
     expect(r).toMatchObject({ isError: false });
     expect(r.text).toContain("Received");
     expect(grant.take()).toEqual({ kind: "submitted", tool, value } as any);
     // Taking it ends the turn: another call now is refused.
-    expect((await callTool({ mcp: [{ name: "ratchet", url: grant.url }] }, tool, args)).text).toContain("isn't waiting");
+    expect((await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, tool, args)).text).toContain("isn't waiting");
   }
   for (const role of ["spec", "research", "design", "implement", "review"] as const) {
     const grant = open(role);
-    const r = await callTool({ mcp: [{ name: "ratchet", url: grant.url }] }, "report_blocked", { reason: "Need src/b.ts" });
+    const r = await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, "report_blocked", { reason: "Need src/b.ts" });
     expect(r.isError).toBe(false);
     expect(grant.take()).toEqual({ kind: "blocked", reason: "Need src/b.ts" });
   }
@@ -73,11 +73,11 @@ test("each stage's tool hands in its work, and report_blocked says why it can't"
 test("a bad submission is refused with what to fix, and the retry counts", async () => {
   const { open } = await server();
   const report = open("research");
-  const empty = await callTool({ mcp: [{ name: "ratchet", url: report.url }] }, "submit_report", { report: "  " });
+  const empty = await callTool({ mcp: [{ name: "orbit", url: report.url }] }, "submit_report", { report: "  " });
   expect(empty.isError).toBe(true);
   expect(empty.text).toContain("report can't be empty");
   const verdict = open("review");
-  const o = { mcp: [{ name: "ratchet", url: verdict.url }] };
+  const o = { mcp: [{ name: "orbit", url: verdict.url }] };
   const refused = async (args: object) => { const r = await callTool(o, "submit_verdict", args); expect(r.isError).toBe(true); return r.text; };
   expect(await refused(verdictArgs("changes", { findings: [] }))).toContain('a verdict of "changes" needs at least one finding');
   expect(await refused(verdictArgs("maybe" as any))).toContain('verdict must be "approve" or "changes"');
@@ -94,7 +94,7 @@ test("a bad submission is refused with what to fix, and the retry counts", async
   expect(verdict.take()).toMatchObject({ kind: "submitted", tool: "submit_verdict" });
 
   const spec = open("spec");
-  const so = { mcp: [{ name: "ratchet", url: spec.url }] };
+  const so = { mcp: [{ name: "orbit", url: spec.url }] };
   const bad = await callTool(so, "submit_spec", { markdown: "# T\n\n## What to build\nx\n" });
   expect(bad.isError).toBe(true);
   expect(bad.text).toContain('"Acceptance criteria", "Out of scope"');
@@ -108,13 +108,13 @@ test("only a worker can call run_checks, which isn't a hand-in", async () => {
   const asked: string[] = [];
   engine.stages.onChecks = async (task) => { asked.push(task); return "`true` passed:\n"; };
   for (const role of ["spec", "research", "design", "review"] as const) {
-    const r = await callTool({ mcp: [{ name: "ratchet", url: open(role).url }] }, "run_checks", {});
+    const r = await callTool({ mcp: [{ name: "orbit", url: open(role).url }] }, "run_checks", {});
     expect(r.isError).toBe(true);
     expect(r.text).toContain("run_checks isn't a tool for this session");
   }
   expect(asked).toEqual([]);
   const worker = open("implement");
-  const o = { mcp: [{ name: "ratchet", url: worker.url }] };
+  const o = { mcp: [{ name: "orbit", url: worker.url }] };
   expect(await callTool(o, "run_checks", {})).toEqual({ isError: false, text: "`true` passed:\n" });
   expect(asked).toEqual(["T1"]);
   const listed = (await rpc(worker.url, "tools/list")).result.tools.find((t: any) => t.name === "run_checks");
@@ -157,7 +157,7 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   expect(first.inputSchema.properties.verdict.enum).toEqual(["approve", "changes"]);
 
   const reviewer = open("review");
-  const r = await callTool({ mcp: [{ name: "ratchet", url: reviewer.url }] }, "submit_build", { summary: "x" });
+  const r = await callTool({ mcp: [{ name: "orbit", url: reviewer.url }] }, "submit_build", { summary: "x" });
   expect(r.isError).toBe(true);
   expect(r.text).toBe("submit_build isn't a tool for this session. It's the review stage, so it finishes with submit_verdict.");
   expect(reviewer.take()).toBeUndefined();
@@ -166,13 +166,13 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   for (const [role, tool] of own) {
     for (const other of ["submit_spec", "submit_report", "submit_build", "submit_verdict"].filter((t) => t !== tool)) {
       const grant = open(role);
-      const refused = await callTool({ mcp: [{ name: "ratchet", url: grant.url }] }, other, {});
+      const refused = await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, other, {});
       expect(refused).toMatchObject({ isError: true, text: `${other} isn't a tool for this session. It's the ${role} stage, so it finishes with ${tool}.` });
       expect(grant.take()).toBeUndefined();
     }
   }
-  // Something that isn't a Ratchet tool at all is an unknown tool.
-  expect((await callTool({ mcp: [{ name: "ratchet", url: reviewer.url }] }, "create_task", {})).text).toBe("unknown tool: create_task");
+  // Something that isn't an Orbit tool at all is an unknown tool.
+  expect((await callTool({ mcp: [{ name: "orbit", url: reviewer.url }] }, "create_task", {})).text).toBe("unknown tool: create_task");
   // The orchestrator's URL has none of the stage tools.
   const orchestrator = names(await rpc(mcp.url, "tools/list"));
   expect(orchestrator.filter((n: string) => n.startsWith("submit_") || n === "report_blocked")).toEqual([]);

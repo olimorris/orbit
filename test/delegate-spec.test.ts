@@ -22,7 +22,7 @@ const flow = (advance: Advance, protect: string[] = []): Workflow =>
   withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance }, merge: { ...defaultWorkflow.merge, protect } });
 
 async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protect: string[] = []) {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const woke: string[] = [];

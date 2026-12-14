@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { pidFile, runningServe } from "../reload.ts";
 
 /**
- * ratchet reset: a clean start for this repo. It removes every task worktree, the local ratchet/t* branches, the tasks
+ * orbit reset: a clean start for this repo. It removes every task worktree, the local orbit/t* branches, the tasks
  * and the run's files. It keeps the knowledge notes, ROADMAP.md and the config. It never touches the remote.
  */
 
 /** The run's own state files, beside the tasks folder. */
 const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json"];
 
-/** The pid of a Ratchet (TUI or serve) running in this repo, other than this process. */
-export function runningRatchet(repo: string): number | undefined {
+/** The pid of an Orbit (TUI or serve) running in this repo, other than this process. */
+export function runningOrbit(repo: string): number | undefined {
   const serve = runningServe(repo);
   if (serve !== undefined && serve !== process.pid) return serve;
   try {
@@ -30,10 +30,10 @@ export type ResetPlan = { worktrees: string[]; branches: string[]; files: string
 /** What reset would remove. */
 export async function resetPlan(repo: string): Promise<ResetPlan> {
   const list = await $`git worktree list --porcelain`.cwd(repo).quiet().nothrow().text();
-  const worktrees = list.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).filter((p) => p.includes("/.ratchet/state/worktrees/"));
-  const branches = (await $`git branch --list ${"ratchet/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter(Boolean);
-  const state = join(repo, ".ratchet/state");
-  const files = ["tasks", "worktrees", ...RUN_FILES].filter((f) => existsSync(join(state, f))).map((f) => ".ratchet/state/" + f);
+  const worktrees = list.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).filter((p) => p.includes("/.orbit/state/worktrees/"));
+  const branches = (await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter(Boolean);
+  const state = join(repo, ".orbit/state");
+  const files = ["tasks", "worktrees", ...RUN_FILES].filter((f) => existsSync(join(state, f))).map((f) => ".orbit/state/" + f);
   return { worktrees, branches, files };
 }
 
@@ -43,18 +43,18 @@ export const isEmpty = (p: ResetPlan) => !p.worktrees.length && !p.branches.leng
 export function describe(repo: string, p: ResetPlan): string[] {
   const rel = (s: string) => s.startsWith(repo + "/") ? s.slice(repo.length + 1) : s;
   return [
-    "ratchet reset removes:",
+    "orbit reset removes:",
     ...p.worktrees.map((w) => "  worktree " + rel(w)),
     ...p.branches.map((b) => "  local branch " + b),
     ...p.files.map((f) => "  " + f),
-    "It keeps .ratchet/state/knowledge/, ROADMAP.md, .ratchet/*.json and .yaml, and everything on the remote.",
+    "It keeps .orbit/state/knowledge/, ROADMAP.md, .orbit/*.json and .yaml, and everything on the remote.",
   ];
 }
 
-/** Removes what the plan lists. Returns a line per step. Refuses while a Ratchet runs in the repo. */
+/** Removes what the plan lists. Returns a line per step. Refuses while an Orbit runs in the repo. */
 export async function reset(repo: string, p: ResetPlan): Promise<string[]> {
-  const other = runningRatchet(repo);
-  if (other !== undefined) throw new Error(`Ratchet is running in this repo (pid ${other}). Quit it, or run ratchet stop, then reset.`);
+  const other = runningOrbit(repo);
+  if (other !== undefined) throw new Error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`);
   const out: string[] = [];
   for (const w of p.worktrees) {
     const r = await $`git worktree remove --force ${w}`.cwd(repo).quiet().nothrow();

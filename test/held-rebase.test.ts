@@ -19,7 +19,7 @@ setDefaultTimeout(60_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
-const tmp = () => mkdtemp(join(tmpdir(), "ratchet-held-"));
+const tmp = () => mkdtemp(join(tmpdir(), "orbit-held-"));
 const CONFLICT = "X Pull request o/r#1 is not mergeable: the merge commit cannot be cleanly created.";
 const POLICY = "X Pull request o/r#1 is not mergeable: the base branch policy prohibits the merge.";
 
@@ -77,7 +77,7 @@ async function held(o: Setup) {
       else if (a.instructions?.includes("You are a reviewer")) { reviews++; await callTool(a, "submit_verdict", verdictArgs("approve")); }
       else {
         prompts.push(text);
-        const edit = text.includes("Ratchet is rebasing") ? o.resolve : text.includes("Ratchet rebased") ? o.fix : text.includes("## From the orchestrator") ? `task\n${prompts.length}\n` : "task\n";
+        const edit = text.includes("Orbit is rebasing") ? o.resolve : text.includes("Orbit rebased") ? o.fix : text.includes("## From the orchestrator") ? `task\n${prompts.length}\n` : "task\n";
         if (edit !== undefined) await Bun.write(join(a.cwd, "README.md"), edit);
         await callTool(a, "submit_build", { summary: "Done." });
       }
@@ -123,7 +123,7 @@ test("an approved PR that conflicts is rebased and merged without asking again",
   const s = await held({ errors: [CONFLICT] });
   // Nothing rebases a held PR before a merge is tried.
   expect(await remote(s.repo, s.task.branch!)).toBe(s.before);
-  expect(await s.approve()).toMatchObject({ status: "done", note: "Merged by Ratchet, as you approved." });
+  expect(await s.approve()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
   expect(s.f.merges).toEqual([s.before, await remote(s.repo, s.task.branch!)]);
   expect(await onOrigin(s.repo, s.task.branch!, "other.txt")).toBe("main\n");
   expect(s.cards.filter((c) => c.id.startsWith("T1-")).length).toBe(1);
@@ -182,7 +182,7 @@ test("your retry at merge rebases a conflicting PR with no worker turn, and goes
   await until(() => s.tasks.get("T1")?.status === "done");
   expect(s.prompts.length).toBe(turns);
   expect((await s.store.load("T1"))!.sentBack ?? 0).toBe(0);
-  expect((await s.store.load("T1"))!.note).toBe("Merged by Ratchet: the merge gate passed.");
+  expect((await s.store.load("T1"))!.note).toBe("Merged by Orbit: the merge gate passed.");
   expect(s.f.merges.length).toBe(3);
   expect(await onOrigin(s.repo, s.task.branch!, "other.txt")).toBe("main\n");
 });
@@ -230,7 +230,7 @@ for (const fetched of [false, true]) {
     // No rejected push: the retry reaches the gate, which holds the PR for you again.
     await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
     expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
-    expect(s.thread.filter((t) => t.includes("has commits the task's branch lacks, so Ratchet pushed nothing")).length).toBe(1);
+    expect(s.thread.filter((t) => t.includes("has commits the task's branch lacks, so Orbit pushed nothing")).length).toBe(1);
   });
 }
 
@@ -241,7 +241,7 @@ test("a send-back on a PR branch someone else pushed to blocks, and overwrites n
   await $`git fetch -q origin`.cwd(s.repo).quiet();
   await s.engine.sendBack("T1", "Change it.");
   await until(() => s.tasks.get("T1")?.status === "blocked");
-  expect((await s.store.load("T1"))!.note).toContain("Ratchet pushed nothing");
+  expect((await s.store.load("T1"))!.note).toContain("Orbit pushed nothing");
   expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
   expect(s.f.merges.length).toBe(1);
 });

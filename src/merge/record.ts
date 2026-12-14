@@ -1,9 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export const mergesFile = (repo: string) => join(repo, ".ratchet/state/merges.jsonl");
+export const mergesFile = (repo: string) => join(repo, ".orbit/state/merges.jsonl");
 
-/** A merge Ratchet made. by is "gate" when the gate allowed it, "user" when you approved a held PR. */
+/** A merge Orbit made. by is "gate" when the gate allowed it, "user" when you approved a held PR. */
 export type MergeRecord = { task: string; pr: string; sha: string; by: "gate" | "user"; at: string };
 
 /** Written after each merge, so a restart keeps the history. */
@@ -12,7 +12,7 @@ export function recordMerge(repo: string, m: Omit<MergeRecord, "at">, now = Date
   appendFileSync(mergesFile(repo), JSON.stringify({ ...m, at: new Date(now).toISOString() }) + "\n");
 }
 
-/** Every merge Ratchet made, oldest first. Damaged lines are skipped. */
+/** Every merge Orbit made, oldest first. Damaged lines are skipped. */
 export function allMerges(repo: string): MergeRecord[] {
   if (!existsSync(mergesFile(repo))) return [];
   return readFileSync(mergesFile(repo), "utf8").split("\n").filter(Boolean).flatMap((l) => {

@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-/** `/tmp/ratchet-<8 hex>-<id>`, as `taskTmp` in src/tasks/git.ts builds it, with /tmp resolved through symlinks. */
-const TASK_TMP = /^(?:\/private)?\/tmp\/ratchet-[0-9a-f]{8}-[^/]+/;
+/** `/tmp/orbit-<8 hex>-<id>`, as `taskTmp` in src/tasks/git.ts builds it, with /tmp resolved through symlinks. */
+const TASK_TMP = /^(?:\/private)?\/tmp\/orbit-[0-9a-f]{8}-[^/]+/;
 
 export function real(path: string): string | undefined {
   try { return realpathSync(path); } catch { return undefined; }

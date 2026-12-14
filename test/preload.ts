@@ -7,7 +7,7 @@ import * as git from "../src/tasks/git.ts";
 setDefaultTimeout(30_000);
 
 // A test that leaves a task unfinished leaves its scratch folder in /tmp. Only the folders this process created are
-// deleted, since a real Ratchet or another test process may have its own there.
+// deleted, since a real Orbit or another test process may have its own there.
 const made = new Set<string>();
 const { makeTaskTmp, taskTmp } = git;
 spyOn(git, "makeTaskTmp").mockImplementation((repo, id) => {

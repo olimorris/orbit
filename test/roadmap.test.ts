@@ -10,8 +10,8 @@ test("a done task's item moves to Done with its PR", () => {
 });
 
 test("plain items match, and a done task with no PR names its branch", () => {
-  const out = syncRoadmap("## Plan\n\n- T99 - Title\n", [done("T99", { branch: "ratchet/t99-x" })]);
-  expect(out).toBe("## Plan\n\n## Done\n\n- **T99 - Title.** On branch ratchet/t99-x.\n");
+  const out = syncRoadmap("## Plan\n\n- T99 - Title\n", [done("T99", { branch: "orbit/t99-x" })]);
+  expect(out).toBe("## Plan\n\n## Done\n\n- **T99 - Title.** On branch orbit/t99-x.\n");
 });
 
 test("a dropped task gets its note, and its PR when it had one", () => {

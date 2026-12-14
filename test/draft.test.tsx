@@ -174,10 +174,10 @@ test("the draft comes back with its text and cursor, and an empty input leaves n
   expect(b.captureCharFrame()).toContain("hello world");
   expect(b.read()).toMatchObject({ text: "hello world", cursor: 9 });
   // Read once, so the file is gone.
-  expect(existsSync(join(repo, ".ratchet/state/draft.json"))).toBe(false);
+  expect(existsSync(join(repo, ".orbit/state/draft.json"))).toBe(false);
   expect(takeDraft(repo)).toBeUndefined();
   saveDraft(repo, undefined);
-  expect(existsSync(join(repo, ".ratchet/state/draft.json"))).toBe(false);
+  expect(existsSync(join(repo, ".orbit/state/draft.json"))).toBe(false);
 });
 
 test("a restored draft sends its images and long pastes", async () => {
@@ -201,10 +201,10 @@ test("a restored draft keeps its session numbers, and an old draft file still lo
   expect(t.sent).toEqual([{ text: "[Image 7] [Image 9]", images: [a, b] }]);
   // Today's format has no numbers: the images are 1, 2.
   const old = dir();
-  mkdirSync(join(old, ".ratchet/state"), { recursive: true });
-  writeFileSync(join(old, ".ratchet/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  mkdirSync(join(old, ".orbit/state"), { recursive: true });
+  writeFileSync(join(old, ".orbit/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
   expect(takeDraft(old)).toMatchObject({ imageNumbers: [1, 2] });
-  writeFileSync(join(old, ".ratchet/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  writeFileSync(join(old, ".orbit/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
   const t2 = await mount(old);
   t2.mockInput.pressEnter();
   await settle(t2);
@@ -212,7 +212,7 @@ test("a restored draft keeps its session numbers, and an old draft file still lo
 });
 
 test("a committed /restart saves the draft typed while it waited, then exits with RESTART_EXIT", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "ratchet-restart-"));
+  const repo = mkdtempSync(join(tmpdir(), "orbit-restart-"));
   const done = Promise.withResolvers<boolean>();
   let typed: Draft | undefined;
   const calls: string[] = [];
@@ -235,7 +235,7 @@ test("a committed /restart saves the draft typed while it waited, then exits wit
 });
 
 test("a cancelled /restart wait neither saves the draft nor exits", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "ratchet-restart-"));
+  const repo = mkdtempSync(join(tmpdir(), "orbit-restart-"));
   const exits: number[] = [];
   const restart = restarter({
     demo: false, notice: () => {}, isReloading: () => false,

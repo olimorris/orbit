@@ -17,15 +17,15 @@ import { counted, TaskStore, type Tokens } from "../tasks/store.ts";
 import { short } from "./summary.ts";
 
 /**
- * ratchet run <name> <PR>: a named workflow on one PR, in the foreground (ADR 0022). This command starts its own agent
+ * orbit run <name> <PR>: a named workflow on one PR, in the foreground (ADR 0022). This command starts its own agent
  * sessions and MCP listener, with no engine or supervisor. It pushes and edits nothing: it reads the PR, runs each step
- * read-only, and saves the result in .ratchet/state/runs/. With post: comment, this code then posts it as one comment.
+ * read-only, and saves the result in .orbit/state/runs/. With post: comment, this code then posts it as one comment.
  */
 
-const USAGE = "Usage: ratchet run <name> <PR number or URL>";
+const USAGE = "Usage: orbit run <name> <PR number or URL>";
 const PR = /^(\d+|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+(?:[/?#]\S*)?)$/;
 const DIFF_LIMIT = 100_000;
-/** How often a running workflow looks for ratchet halt. */
+/** How often a running workflow looks for orbit halt. */
 const HALT_EVERY_MS = 2000;
 
 export type RunReviewer = { reviewer: string; agent: string; model?: string; verdict?: Verdict["verdict"]; risk?: Verdict["risk"]; summary?: string; findings?: string[] };
@@ -90,26 +90,26 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
     if (e instanceof Stop) throw e;
     // A YAML error carries a snippet of the file after its first line.
     const first = (e instanceof Error ? e.message : String(e)).split("\n")[0]!.replace(/:$/, "");
-    throw new Stop(/config\.json:/.test(first) ? first : `.ratchet/workflow.yaml: ${first}`);
+    throw new Stop(/config\.json:/.test(first) ? first : `.orbit/workflow.yaml: ${first}`);
   }
   const workflow = Object.hasOwn(workflows, name) ? workflows[name] : undefined;
   if (!workflow) {
     const names = Object.keys(workflows);
     if (lifecycles && Object.hasOwn(lifecycles, name)) {
-      throw new Stop(`"${name}" is a lifecycle, not a workflow. ratchet run runs only the workflows: in .ratchet/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
+      throw new Stop(`"${name}" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
     }
-    throw new Stop(`There's no workflow "${name}" in .ratchet/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
+    throw new Stop(`There's no workflow "${name}" in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
   }
   const empty = workflow.steps.find((s) => s.kind === "review" && !s.reviewers.length);
   if (empty) throw new Stop(`Step "${empty.name}" has no reviewers, so nothing could approve it.`);
   const halted = haltRefusal(repo);
-  if (halted) throw new Stop(`Ratchet is halted ${halted}, so nothing starts. Run ratchet halt --lift to carry on.`);
+  if (halted) throw new Stop(`Orbit is halted ${halted}, so nothing starts. Run orbit halt --lift to carry on.`);
   const store = new TaskStore(repo);
   const spent = await budgetSpent(store, settings);
   if (spent) throw new Stop(spent);
   const pr = await forge.info?.(repo, target);
   if (!pr) throw new Stop(`Couldn't read PR ${target} with gh. Check it exists, and run gh auth status.`);
-  if (pr.fork && workflow.steps.some((s) => checksOf(s).length)) throw new Stop(`PR #${pr.number} is from a fork and "${name}" has checks. Ratchet won't run a fork's code.`);
+  if (pr.fork && workflow.steps.some((s) => checksOf(s).length)) throw new Stop(`PR #${pr.number} is from a fork and "${name}" has checks. Orbit won't run a fork's code.`);
   return { name, workflow, settings, store, pr };
 }
 
@@ -117,7 +117,7 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
 async function budgetSpent(store: TaskStore, settings: Settings): Promise<string | undefined> {
   const budget = settings.budget.run;
   if (budget === undefined || Math.max(0, await store.lifetimeTokens() - store.baseline()) < budget) return undefined;
-  return `The run's token budget (${short(budget)}) is spent. Raise budget.run in .ratchet/config.json, or run ratchet budget reset.`;
+  return `The run's token budget (${short(budget)}) is spent. Raise budget.run in .orbit/config.json, or run orbit budget reset.`;
 }
 
 /** A step's checks as a list. One command written on its own line is one check. */
@@ -143,7 +143,7 @@ async function fetchPr(repo: string, pr: PrInfo): Promise<string> {
 
 /** Runs with the PR's head checked out in a throwaway folder outside the checkout, removed whatever happens. */
 async function withPrWorktree<T>(repo: string, sha: string, run: (path: string) => Promise<T>): Promise<T> {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-run-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-run-"));
   const path = join(dir, "pr");
   try {
     // No hooks: a relative core.hooksPath would run the PR's own scripts.
@@ -155,19 +155,19 @@ async function withPrWorktree<T>(repo: string, sha: string, run: (path: string) 
   }
 }
 
-/** The uncommitted files and HEAD of a folder no step may change. In your checkout, what Ratchet writes itself is left out. */
+/** The uncommitted files and HEAD of a folder no step may change. In your checkout, what Orbit writes itself is left out. */
 async function snapshot(cwd: string, ignore: (file: string) => boolean) {
   return { cwd, dirty: (await git.dirtyFiles(cwd)).filter((f) => !ignore(f)), head: await git.headSha(cwd) };
 }
 
-/** Fails the step when something changed during it. Nothing is put back: Ratchet can't tell your edits from an agent's. */
+/** Fails the step when something changed during it. Nothing is put back: Orbit can't tell your edits from an agent's. */
 async function untouched(repo: string, before: Awaited<ReturnType<typeof snapshot>>, ignore: (file: string) => boolean, where: string) {
   const after = await snapshot(before.cwd, ignore);
   const changed = after.dirty.filter((f) => !before.dirty.includes(f));
-  if (changed.length) throw new Stop(`Its agents are read-only, but ${changed.join(", ")} changed in ${where} while it ran. Ratchet left the files as they are.`);
+  if (changed.length) throw new Stop(`Its agents are read-only, but ${changed.join(", ")} changed in ${where} while it ran. Orbit left the files as they are.`);
   if (after.head === before.head) return;
-  // A running Ratchet moves your base branch on after a merge.
-  const synced: unknown = await Bun.file(join(repo, ".ratchet/state/synced.json")).json().catch(() => []);
+  // A running Orbit moves your base branch on after a merge.
+  const synced: unknown = await Bun.file(join(repo, ".orbit/state/synced.json")).json().catch(() => []);
   if (before.cwd === repo && Array.isArray(synced) && synced.includes(after.head)) return;
   throw new Stop(`Its agents are read-only, but HEAD in ${where} moved while it ran. This may be your own commit or pull.`);
 }
@@ -204,8 +204,8 @@ function report(run: Run, saved: string): string {
 }
 
 const SYSTEM = {
-  report: "You're running one step of a review of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_report with { report }. Ratchet reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
-  review: "You're a reviewer of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_verdict with { verdict, risk, summary, findings }. Ratchet reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
+  report: "You're running one step of a review of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_report with { report }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
+  review: "You're a reviewer of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_verdict with { verdict, risk, summary, findings }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
 };
 
 function stepPrompt(pr: PrInfo, worktree: string, diff: string, step: WorkflowStep, earlier: RunStep[]): string {
@@ -220,7 +220,7 @@ function stepPrompt(pr: PrInfo, worktree: string, diff: string, step: WorkflowSt
   ].filter(Boolean).join("\n\n");
 }
 
-/** Runs `ratchet run` and returns its exit code: 0 all approved, 3 a reviewer wants changes, 1 it couldn't finish. */
+/** Runs `orbit run` and returns its exit code: 0 all approved, 3 a reviewer wants changes, 1 it couldn't finish. */
 export async function runCommand(repo: string, args: string[], deps: RunDeps = {}): Promise<number> {
   const { forge = ghForge, start = startAgent, home = homedir(), out = console.log, err = console.error } = deps;
   let ready: Awaited<ReturnType<typeof prepare>>;
@@ -236,11 +236,11 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
 
   const startedAt = new Date().toISOString();
   const id = `${startedAt.replace(/[:.]/g, "-")}-${git.slug(name) || "run"}-pr${pr.number}-${crypto.randomUUID().slice(0, 6)}`;
-  const saved = join(".ratchet/state/runs", id + ".json");
+  const saved = join(".orbit/state/runs", id + ".json");
   const run: Run = { workflow: name, pr: { number: pr.number, url: pr.url, headSha: pr.sha }, startedAt, steps: [] };
   // Written as it goes, so a run that's killed still counts what it spent.
   const save = () => {
-    mkdirSync(join(repo, ".ratchet/state/runs"), { recursive: true });
+    mkdirSync(join(repo, ".orbit/state/runs"), { recursive: true });
     const file = join(repo, saved);
     writeFileSync(file + ".tmp", JSON.stringify(run, null, 2) + "\n");
     renameSync(file + ".tmp", file);
@@ -258,7 +258,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
   const interrupt = () => stop.abort(deps.signal!.reason);
   deps.signal?.addEventListener("abort", interrupt);
   if (deps.signal?.aborted) interrupt();
-  const halts = setInterval(() => { if (haltRefusal(repo)) stop.abort("Ratchet was halted."); }, deps.haltEvery ?? HALT_EVERY_MS);
+  const halts = setInterval(() => { if (haltRefusal(repo)) stop.abort("Orbit was halted."); }, deps.haltEvery ?? HALT_EVERY_MS);
 
   const stages = new Stages();
   stages.onProgress = (_, e) => err(`  ${"text" in e ? e.text : ""}`);
@@ -274,7 +274,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
       const starting = start({
         cwd: repo, agent: ref.agent, model: ref.model, effort: ref.effort, readOnly: true, access: "read-only", headless: true,
         owned: [],
-        role: step.kind, task: id, instructions: SYSTEM[step.kind], mcp: [{ name: "ratchet", url: grant.url }],
+        role: step.kind, task: id, instructions: SYSTEM[step.kind], mcp: [{ name: "orbit", url: grant.url }],
         onEvent: (e) => {
           if (e.kind !== "tokens") return;
           metered = true;
@@ -313,7 +313,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
     err(`Running ${step.name} (${step.kind})...`);
     log("engine", "run_step", { step: step.name, kind: step.kind }, id);
     const roadmap = settings.roadmap.replace(/^\.\//, "");
-    const mine = (f: string) => f.startsWith(".ratchet/state/") || f === roadmap;
+    const mine = (f: string) => f.startsWith(".orbit/state/") || f === roadmap;
     const none = () => false;
     const checkout = await snapshot(repo, mine);
     const head = await snapshot(worktree, none);
@@ -357,7 +357,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
     await withPrWorktree(repo, pr.sha, async (worktree) => {
       for (const [i, step] of workflow.steps.entries()) {
         stop.signal.throwIfAborted();
-        if (haltRefusal(repo)) throw new Stop("Ratchet was halted.");
+        if (haltRefusal(repo)) throw new Stop("Orbit was halted.");
         const spent = i > 0 ? await budgetSpent(store, settings) : undefined;
         if (spent) throw new Stop(spent);
         try { await runStep(step, worktree, diff); }

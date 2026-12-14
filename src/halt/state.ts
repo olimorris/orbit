@@ -2,16 +2,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { log } from "../log.ts";
 
-/** ratchet halt writes this. While it exists nothing starts and nothing merges. */
+/** orbit halt writes this. While it exists nothing starts and nothing merges. */
 export type Halt = { at: string };
 
-export const haltFile = (repo: string) => join(repo, ".ratchet/state/halt.json");
+export const haltFile = (repo: string) => join(repo, ".orbit/state/halt.json");
 
 export function loadHalt(repo: string): Halt | undefined {
   try {
     return JSON.parse(readFileSync(haltFile(repo), "utf8")) as Halt;
   } catch {
-    // A halt file Ratchet can't read still means the user asked it to stop.
+    // A halt file Orbit can't read still means the user asked it to stop.
     return existsSync(haltFile(repo)) ? { at: "an unknown time" } : undefined;
   }
 }
@@ -27,9 +27,9 @@ export function haltRefusal(repo: string): string | undefined {
   return h && `since ${when(h.at)}`;
 }
 
-/** Writes the halt file first, so a running Ratchet reads it before its next start or merge. */
+/** Writes the halt file first, so a running Orbit reads it before its next start or merge. */
 export function halt(repo: string, now = new Date()): Halt {
-  mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+  mkdirSync(join(repo, ".orbit/state"), { recursive: true });
   const h = { at: now.toISOString() };
   writeFileSync(haltFile(repo), JSON.stringify(h) + "\n");
   log("engine", "halt", h);

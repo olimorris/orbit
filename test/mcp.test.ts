@@ -18,7 +18,7 @@ const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function setup() {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const updates: string[] = [];
@@ -41,11 +41,11 @@ async function setup() {
 }
 const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" };
 
-test("create_task answers at once with the task's ID, and Ratchet wakes the orchestrator once when the task stops", async () => {
+test("create_task answers at once with the task's ID, and Orbit wakes the orchestrator once when the task stops", async () => {
   const { engine, rpc, updates, specCard } = await setup();
   const r = await rpc("tools/call", { name: "create_task", arguments: args });
   expect(r.result.resultType).toBeUndefined();
-  expect(r.result.content[0].text).toBe(`Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Ratchet tells you when it stops.`);
+  expect(r.result.content[0].text).toBe(`Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Orbit tells you when it stops.`);
   expect(updates).toEqual([]);
   await engine.decide(await specCard("T1"), "reject");
   expect(updates).toEqual(["[wake] T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
@@ -104,7 +104,7 @@ test("send_back refuses a task that can't go back, and sends a stopped one back 
   expect(await err("T1")).toContain("hasn't started yet");
   expect(await err("T2")).toContain("is working, so there's nothing to send back");
   const ok = await call(rpc, "send_back", { id: "T3", note: "Fix the tests" });
-  expect(ok.result.content[0].text).toBe("Sent T3 back. Ratchet tells you when it stops.");
+  expect(ok.result.content[0].text).toBe("Sent T3 back. Orbit tells you when it stops.");
   expect(store.state("T3").note).toBe("Fix the tests");
   expect((await store.load("T3"))!.status).not.toBe("blocked");
   // Once it has gone back it is moving, so a second send_back is refused.
@@ -141,7 +141,7 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   expect(ok.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts, docs. It keeps its status: send_back it next so its worker carries on.");
   expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts", "docs"], status: "blocked", note: "Needs b" });
   expect(answered).toEqual(["T1 added owned paths src/b.ts, docs: It needs b"]);
-  const events = await Bun.file(join(store.repo, ".ratchet/state/tasks/T1/events.jsonl")).text();
+  const events = await Bun.file(join(store.repo, ".orbit/state/tasks/T1/events.jsonl")).text();
   const choice = events.trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "choice");
   expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
 });
@@ -304,7 +304,7 @@ test("recreate_task names the copy and the tasks now waiting on it", async () =>
   expect((await store.load("T4"))!.title).toBe("New");
 });
 
-test("update_roadmap keeps Ratchet's status lines for done and dropped tasks", async () => {
+test("update_roadmap keeps Orbit's status lines for done and dropped tasks", async () => {
   const { rpc, store } = await setup();
   const base = { stage: "merge" as const, owned: [] };
   await store.save({ ...base, id: "T1", title: "One", status: "done", pr: "https://github.com/o/r/pull/7" });

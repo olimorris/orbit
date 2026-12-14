@@ -46,7 +46,7 @@ Most valuable to turn into code or config first. Each rule is written so you can
 - **Count:** 10 PRs held on a failed check (T7, T23, T26, T27, T36, T46, T61, T64, T73, T77). One was sent back (T77). For others the user was asked, or told, to rerun it (T7, T46).
 - **Verdict:** code and config.
 - **Reason:** the same failure got a question, a rerun request or a send-back, depending on the moment.
-- **Rule:** Ratchet reruns a failed required check once. If it fails again, it sends the task back to its worker with the failing output, without using up a send-back.
+- **Rule:** Orbit reruns a failed required check once. If it fails again, it sends the task back to its worker with the failing output, without using up a send-back.
 - **Setting:** `merge.checkRetries`, default `1`.
 
 ### 2. What is worth asking the user
@@ -76,14 +76,14 @@ Most valuable to turn into code or config first. Each rule is written so you can
 - **Count:** 5 widenings after `SPEC.md` moved or was removed (T39, T41, T43, T46, T63). The same block hit T44 and T45, which were told to skip the edit instead.
 - **Verdict:** code.
 - **Reason:** there's nothing to judge.
-- **Rule:** when main renames a file, Ratchet updates the Owned paths of every open task to the new name.
+- **Rule:** when main renames a file, Orbit updates the Owned paths of every open task to the new name.
 
 ### 6. Conflicts with main
 
 - **Count:** 15 send-backs and 8 drops. T9 alone was sent back 6 times and then dropped.
 - **Verdict:** code.
 - **Reason:** T13, T17, T50, T59 and T62 fixed most of this, but T76 still needed a manual send-back after all of them.
-- **Rule:** when a merge to main makes an open PR conflict, Ratchet rebases it and gives the worker the conflicts straight away, without a send-back or an approval first.
+- **Rule:** when a merge to main makes an open PR conflict, Orbit rebases it and gives the worker the conflicts straight away, without a send-back or an approval first.
 
 ### 7. Waiving or changing an acceptance criterion
 
@@ -105,13 +105,13 @@ Most valuable to turn into code or config first. Each rule is written so you can
 - **Count:** 2 episodes: a flaky worktree race (T79) and a test broken by #82 (T70, T75, T77 all blocked on it). The orchestrator first had two tasks fix the same test, then held the third.
 - **Verdict:** code.
 - **Reason:** every open task fails the same way, and who fixes it was improvised.
-- **Rule:** when a check also fails on a clean main, Ratchet creates one fix task, puts it first in line and holds the others until it merges.
+- **Rule:** when a check also fails on a clean main, Orbit creates one fix task, puts it first in line and holds the others until it merges.
 
 ### 10. Advice on a held PR
 
 - **Count:** 21 replies said "ready", "fine to merge" or "recommend approving"; 4 said "don't merge" (T12, T23, T51).
 - **Verdict:** code for the facts, judgement for the recommendation.
-- **Reason:** what the user reads before pressing `a` varied, and Ratchet's own reason was sometimes wrong (T4, T78).
+- **Reason:** what the user reads before pressing `a` varied, and Orbit's own reason was sometimes wrong (T4, T78).
 - **Rule:** the held-PR message always lists the hold reasons, findings not yet re-reviewed, check state, waivers and what to try.
 
 ### 11. Drop and recreate
@@ -132,15 +132,15 @@ Most valuable to turn into code or config first. Each rule is written so you can
 
 - **Count:** at least 5 times the orchestrator worked out, from errors or logs, that old code was running (T9 and T14 on 7 Dec; T63 and PR #74 on 8 Dec).
 - **Verdict:** code.
-- **Reason:** it explains failures that otherwise look like new bugs. It matters most when Ratchet builds itself.
-- **Rule:** `ratchet status` and the chat say when the running Ratchet or local main is behind, and by how many commits.
+- **Reason:** it explains failures that otherwise look like new bugs. It matters most when Orbit builds itself.
+- **Rule:** `orbit status` and the chat say when the running Orbit or local main is behind, and by how many commits.
 
 ### 14. Keeping the roadmap
 
 - **Count:** 29 whole-file updates, mostly moving tasks to Done or noting replacements (T14 to T29).
 - **Verdict:** code for status, judgement for the plan.
-- **Reason:** Ratchet already knows each task's status and PR.
-- **Rule:** Ratchet marks tasks done, dropped or replaced in the roadmap. The orchestrator writes only the plan.
+- **Reason:** Orbit already knows each task's status and PR.
+- **Rule:** Orbit marks tasks done, dropped or replaced in the roadmap. The orchestrator writes only the plan.
 
 ### 15. README.md in user-facing tasks
 
@@ -163,7 +163,7 @@ Most valuable to turn into code or config first. Each rule is written so you can
 - **Count:** 2 (T46, T76). Both asked the user to delete them by hand.
 - **Verdict:** code.
 - **Reason:** it's a chore with one answer.
-- **Rule:** each worker gets a temp folder outside its worktree, and Ratchet deletes it after the task.
+- **Rule:** each worker gets a temp folder outside its worktree, and Orbit deletes it after the task.
 
 ## Calls that should stay judgement
 
@@ -182,18 +182,18 @@ Most valuable to turn into code or config first. Each rule is written so you can
 | What | Evidence | Another user would see |
 |---|---|---|
 | Reply shape: verdict first, "Questions" with Q1 and lettered options | Chat from 7 Dec 19:46. The prompt only asks for the answer first, then bullets. The orchestrator said on 8 Dec 14:46 that the user's private global instructions shape how it talks. | Whatever their agent's own instructions produce. Questions may be free text. |
-| Not asking about housekeeping or implementation | Knowledge notes in `.ratchet/state/knowledge/`, made after complaints (T7, T27, T34) | Questions such as "Who re-runs the failed CI job?" (T7). |
+| Not asking about housekeeping or implementation | Knowledge notes in `.orbit/state/knowledge/`, made after complaints (T7, T27, T34) | Questions such as "Who re-runs the failed CI job?" (T7). |
 | Fixing found issues without asking | The user's message on 7 Dec 20:50 | The orchestrator waits for agreement, as the prompt says. |
 | Specs advancing on their own | `stages.spec.advance: auto`, set by the user after T29 and T32 stalled | Every task waits for them to approve its spec. |
 | README.md kept in step | `AGENTS.md`, `done.criteria` and a knowledge note | No docs update unless their own rules ask for one. |
 | Merge holds and review count | `maxReviews: 2`, `perRun: 3`, a long `protect` list. `perRun` was a hold reason on 20 tasks, and the only one on 4 (T34, T40, T66, T79). | Different PRs held, for different reasons. |
-| Ratchet bugs fixed as tasks | T13, T50, T59, T81 were possible because this repo is Ratchet | The same bug with no way to fix it, only workarounds. |
+| Orbit bugs fixed as tasks | T13, T50, T59, T81 were possible because this repo is Orbit | The same bug with no way to fix it, only workarounds. |
 | Accepting Claude-only proof | The user said they no longer use Codex (T46, T54) | Tasks stay blocked or held. |
 | The agent's own permission checks | A permission check refused the orchestrator's drop (T14, 7 Dec 21:18) and a task plus roadmap update (8 Dec 08:43) | Refusals at other points, or none, depending on their agent and its mode. |
 
 ## Method
 
-- **Read:** `.ratchet/state/log.jsonl` (tool calls, engine events, chat), each task's `task.json` and `brief.md`, the knowledge decision notes, `prompts/orchestrator.md`, `AGENTS.md`, `.ratchet/workflow.yaml`, `.ratchet/config.json` and `docs/ROADMAP.md`.
+- **Read:** `.orbit/state/log.jsonl` (tool calls, engine events, chat), each task's `task.json` and `brief.md`, the knowledge decision notes, `prompts/orchestrator.md`, `AGENTS.md`, `.orbit/workflow.yaml`, `.orbit/config.json` and `docs/ROADMAP.md`.
 - **Counted:** tool calls are `tool_call` lines from the MCP listener before T83 was created (8 Dec 15:00). Each call also logs a result line, so a plain text search counts about double. Reasons were sorted by hand from each note.
 - **Approximate:** the chat counts (questions, advice) are text matches over replies. "About 20" fix tasks and "at least 5" stale-code cases are hand estimates.
 - **Ranked by:** how often the call recurs times how much it changes what the user sees or decides. The order is a judgement, not a formula.

@@ -31,7 +31,7 @@ afterAll(() => { for (const e of engines) e.closeAll(); for (const s of servers)
 
 const spec = (over: object) => ({ ...defaultWorkflow.lifecycle[0]!, ...over }) as Stage;
 const feature: Stage[] = [spec({ instructions: "FEATURE RULES", advance: "approve" }), ...defaultWorkflow.lifecycle.slice(1)];
-const bugfix: Stage[] = [spec({ instructions: "BUGFIX RULES", model: "haiku", advance: "auto", checks: ["grep -q BUGFIX .ratchet/state/tasks/T1/spec.md"] }), ...defaultWorkflow.lifecycle.slice(1).filter((s) => s.kind !== "review")];
+const bugfix: Stage[] = [spec({ instructions: "BUGFIX RULES", model: "haiku", advance: "auto", checks: ["grep -q BUGFIX .orbit/state/tasks/T1/spec.md"] }), ...defaultWorkflow.lifecycle.slice(1).filter((s) => s.kind !== "review")];
 const chore: Stage[] = [spec({ instructions: "CHORE RULES", advance: "approve" }), ...defaultWorkflow.lifecycle.slice(1)];
 const lifecycles = { feature: { when: "New behaviour.", stages: feature }, bugfix: { when: "A fix for something broken.", stages: bugfix }, chore: { when: "Upkeep.", stages: chore } };
 const named: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles };
@@ -63,7 +63,7 @@ function agents(hold: string[] = []) {
 }
 
 async function setup(o: { workflow?: Workflow; hold?: string[] } = {}) {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const model = createModel();
@@ -198,8 +198,8 @@ test("a repo without lifecycles: refuses a switch", async () => {
   expect((await h.load()).lifecycleName).toBeUndefined();
 });
 
-test("ratchet lifecycle switches over the socket, prints what it did, and is in --help", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+test("orbit lifecycle switches over the socket, prints what it did, and is in --help", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
   const fake = agents(["FEATURE", "BUGFIX", "CHORE"]);
   const s = await serve(repo, { agents: { start: fake.start, orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
@@ -215,13 +215,13 @@ test("ratchet lifecycle switches over the socket, prints what it did, and is in 
     expect(JSON.parse(json.out)).toMatchObject({ task: "T1", lifecycle: "bugfix", changed: true });
     expect((await remote(repo, "lifecycle", ["T1", "bugfix"])).out).toBe("T1 already runs bugfix, so nothing changed.");
     expect(await remote(repo, "lifecycle", ["T1", "nope"])).toEqual({ code: 1, out: 'There\'s no lifecycle "nope". The lifecycles are: feature, bugfix, chore.' });
-    expect(await remote(repo, "lifecycle", ["T1"])).toEqual({ code: 1, out: "Usage: ratchet lifecycle <task> <name>" });
+    expect(await remote(repo, "lifecycle", ["T1"])).toEqual({ code: 1, out: "Usage: orbit lifecycle <task> <name>" });
   } finally {
     await s.stop();
     flushLog();
   }
   const help = await $`bun ${join(import.meta.dir, "../src/cli.ts")} --help`.text();
-  expect(help).toContain("ratchet lifecycle <task> <name>");
+  expect(help).toContain("orbit lifecycle <task> <name>");
 });
 
 // The TUI.

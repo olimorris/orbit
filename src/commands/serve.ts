@@ -21,14 +21,14 @@ export type Status = {
   waiting: WaitingView[];
   orchestrator: "idle" | "busy";
   halted: boolean;
-  /** A message is waiting that you haven't replied to. `ratchet wait` returns on it. */
+  /** A message is waiting that you haven't replied to. `orbit wait` returns on it. */
   needsYou: boolean;
   /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
   settled: boolean;
   /** Set while the supervisor's own files have changed: /restart loads them. */
   notice?: string;
-  /** Commits the running Ratchet is behind origin's default branch. Missing when up to date or unknown. */
-  ratchetBehind?: { count: number; branch: string };
+  /** Commits the running Orbit is behind origin's default branch. Missing when up to date or unknown. */
+  orbitBehind?: { count: number; branch: string };
   /** Commits the local default branch is behind origin/<default>. Missing when up to date or unknown. */
   mainBehind?: { count: number; branch: string };
 };
@@ -51,7 +51,7 @@ export function status(rt: Runtime): Status {
   };
   return {
     notice: rt.restartNotice,
-    ratchetBehind: rt.behind().ratchet,
+    orbitBehind: rt.behind().orbit,
     mainBehind: rt.behind().main,
     tasks,
     waiting: waiting.map((m) => ({ id: m.id, task: m.taskId, kind: cardKind(m.id) ?? "", stage: m.stage, from: m.from, title: m.title, body: m.summary, choices: isQuestion(m) ? [] : [...choicesOf(m)], at: m.at })),
@@ -78,15 +78,15 @@ export function pickChoice(m: Pick<Message, "actions">, typed: string): Choice |
 const fail = (error: string, code = 400) => Response.json({ error }, { status: code });
 
 /**
- * Runs Ratchet with no screen, for an agent to drive over a unix socket (ratchet say, status, decide and the rest).
+ * Runs Orbit with no screen, for an agent to drive over a unix socket (orbit say, status, decide and the rest).
  * Throws when another serve is running in the repo.
  */
 export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent }; supervisor?: SupervisorClient } = {}) {
   const { socket, info } = serveFiles(repo);
   const other = runningServe(repo);
-  if (other !== undefined && other !== process.pid) throw new Error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`);
+  if (other !== undefined && other !== process.pid) throw new Error(`An orbit serve is already running in this repo (pid ${other}). Stop it with: orbit stop`);
   if (socket.length > MAX_SOCKET) throw new Error(`The socket path is too long for a unix socket (${socket.length} characters, most is ${MAX_SOCKET}): ${socket}`);
-  mkdirSync(join(repo, ".ratchet/state"), { recursive: true });
+  mkdirSync(join(repo, ".orbit/state"), { recursive: true });
   // A socket left by a serve that died would make the new one fail to bind.
   rmSync(socket, { force: true });
 
@@ -99,7 +99,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   const since = (url: URL) => { const s = url.searchParams.get("since"); return s ? Date.parse(s) : undefined; };
 
   let stopping = false;
-  // Set by POST /reload: the caller starts Ratchet again once this one has stopped.
+  // Set by POST /reload: the caller starts Orbit again once this one has stopped.
   let reloaded = false;
   // Set once a restart's wait is over: the caller exits with RESTART_EXIT.
   let restarted = false;
@@ -158,8 +158,8 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         if (route === "POST /decide") {
           const id = String(body.id ?? "");
           const msg = model.state.messages.find((x) => x.id === id && !x.answer);
-          if (!msg) return fail(`No message ${id} is waiting. Run ratchet status to see what is.`, 404);
-          if (isQuestion(msg)) return fail(`${id} is a question, with no choices to decide. Answer it with ratchet reply ${msg.taskId} "<text>".`);
+          if (!msg) return fail(`No message ${id} is waiting. Run orbit status to see what is.`, 404);
+          if (isQuestion(msg)) return fail(`${id} is a question, with no choices to decide. Answer it with orbit reply ${msg.taskId} "<text>".`);
           const choice = pickChoice(msg, String(body.choice ?? ""));
           if (!choice) return fail(`${id} offers: ${choicesOf(msg).join(", ")}. Pick one of those.`);
           const label = choicesOf(msg)[choiceOrder.indexOf(choice)];
@@ -191,10 +191,10 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         if (route === "POST /stop") { setTimeout(() => void stop(), 0); return Response.json({ stopping: true }); }
         if (route === "POST /restart") {
           if (body.cancel) {
-            if (rt.restartCommitted) return fail("Ratchet is already restarting, so it's too late to cancel.");
+            if (rt.restartCommitted) return fail("Orbit is already restarting, so it's too late to cancel.");
             return Response.json({ cancelled: rt.cancelRestart() });
           }
-          if (reloaded) return fail("Ratchet is reloading.");
+          if (reloaded) return fail("Orbit is reloading.");
           const asked = rt.restart();
           if ("already" in asked) return Response.json({ restarting: true, already: true });
           if ("refused" in asked) return fail(asked.refused);
@@ -202,7 +202,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           return Response.json({ restarting: true, waitingFor: asked.waitingFor });
         }
         if (route === "POST /reload") {
-          if (rt.restarting) return fail("Ratchet is waiting to restart, so it won't reload. Run ratchet restart --cancel to stop waiting.");
+          if (rt.restarting) return fail("Orbit is waiting to restart, so it won't reload. Run orbit restart --cancel to stop waiting.");
           reload();
           return Response.json({ reloading: true });
         }

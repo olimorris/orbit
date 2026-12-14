@@ -99,7 +99,7 @@ export function sender<M extends ClientMessage | SupervisorMessage>(socket: { wr
 
 /**
  * Takes a socket's chunks and calls onMessage once per line. It decodes across chunks, so a split character survives.
- * The other end is Ratchet's own code, so a message's shape isn't checked. A line that isn't JSON throws.
+ * The other end is Orbit's own code, so a message's shape isn't checked. A line that isn't JSON throws.
  */
 export function receiver<M extends ClientMessage | SupervisorMessage>(onMessage: (message: M) => void) {
   const decoder = new TextDecoder();

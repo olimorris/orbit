@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { log } from "./log.ts";
 
 /**
- * What's known about the repo, as plain markdown files in .ratchet/state/knowledge/: research notes, findings,
- * decisions and flaky tests. Every agent reads and adds to it through Ratchet's MCP server.
+ * What's known about the repo, as plain markdown files in .orbit/state/knowledge/: research notes, findings,
+ * decisions and flaky tests. Every agent reads and adds to it through Orbit's MCP server.
  */
 export const KINDS = ["research", "finding", "decision", "flaky-test"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -23,7 +23,7 @@ function parse(name: string, text: string): Entry | undefined {
 
 export class Knowledge {
   readonly dir: string;
-  constructor(repo: string) { this.dir = join(repo, ".ratchet/state/knowledge"); }
+  constructor(repo: string) { this.dir = join(repo, ".orbit/state/knowledge"); }
 
   /** Saves a note as <kind>-<title>.md and returns its name. A title already used gets a number. */
   async add(n: { kind: Kind; title: string; body: string; by?: string }): Promise<string> {

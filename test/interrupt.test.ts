@@ -19,7 +19,7 @@ skipOriginCheck();
 
 /** A Moves at a level, with everything it reports kept. */
 async function setup(level: Autonomy) {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-interrupt-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-interrupt-"));
   const store = new TaskStore(repo);
   const cards: Card[] = [];
   const notices: string[] = [];
@@ -224,15 +224,15 @@ const running: { stop(): Promise<void> }[] = [];
 afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
 
 test("status().needsYou counts a held PR only once nothing is running, and the level is read from the config each time", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-interrupt-serve-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-interrupt-serve-"));
   await $`git init -q -b main`.cwd(dir);
   // A home of its own, so the machine's personal config can't set the level.
-  const home = await mkdtemp(join(tmpdir(), "ratchet-interrupt-home-"));
+  const home = await mkdtemp(join(tmpdir(), "orbit-interrupt-home-"));
   const runtime = await startRuntime({ cwd: dir, demo: false, home, agents: { start: idle, orchestrator: idle } });
   running.push({ stop: async () => runtime.stop() });
   const s = { runtime };
   const { model, engine } = runtime;
-  const held = { id: "T1-merge-x", taskId: "T1", stage: "merge", from: "Ratchet", title: "T1 - PR held for you", summary: "held", actions: ["merge", "leave it"], waits: true } as const;
+  const held = { id: "T1-merge-x", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 - PR held for you", summary: "held", actions: ["merge", "leave it"], waits: true } as const;
   const merge = task({ id: "T1", stage: "merge", status: "needs-you", pr: "http://pr/1" });
   // T2 is being worked.
   model.setTasks([merge, task({ id: "T2" })]);
@@ -245,24 +245,24 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
   expect(status(s.runtime).needsYou).toBe(true);
   // An ordinary card signals at once.
   model.setTasks([merge, task({ id: "T2" })]);
-  model.message({ id: "T2-blocked-x", taskId: "T2", stage: "build", from: "Ratchet", title: "T2 - blocked", summary: "x", actions: ["retry", "drop"] });
+  model.message({ id: "T2-blocked-x", taskId: "T2", stage: "build", from: "Orbit", title: "T2 - blocked", summary: "x", actions: ["retry", "drop"] });
   view = status(s.runtime);
   expect(view.needsYou).toBe(true);
   expect(engine.autonomy()).toBe("balanced");
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-off" }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
   expect(engine.autonomy()).toBe("hands-off");
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "balanced" }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "balanced" }));
   expect(engine.autonomy()).toBe("balanced");
 });
 
 test("at hands-off a task over its token budget posts its blocked card at once, and the engine wakes the orchestrator without the decide line", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-interrupt-budget-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-interrupt-budget-"));
   await $`git init -q -b main`.cwd(dir);
-  await Bun.write(join(dir, ".ratchet/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { task: 1000 } }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { task: 1000 } }));
   const store = new TaskStore(dir);
   await store.save({ id: "T1", title: "Old", stage: "build", status: "queued", owned: ["a"], tokens: { implement: { input: 5000, output: 0, cacheRead: 0 } } });
   await store.write("T1", "spec.md", "# Old");
-  const rt = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "ratchet-interrupt-home-")), agents: { start: idle, orchestrator: idle } });
+  const rt = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-interrupt-home-")), agents: { start: idle, orchestrator: idle } });
   try {
     await rt.engine.pump();
     expect(rt.model.waiting().map((m) => cardKind(m.id))).toEqual(["blocked"]);

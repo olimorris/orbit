@@ -20,7 +20,7 @@ export function cardId(taskId: string, kind: CardKind): string {
   return `${taskId}-${kind}-${Date.now().toString(36)}${(sequence++).toString(36)}`;
 }
 
-/** The task and kind a card's ID names, or undefined for an ID Ratchet didn't make. */
+/** The task and kind a card's ID names, or undefined for an ID Orbit didn't make. */
 export function parseCardId(id: string): { taskId: string; kind: CardKind } | undefined {
   const [taskId, kind] = id.split("-");
   return taskId && kind && KINDS.includes(kind) ? { taskId, kind: kind as CardKind } : undefined;
@@ -133,7 +133,7 @@ export class Moves {
     if (saved?.lifecycleName && !("lifecycleName" in patch)) Object.assign(task, { lifecycle: saved.lifecycle, lifecycleName: saved.lifecycleName });
     // The saved question wins over the caller's copy, which may be older than the question.
     if (saved && !("question" in patch)) task.question = saved.question;
-    // A question is about a stopped task. Once Ratchet moves the task on, it's closed.
+    // A question is about a stopped task. Once Orbit moves the task on, it's closed.
     const closed = !("question" in patch) && !!task.question && (patch.status === "working" || patch.status === "queued");
     if (closed) patch = { ...patch, question: undefined };
     // A task that works again has nothing announced.
@@ -146,7 +146,7 @@ export class Moves {
     if (saved && !("owned" in patch)) task.owned = saved.owned;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
-    // After park(), a task still working (a merge waiting on CI) stays marked, so the new Ratchet carries it on.
+    // After park(), a task still working (a merge waiting on CI) stays marked, so the new Orbit carries it on.
     if (this.parkedAll && task.status === "working") task.parked = true;
     // A blocked task waits for a retry or a send-back, so no restart carries it on.
     if (task.status === "blocked") task.parked = undefined;
@@ -157,12 +157,12 @@ export class Moves {
     log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
     if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.d.on.task({ ...task });
-    if (closed) this.d.on.answered?.(task.id, "Ratchet moved the task on, so the question is closed.", "ratchet");
+    if (closed) this.d.on.answered?.(task.id, "Orbit moved the task on, so the question is closed.", "orbit");
     this.saved({ ...task });
     return true;
   }
 
-  /** Drop: the task ends without merging. Ratchet frees what it holds, closes its open PR and deletes its remote branch. */
+  /** Drop: the task ends without merging. Orbit frees what it holds, closes its open PR and deletes its remote branch. */
   async drop(task: Task, note: string, said: Said) {
     await this.update(task, { status: "dropped", note, question: undefined });
     this.tell(task, said);
@@ -178,7 +178,7 @@ export class Moves {
 
   /**
    * Blocked: the task can't go on without you. It comes to you as a card, and the orchestrator hears of it. A block
-   * whose note was already told is only saved. quiet saves it and tells nobody, as while Ratchet closes.
+   * whose note was already told is only saved. quiet saves it and tells nobody, as while Orbit closes.
    * Returns whether it was told.
    */
   async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean; final?: boolean } = {}): Promise<boolean> {
@@ -295,7 +295,7 @@ export class Moves {
     }
   }
 
-  /** Marks every task that's working, and every one saved as working from now on, so the new Ratchet carries it on. */
+  /** Marks every task that's working, and every one saved as working from now on, so the new Orbit carries it on. */
   async park() {
     this.parkedAll = true;
     for (const t of await this.d.store.list()) if (t.status === "working") { t.parked = true; await this.d.store.save(t); log("engine", "parked", { stage: t.stage, step: t.step }, t.id); }
@@ -328,7 +328,7 @@ export class Moves {
     }
     if (!why) return;
     log("engine", "close_pr_failed", { pr: task.pr, branch: task.branch, why }, task.id);
-    this.d.on.thread?.(task.id, `Dropped, but Ratchet ${why}`, task.stage);
+    this.d.on.thread?.(task.id, `Dropped, but Orbit ${why}`, task.stage);
   }
 
   private saved(task: Task) {
@@ -355,27 +355,27 @@ export class Moves {
   }
 
   private stageCard(task: Task, approval: Approval) {
-    this.card("stage", task, { stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] });
+    this.card("stage", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] });
   }
 
   private blockedCard(task: Task, again: boolean) {
-    this.card("blocked", task, { stage: task.stage, from: "Ratchet", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
+    this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
       summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
   }
 
   private reviewCard(task: Task, stage: Stage, title: string, summary: string) {
-    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Ratchet", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary,
+    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Orbit", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary,
       // At build it's the checks that stopped it.
       actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"] });
   }
 
   private heldCard(task: Task, text: string) {
     // At hands-off it waits in Needs you, with no signal while other work runs.
-    this.card("merge", task, { stage: "merge", from: "Ratchet", title: `${task.id} ${task.title} - PR held for you`,
+    this.card("merge", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - PR held for you`,
       summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"], ...(this.level() === "hands-off" ? { waits: true } : {}) });
   }
 
-  /** Ratchet, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
+  /** Orbit, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */
   private async syncRoadmap(task: Task) {
     try {
       const path = join(this.d.repo, (await loadSettings(this.d.repo)).roadmap);

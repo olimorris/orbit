@@ -49,7 +49,7 @@ export type AppProps = {
   onLifecycle?: (taskId: string, name: string) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
   agentFor?: (task: Task) => string | undefined;
-  /** Runs a command for !, in the repo root. Without it, Ratchet runs it in the current directory. */
+  /** Runs a command for !, in the repo root. Without it, Orbit runs it in the current directory. */
   onShell?: (command: string) => Promise<{ output: string; code: number }>;
   /** The orchestrator's adapter and model, like "claude (opus)", shown beside the tokens. */
   agent?: string;
@@ -57,7 +57,7 @@ export type AppProps = {
   onPick?: (pick: Pick) => void;
   /** enter in the /resume picker: the agent session ID of the conversation to switch to. The picker is closed already. */
   onResume?: (acp: string) => void;
-  /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
+  /** Copies selected text. Without it, Orbit copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
   onOpenUrl?: (url: string) => void;
@@ -67,7 +67,7 @@ export type AppProps = {
   prompts?: Prompts;
   /** The terminal's colours from before a reload, for when it's slow to say them again. */
   colours?: ColourStore;
-  /** The draft the last Ratchet left in the input, put back when this one starts. */
+  /** The draft the last Orbit left in the input, put back when this one starts. */
   draft?: Draft;
   /** Gets a reader for the draft now, once the input exists. */
   onDraftReader?: (read: () => Draft | undefined) => void;
@@ -75,14 +75,14 @@ export type AppProps = {
   onDraftChange?: () => void;
 };
 
-/** Ratchet's commands as / offers them: the model's, with /mcp ahead of keys. */
+/** Orbit's commands as / offers them: the model's, with /mcp ahead of keys. */
 const keys = BASE_COMMANDS.findIndex((c) => c.name === "keys");
 export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keys, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers, agent on|off" });
 
 type SlashMatch = SlashCommand & { agent?: boolean };
 
 /**
- * The commands a line starting with / could mean, Ratchet's first, then the agent's. While the line is one word, any
+ * The commands a line starting with / could mean, Orbit's first, then the agent's. While the line is one word, any
  * that start with it. With more words, only the agent command it names exactly. Anything else is a message.
  */
 export function slashMatches(text: string, commands: SlashCommand[] = []): SlashMatch[] {
@@ -117,7 +117,7 @@ const MarkdownStyle = createContext<Accessor<SyntaxStyle>>();
 
 /**
  * Markdown styles drawn from the theme, so headings, code and emphasis follow your terminal's colours. The style is
- * native and Ratchet owns it, so it's made again whenever the colours change (the palette arrives, or the terminal
+ * native and Orbit owns it, so it's made again whenever the colours change (the palette arrives, or the terminal
  * switches light or dark). The old one is destroyed once the markdown has moved to the new one, the last with the app.
  */
 function createMarkdownStyle() {
@@ -242,12 +242,12 @@ export function logoRows(word: string, font: "tiny" | "block"): Cell[][] {
 }
 
 /**
- * The logo when Ratchet opens: RATCHET in a diagonal gradient, like lolcat, through the terminal's own red, yellow,
+ * The logo when Orbit opens: ORBIT in a diagonal gradient, like lolcat, through the terminal's own red, yellow,
  * green, cyan, blue and magenta, with no shadow. A cell is about twice as tall as wide, so a row counts double.
  * It goes once the conversation starts.
  */
 function Welcome(props: { width: number }) {
-  const rows = () => logoRows("ratchet", props.width >= 66 ? "block" : "tiny");
+  const rows = () => logoRows("orbit", props.width >= 66 ? "block" : "tiny");
   const reach = () => Math.max(1, Math.max(...rows().map((r) => r.length)) + 2 * rows().length);
   return (
     <box flexDirection="column" alignItems="center" marginTop={2}>
@@ -262,7 +262,7 @@ function Welcome(props: { width: number }) {
           )}
         </For>
       </box>
-      <text fg={colour.dim} marginTop={1}>Plan with the orchestrator. Ratchet builds, reviews and opens the PRs.</text>
+      <text fg={colour.dim} marginTop={1}>Plan with the orchestrator. Orbit builds, reviews and opens the PRs.</text>
     </box>
   );
 }
@@ -281,7 +281,7 @@ export function ruleStatus(room: number, working: number, tokens: number, agent 
   return fits ?? parts(false, false, false);
 }
 
-/** Ratchet's and the orchestrator's background steps: tool calls, notices and records of your answers. */
+/** Orbit's and the orchestrator's background steps: tool calls, notices and records of your answers. */
 const background = (k: string) => k === "tool" || k === "fold" || k === "earlier" || k === "notice" || k === "record" || k === "shell";
 
 /**
@@ -331,10 +331,10 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
   return out;
 }
 
-/** Who says a chat item: you (your messages and ! commands), the orchestrator (its words and tool calls) or Ratchet (its notices, warnings and the records of your answers). */
-export type Speaker = "you" | "orchestrator" | "ratchet";
-const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "question" || kind === "tool" ? "orchestrator" : "ratchet");
-const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", ratchet: "RATCHET" };
+/** Who says a chat item: you (your messages and ! commands), the orchestrator (its words and tool calls) or Orbit (its notices, warnings and the records of your answers). */
+export type Speaker = "you" | "orchestrator" | "orbit";
+const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "question" || kind === "tool" ? "orchestrator" : "orbit");
+const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", orbit: "ORBIT" };
 const speakerColour = (who: Speaker) => (who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim);
 
 /** The chat as sections, one per turn: what one speaker said in a row sits under one heading. */
@@ -715,7 +715,7 @@ export function App(props: AppProps) {
     if (talking() && typed !== "!") prompts.add(typed);
     const { text: shown, images } = imagesIn(typed);
     const text = pastesIn(shown);
-    // /mcp is the one command of Ratchet's that takes arguments. Its line is never a message.
+    // /mcp is the one command of Orbit's that takes arguments. Its line is never a message.
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
     const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
@@ -844,7 +844,7 @@ export function App(props: AppProps) {
     onCleanup(() => renderer.off(CliRenderEvents.THEME_MODE, onMode));
   });
 
-  // Ratchet takes the mouse, so the terminal can't select. Drag to select and it copies when you let go.
+  // Orbit takes the mouse, so the terminal can't select. Drag to select and it copies when you let go.
   useSelectionHandler((sel) => {
     if (sel.isDragging) return;
     const text = sel.getSelectedText();
@@ -924,7 +924,7 @@ export function App(props: AppProps) {
   const picking = () => s.screen === "tasks" && !!s.picking && s.picking === openedTask()?.id && !!lifecycle()?.others.length;
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
 
-  // Ratchet owns shutdown: onQuit stops its agents and server, then closes the renderer.
+  // Orbit owns shutdown: onQuit stops its agents and server, then closes the renderer.
   const quit = () => { log("tui", "quit"); props.onQuit(); };
   // Ctrl+C twice within two seconds quits, so one stray press doesn't.
   const [armed, setArmed] = createSignal(false);

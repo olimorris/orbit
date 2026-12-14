@@ -29,7 +29,7 @@ export type Joined = RebaseRejoin & { merge: MergeFlow };
 
 /** What the merge stage asks of the engine: the task's moves outside the merge. */
 export type MergeWork = {
-  /** Ratchet's own send-back for a required check that still fails after its reruns. */
+  /** Orbit's own send-back for a required check that still fails after its reruns. */
   sendBack(task: Task, checks: string[], output: string): Promise<void>;
   /** The task can't go on without you. */
   block(task: Task, note: string): Promise<void>;
@@ -38,7 +38,7 @@ export type MergeWork = {
   createTask(input: { title: string; brief: string; owned: string[] }, mark: Partial<Task>): Promise<Task>;
   /** The task is done without a merge: its taskDone commands run and what it holds is freed. */
   done(task: Task): Promise<void>;
-  /** Ratchet merged the task's PR: the local base branch is updated or postMerge runs, then the task is freed. */
+  /** Orbit merged the task's PR: the local base branch is updated or postMerge runs, then the task is freed. */
   merged(task: Task, base: string, sha: string): Promise<void>;
 };
 
@@ -87,7 +87,7 @@ export class MergeStage {
   private bases = new Map<string, string>();
   /** Held tasks a check is about to rebase, so two checks can't take the same one. */
   private claimed = new Set<string>();
-  /** Ratchet's own merges being tidied up. They check the held PRs themselves. */
+  /** Orbit's own merges being tidied up. They check the held PRs themselves. */
   private tidying = 0;
   /** Main-fix tasks are found or created one at a time. */
   private fixing: Promise<unknown> = Promise.resolve();
@@ -100,7 +100,7 @@ export class MergeStage {
   }
 
   /**
-   * Every `every` ms, checks whether origin moved a held PR's base without a Ratchet merge, such as a PR you merged on
+   * Every `every` ms, checks whether origin moved a held PR's base without an Orbit merge, such as a PR you merged on
    * GitHub. Returns how to stop. allowed: false while nothing may start.
    */
   watch(every: number, allowed: () => boolean): () => void {
@@ -271,7 +271,7 @@ export class MergeStage {
     });
   }
 
-  /** Runs one way into the merge for a task. A reload's pause leaves it for the next Ratchet. Any other error blocks it. */
+  /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
   private async guard(task: Task, event: string, note: (message: string) => string, run: () => Promise<unknown>) {
     try { await run(); } catch (e) {
       if (this.d.reload.paused(e)) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
@@ -300,13 +300,13 @@ export class MergeStage {
 
   /**
    * Rebases a PR that conflicts with its base, runs the checks if the worker had to resolve anything, and updates the PR.
-   * Returns its new head, or undefined when Ratchet can't rebase this branch. Throws when the rebase or the checks fail.
+   * Returns its new head, or undefined when Orbit can't rebase this branch. Throws when the rebase or the checks fail.
    */
   private async unconflict(task: Task, base: string | undefined, joined?: Joined): Promise<string | undefined> {
     const { reload } = this.d;
-    // Without a worktree git would run in whatever folder Ratchet is in.
+    // Without a worktree git would run in whatever folder Orbit is in.
     if (!task.worktree || !task.base || !task.branch) return undefined;
-    // Left for the next Ratchet, which tries the merge again.
+    // Left for the next Orbit, which tries the merge again.
     if (!joined) reload.stopIfDraining();
     // A reload waits for this, as it does for a PR opening.
     const opened = reload.begin("opening", task.id);
@@ -356,17 +356,17 @@ export class MergeStage {
       // No force, so git rejects the push if someone else pushed since the check.
       const sent = await $`git push -u origin ${branch}`.cwd(wt).quiet().nothrow();
       log("git", "cmd", { cmd: `git push -u origin ${branch}`, cwd: wt, exit: sent.exitCode }, task.id);
-      if (sent.exitCode !== 0) throw new Error(`Ratchet couldn't push ${branch}: ${sent.stderr.toString().trim()}`);
+      if (sent.exitCode !== 0) throw new Error(`Orbit couldn't push ${branch}: ${sent.stderr.toString().trim()}`);
       return head;
     }
     // Someone else's commits may not be here yet. The empty refmap leaves origin/<branch>, which push's lease trusts, as it was.
     const fetched = await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     log("git", "cmd", { cmd: `git fetch --refmap= origin ${branch}`, cwd: wt, exit: fetched.exitCode }, task.id);
     if (await contains(head, pushed)) {
-      this.line(task, `${branch} on origin has commits the task's branch lacks, so Ratchet pushed nothing. The PR is used as it is on origin.`);
+      this.line(task, `${branch} on origin has commits the task's branch lacks, so Orbit pushed nothing. The PR is used as it is on origin.`);
       return undefined;
     }
-    throw new Error(`${branch} on origin has commits the task's branch lacks, and the task has commits origin lacks. Ratchet pushed nothing. Bring the two together by hand, then retry.`);
+    throw new Error(`${branch} on origin has commits the task's branch lacks, and the task has commits origin lacks. Orbit pushed nothing. Bring the two together by hand, then retry.`);
   }
 
   /** Whether a task's work is on the base branch: its PR merged, or its branch is gone from origin. */
@@ -379,7 +379,7 @@ export class MergeStage {
   }
 
   /**
-   * Runs the merge gate on the task's draft PR. Ratchet's code merges it when the gate allows. Otherwise the PR waits
+   * Runs the merge gate on the task's draft PR. Orbit's code merges it when the gate allows. Otherwise the PR waits
    * on you, with a message in the task's thread naming each rule that held it. `byUser` skips the gate: you said merge it.
    * A PR that conflicts with its base is rebased and tried once more.
    */
@@ -455,9 +455,9 @@ export class MergeStage {
   }
 
   private async merged(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean) {
-    const news = `${await this.outcome(task)} and Ratchet merged its PR: ${task.pr}${reviewed}`;
-    await this.d.moves.done(task, byUser ? "Merged by Ratchet, as you approved." : "Merged by Ratchet: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
-    // A reload waits for all of this, so it can't stop Ratchet part way through the update or the cleanup.
+    const news = `${await this.outcome(task)} and Orbit merged its PR: ${task.pr}${reviewed}`;
+    await this.d.moves.done(task, byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
+    // A reload waits for all of this, so it can't stop Orbit part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
       this.tidying++;
       try {
@@ -478,7 +478,7 @@ export class MergeStage {
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}) };
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
-    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Ratchet's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
+    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
     await this.d.moves.hold(task, { note: trim(why, 200), gate, text, news });
   }
 
@@ -549,8 +549,8 @@ export class MergeStage {
         + `${found.id}'s ${local ? "build" : "PR"} found it, and fails them for the same reason. Fix ${base} so ${checks.length > 1 ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
       const fix = await this.d.work.createTask({ title: `Fix the broken ${base}: ${names}`, brief, owned: [] }, { mainFix: true, priority: Date.now() });
       log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, found.id);
-      this.d.on.notice(`${found.id}'s ${what} fail on ${base} too. Ratchet created ${fix.id} to fix it, first in line.`, "bad");
-      if (!local) this.line(found, `${names} fail on ${base} as well, so ${base} is broken. Ratchet created ${fix.id} to fix it. This PR waits for it.`);
+      this.d.on.notice(`${found.id}'s ${what} fail on ${base} too. Orbit created ${fix.id} to fix it, first in line.`, "bad");
+      if (!local) this.line(found, `${names} fail on ${base} as well, so ${base} is broken. Orbit created ${fix.id} to fix it. This PR waits for it.`);
       return fix;
     }).catch((e) => { logError("engine", "fix_main", e, found.id); return undefined; });
     this.fixing = next;
@@ -598,12 +598,12 @@ export class MergeStage {
           this.toGate(task.id);
           await moves.update(task, { status: "working" });
         } finally { this.claimed.delete(task.id); }
-        this.d.on.answered?.(task.id, `Ratchet is rebasing the PR after ${after}.`, "ratchet");
+        this.d.on.answered?.(task.id, `Orbit is rebasing the PR after ${after}.`, "orbit");
         const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
         if (!r) continue;
         if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
         const why = merged ? `${merged.id}'s merge made this PR conflict with its base.` : `origin/${on} moved to ${tip}, so this PR conflicted with its base.`;
-        this.line(task, `${why} Ratchet rebased it and pushed it.`);
+        this.line(task, `${why} Orbit rebased it and pushed it.`);
         await moves.update(task, { gate: undefined });
         await this.gate(task, "", task.approved, r.head, true);
       } catch (e) {

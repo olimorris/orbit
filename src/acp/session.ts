@@ -19,7 +19,7 @@ export type AgentEvent =
   /** The agent's own report of what it's doing: working, finished, or waiting on a permission or an answer. */
   | { kind: "state"; state: "running" | "idle" | "requires_action" }
   | { kind: "error"; message: string }
-  /** Ratchet refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
+  /** Orbit refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
   | { kind: "denied"; title: string }
   /** The slash commands the agent offers now. Each one replaces the list before it. */
   | { kind: "commands"; commands: AgentCommand[] };
@@ -29,7 +29,7 @@ export type AgentCommand = { name: string; desc: string };
 
 export type { AgentKind };
 
-/** Whether this agent can keep its own MCP servers in a session Ratchet starts. */
+/** Whether this agent can keep its own MCP servers in a session Orbit starts. */
 export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
@@ -78,7 +78,7 @@ export type SessionOptions = {
   /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
   instructions?: string;
   /**
-   * Start with only the user's rules and skills, and Ratchet's own MCP servers (ADR 0017). Claude leaves out the user's
+   * Start with only the user's rules and skills, and Orbit's own MCP servers (ADR 0017). Claude leaves out the user's
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
    */
   lean?: boolean;
@@ -89,7 +89,7 @@ export type SessionOptions = {
   agentMcp?: boolean;
   /** MCP servers the agent can call. */
   mcp?: McpServer[];
-  /** Run without the terminal's identity, so the agent can't act on the tab Ratchet runs in. Workers and reviewers are headless. */
+  /** Run without the terminal's identity, so the agent can't act on the tab Orbit runs in. Workers and reviewers are headless. */
   headless?: boolean;
   /** Extra environment for the agent process. */
   env?: Record<string, string>;
@@ -103,7 +103,7 @@ export type SessionOptions = {
   command?: string[];
   /** How long starting the agent (initialize, session/new, config options) may take. Defaults to 2 minutes. Tests use a short one. */
   startTimeoutMs?: number;
-  /** How long a turn may go with no update from the agent before Ratchet stops it. Defaults to 30 minutes. Tests use a short one. */
+  /** How long a turn may go with no update from the agent before Orbit stops it. Defaults to 30 minutes. Tests use a short one. */
   stallMs?: number;
   onEvent: (e: AgentEvent) => void;
 };
@@ -112,7 +112,7 @@ export type SessionOptions = {
 export type Image = { data: string; mimeType: string };
 
 export type AgentSession = {
-  /** The agent's own ID for the session. Ratchet saves it so a restart can resume the session. */
+  /** The agent's own ID for the session. Orbit saves it so a restart can resume the session. */
   sessionId?: string;
   /** The session is an earlier one, resumed with session/resume: it still has its context. */
   resumed?: boolean;
@@ -145,11 +145,11 @@ export function headlessEnv(env: Record<string, string | undefined> = process.en
   return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(REX_|TMUX|ZELLIJ|KITTY_WINDOW_ID|WEZTERM_PANE|ITERM_SESSION_ID|TERM_SESSION_ID)/.test(k)));
 }
 
-/** Every agent process Ratchet started, so quitting stops them all, even one still starting up. */
+/** Every agent process Orbit started, so quitting stops them all, even one still starting up. */
 const running = new Set<ReturnType<typeof Bun.spawn>>();
 export function killAgents() { for (const p of running) p.kill(); running.clear(); }
 process.on("exit", killAgents);
-// Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Ratchet.
+// Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Orbit.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => { killAgents(); process.exit(0); });
 
 /** How long starting an agent may take, and how long a turn may go quiet. */
@@ -211,11 +211,11 @@ type PermissionParams = {
   options: { kind: string; optionId: string }[];
 };
 
-/** A call to one of Ratchet's own MCP tools (hand-in, report_blocked, report_progress, knowledge). Agents name them differently, such as mcp__ratchet__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
-// The whole title must be the tool's name, so a shell command that merely mentions one ("echo ratchet: submit_spec") never passes.
-const ratchetTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__ratchet__|ratchet\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|recreate_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
+/** A call to one of Orbit's own MCP tools (hand-in, report_blocked, report_progress, knowledge). Agents name them differently, such as mcp__orbit__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
+// The whole title must be the tool's name, so a shell command that merely mentions one ("echo orbit: submit_spec") never passes.
+const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|recreate_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
 
-/** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Ratchet's own tools. */
+/** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Orbit's own tools. */
 export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
   const subject = params.subject;
   // A command subject is a command being run. A tool call carries the command in its raw input, when it has one.
@@ -223,7 +223,7 @@ export function decidePermission(params: PermissionParams, readOnly?: boolean, g
   const kind = subject?.type === "command" ? "execute" : (subject?.toolCall?.kind ?? "");
   // The command guard also holds here, for an agent that asks before it runs a command: no session merges, pushes or pulls.
   const forbidden = guard && typeof command === "string" ? forbiddenCommand(command, guard.role, guard.cwd) : undefined;
-  if (forbidden || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (ratchetTool(params.title) || ratchetTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
+  if (forbidden || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (orbitTool(params.title) || orbitTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
     // Codex offers two rejections: "decline" carries on without the call, "cancel" ends the whole turn. Prefer one that carries on.
     const rejects = params.options.filter((o) => o.kind === "reject_once" || o.kind === "reject_always");
     const deny = rejects.find((o) => !/cancel|abort/i.test(o.optionId)) ?? rejects[0];
@@ -289,7 +289,7 @@ const chooseModel = (session: acp.ActiveSession, model: string) => choose(sessio
 
 /** Sets a sandbox agent's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
 const chooseMode = (session: acp.ActiveSession, mode: string) =>
-  choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Ratchet can't make it "${mode}" and won't start it without that.`);
+  choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Orbit can't make it "${mode}" and won't start it without that.`);
 
 /** The effort option's ID differs by agent, so it comes from the registry. */
 const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: string) =>
@@ -298,12 +298,12 @@ const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: strin
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
   if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
-  if (!isAgent(kind)) throw new Error(`Ratchet doesn't run the agent "${kind}".`);
+  if (!isAgent(kind)) throw new Error(`Orbit doesn't run the agent "${kind}".`);
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
-  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Ratchet won't start it.`);
+  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
   // Turns over ACP v1 aren't built: only the handshake and probe are (probeAgent). Fails closed rather than speaking v2 to a v1 agent.
-  if (agent.protocol === 1) throw new Error(`${agent.label} speaks ACP v1, and Ratchet can only probe it so far, so Ratchet won't start a session on it.`);
+  if (agent.protocol === 1) throw new Error(`${agent.label} speaks ACP v1, and Orbit can only probe it so far, so Orbit won't start a session on it.`);
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
@@ -315,7 +315,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
-  const conn = acp.client({ name: "ratchet" })
+  const conn = acp.client({ name: "orbit" })
     .onRequest("session/request_permission", async ({ params }) => {
       const p = params as PermissionParams;
       const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
@@ -341,7 +341,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let resumeFailed: string | undefined;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const starting = async () => {
-    const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+    const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "orbit", version: pkg.version }, capabilities: {} });
     images = !!init.capabilities?.session?.prompt?.image;
     // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
     const mcpCaps = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
@@ -467,7 +467,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const quiet = Date.now() - lastUpdate;
       if (quiet < stallMs) { clock = setTimeout(check, stallMs - quiet); return; }
       note("stall", { quietMs: quiet });
-      mine.fail(new Error(`The agent sent nothing for ${span(stallMs)}, so Ratchet stopped the turn.`));
+      mine.fail(new Error(`The agent sent nothing for ${span(stallMs)}, so Orbit stopped the turn.`));
       void ctx.notify("session/cancel", { sessionId: session.sessionId }).catch(() => {});
       api.close();
     };
@@ -518,7 +518,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     }
   })().catch((e) => logError("acp", "session_updates", e, opts.task));
 
-  // The connection ended (the agent exited, or Ratchet closed it): a turn still waiting will never end.
+  // The connection ended (the agent exited, or Orbit closed it): a turn still waiting will never end.
   void conn.closed.then(async () => { closed = true; const tail = await stderr.settled(); turn?.fail(new Error(withStderr("The agent's connection closed.", tail))); });
 
   const readOptions = () => (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
@@ -599,7 +599,7 @@ export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: 
  * mcpCapabilities), then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1.
  */
 async function probeV1(conn: ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd: string): Promise<Probed> {
-  const init = await conn.agent.request("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: { name: "ratchet", version: pkg.version }, clientCapabilities: {} } as never) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
+  const init = await conn.agent.request("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: { name: "orbit", version: pkg.version }, clientCapabilities: {} } as never) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
   const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
   const options = ((session.newSessionResponse.configOptions ?? []) as { type?: string; id?: string; currentValue?: string; options?: unknown }[])
     .filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
@@ -609,8 +609,8 @@ async function probeV1(conn: ReturnType<ReturnType<typeof acp1.client>["connect"
 }
 
 /**
- * Starts an agent just far enough to read the config options it offers, then stops it. `ratchet doctor` uses it to
- * check an agent has what Ratchet needs (a mode option, the models and efforts a workflow names). Rejects when the
+ * Starts an agent just far enough to read the config options it offers, then stops it. `orbit doctor` uses it to
+ * check an agent has what Orbit needs (a mode option, the models and efforts a workflow names). Rejects when the
  * agent can't start, such as when it isn't logged in.
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<Probed> {
@@ -621,14 +621,14 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const v1 = spec(kind).protocol === 1;
   const conn = v1
-    ? (acp1.client({ name: "ratchet" }).connect(acp1.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>)) as unknown as ReturnType<ReturnType<typeof acp.client>["connect"]>)
-    : acp.client({ name: "ratchet" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
+    ? (acp1.client({ name: "orbit" }).connect(acp1.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>)) as unknown as ReturnType<ReturnType<typeof acp.client>["connect"]>)
+    : acp.client({ name: "orbit" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       (async () => {
         if (v1) return probeV1(conn as unknown as ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd);
-        const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "ratchet", version: pkg.version }, capabilities: {} });
+        const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "orbit", version: pkg.version }, capabilities: {} });
         const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));

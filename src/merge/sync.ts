@@ -5,11 +5,11 @@ import { log } from "../log.ts";
 import * as git from "../tasks/git.ts";
 
 export type SkipReason = "no remote" | "other branch" | "diverged" | "fetch failed" | "merge failed";
-/** A stash left behind because your changes conflicted when Ratchet put them back. */
+/** A stash left behind because your changes conflicted when Orbit put them back. */
 export type Kept = { ref: string; message: string };
 export type Synced = ({ moved: true; files: string[]; renames: git.Rename[] } | { moved: false; skipped?: SkipReason }) & { kept?: Kept };
 
-/** The src/ folder of the Ratchet that's running. */
+/** The src/ folder of the Orbit that's running. */
 export const SOURCE = join(import.meta.dir, "..");
 
 /**
@@ -40,7 +40,7 @@ export async function syncBase(repo: string, base: string, task?: string): Promi
   if ((await git.revParse(repo, "HEAD")) === (await git.revParse(repo, `refs/remotes/origin/${base}`))) return { moved: false };
   if (await git.midOperation(repo)) return skip("merge failed", "a merge, cherry-pick or revert is in progress");
 
-  const message = `ratchet: your changes, set aside to update ${base} (${[task, Date.now()].filter(Boolean).join(" ")})`;
+  const message = `orbit: your changes, set aside to update ${base} (${[task, Date.now()].filter(Boolean).join(" ")})`;
   const stash = await git.stashTracked(repo, message);
   if (stash.error) return skip("merge failed", stash.error);
   if (!stash.sha) return forward();
@@ -55,7 +55,7 @@ export async function syncBase(repo: string, base: string, task?: string): Promi
   return kept ? { ...synced, kept: { ref: kept, message } } : synced;
 }
 
-/** Whether any of these files, named from the repo's top folder, is under the running Ratchet's src/. */
+/** Whether any of these files, named from the repo's top folder, is under the running Orbit's src/. */
 export async function changedSource(repo: string, files: string[], source = SOURCE): Promise<boolean> {
   const top = (await $`git rev-parse --show-toplevel`.cwd(repo).quiet().text()).trim();
   const dir = relative(realpathSync(top), realpathSync(source)).split(sep).join("/");

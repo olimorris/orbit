@@ -24,7 +24,7 @@ type Input = {
   repo: string;
   /** Whether a role uses the agent. An agent nobody uses only warns about a missing login or adapter. */
   used: boolean;
-  /** Ratchet's own folder, where package.json pins the adapters and node_modules holds them. */
+  /** Orbit's own folder, where package.json pins the adapters and node_modules holds them. */
   root?: string;
 };
 
@@ -41,16 +41,16 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
   },
   async codex() {
     const ok = !!(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) || (await Bun.file(join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json")).exists());
-    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `codex login` or set CODEX_API_KEY. Ratchet never signs in for you." };
+    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `codex login` or set CODEX_API_KEY. Orbit never signs in for you." };
   },
   async gemini() {
     const ok = !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI) || existsSync(join(homedir(), ".gemini/oauth_creds.json"));
-    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Ratchet never signs in for you." };
+    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Orbit never signs in for you." };
   },
 };
 
 /**
- * What Ratchet needs of one agent, in one place: it's logged in, its adapter is installed at the pinned version, and,
+ * What Orbit needs of one agent, in one place: it's logged in, its adapter is installed at the pinned version, and,
  * per role and given what a probe found, it offers its guard's needs, the model and the effort. Doctor calls it for each agent in use.
  */
 export async function checkAgent(kind: AgentKind, input: Input): Promise<Capability> {
@@ -63,13 +63,13 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const installed = Bun.file(join(root, "node_modules", a.package, "package.json"));
     const name = a.package.split("/").pop()!;
     const label = `${a.label} adapter`;
-    if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Ratchet's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Ratchet's folder.` });
-    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't installed`, fix: "Run `bun install` in Ratchet's folder." });
+    if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
+    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't installed`, fix: "Run `bun install` in Orbit's folder." });
     else {
       const version = (await installed.json()).version;
       lines.push(version === pin
         ? { ok: true, label, detail: `${name} ${version} (pinned ${pin})` }
-        : { ok: missing, label, detail: `${name} ${version} is installed, but Ratchet pins ${pin}`, fix: "Run `bun install` in Ratchet's folder." });
+        : { ok: missing, label, detail: `${name} ${version} is installed, but Orbit pins ${pin}`, fix: "Run `bun install` in Orbit's folder." });
     }
   } else {
     // No package: the command comes from PATH, and has no pin to check against.
@@ -86,15 +86,15 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const values = (id: string) => offered?.find((o) => o.id === id)?.values;
     const problems: string[] = [];
     let kept: string, unguarded: string | undefined;
-    if (a.guard === "hook") kept = "Ratchet's hook";
+    if (a.guard === "hook") kept = "Orbit's hook";
     else if (a.guard === "sandbox") {
       kept = `sandbox mode ${needs.access}`;
       const modes = values("mode");
-      if (!modes) problems.push("It offers no mode option, so Ratchet can't make it read-only or keep it in its worktree, and refuses to start it.");
+      if (!modes) problems.push("It offers no mode option, so Orbit can't make it read-only or keep it in its worktree, and refuses to start it.");
       else if (!modes.includes(needs.access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${needs.access}.`);
     } else {
       kept = "nothing";
-      unguarded = `${a.label} can run no role yet: no guard for it has been verified live, so Ratchet can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
+      unguarded = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
       problems.push(unguarded);
     }
     const models = values("model");

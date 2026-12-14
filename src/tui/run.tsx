@@ -34,7 +34,7 @@ export function restarter(d: {
   return async (cancel: boolean) => {
     if (d.demo) return d.notice("The demo can't restart.");
     if (cancel) return void d.rt.cancelRestart();
-    if (d.isReloading()) return d.notice("Ratchet is reloading, so it won't restart.");
+    if (d.isReloading()) return d.notice("Orbit is reloading, so it won't restart.");
     log("tui", "restart");
     const asked = d.rt.restart();
     if ("already" in asked) return;
@@ -58,10 +58,10 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   // A task saved with no stage list of its own is drawn with the repo's.
   if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle), () => {});
 
-  // Ratchet owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
+  // Orbit owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
   const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });
   const clipboard = createClipboard({ host: createHostClipboard(), terminal: createRendererClipboardAdapter(renderer) });
-  // Tell the terminal what Ratchet is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
+  // Tell the terminal what Orbit is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
   const report = statusReporter((s) => { log("tui", "program_status", { ...s }); renderer.setProgramStatus(s); });
   createRoot(() => createEffect(() => report(programStatus({
     busy: model.state.busy, working: model.state.tasks.filter(beingWorked).length, waiting: model.waiting().filter((m) => !m.waits).length, waits: model.waiting().filter((m) => m.waits).length, plan: !!model.state.plan,
@@ -77,15 +77,15 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     renderer.destroy();
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
-    // The supervisor starts a new Ratchet on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
+    // The supervisor starts a new Orbit on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
     process.exit(code);
   };
   let readDraft: (() => Draft | undefined) | undefined;
   const gate = reloadGate({ hasText: () => !!readDraft?.(), notice: (t) => model.notice(t), start: () => void reload() });
-  /** /reload: start again on the code on disk. Agents keep working, and the new Ratchet picks up their turns. */
+  /** /reload: start again on the code on disk. Agents keep working, and the new Orbit picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
-    if (rt.restarting) return model.notice("Ratchet is waiting to restart, so it won't reload. Run /restart cancel to stop waiting.");
+    if (rt.restarting) return model.notice("Orbit is waiting to restart, so it won't reload. Run /restart cancel to stop waiting.");
     reloading = true;
     log("tui", "reload");
     saveDraft(opts.cwd, readDraft?.());
@@ -93,7 +93,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     await rt.reload();
     await quit(RELOAD_EXIT);
   };
-  /** /restart: start Ratchet again in full, once running turns have ended. /restart cancel stops the wait. */
+  /** /restart: start Orbit again in full, once running turns have ended. /restart cancel stops the wait. */
   const restart = restarter({
     demo: opts.demo, rt, notice: (t) => model.notice(t), isReloading: () => reloading,
     // Taken once the wait ends, so what you typed while it waited is kept.
@@ -112,7 +112,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "restart") return restart(args === "cancel");
     if (name === "quit") return quit();
     if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));
-    if (name === "summary") return model.shell("ratchet summary", await summary(opts.cwd).catch((e) => String(e)), 0);
+    if (name === "summary") return model.shell("orbit summary", await summary(opts.cwd).catch((e) => String(e)), 0);
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => void quit());
   rt.onReload(() => gate.request());
@@ -131,7 +131,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       // The demo writes nothing, so its prompts last only while it runs.
       prompts={opts.demo ? undefined : filePrompts(opts.cwd)}
       colours={opts.demo ? undefined : fileColours(opts.cwd, rt.reloaded)}
-      // The host clipboard when Ratchet runs on your machine, the terminal's (OSC 52) over SSH.
+      // The host clipboard when Orbit runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}
       onShell={(command) => runShell(command, opts.cwd)}
       onDecide={(id, choice) => void rt.userDecide(id, choice)}
@@ -150,7 +150,7 @@ let autonomySeen: { at: number; level: ReturnType<typeof autonomyOf> } | undefin
 function autonomyNow(cwd: string) {
   if (autonomySeen && Date.now() - autonomySeen.at < 1000) return autonomySeen.level;
   const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-  const level = autonomyOf(read(join(cwd, ".ratchet/config.json")), read(join(homedir(), ".config/ratchet/config.json")));
+  const level = autonomyOf(read(join(cwd, ".orbit/config.json")), read(join(homedir(), ".config/orbit/config.json")));
   autonomySeen = { at: Date.now(), level };
   return level;
 }

@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/ratchet-logo.svg">
-    <img src="docs/logo/ratchet-logo-light.svg" alt="Ratchet" width="560">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/orbit-logo.svg">
+    <img src="docs/logo/orbit-logo-light.svg" alt="Orbit" width="560">
   </picture>
 </h1>
 
@@ -20,7 +20,7 @@
 
 Hand a coding agent a long job and it decides for itself when it's done. You find out how it went when you read the diff.
 
-Ratchet lets you build software fast by recruiting agents over the [Agent Client Protocol](https://agentclientprotocol.com). One agent writes the code. Another reviews it. Code decides whether it merges.
+Orbit lets you build software fast by recruiting agents over the [Agent Client Protocol](https://agentclientprotocol.com). One agent writes the code. Another reviews it. Code decides whether it merges.
 
 That's a factory, and you're its owner. The orchestrator is your floor manager. It knows every task, reports back and brings you only what needs you. Owners differ, so autonomy is a sliding scale. Every factory also shapes its lifecycle to its own way of working.
 
@@ -38,13 +38,13 @@ Each task runs through a lifecycle, `spec -> build -> review -> merge` by defaul
 
 On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). Otherwise, or once you write in the task's thread, the spec comes to you to approve.
 
-No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Ratchet's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
+No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 
 ## Red-green proof
 
-A worker's tests can pass without testing anything. Red-green proof makes code check that they do. After a build's checks pass, Ratchet takes each test file the task added or changed and runs it 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol. It then runs the file 3 times on the task's branch, and each run must pass. A test that passes on the base, a mixed result on either side (a flake), or a "red" that is really a syntax error, a file that collected no test or a timeout fails the proof. Output Ratchet can't read counts as broken, so it fails closed. A failed proof gets the worker a fix round with the reason, like a failed check, and the proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, and the result is saved in the task's folder as `proof.json`.
+A worker's tests can pass without testing anything. Red-green proof makes code check that they do. After a build's checks pass, Orbit takes each test file the task added or changed and runs it 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol. It then runs the file 3 times on the task's branch, and each run must pass. A test that passes on the base, a mixed result on either side (a flake), or a "red" that is really a syntax error, a file that collected no test or a timeout fails the proof. Output Orbit can't read counts as broken, so it fails closed. A failed proof gets the worker a fix round with the reason, like a failed check, and the proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, and the result is saved in the task's folder as `proof.json`.
 
-It's off until you add a `proof:` block to `.ratchet/workflow.yaml`, because Ratchet needs your test command and which files are tests:
+It's off until you add a `proof:` block to `.orbit/workflow.yaml`, because Orbit needs your test command and which files are tests:
 
 ```yaml
 proof:
@@ -53,32 +53,32 @@ proof:
   exempt: [docs]                   # commit types that skip the proof. Default: none
 ```
 
-The defaults read `bun test` output. A command that prints something else counts as broken unless it passes. A task whose commit type (the `type` in its commit message) is in `exempt` skips the proof and is recorded as exempt. No type is exempt unless you list it, `docs` included. A task with no new or changed tests, and a type that isn't exempt, fails the proof. With the proof on, the merge gate holds a PR whose latest proof isn't a pass or an exemption, or whose proved commit isn't the PR's head, so a rebase that moves the head holds the PR for you until the task is retried. A `proof:` block that doesn't parse stops Ratchet launching, and `ratchet doctor` says why. `ratchet config` shows the proof settings, or that it's off.
+The defaults read `bun test` output. A command that prints something else counts as broken unless it passes. A task whose commit type (the `type` in its commit message) is in `exempt` skips the proof and is recorded as exempt. No type is exempt unless you list it, `docs` included. A task with no new or changed tests, and a type that isn't exempt, fails the proof. With the proof on, the merge gate holds a PR whose latest proof isn't a pass or an exemption, or whose proved commit isn't the PR's head, so a rebase that moves the head holds the PR for you until the task is retried. A `proof:` block that doesn't parse stops Orbit launching, and `orbit doctor` says why. `orbit config` shows the proof settings, or that it's off.
 
 ## Choose your autonomy
 
-One setting, `autonomy`, says how involved you are. It goes in `.ratchet/config.json`, and your personal `~/.config/ratchet/config.json` overrides it. Unset, it's `balanced`. A value that isn't one of the three stops Ratchet launching, and `ratchet doctor` says which file holds it. The level only fills the switches you left unset: a switch you write in `workflow.yaml` or `config.json` wins, key by key. A list you write replaces the level's list. `ratchet config --verbose` shows the level and each switch it sets, with where each value came from. The full table of switches is in [Autonomy](docs/guide/configuration.md#autonomy). [ADR 0024](docs/adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the reasons.
+One setting, `autonomy`, says how involved you are. It goes in `.orbit/config.json`, and your personal `~/.config/orbit/config.json` overrides it. Unset, it's `balanced`. A value that isn't one of the three stops Orbit launching, and `orbit doctor` says which file holds it. The level only fills the switches you left unset: a switch you write in `workflow.yaml` or `config.json` wins, key by key. A list you write replaces the level's list. `orbit config --verbose` shows the level and each switch it sets, with where each value came from. The full table of switches is in [Autonomy](docs/guide/configuration.md#autonomy). [ADR 0024](docs/adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the reasons.
 
 | Level | What it does for you |
 | --- | --- |
 | `hands-on` | You approve each spec, report and build. The orchestrator asks you about issues found along the way. You can message a worker while it builds |
-| `balanced` (default) | You approve each spec and merge every PR. Issues found along the way go to the roadmap. This is how Ratchet behaves today |
+| `balanced` (default) | You approve each spec and merge every PR. Issues found along the way go to the roadmap. This is how Orbit behaves today |
 | `hands-off` | The orchestrator approves routine specs and answers routine task questions, and records what it decided. Low-risk PRs that pass the merge policy merge by themselves. Found issues become tasks |
 
 At every level, merging stays with code. The orchestrator never merges a held PR.
 
-**Delegated decisions.** At `hands-off`, `advance` on the spec is `delegate`. You can write `advance: delegate` at any level. A **delegated decision** is one the orchestrator makes through a tool where Ratchet would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `ratchet summary`. Ratchet writes it from the tool call, never from the orchestrator's words. The orchestrator can't approve a spec once you've written in its thread, or when an owned path is protected by the merge policy. If its turn ends without a call, the spec comes to you.
+**Delegated decisions.** At `hands-off`, `advance` on the spec is `delegate`. You can write `advance: delegate` at any level. A **delegated decision** is one the orchestrator makes through a tool where Orbit would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `orbit summary`. Orbit writes it from the tool call, never from the orchestrator's words. The orchestrator can't approve a spec once you've written in its thread, or when an owned path is protected by the merge policy. If its turn ends without a call, the spec comes to you.
 
-**Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `ratchet reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Ratchet's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
+**Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `orbit reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Orbit's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
 
 ### What interrupts you
 
-When something needs you, Ratchet puts it in Needs you, tells your terminal that Ratchet is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `ratchet wait` return. At `hands-on` and `balanced` every card does that.
+When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `orbit wait` return. At `hands-on` and `balanced` every card does that.
 
 At `hands-off` two things change:
 
 - **A stopped task goes to the orchestrator first.** A blocked task, reviewers who still want changes and checks that still fail don't become a card at once. The orchestrator is told it decides this one for you, if it's routine: it has a move that answers it, the answer stays inside the approved spec and brief, and you can undo it before merge. If it isn't routine, it asks you. If its turn ends and the task is still stopped where it was, the card comes to you then. While the orchestrator has the task, it's not in Needs you.
-- **A held PR waits.** It's in Needs you at once, but sends no signal while other work runs. Once nothing is left running (no task being worked and the orchestrator idle), Ratchet signals once for everything that waits, and `ratchet wait` returns.
+- **A held PR waits.** It's in Needs you at once, but sends no signal while other work runs. Once nothing is left running (no task being worked and the orchestrator idle), Orbit signals once for everything that waits, and `orbit wait` returns.
 
 These come to you at once at every level: a block no move can clear (a spent task budget, a usage limit, an outside error past its retries, a failed `worktreeSetup`, no send-backs left), the orchestrator's question, a plan question, a stage you approve, a spec that reaches you, and a spent run budget, a halt or a broken config. Hooks run as they do at any level.
 
@@ -91,53 +91,59 @@ Today you can get part of the way with these switches:
 
 ## Install
 
-Ratchet isn't on npm yet. You need [Bun](https://bun.sh), git and the GitHub CLI (`gh`).
+Orbit isn't on npm yet. You need [Bun](https://bun.sh), git and the GitHub CLI (`gh`).
 
 ```sh
-git clone https://github.com/olimorris/ratchet.git
-cd ratchet
+git clone https://github.com/olimorris/orbit.git
+cd orbit
 bun install
-ln -s "$PWD/bin/ratchet" ~/.local/bin/ratchet
+ln -s "$PWD/bin/orbit" ~/.local/bin/orbit
 ```
 
-Each repo needs a remote named `origin` that's on GitHub. Without it, Ratchet refuses to start tasks. Check your setup from inside a repo:
+Each repo needs a remote named `origin` that's on GitHub. Without it, Orbit refuses to start tasks. Check your setup from inside a repo:
 
 ```sh
-ratchet doctor
+orbit doctor
 ```
 
-Doctor prints one line when all is well, such as `✓ 14 checks passed`. Otherwise it prints only the warnings and failures, each with its fix. `ratchet doctor --all` lists every check.
+Doctor prints one line when all is well, such as `✓ 14 checks passed`. Otherwise it prints only the warnings and failures, each with its fix. `orbit doctor --all` lists every check.
 
-Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Ratchet's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
+Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Orbit's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
 
 A start that takes more than 2 minutes fails. A turn where the agent sends nothing for 30 minutes is stopped, and the task blocks with that reason. A turn that ends with `refusal`, `max_tokens` or `max_turn_requests` fails and names the reason. When an agent crashes, the error carries the end of its stderr, and `log.jsonl` has it too.
 
-To see the settings Ratchet will use, run `ratchet config`. It draws the lifecycle as boxes joined by arrows, one diagram per named lifecycle with the default marked. Each box says who runs the stage, what passes it and who moves it on (`auto`, `you approve` or `orchestrator decides`), and an arrow runs from each review back to the build it sends the task to. A few plain lines say what that means: who approves specs, how many checks (a build stage counts the `done.checks` too), reviewers and review rounds, and when a PR merges by itself or waits for you. Code writes them from the resolved config, with no model call. `ratchet config --verbose` adds each role's agent, model and effort, your autonomy level and the switches it sets, the lifecycles, the merge policy and more, each value with where it came from: the default, the autonomy level, the repo's file or your personal `config.json`.
+To see the settings Orbit will use, run `orbit config`. It draws the lifecycle as boxes joined by arrows, one diagram per named lifecycle with the default marked. Each box says who runs the stage, what passes it and who moves it on (`auto`, `you approve` or `orchestrator decides`), and an arrow runs from each review back to the build it sends the task to. A few plain lines say what that means: who approves specs, how many checks (a build stage counts the `done.checks` too), reviewers and review rounds, and when a PR merges by itself or waits for you. Code writes them from the resolved config, with no model call. `orbit config --verbose` adds each role's agent, model and effort, your autonomy level and the switches it sets, the lifecycles, the merge policy and more, each value with where it came from: the default, the autonomy level, the repo's file or your personal `config.json`.
 
-Ratchet never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Ratchet runs Claude Code and Codex. Gemini CLI is in the registry and speaks ACP v1, but no guard for it has been verified live (it needs a login to check), so it can run no role yet: `ratchet doctor` fails any role that names it and Ratchet won't start it (docs/findings.md). `ratchet doctor` also fails when an installed adapter isn't the version Ratchet pins.
+Orbit never signs you in. It uses the login each agent already has: `claude setup-token` or an API key for Claude Code, and Codex's own login. Orbit runs Claude Code and Codex. Gemini CLI is in the registry and speaks ACP v1, but no guard for it has been verified live (it needs a login to check), so it can run no role yet: `orbit doctor` fails any role that names it and Orbit won't start it (docs/findings.md). `orbit doctor` also fails when an installed adapter isn't the version Orbit pins.
 
 ## Quick start
 
 In the repo you want to work on:
 
 ```sh
-ratchet init      # write .ratchet/workflow.yaml (a copy of ~/.config/ratchet/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .ratchet/config.json. It sets no advance, so your autonomy level decides
-ratchet           # open the TUI
+orbit init      # write .orbit/workflow.yaml (a copy of ~/.config/orbit/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .orbit/config.json. It sets no advance, so your autonomy level decides
+orbit           # open the TUI
 ```
 
 1. Plan with the orchestrator.
 2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
-3. Walk away. Ratchet builds and reviews each approved task, then opens a PR. A task that changes the TUI hands in screenshots: the thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images in a `## Screenshots` section.
+3. Walk away. Orbit builds and reviews each approved task, then opens a PR. A task that changes the TUI hands in screenshots: the thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images in a `## Screenshots` section.
 4. Answer what's under "Needs you". Press `tab` twice, or `l`, for the Orbit tab: the whole run as rings, one per stage of the lifecycle, with each task on its ring and empty rings dimmer. Queued tasks are listed on the right, under a `Queued` heading, in the order they will start. It fills the window, and what you type there goes to the orchestrator. `h`, `j`, `k` and `l` move to the nearest task left, down, up and right on screen, and `l` from the rings reaches the Queued list, where `j` and `k` step through the queue. `tab` and `esc` leave it.
-5. Run `ratchet summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.
+5. Run `orbit summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.
 
 Paste an image into the chat or a thread's input and it shows as `[Image N]`. N counts every image pasted this session, so it tells you roughly how much context you're sending. It carries on after `/reload` and starts again at 1 with `/new`.
 
 `/new` empties the chat and starts a fresh orchestrator conversation. The chat you leave is kept. `/resume` opens a window of this repo's past orchestrator conversations, newest first, each with when it was last used and your first message. ↑/↓ move, enter switches to the one you're on (its chat comes back and the orchestrator picks up its context), and esc closes. The conversation you're in isn't listed. `/new` and `/resume` are refused while the orchestrator is busy. Tasks aren't affected. A restart resumes the conversation you used last.
 
-`/model` and `/agents` open one picker for the orchestrator's agent, model and effort, with two views. The agents view (`/agents`) has a numbered row per agent, each with a short description: "checking…" while its list is read, or the reason (not logged in, can't run) when it can't be opened. The models view (`/model`) opens on the running agent's models, with the cursor on the running one: numbered rows of name and description, a ✓ after the one that runs now, the agent's first five models, and a "More models" row that unfolds the rest in place. `↑`/`↓` move and `1`-`9` jump to a row. `→` or `enter` on an agent opens its models and `←` goes back to the agents. `tab` cycles the effort shown under the list, `enter` on a model applies it and `esc` closes the picker with no change. The panel never runs off the screen: its list scrolls inside it, and the heading, effort line and keys stay in view. Changing only the model or effort on the running agent sets it on the live session, so the chat and its context stay. Changing the agent, or an agent that can't switch in its session, starts a fresh conversation, like `/new`. The pick lasts for this run of Ratchet: it survives `/reload` and `/new`, writes no config, and `/restart` or quitting goes back to your config. Like `/new`, it's refused while the orchestrator is busy or Ratchet is reloading. Both are Ratchet's own commands, so they take the place of an agent's own `/model` in the `/` menu. After an update that adds the in-session switch, `/restart` loads it; until then `/model` starts a fresh conversation.
+`/model` and `/agents` open one picker for the orchestrator's agent, model and effort, with two views. The agents view (`/agents`) has a numbered row per agent, each with a short description: "checking…" while its list is read, or the reason (not logged in, can't run) when it can't be opened. The models view (`/model`) opens on the running agent's models, with the cursor on the running one: numbered rows of name and description, a ✓ after the one that runs now, the agent's first five models, and a "More models" row that unfolds the rest in place. `↑`/`↓` move and `1`-`9` jump to a row. `→` or `enter` on an agent opens its models and `←` goes back to the agents. `tab` cycles the effort shown under the list, `enter` on a model applies it and `esc` closes the picker with no change. The panel never runs off the screen: its list scrolls inside it, and the heading, effort line and keys stay in view. Changing only the model or effort on the running agent sets it on the live session, so the chat and its context stay. Changing the agent, or an agent that can't switch in its session, starts a fresh conversation, like `/new`. The pick lasts for this run of Orbit: it survives `/reload` and `/new`, writes no config, and `/restart` or quitting goes back to your config. Like `/new`, it's refused while the orchestrator is busy or Orbit is reloading. Both are Orbit's own commands, so they take the place of an agent's own `/model` in the `/` menu. After an update that adds the in-session switch, `/restart` loads it; until then `/model` starts a fresh conversation.
 
-To look around first, with sample tasks and nothing running, use `ratchet --demo`. [First run](docs/guide/getting-started.md) says more.
+To look around first, with sample tasks and nothing running, use `orbit --demo`. [First run](docs/guide/getting-started.md) says more.
+
+## Coming from Ratchet
+
+Orbit was called Ratchet until [ADR 0029](docs/adr/0029-rename-ratchet-to-orbit.md). On start, Orbit moves an old `.ratchet/` in the repo to `.orbit/`, and `~/.config/ratchet/` to `~/.config/orbit/`, once, and logs it. If both an old and a new folder exist, Orbit stops and names them: merge or remove one. If an old Ratchet is still running in the repo, Orbit moves nothing. Stop it first.
+
+Event commands (`postMerge`, `taskDone` and the rest) get `ORBIT_EVENT`, `ORBIT_TASK` and the rest. For one release they also get the same values as `RATCHET_EVENT`, `RATCHET_TASK` and so on. The `RATCHET_*` names will go, so switch your commands to `ORBIT_*`.
 
 ## Docs
 
@@ -146,7 +152,7 @@ To look around first, with sample tasks and nothing running, use `ratchet --demo
 - [Merging](docs/guide/merging.md) and the merge policy
 - [The TUI](docs/guide/tui.md): keys, chat, reload and tokens
 - [Configuration](docs/guide/configuration.md): settings, `workflow.yaml`, hooks and your own lifecycle
-- [Named workflows](docs/guide/named-workflows.md) and `ratchet run`
-- [Headless](docs/guide/headless.md) and `ratchet serve`
+- [Named workflows](docs/guide/named-workflows.md) and `orbit run`
+- [Headless](docs/guide/headless.md) and `orbit serve`
 - [Commands](docs/guide/commands.md)
 - [Adding an agent](docs/guide/adding-an-agent.md)

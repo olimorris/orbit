@@ -15,48 +15,59 @@ if (cmd === "hook" && rest[0] === "pre-tool-use") {
   process.exit(0);
 }
 
-const help = `ratchet - plan with an orchestrator, then let Ratchet build, review and open PRs.
+const help = `orbit - plan with an orchestrator, then let Orbit build, review and open PRs.
 
 Usage:
-  ratchet            Open the TUI in this repo
-  ratchet --demo     Open the TUI with sample tasks, to look around. Nothing runs
-  ratchet --demo heavy
+  orbit            Open the TUI in this repo
+  orbit --demo     Open the TUI with sample tasks, to look around. Nothing runs
+  orbit --demo heavy
                      The worst case: 32 tasks, long titles, full threads, tokens in the millions
-  ratchet --demo halted|spent|reloading|outdated
+  orbit --demo halted|spent|reloading|outdated
                      The header in a state that stops work. Add heavy for the worst case
-  ratchet init       Write .ratchet/workflow.yaml and .ratchet/config.json (--force overwrites).
+  orbit init       Write .orbit/workflow.yaml and .orbit/config.json (--force overwrites).
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
                      --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
-  ratchet doctor     Check git, gh, the agents' logins and the config. Prints only what's wrong (--all lists every check)
-  ratchet config     Draw the lifecycle and say what it means (--verbose adds every setting and where it came from)
-  ratchet halt       Stop the run and turn merging off. --lift turns it back on
-  ratchet budget reset
+  orbit doctor     Check git, gh, the agents' logins and the config. Prints only what's wrong (--all lists every check)
+  orbit config     Draw the lifecycle and say what it means (--verbose adds every setting and where it came from)
+  orbit halt       Stop the run and turn merging off. --lift turns it back on
+  orbit budget reset
                      Count the run budget (budget.run) from now. Keeps the token history
-  ratchet summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
-  ratchet run <name> <PR number or URL>
+  orbit summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
+  orbit run <name> <PR number or URL>
                      Run a named workflow from workflow.yaml on one PR. Exit 0 approved, 3 changes wanted, 1 not finished
-  ratchet reset      Remove task worktrees, ratchet/t* branches and task state, after you confirm (--yes skips it).
-                     Keeps knowledge notes, ROADMAP.md and the config. Refuses while Ratchet runs here
+  orbit reset      Remove task worktrees, orbit/t* branches and task state, after you confirm (--yes skips it).
+                     Keeps knowledge notes, ROADMAP.md and the config. Refuses while Orbit runs here
 
 Headless, for an agent to run a live test with no TUI:
-  ratchet serve                       Run Ratchet with no screen, in this repo. Leave it running
-  ratchet say "<text>"                Chat with the orchestrator, and print its reply
-  ratchet status                      Every task, and what waits on you, with the choices each offers
-  ratchet thread <task> [--since <iso>]   A task's thread
-  ratchet chat [--since <iso>]        The chat so far
-  ratchet decide <message-id> <choice>    Answer a waiting message, like pressing its key (approve, reject, retry, merge...)
-  ratchet reply <task> "<text>"       Reply in a task's thread (to the spec agent in spec, else the orchestrator)
-  ratchet lifecycle <task> <name>     Give a task at spec another of the repo's lifecycles. Its spec is drafted again
-  ratchet wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
-  ratchet stop                        Stop ratchet serve
-  ratchet reload                      Start ratchet serve again on the code on disk. Agents keep working
-  ratchet restart [--cancel]          Start Ratchet again in full, once running turns end. --cancel stops the wait
+  orbit serve                       Run Orbit with no screen, in this repo. Leave it running
+  orbit say "<text>"                Chat with the orchestrator, and print its reply
+  orbit status                      Every task, and what waits on you, with the choices each offers
+  orbit thread <task> [--since <iso>]   A task's thread
+  orbit chat [--since <iso>]        The chat so far
+  orbit decide <message-id> <choice>    Answer a waiting message, like pressing its key (approve, reject, retry, merge...)
+  orbit reply <task> "<text>"       Reply in a task's thread (to the spec agent in spec, else the orchestrator)
+  orbit lifecycle <task> <name>     Give a task at spec another of the repo's lifecycles. Its spec is drafted again
+  orbit wait [--timeout <seconds>]  Block until something needs you or everything has settled (default 600). Exit 2 on timeout
+  orbit stop                        Stop orbit serve
+  orbit reload                      Start orbit serve again on the code on disk. Agents keep working
+  orbit restart [--cancel]          Start Orbit again in full, once running turns end. --cancel stops the wait
   Add --json to any of these for JSON. say and reply also take --timeout (default 600).
 `;
 
 if (cmd === "--help" || cmd === "-h" || cmd === "help") {
   console.log(help);
   process.exit(0);
+}
+
+// Move the old folders over once (see migrate.ts), before anything reads them (ADR 0029).
+{
+  const { migrate } = await import("./migrate.ts");
+  const { homedir } = await import("node:os");
+  const { folders, folderState } = await import("./migrate.ts");
+  const problem = migrate(process.cwd(), homedir());
+  // doctor reports both folders existing as its own failing line, so it goes on to do that.
+  const doctorReports = cmd === "doctor" && folders(process.cwd(), homedir()).some((f) => folderState(f) === "both");
+  if (problem && !doctorReports) { console.error(problem); process.exit(1); }
 }
 
 if (cmd === "init") {
@@ -93,15 +104,15 @@ if (cmd === "config") {
 }
 
 if (cmd === "reset") {
-  const { describe, isEmpty, reset, resetPlan, runningRatchet } = await import("./commands/reset.ts");
+  const { describe, isEmpty, reset, resetPlan, runningOrbit } = await import("./commands/reset.ts");
   const repo = process.cwd();
-  const other = runningRatchet(repo);
-  if (other !== undefined) { console.error(`Ratchet is running in this repo (pid ${other}). Quit it, or run ratchet stop, then reset.`); process.exit(1); }
+  const other = runningOrbit(repo);
+  if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`); process.exit(1); }
   const plan = await resetPlan(repo);
-  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, ratchet/t* branches or task state here."); process.exit(0); }
+  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, orbit/t* branches or task state here."); process.exit(0); }
   console.log(describe(repo, plan).join("\n"));
   if (!rest.includes("--yes")) {
-    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run ratchet reset --yes to confirm without a prompt."); process.exit(1); }
+    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run orbit reset --yes to confirm without a prompt."); process.exit(1); }
     const answer = prompt("\nType yes to remove these:");
     if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
   }
@@ -110,7 +121,7 @@ if (cmd === "reset") {
 }
 
 if (cmd === "budget") {
-  if (rest.length !== 1 || rest[0] !== "reset") { console.error("Usage: ratchet budget reset"); process.exit(1); }
+  if (rest.length !== 1 || rest[0] !== "reset") { console.error("Usage: orbit budget reset"); process.exit(1); }
   const { budgetReset } = await import("./commands/budget.ts");
   try { console.log(await budgetReset(process.cwd())); process.exit(0); }
   catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
@@ -136,20 +147,20 @@ if (cmd === "run") {
   process.exit(code);
 }
 
-// ratchet and ratchet serve run twice: as the supervisor, which holds the agents, and as its child, the reloadable part
-// (ADR 0019). RATCHET_SUPERVISOR says which, and where the supervisor listens.
-// A ratchet run from inside Ratchet, such as by a ! command, can inherit it. Its parent isn't that supervisor.
-const parent = process.env.RATCHET_SUPERVISOR_PID;
-const socket = parent && Number(parent) !== process.ppid ? undefined : process.env.RATCHET_SUPERVISOR;
-delete process.env.RATCHET_SUPERVISOR;
-delete process.env.RATCHET_SUPERVISOR_PID;
-delete process.env.RATCHET_RESTARTS;
+// orbit and orbit serve run twice: as the supervisor, which holds the agents, and as its child, the reloadable part
+// (ADR 0019). ORBIT_SUPERVISOR says which, and where the supervisor listens.
+// An orbit run from inside Orbit, such as by a ! command, can inherit it. Its parent isn't that supervisor.
+const parent = process.env.ORBIT_SUPERVISOR_PID;
+const socket = parent && Number(parent) !== process.ppid ? undefined : process.env.ORBIT_SUPERVISOR;
+delete process.env.ORBIT_SUPERVISOR;
+delete process.env.ORBIT_SUPERVISOR_PID;
+delete process.env.ORBIT_RESTARTS;
 
 if ((cmd === undefined || cmd === "serve") && !socket) {
   if (cmd === "serve") {
     const { runningServe } = await import("./reload.ts");
     const other = runningServe(process.cwd());
-    if (other !== undefined) { console.error(`A ratchet serve is already running in this repo (pid ${other}). Stop it with: ratchet stop`); process.exit(1); }
+    if (other !== undefined) { console.error(`An orbit serve is already running in this repo (pid ${other}). Stop it with: orbit stop`); process.exit(1); }
   }
   // Refused here, since the supervisor would offer to try a child that didn't start again.
   const { checkConfig } = await import("./config/workflow.ts");
@@ -163,7 +174,7 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
   process.exit(await supervise({ repo: process.cwd(), args: Bun.argv.slice(2) }));
 }
 
-/** Connects to the supervisor. Exits when the two can't talk, so Ratchet starts again in full. */
+/** Connects to the supervisor. Exits when the two can't talk, so Orbit starts again in full. */
 async function joinSupervisor(path: string) {
   const { connect } = await import("./supervisor/client.ts");
   try { return await connect(path); }
@@ -171,7 +182,7 @@ async function joinSupervisor(path: string) {
     const why = e instanceof Error ? e.message : String(e);
     if (!why.includes("speaks protocol")) throw e;
     const { RESTART_EXIT } = await import("./reload.ts");
-    console.error(`${why} Ratchet has to start again in full.`);
+    console.error(`${why} Orbit has to start again in full.`);
     process.exit(RESTART_EXIT);
   }
 }
@@ -190,7 +201,7 @@ if (cmd === "serve") {
     const { serve } = await import("./commands/serve.ts");
     const { RELOAD_EXIT, RESTART_EXIT } = await import("./reload.ts");
     const s = await serve(process.cwd(), { supervisor });
-    console.log(`Ratchet is serving on ${s.socket} (pid ${process.pid}). The log is .ratchet/state/log.jsonl. Stop it with: ratchet stop`);
+    console.log(`Orbit is serving on ${s.socket} (pid ${process.pid}). The log is .orbit/state/log.jsonl. Stop it with: orbit stop`);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void s.stop());
     await s.stopped;
     process.exit(s.reloaded() ? RELOAD_EXIT : s.restarted() ? RESTART_EXIT : 0);

@@ -9,9 +9,9 @@ import { watchFiles } from "../src/supervisor/files.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-/** A copy of Ratchet's own source, to edit. */
+/** A copy of Orbit's own source, to edit. */
 async function copy() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-src-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-src-"));
   for (const path of ["src", "package.json", "bun.lock"]) cpSync(join(root, path), join(dir, path), { recursive: true });
   return dir;
 }

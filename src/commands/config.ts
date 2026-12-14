@@ -8,7 +8,7 @@ import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, type Role } from "./doctor.ts";
 
-/** One line of `ratchet config`: a value and where it came from. A row with no value is a heading for the indented rows after it. */
+/** One line of `orbit config`: a value and where it came from. A row with no value is a heading for the indented rows after it. */
 export type Row = { label: string; value?: string; source?: string; indent?: boolean };
 export type Group = { title: string; rows: Row[] };
 /** One stage of the drawing: its name, who runs it, what passes it and who moves it on. */
@@ -53,11 +53,11 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
   out.push(proof
     ? `Red-green proof is on: each new or changed test (${proof.tests.join(", ")}) must fail on the base commit and pass on the branch, using \`${proof.test}\`. ${proof.exempt.length ? `Commit types ${proof.exempt.join(", ")} skip it.` : "No commit type skips it."}`
     : "Red-green proof is off.");
-  out.push("Run `ratchet config --verbose` for every setting and where it came from.");
+  out.push("Run `orbit config --verbose` for every setting and where it came from.");
   return out;
 }
 
-const DEFAULT = "the default", REPO_WORKFLOW = ".ratchet/workflow.yaml", REPO_CONFIG = ".ratchet/config.json", MY_CONFIG = "~/.config/ratchet/config.json";
+const DEFAULT = "the default", REPO_WORKFLOW = ".orbit/workflow.yaml", REPO_CONFIG = ".orbit/config.json", MY_CONFIG = "~/.config/orbit/config.json";
 
 const readJson = async (path: string, shown: string): Promise<any> => {
   const text = await Bun.file(path).text().catch(() => "");
@@ -68,24 +68,24 @@ const show = (value: unknown): string =>
   Array.isArray(value) ? (value.length ? value.join(", ") : "none") : value === undefined ? "no limit" : typeof value === "boolean" ? (value ? "on" : "off") : String(value);
 
 /**
- * The settings Ratchet will use once the defaults, the autonomy level and both config files are merged, each with where it
+ * The settings Orbit will use once the defaults, the autonomy level and both config files are merged, each with where it
  * came from. It also draws the lifecycles and reads the config in plain sentences. It reads files and writes nothing.
  */
 export async function configReport(repo: string, home = homedir()): Promise<ConfigReport> {
   try {
     const team = await readJson(join(repo, REPO_CONFIG), REPO_CONFIG);
-    const mine = await readJson(join(home, ".config/ratchet/config.json"), MY_CONFIG);
+    const mine = await readJson(join(home, ".config/orbit/config.json"), MY_CONFIG);
     const text = await Bun.file(join(repo, REPO_WORKFLOW)).text().catch(() => "");
     const y = obj(text ? parse(text) : {});
     const problems = await checkConfig(repo, home);
     const stops = [...problems.unknownAgents, ...problems.lifecycle];
-    if (stops.length) return { ok: false, error: `${stops.map((p) => p.message).join(" ")}\nRatchet won't launch until this is fixed. Run \`ratchet doctor\` to see what's wrong.` };
+    if (stops.length) return { ok: false, error: `${stops.map((p) => p.message).join(" ")}\nOrbit won't launch until this is fixed. Run \`orbit doctor\` to see what's wrong.` };
     const w = await loadWorkflow(repo, home);
     const settings = await loadSettings(repo, home);
     const level = autonomyOf(team, mine);
     const byLevel = `autonomy ${level}`;
 
-    /** The personal file, else the repo's, whichever holds the value Ratchet uses. Else the fallback. */
+    /** The personal file, else the repo's, whichever holds the value Orbit uses. Else the fallback. */
     const fromFiles = (get: (c: any) => unknown, value: unknown, fallback = DEFAULT) => {
       const same = (v: unknown) => v !== undefined && v !== null && JSON.stringify(v) === JSON.stringify(value);
       return same(get(mine)) ? MY_CONFIG : same(get(team)) ? REPO_CONFIG : fallback;
@@ -207,7 +207,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     };
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: `Ratchet can't read its config: ${why}\nRun \`ratchet doctor\` to see what's wrong.` };
+    return { ok: false, error: `Orbit can't read its config: ${why}\nRun \`orbit doctor\` to see what's wrong.` };
   }
 }
 
@@ -268,7 +268,7 @@ function drawBoxes(d: Drawn, width: number, c: (code: string, s: string) => stri
 /** The drawing and the plain reading. With `verbose`, the grouped rows too, each value followed by where it came from. */
 export function formatConfig(groups: Group[], opts: { colour: boolean; repo: string; drawing?: Drawn[]; reading?: string[]; width?: number; verbose?: boolean }): string {
   const c = (code: string, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
-  const lines = [`${c("1", "Ratchet config")} ${c("2", opts.repo)}`];
+  const lines = [`${c("1", "Orbit config")} ${c("2", opts.repo)}`];
   for (const d of opts.drawing ?? []) {
     const many = (opts.drawing?.length ?? 0) > 1;
     lines.push("", `${c("1", d.name ? `Lifecycle ${d.name}` : "Lifecycle")}${(many || d.name) && d.isDefault ? c("2", " (default)") : ""}`);

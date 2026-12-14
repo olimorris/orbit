@@ -9,28 +9,31 @@ export type HookEvent = "postMerge" | "taskDone" | "taskBlocked" | "worktreeSetu
 export type HookVars = { task: string; title?: string; branch?: string; pr?: string; base?: string; sha?: string; note?: string };
 
 const NAMES: Record<keyof HookVars, string> = {
-  task: "RATCHET_TASK", title: "RATCHET_TITLE", branch: "RATCHET_BRANCH", pr: "RATCHET_PR", base: "RATCHET_BASE", sha: "RATCHET_SHA", note: "RATCHET_NOTE",
+  task: "ORBIT_TASK", title: "ORBIT_TITLE", branch: "ORBIT_BRANCH", pr: "ORBIT_PR", base: "ORBIT_BASE", sha: "ORBIT_SHA", note: "ORBIT_NOTE",
 };
+/** The old product's names for the same variables, set too for one release. They go in a later release. */
+const legacy = (name: string) => name.replace(/^ORBIT_/, "RATCHET_");
 /** The most output read back from a hook. Only its end is shown and logged. */
 const READ = 16_000;
 
 function envFor(event: HookEvent, vars: HookVars) {
-  const env: Record<string, string | undefined> = { ...process.env, RATCHET_EVENT: event };
-  // A value the parent happens to have, as when a hook starts Ratchet, never stands in for one that doesn't apply.
+  const env: Record<string, string | undefined> = { ...process.env, ORBIT_EVENT: event, [legacy("ORBIT_EVENT")]: event };
+  // A value the parent happens to have, as when a hook starts Orbit, never stands in for one that doesn't apply.
   for (const [key, name] of Object.entries(NAMES)) {
     delete env[name];
+    delete env[legacy(name)];
     const value = vars[key as keyof HookVars];
-    if (value !== undefined) env[name] = value;
+    if (value !== undefined) env[name] = env[legacy(name)] = value;
   }
   return env;
 }
 
 /**
  * Runs one command with sh -c. Its stdout and stderr go to one file, so they keep their order, and a process it leaves
- * running can't hold Ratchet by keeping a pipe open.
+ * running can't hold Orbit by keeping a pipe open.
  */
 async function run(cwd: string, command: string, env: Record<string, string | undefined>): Promise<{ code: number; output: string }> {
-  const file = join(tmpdir(), `ratchet-hook-${crypto.randomUUID()}`);
+  const file = join(tmpdir(), `orbit-hook-${crypto.randomUUID()}`);
   const fd = openSync(file, "w+", 0o600);
   try {
     const code = await Bun.spawn(["sh", "-c", command], { cwd, env, stdin: "ignore", stdout: fd, stderr: fd }).exited;

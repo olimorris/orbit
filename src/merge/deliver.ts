@@ -46,7 +46,7 @@ export type AttemptInput = {
 
 /**
  * Runs the merge gate on a task's draft PR and merges it when the gate allows, or when you approved it.
- * This is the only place Ratchet merges, and the only code that calls the forge's merge.
+ * This is the only place Orbit merges, and the only code that calls the forge's merge.
  */
 export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const now = o.now ?? Date.now;
@@ -54,7 +54,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (halted) return hold(o, [{ why: "halted", since: halted }]);
   let view = await o.forge.view(o.repo, o.pr);
   if (!view) return { error: "Couldn't read the PR from GitHub. Check that gh auth status works in this repo." };
-  if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Ratchet left it alone.` };
+  if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Orbit left it alone.` };
   const serial = o.serial ?? ((f) => f());
   // A halt can land while this PR waits its turn, so it's asked again.
   const inTurn = (f: () => Promise<Attempt>) => serial(async () => {
@@ -131,7 +131,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
 async function proofOf(o: AttemptInput): Promise<GateInput["proof"]> {
   const on = await loadWorkflow(o.repo).then((w) => !!w.proof).catch(() => false);
   if (!on) return undefined;
-  const text = await Bun.file(join(o.repo, ".ratchet/state/tasks", o.task, PROOF_FILE)).text().catch(() => undefined);
+  const text = await Bun.file(join(o.repo, ".orbit/state/tasks", o.task, PROOF_FILE)).text().catch(() => undefined);
   return { result: parseProof(text) };
 }
 
@@ -154,7 +154,7 @@ function hold(o: AttemptInput, reasons: Reason[], checks?: Check[], head?: strin
 
 async function finish(o: AttemptInput, view: PrView, by: "gate" | "user"): Promise<Attempt> {
   const sha = view.sha;
-  if (!sha) return { error: "Couldn't read the PR's head commit from GitHub, so Ratchet didn't merge it." };
+  if (!sha) return { error: "Couldn't read the PR's head commit from GitHub, so Orbit didn't merge it." };
   // Found before merging, so a failure here can't lose track of a merge that happened.
   const base = await baseOf(o, view);
   const waits = await o.waitFor?.();

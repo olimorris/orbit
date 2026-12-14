@@ -24,7 +24,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 const until = async (f: () => boolean) => { const end = Date.now() + 15_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-setup-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-setup-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -65,7 +65,7 @@ async function start(workflow: Partial<Workflow>, work: (cwd: string, turn: numb
   const task = () => tasks.get(t.id)!;
   const settled = () => until(() => ["done", "blocked", "needs-you"].includes(tasks.get(t.id)?.status ?? ""));
   /** The finished task's worktree is kept while it holds uncommitted files. */
-  const file = (name: string) => join(repo, ".ratchet/state/worktrees", t.id, name);
+  const file = (name: string) => join(repo, ".orbit/state/worktrees", t.id, name);
   const read = (name: string) => readFileSync(file(name), "utf8");
   return { repo, engine, cards, workers, prompts, task, settled, file, read };
 }
@@ -74,7 +74,7 @@ const write = (cwd: string, name: string, text: string) => Bun.write(join(cwd, n
 
 test("worktreeSetup runs once in the new worktree, before the worker, and not again on a retry", async () => {
   let there = false;
-  const h = await start({ hooks: { worktreeSetup: ['echo "$RATCHET_TASK $RATCHET_BRANCH" >> .setup-ran'] } }, async (cwd, turn) => {
+  const h = await start({ hooks: { worktreeSetup: ['echo "$ORBIT_TASK $ORBIT_BRANCH" >> .setup-ran'] } }, async (cwd, turn) => {
     there = existsSync(join(cwd, ".setup-ran"));
     if (turn === 1) throw new Error("boom");
     await write(cwd, "a.txt", "a\n");
@@ -138,11 +138,11 @@ test("commits: plain commits with the task title unchanged", async () => {
 
 test("workflow.yaml reads worktreeSetup and commits", async () => {
   const repo = await tempRepo();
-  const load = async (yaml: string) => { await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml); return loadWorkflow(repo); };
+  const load = async (yaml: string) => { await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml); return loadWorkflow(repo); };
   expect(await load("hooks:\n  worktreeSetup: bun install\ncommits: plain\n")).toMatchObject({ commits: plainFormat, hooks: { worktreeSetup: ["bun install"] } });
   expect((await load("done: {}\n")).commits.format).toBe("{type}({scope}): {subject}");
   expect(await load("commits:\n  format: '{id} {subject}'\n  types: [a]\n  scopes: [s]\n")).toMatchObject({ commits: { format: "{id} {subject}", types: ["a"], scopes: ["s"] } });
-  const bad = async (yaml: string) => { await Bun.write(join(repo, ".ratchet/workflow.yaml"), yaml); return (await checkConfig(repo)).lifecycle.map((p) => p.message); };
+  const bad = async (yaml: string) => { await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml); return (await checkConfig(repo)).lifecycle.map((p) => p.message); };
   expect(await bad("commits: fancy\n")).toEqual([expect.stringContaining("commits is \"fancy\"")]);
   expect(await bad("commits:\n  format: '{nope}'\n")).toEqual([expect.stringContaining("unknown placeholder {nope}")]);
   expect(await bad("commits:\n  types: []\n  scopes: [1]\n")).toHaveLength(2);

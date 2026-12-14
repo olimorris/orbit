@@ -4,7 +4,7 @@ This repeats [the T1-T82 study](orchestrator-calls.md) now that its 17 patterns 
 
 ## Totals
 
-| Call | Worked | Refused by Ratchet | T1-T82 |
+| Call | Worked | Refused by Orbit | T1-T82 |
 |---|---|---|---|
 | `create_task` | 53 | 0 | 82 |
 | `send_back` | 26 | 8 | 40 |
@@ -20,7 +20,7 @@ This repeats [the T1-T82 study](orchestrator-calls.md) now that its 17 patterns 
 
 10 more chat replies only pointed back to a question still open.
 
-Ratchet now makes some calls itself. It reran a failed CI check 15 times (8 then passed), sent a task back for one 6 times and widened owned paths 9 times.
+Orbit now makes some calls itself. It reran a failed CI check 15 times (8 then passed), sent a task back for one 6 times and widened owned paths 9 times.
 
 Send-backs that worked, by reason:
 
@@ -28,7 +28,7 @@ Send-backs that worked, by reason:
 |---|---|---|
 | Run the checks again, no code change: slow, flaky or slept tests, or a bug on main | 8 | T103 (2), T106, T112, T135 (2), T140, T141 |
 | Stale branch or conflict with main: the note asked the worker to rebase or resolve | 8 | T102 (2), T103, T106, T108, T109, T111, T112 |
-| Something outside the task stopped it: Ratchet closed, agent error, GitHub error | 5 | T108, T126, T134, T138, T141 |
+| Something outside the task stopped it: Orbit closed, agent error, GitHub error | 5 | T108, T126, T134, T138, T141 |
 | Carry on after widening owned paths | 3 | T90, T93, T113 |
 | Fix a flaky test that failed CI | 1 | T91 |
 | Fix reviewer findings | 1 | T102 |
@@ -38,7 +38,7 @@ Drops, `drop_task` and `recreate_task` together:
 | Reason | Count | Tasks |
 |---|---|---|
 | Conflict with a refactored main (recreated) | 3 | T102, T109, T111 |
-| Spec cut off when Ratchet's own merge moved main (recreated, fixed by T134) | 2 | T127, T132 |
+| Spec cut off when Orbit's own merge moved main (recreated, fixed by T134) | 2 | T127, T132 |
 | Started from an old branch (fixed by T120) | 1 | T117 |
 | GitHub refused its PR twice | 1 | T126 |
 | Already done in another PR | 1 | T114 |
@@ -54,8 +54,8 @@ T83's pattern 6 (T97) fell short.
 
 - **Count:** 8 send-backs asked for a rebase or conflict fix (T102 twice, T103, T106, T108, T109, T111, T112). 3 tasks were then rebuilt from main (T102, T109, T111).
 - **Verdict:** code.
-- **Reason:** a worker can't rebase, and a send-back at build doesn't either. T97 only rebases a held PR after Ratchet's own merge. It missed a conflict found while T102 was working at merge (10 Dec 10:14), and merges made outside Ratchet (#131-#139) that left T102, T109 and T111 conflicting.
-- **Rule:** on a send-back or retry, Ratchet first rebases the task's branch onto the current base and gives the worker any conflicts. It also checks held PRs for conflicts when the base moves for any reason, not only after its own merge.
+- **Reason:** a worker can't rebase, and a send-back at build doesn't either. T97 only rebases a held PR after Orbit's own merge. It missed a conflict found while T102 was working at merge (10 Dec 10:14), and merges made outside Orbit (#131-#139) that left T102, T109 and T111 conflicting.
+- **Rule:** on a send-back or retry, Orbit first rebases the task's branch onto the current base and gives the worker any conflicts. It also checks held PRs for conflicts when the base moves for any reason, not only after its own merge.
 
 ### 2. Checks fail for a reason that isn't the task's
 
@@ -64,7 +64,7 @@ T83's pattern 9 (T101) fell short.
 - **Count:** 8 send-backs only to run the checks again (T103 twice, T106, T112, T135 twice, T140, T141). A bug on main failed the local checks of T102, T103, T106, T108 and T112. The orchestrator called it flaky, then made T113 by hand.
 - **Verdict:** code and config.
 - **Reason:** T95 reruns only the PR's CI checks. T101 only fires for a check that fails on the PR and on main. A failure in the task's own `done.checks` goes straight to a fix round, so the worker is told to fix code that isn't broken. Each rerun used one of two send-backs.
-- **Rule:** Ratchet reruns a failed `done.checks` command before it counts a fix round. If it still fails, Ratchet runs it on a clean base. If it fails there too, that's T101's one fix task. The update to the orchestrator names the failing tests and which of these happened.
+- **Rule:** Orbit reruns a failed `done.checks` command before it counts a fix round. If it still fails, Orbit runs it on a clean base. If it fails there too, that's T101's one fix task. The update to the orchestrator names the failing tests and which of these happened.
 - **Setting:** `done.checkRetries`, default `1`.
 
 ### 3. "Checks still fail" offers no rerun
@@ -76,23 +76,23 @@ T83's pattern 9 (T101) fell short.
 
 ### 4. Something outside the task stops it
 
-- **Count:** 14 blocks: Ratchet closed (T102, T103, T108, T130, T133, T134), the API was unreachable (T130, T131, T133, T134), the agent failed with "Internal error" (T141), GitHub refused the PR or push (T126 twice, T138). They took 5 send-backs (T108, T126, T134, T138, T141) and 8 retries by the user. T126 was then rebuilt.
+- **Count:** 14 blocks: Orbit closed (T102, T103, T108, T130, T133, T134), the API was unreachable (T130, T131, T133, T134), the agent failed with "Internal error" (T141), GitHub refused the PR or push (T126 twice, T138). They took 5 send-backs (T108, T126, T134, T138, T141) and 8 retries by the user. T126 was then rebuilt.
 - **Verdict:** code.
 - **Reason:** there's nothing to judge. The answer was always "try again".
-- **Rule:** after a restart, Ratchet carries on the tasks it was running. A network, agent or GitHub error is retried a few times, with a wait between, before the task blocks. Neither uses a send-back.
+- **Rule:** after a restart, Orbit carries on the tasks it was running. A network, agent or GitHub error is retried a few times, with a wait between, before the task blocks. Neither uses a send-back.
 
-### 5. Moves Ratchet refuses
+### 5. Moves Orbit refuses
 
 - **Count:** 12 refused calls (T87, T88 twice, T102, T104, T108, T113, T127, T130, T133, T140 twice). 2 were at the send-back cap (T102, T108). 3 were `add_owned_paths` on a task that wasn't blocked (T88, T104, T140), and T104 and T140 each led to a new one-line task (T112, T146).
 - **Verdict:** code.
-- **Reason:** the orchestrator guesses which moves a task allows and how many send-backs are left. Ratchet knows both.
-- **Rule:** every "[Ratchet updates]" line and `list_tasks` row says which moves the task allows now and how many send-backs are left. `add_owned_paths` also works on a task waiting on the user.
+- **Reason:** the orchestrator guesses which moves a task allows and how many send-backs are left. Orbit knows both.
+- **Rule:** every "[Orbit updates]" line and `list_tasks` row says which moves the task allows now and how many send-backs are left. `add_owned_paths` also works on a task waiting on the user.
 
 ### 6. A roadmap line for every new task
 
 - **Count:** 20 of the 21 `update_roadmap` calls after T99 came right after a task was created or recreated (T112 to T141).
 - **Verdict:** code.
-- **Reason:** T99 moved status into Ratchet. Adding the line is still a whole-file rewrite by the orchestrator.
+- **Reason:** T99 moved status into Orbit. Adding the line is still a whole-file rewrite by the orchestrator.
 - **Rule:** `create_task` and `recreate_task` add or update the task's line in the roadmap, from its title and a one-line summary. The orchestrator calls `update_roadmap` only to change the plan.
 
 ### 7. Questions that aren't about a task get repeated
@@ -133,7 +133,7 @@ T83's pattern 10 (T111, rebuilt as T119) fell short in a small way.
 - **Count:** T96 merged at 9 Dec 15:52, during a session started at 15:50. It then asked "should I queue a task to fix this flaky test?" in 5 replies (about T97-T101). After T98 merged, it said it didn't have `recreate_task` yet.
 - **Verdict:** code.
 - **Reason:** a reload keeps the old session and its old prompt. A fix can be merged and not working, with nothing to say so.
-- **Rule:** when a reload changes the orchestrator's prompt or tools, Ratchet says the session is out of date and offers a fresh one.
+- **Rule:** when a reload changes the orchestrator's prompt or tools, Orbit says the session is out of date and offers a fresh one.
 
 ### 12. A fresh copy that needs one change
 
@@ -169,7 +169,7 @@ T83's pattern 11 (T98) fell short for 2 tasks.
 | Specs advance on their own | `stages.spec.advance: auto` | Every task waits for them to approve its spec. |
 | Most holds | `merge.protect` was a hold reason on 23 of 36 held tasks (T93, T137) | Far fewer held PRs, or different ones. |
 | One Opus reviewer, up to three reviews | The user's change on 10 Dec (T124) | Their own review set-up. |
-| Ratchet bugs fixed as tasks | T113, T120, T134, T135, possible because this repo is Ratchet | The same bug with only workarounds. |
+| Orbit bugs fixed as tasks | T113, T120, T134, T135, possible because this repo is Orbit | The same bug with only workarounds. |
 | A Mac that sleeps overnight | T136, T140, T141. T143 is queued to keep it awake. | No sleep failures, or the same ones on laptops. |
 | A to-do list in another app, read over MCP | T139-T141 came from the user's Bear notes | They'd paste the list into the chat. |
 | The agent's own permission checks | It refused to kill stuck test runs (T130, T134), so the user did it | Refusals at other points, or none. |
@@ -191,11 +191,11 @@ T83's pattern 11 (T98) fell short for 2 tasks.
 | 16. A reviewer's agent runs out of quota | T110, T115 |
 | 17. A worker leaves scratch folders | T100, T135, T138 |
 
-Patterns 3, 6, 9, 10 and 11 recur above, as 7, 1, 2, 10 and 12. Also built since, and left out: starting from main once `after` tasks merge (T120), and not blocking a spec when Ratchet's own merge moves main (T134).
+Patterns 3, 6, 9, 10 and 11 recur above, as 7, 1, 2, 10 and 12. Also built since, and left out: starting from main once `after` tasks merge (T120), and not blocking a spec when Orbit's own merge moves main (T134).
 
 ## Method
 
-- **Read:** `.ratchet/state/log.jsonl` (tool calls, their results, engine events, chat, key presses), each task's `task.json`, the briefs of the determinism and fix tasks, the T97 spec, the knowledge decision notes and a few findings, `prompts/orchestrator.md`, `.ratchet/workflow.yaml`, `.ratchet/config.json` and the main checkout's `docs/ROADMAP.md`. Where a rule depends on how Ratchet works now, the code in `src/` was checked.
+- **Read:** `.orbit/state/log.jsonl` (tool calls, their results, engine events, chat, key presses), each task's `task.json`, the briefs of the determinism and fix tasks, the T97 spec, the knowledge decision notes and a few findings, `prompts/orchestrator.md`, `.orbit/workflow.yaml`, `.orbit/config.json` and the main checkout's `docs/ROADMAP.md`. Where a rule depends on how Orbit works now, the code in `src/` was checked.
 - **Counted:** tool calls are `tool_call` lines from the MCP listener, from T84's creation (8 Dec 15:02) to T142's (11 Dec 08:56). A call followed by an error line counts as refused. T83's counts didn't separate these. Reasons were sorted by hand from each note. 58 task IDs in the range are the 53 created plus 5 recreated.
 - **Approximate:** question counts are text matches over replies. The log cuts long replies short, so some questions are missed. The list of nits (pattern 8) is hand picked. "8 then passed" means no send-back followed a rerun.
 - **Ranked by:** how often it recurs times how much it changes what the user sees or decides. The order is a judgement, not a formula.

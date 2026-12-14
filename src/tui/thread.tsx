@@ -43,7 +43,7 @@ export type ThreadItem =
   /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. */
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
-  /** How a stage ended without moving on: "Merged by Ratchet, as you approved." or a drop. */
+  /** How a stage ended without moving on: "Merged by Orbit, as you approved." or a drop. */
   | { kind: "outcome"; text: string; at: number; dropped: boolean }
   /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
   | { kind: "result"; label: string; text: string; review?: ReviewShown }
@@ -562,7 +562,7 @@ function MessageCard(props: { message?: Message; task?: Task; width: number; bar
 /** The mark in a spec's gutter, and its colour: `+` added, `-` removed. A glyph always says it, never colour alone. */
 const GUTTER = 2;
 type Gutter = { text: string; fg: string };
-/** Getters, so the colours follow the terminal's palette once Ratchet has read it. */
+/** Getters, so the colours follow the terminal's palette once Orbit has read it. */
 const marks = {
   get added(): Gutter { return { text: "+ ", fg: stageColour.merge }; },
   get removed(): Gutter { return { text: "- ", fg: colour.blocked }; },
@@ -595,7 +595,7 @@ function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined;
  * paths one per line, then its checks one per line. What changed since the version before has a `+` or `-` gutter mark.
  */
 /**
- * A spec's prose, a section at a time. Ratchet draws each heading itself, in the markdown heading style, so the text
+ * A spec's prose, a section at a time. Orbit draws each heading itself, in the markdown heading style, so the text
  * sits right under it as the criteria, owned paths and checks do. Markdown would put a blank line between them.
  */
 function SpecProse(props: { text: string; width: number }) {
@@ -1109,7 +1109,7 @@ export function LifecyclePicker(props: { view: LifecycleView; width: number }) {
         }}
       </Index>
       <Show when={props.view.others.length > PICKS}>
-        <text fg={colour.dim} wrapMode="none">{clip(`+ ${props.view.others.length - PICKS} more · ratchet lifecycle <task> <name>`, room())}</text>
+        <text fg={colour.dim} wrapMode="none">{clip(`+ ${props.view.others.length - PICKS} more · orbit lifecycle <task> <name>`, room())}</text>
       </Show>
     </box>
   );

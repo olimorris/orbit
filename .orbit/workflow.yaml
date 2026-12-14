@@ -1,4 +1,4 @@
-# Ratchet's lifecycle for Ratchet's own repo.
+# Orbit's lifecycle for Orbit's own repo.
 # Stages run in order: plan -> spec -> build -> review -> merge.
 
 # Docs any number of tasks may own at once.
@@ -42,8 +42,8 @@ stages:
       - agent: claude
         model: opus
 
-# Ratchet merges low-risk PRs itself once CI's check passes.
-# Changes to how Ratchet guards, merges or prompts its agents always wait for you.
+# Orbit merges low-risk PRs itself once CI's check passes.
+# Changes to how Orbit guards, merges or prompts its agents always wait for you.
 merge:
   maxRisk: low
   maxLines: 400
@@ -51,7 +51,7 @@ merge:
   required: [check]
   protect:
     - ".github/**"
-    - ".ratchet/**"
+    - ".orbit/**"
     - "package.json"
     - "bun.lock"
     - "AGENTS.md"

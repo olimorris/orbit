@@ -15,7 +15,7 @@ def put(r,c,s,col=TXT,b=False,bg=None):
         if 0<=c+i<COLS: grid[r][c+i]=[ch,col,b,bg]
 SPLIT=65  # divider column
 # header
-put(0,1,'ratchet',WH,True); put(0,10,'planning','#a78bfa')
+put(0,1,'orbit',WH,True); put(0,10,'planning','#a78bfa')
 put(0,SPLIT,'│',DK)
 put(0,SPLIT+3,'Chat',WH,True); put(0,SPLIT+9,'Inbox',GR); put(0,SPLIT+15,'(2)',RD)
 put(0,COLS-7,'?',WH); put(0,COLS-6,' keys',GR)
@@ -23,7 +23,7 @@ for r in range(1,ROWS): put(r,SPLIT,'│',DK)
 put(1,SPLIT+2,'Factory',GR); put(1,SPLIT+11,'Dashboard',WH,True)
 put(1,COLS-14,'o',WH,True); put(1,COLS-13,' orbit/list',GR)
 # chat (left)
-put(2,0,'  › ',GR,False,'#090b0e'); put(2,4,'Build the TUI shell for Ratchet'.ljust(SPLIT-5),WH,False,'#090b0e')
+put(2,0,'  › ',GR,False,'#090b0e'); put(2,4,'Build the TUI shell for Orbit'.ljust(SPLIT-5),WH,False,'#090b0e')
 put(4,1,'Split into 7 tasks. T1 has merged. T3\'s review',WH)
 put(5,1,'is ready for you.',WH)
 put(7,1,'T6 is blocked until T4 lands the schema.',WH)

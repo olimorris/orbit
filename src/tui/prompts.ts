@@ -9,7 +9,7 @@ export type Prompts = {
   add(text: string): void;
 };
 
-/** Prompts kept only while Ratchet runs. save gets each one that's recorded. */
+/** Prompts kept only while Orbit runs. save gets each one that's recorded. */
 export function memoryPrompts(list: string[] = [], save?: (text: string) => void): Prompts {
   return {
     all: () => list,
@@ -22,11 +22,11 @@ export function memoryPrompts(list: string[] = [], save?: (text: string) => void
 }
 
 /**
- * Prompts kept in <repo>/.ratchet/state/prompts.jsonl, one JSON string per line, read once now. A line that doesn't
+ * Prompts kept in <repo>/.orbit/state/prompts.jsonl, one JSON string per line, read once now. A line that doesn't
  * parse is skipped. A file that can't be read or written never stops the TUI.
  */
 export function filePrompts(repo: string): Prompts {
-  const path = join(repo, ".ratchet/state/prompts.jsonl");
+  const path = join(repo, ".orbit/state/prompts.jsonl");
   let text = "";
   try {
     text = readFileSync(path, "utf8");

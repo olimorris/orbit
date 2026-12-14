@@ -7,7 +7,7 @@ import { stopState } from "../src/tui/header.tsx";
 import { demoStates } from "../src/tui/demo.ts";
 
 const orchestrator = async () => ({ async prompt() {}, async cancel() {}, close() {} });
-const temp = () => mkdtemp(join(tmpdir(), "ratchet-demo-"));
+const temp = () => mkdtemp(join(tmpdir(), "orbit-demo-"));
 
 test("--demo loads the sample tasks, and --demo heavy the worst case", async () => {
   const sample = await startRuntime({ cwd: await temp(), demo: true, home: await temp(), agents: { orchestrator } });

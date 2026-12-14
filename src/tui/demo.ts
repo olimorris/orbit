@@ -34,7 +34,7 @@ const began = (t: Task): Task => ({ ...t, ...(t.stepAt ? { stepAt: Date.now() - 
 /** A message that was answered a while ago, so a thread has history to read. */
 type Past = { id: string; stage: "spec" | "review"; from: string; title: string; summary: string; ago: number; answer: ["yes" | "no" | "reply", string] };
 
-/** The header states a demo can open in, to see each one: `ratchet --demo halted`. */
+/** The header states a demo can open in, to see each one: `orbit --demo halted`. */
 export const demoStates = ["halted", "spent", "reloading", "outdated"] as const;
 export type DemoState = (typeof demoStates)[number];
 
@@ -43,7 +43,7 @@ export function setDemoState(m: Model, s: DemoState) {
   if (s === "halted") {
     m.setHalted(true);
     // T5 was working when the halt came: it waits in line, with nothing for you to answer.
-    m.setTasks(m.state.tasks.map((t) => (t.id === "T5" ? { ...t, status: "blocked" as const, halted: true, note: "Stopped by ratchet halt (since 9 Dec 2026 at 12:43). It carries on when the halt is lifted." } : t)));
+    m.setTasks(m.state.tasks.map((t) => (t.id === "T5" ? { ...t, status: "blocked" as const, halted: true, note: "Stopped by orbit halt (since 9 Dec 2026 at 12:43). It carries on when the halt is lifted." } : t)));
   }
   else if (s === "spent") { const budget = m.state.run.budget ?? 500_000; m.setRun(budget, budget); }
   else if (s === "reloading") m.setReloading(true);
@@ -58,7 +58,7 @@ export function loadDemo(m: Model) {
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);
   m.setLifecycles(demoLifecycles);
-  m.say("Build the TUI shell for Ratchet");
+  m.say("Build the TUI shell for Orbit");
   m.setBusy(true);
   m.stream("Split into 7 tasks. T1 has merged. T3's review is ready for you.");
   m.replyTokens(12_300);
@@ -72,7 +72,7 @@ export function loadDemo(m: Model) {
   const move = (taskId: string, stage: Task["stage"], ago: number) => m.addThread(taskId, { kind: "move", stage, text: "Moved to " + stage, at: at(ago) });
 
   // T1: all the way through.
-  m.addThread("T1", { kind: "brief", at: at(95), text: "Parse .ratchet/workflow.yaml into typed stages, with defaults for anything left out." });
+  m.addThread("T1", { kind: "brief", at: at(95), text: "Parse .orbit/workflow.yaml into typed stages, with defaults for anything left out." });
   past("T1", { id: "T1-spec-a", stage: "spec", from: "Spec agent", title: "T1 Parse workflow.yaml - approve the spec", ago: 92, answer: ["yes", "approved"],
     summary: "## What to build\nRead `workflow.yaml` and return typed stages.\n\n## Acceptance criteria\n1. Missing stages fall back to the defaults.\n2. A bad key names the line it is on.\n\nOwned paths you approve: src/config/workflow.ts" });
   move("T1", "build", 91); move("T1", "review", 70);
@@ -105,7 +105,7 @@ export function loadDemo(m: Model) {
   past("T6", { id: "T6-spec-a", stage: "spec", from: "Spec agent", title: "T6 Key bar and modes - approve the spec", ago: 48, answer: ["yes", "approved"],
     summary: "## What to build\nA key bar above the input that follows where the keys go.\n\nOwned paths you approve: src/tui/keys.ts" });
   move("T6", "build", 47);
-  m.message({ id: "T6-blocked", taskId: "T6", stage: "build", from: "Ratchet", title: "T6 Key bar and modes - blocked", actions: ["retry", "drop"], at: at(1),
+  m.message({ id: "T6-blocked", taskId: "T6", stage: "build", from: "Orbit", title: "T6 Key bar and modes - blocked", actions: ["retry", "drop"], at: at(1),
     summary: "Checks failed twice: `bun run typecheck` reports 3 errors in src/tui/keys.ts.\n\nFix it, then retry. Or drop the task." });
 
   // T2, T4, T5: being worked. T7: its spec is being drafted.
@@ -136,7 +136,7 @@ export function loadDemo(m: Model) {
   m.setTasks(demoTasks.map(began));
 }
 
-/** The worst case, for `ratchet --demo heavy` and the layout test: 32 tasks, long titles, full threads, long tool calls and tokens in the millions. */
+/** The worst case, for `orbit --demo heavy` and the layout test: 32 tasks, long titles, full threads, long tool calls and tokens in the millions. */
 // Plenty finished, so the done footer has more IDs than fit.
 const heavyStatuses = ["done", "done", "done", "dropped", "dropped", "working", "needs-you", "blocked", "queued"] as const;
 export const heavyTitle = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
@@ -233,7 +233,7 @@ export function loadHeavyDemo(m: Model) {
   // A turn in the chat with long tool calls.
   m.setBusy(true);
   for (let i = 0; i < 14; i++) m.tool("chat" + i, "Read src/" + "deeply/nested/".repeat(12) + "file" + i + ".ts", "completed");
-  m.tool("chat-run", "Run cd /Users/oli/work/ratchet/.ratchet/state/worktrees/T12 && bun test test/queue.test.ts test/engine.test.ts --timeout 20000 --bail --coverage --reporter=junit --reporter-outfile=/tmp/junit/queue-and-engine-results.xml", "completed");
+  m.tool("chat-run", "Run cd /Users/oli/work/orbit/.orbit/state/worktrees/T12 && bun test test/queue.test.ts test/engine.test.ts --timeout 20000 --bail --coverage --reporter=junit --reporter-outfile=/tmp/junit/queue-and-engine-results.xml", "completed");
   m.tool("chat-bad", "Edit src/engine/queue.ts", "failed");
   m.setBusy(false);
   // T2: a build round, a review that asks for changes, a fix round and a second review, with long reviewer names.
@@ -291,11 +291,11 @@ function heavyExtras(m: Model) {
   m.message({ id: "T7-spec-big", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", actions: ["approve", "reject"],
     summary: `## What to build\nA queue that orders ready tasks by priority, dependencies and owned paths, and says why each waits.\n\n## Acceptance criteria\n${criteria}\n\nOwned paths you approve: ${paths}` });
   const errors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`).join("\n");
-  m.message({ id: "T8-blocked-big", taskId: "T8", stage: "build", from: "Ratchet", title: "T8 " + heavyTitle + " - blocked", actions: ["retry", "drop"],
+  m.message({ id: "T8-blocked-big", taskId: "T8", stage: "build", from: "Orbit", title: "T8 " + heavyTitle + " - blocked", actions: ["retry", "drop"],
     summary: "Checks failed on the last round: `bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx` exits 2.\n\n```\n" + errors + "\n```" });
   // A worker's storm of tool calls: long pipelines, a heredoc, a deep path, failures.
   const calls = [
-    "Run cd /Users/oli/work/ratchet/.ratchet/state/worktrees/T24 && rg -n \"createSignal\\(\" src/tui | grep -v test | awk -F: '{print $1}' | sort | uniq -c | sort -rn | head -20",
+    "Run cd /Users/oli/work/orbit/.orbit/state/worktrees/T24 && rg -n \"createSignal\\(\" src/tui | grep -v test | awk -F: '{print $1}' | sort | uniq -c | sort -rn | head -20",
     "Run bun test test/panel.test.tsx test/layout.test.tsx --timeout 20000 --bail",
     "Edit src/tui/components/thread/very/deeply/nested/message-renderer.tsx",
     "Write test/fixtures/heavy-run/tasks/T26/thread-with-every-kind-of-message.jsonl",

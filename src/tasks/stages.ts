@@ -8,10 +8,10 @@ import type { NewThreadEvent } from "./thread.ts";
 import type { SessionMeta } from "../supervisor/wire.ts";
 
 /**
- * How a stage agent hands its work to Ratchet: by calling a tool, never by what it says. Each stage agent session
- * gets a Grant: its own MCP URL with a token Ratchet maps back to a task and a role. The session sees only its own
+ * How a stage agent hands its work to Orbit: by calling a tool, never by what it says. Each stage agent session
+ * gets a Grant: its own MCP URL with a token Orbit maps back to a task and a role. The session sees only its own
  * submit tool, report_blocked, report_progress and the knowledge tools, and a worker also run_checks. A submission is
- * checked against a schema before Ratchet takes it.
+ * checked against a schema before Orbit takes it.
  */
 
 export type StageRole = "spec" | "research" | "design" | "implement" | "review";
@@ -42,7 +42,7 @@ export type StageToolDef = { description: string; properties: Record<string, Pro
 
 export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
   submit_spec: {
-    description: "Hand in the task's spec. Call it once the spec is written, and again with the whole revised spec when the user replies. Ratchet checks it has every heading from the spec template and at least one backticked owned path, and tells you what's missing.",
+    description: "Hand in the task's spec. Call it once the spec is written, and again with the whole revised spec when the user replies. Orbit checks it has every heading from the spec template and at least one backticked owned path, and tells you what's missing.",
     properties: { markdown: { type: "string", description: "The whole spec in markdown, following the spec template's headings. No code fence around it." } },
     required: ["markdown"],
   },
@@ -52,10 +52,10 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     required: ["report"],
   },
   submit_build: {
-    description: "Say you've finished building. Call it when the work is in the worktree. Ratchet runs its checks and commits for you.",
+    description: "Say you've finished building. Call it when the work is in the worktree. Orbit runs its checks and commits for you.",
     properties: {
       summary: { type: "string", description: "What you changed, and anything you couldn't do." },
-      screenshots: { type: "array", description: "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Ratchet copies them, and any .json file next to each, into the task's state folder." },
+      screenshots: { type: "array", description: "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Orbit copies them, and any .json file next to each, into the task's state folder." },
     },
     required: ["summary"],
   },
@@ -80,7 +80,7 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     required: ["text"],
   },
   run_checks: {
-    description: "Run Ratchet's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. If it says the checks are still running, call it again. It isn't a hand-in, so carry on after it.",
+    description: "Run Orbit's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. If it says the checks are still running, call it again. It isn't a hand-in, so carry on after it.",
     properties: {},
     required: [],
   },
@@ -158,7 +158,7 @@ export class Grant {
     return { task, role, label: this.session, grant: { token, task, role, context, waiting } };
   }
 
-  /** Ratchet is about to prompt: the next submission counts, and an earlier one doesn't. */
+  /** Orbit is about to prompt: the next submission counts, and an earlier one doesn't. */
   expect() { this.got = undefined; this.waiting = true; }
 
   /** A turn sent before a reload is still being waited for. got is what it had handed in by then. */
@@ -181,7 +181,7 @@ export class Grant {
       return { ok: false, error };
     }
     if (!this.waiting) {
-      const error = "Ratchet isn't waiting for anything from this session right now.";
+      const error = "Orbit isn't waiting for anything from this session right now.";
       log("mcp", "stage_denied", { ...at, error }, this.task);
       return { ok: false, error };
     }
@@ -191,7 +191,7 @@ export class Grant {
       return checked;
     }
     if (tool === CHECKS_TOOL) {
-      if (!this.stages.onChecks) return { ok: false, error: "Ratchet can't run checks for this session." };
+      if (!this.stages.onChecks) return { ok: false, error: "Orbit can't run checks for this session." };
       return { ok: true, text: this.stages.onChecks(this.task) };
     }
     if (tool === PROGRESS_TOOL) {
@@ -208,7 +208,7 @@ export class Grant {
     this.got = { kind: "submitted", tool: tool as SubmitTool, value: checked.value };
     log("mcp", "stage_submit", at, this.task);
     this.stages.onHandoff?.(this, this.got);
-    return { ok: true, text: `Received. Ratchet takes it from here, so end your turn without further tool calls.` };
+    return { ok: true, text: `Received. Orbit takes it from here, so end your turn without further tool calls.` };
   }
 
   /** The session is over. Its link stops working. */
@@ -233,7 +233,7 @@ export class Stages {
 
   /** Opens a session's grant. Its URL carries a token nobody can guess. */
   open(task: string, role: StageRole, session: string, context: GrantContext = {}): Grant {
-    if (!this.base) throw new Error("Ratchet's MCP server isn't running, so stage agents have nowhere to hand in their work.");
+    if (!this.base) throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
     const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
     const grant = this.add(new Grant(token, task, role, session, context, this));
     log("mcp", "stage_open", { role, session, tool: grant.tool }, task);
@@ -243,7 +243,7 @@ export class Stages {
   /** Rebuilds a grant from its session's meta, with the same token, so its URL still works. Undefined when the meta has none. */
   restore({ grant: saved, label }: SessionMeta): Grant | undefined {
     if (!saved) return undefined;
-    if (!this.base) throw new Error("Ratchet's MCP server isn't running, so stage agents have nowhere to hand in their work.");
+    if (!this.base) throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
     const { token, task, role, context, waiting } = saved;
     const grant = this.add(new Grant(token, task, role, label, context, this, waiting));
     log("mcp", "stage_restore", { role, session: label, waiting }, task);

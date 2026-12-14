@@ -1,19 +1,19 @@
 # Architecture
 
-How Ratchet's parts talk to each other: who starts each **Agent**, how work reaches it, how its result comes back and how Ratchet waits. The terms are in [GLOSSARY.md](GLOSSARY.md). The reasons are in [adr/](adr/).
+How Orbit's parts talk to each other: who starts each **Agent**, how work reaches it, how its result comes back and how Orbit waits. The terms are in [GLOSSARY.md](GLOSSARY.md). The reasons are in [adr/](adr/).
 
 ## The short version
 
-Ratchet's code starts every agent and gives it work as prompt text. An agent answers only by calling Ratchet's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Ratchet to create a **Task**, and Ratchet runs the task. Nothing runs as a background job or an agent's own subagent.
+Orbit's code starts every agent and gives it work as prompt text. An agent answers only by calling Orbit's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Orbit to create a **Task**, and Orbit runs the task. Nothing runs as a background job or an agent's own subagent.
 
 [ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) adds two routes. At **Hands-on**, your reply reaches a **Worker** (see "Your message to a worker"). At **Hands-off**, or with `advance: delegate`, the orchestrator approves and revises specs (see "Delegated decisions").
 
 ```text
- User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Ratchet (engine)
+ User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Orbit (engine)
                     ▲          create_task, send_back,         │
                     │          ask_user, drop_task…            │ starts each stage agent as its own
                     │                                          │ session and sends it a prompt
-                    └──Wake-up: "[Ratchet updates]" turn───────┤
+                    └──Wake-up: "[Orbit updates]" turn───────┤
                                                                ▼
                                Spec agent, Worker, Reviewers, report agents
                                                                │
@@ -23,18 +23,18 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 
 ## Two processes
 
-`ratchet` and `ratchet serve` run as the **Supervisor** with the **Reloadable part** as its child (ADR 0019).
+`orbit` and `orbit serve` run as the **Supervisor** with the **Reloadable part** as its child (ADR 0019).
 
 - The supervisor holds every agent session and the MCP listener. It decides nothing about tasks.
-- The reloadable part holds the engine, the TUI or `ratchet serve`, and the MCP tools themselves.
+- The reloadable part holds the engine, the TUI or `orbit serve`, and the MCP tools themselves.
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
 - `session.config` is the one request that changes a live session without ending it: `{ session, what: "model" | "effort", value }`. The supervisor calls `AgentSession.setOption`, which `session.ts` answers with ACP `session/set_config_option` on the model option (ID or category `model`) or the agent's effort option (`effortId` in the registry). The `ok` carries the session's options as they stand. `session.start`'s `ok` and `welcome`'s `SessionInfo` carry the options too (each select option's current value, and every value with its name and description), so the child can list models without asking the agent. A supervisor that predates the request answers "can't do session.config", and `/model` starts a fresh orchestrator session instead (`/restart` loads the new one).
 - A **Reload** replaces only the child. Agents keep running, and their turns carry on.
-- A **Restart** (`/restart`, `ratchet restart`) replaces the supervisor too. The child drains: `Runtime.restart()` calls `Engine.drain()`, so no task, stage session or prompt starts (the orchestrator's queued turns hold too), and waits for running turns. Then it parks working tasks, and the TUI saves the draft and exits with `RESTART_EXIT` (76). `ratchet serve` exits the same way. The supervisor returns 76 and `bin/ratchet` starts Ratchet again, where `Engine.resume` carries the parked tasks on. `Runtime.cancelRestart()` calls `Engine.undrain()` (`Reload.resume()`): tasks that stopped at their next prompt, retries that came due and the queue carry on. A reload asked while a restart waits is refused, and the other way round.
+- A **Restart** (`/restart`, `orbit restart`) replaces the supervisor too. The child drains: `Runtime.restart()` calls `Engine.drain()`, so no task, stage session or prompt starts (the orchestrator's queued turns hold too), and waits for running turns. Then it parks working tasks, and the TUI saves the draft and exits with `RESTART_EXIT` (76). `orbit serve` exits the same way. The supervisor returns 76 and `bin/orbit` starts Orbit again, where `Engine.resume` carries the parked tasks on. `Runtime.cancelRestart()` calls `Engine.undrain()` (`Reload.resume()`): tasks that stopped at their next prompt, retries that came due and the queue carry on. A reload asked while a restart waits is refused, and the other way round.
 
 ## /model and /agents
 
-`/model` and `/agents` open one picker (`src/tui/picker.tsx`, state in `picker.ts`) for the orchestrator's agent, model and effort, for this run of Ratchet. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The runtime fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (`guard: "none"`, protocol 1, or no MCP of its own while `orchestrator.agentMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
+`/model` and `/agents` open one picker (`src/tui/picker.tsx`, state in `picker.ts`) for the orchestrator's agent, model and effort, for this run of Orbit. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The runtime fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (`guard: "none"`, protocol 1, or no MCP of its own while `orchestrator.agentMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
 
 - Same agent, model or effort changed, and the session has `setOption`: it sets them on the live session. The chat and the session stay.
 - Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
@@ -47,10 +47,10 @@ The pick is applied to the runtime's orchestrator settings and saved to `orchest
 | What | Where it's kept |
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
-| The orchestrator's queued turns and news | `.ratchet/state/orchestrator-queue.json` |
-| The Chat | `.ratchet/state/chat.json`, with the ID of the orchestrator session it belongs to |
-| Tasks and Threads | `.ratchet/state/tasks/` |
-| The orchestrator's `/model` pick | `.ratchet/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.ratchet/config.json`'s settings apply again |
+| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json` |
+| The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
+| Tasks and Threads | `.orbit/state/tasks/` |
+| The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 
@@ -61,9 +61,9 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | What | Where it's kept |
 |---|---|
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
-| The orchestrator's ACP session ID | `.ratchet/state/orchestrator-session.json` |
+| The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
-| Every past orchestrator chat | `.ratchet/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
+| Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
 
 `session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and runtime write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new`) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
 
@@ -73,13 +73,13 @@ On start with no live supervisor sessions, `Engine.resume` keeps each task's sea
 
 If the agent advertises no session support, or `session/resume` fails, a fresh session starts, with `AgentSession.resumeFailed` saying why. The engine puts one line in the task's thread ("Couldn't resume the worker's session: <reason>. Started a fresh one.") and the runtime one in the chat for the orchestrator. The orchestrator's old chat stays on screen above that line. Both are logged too (`engine` `session_resume_failed`, `orchestrator_resume_failed`). A resume that worked logs `acp` `session_resumed` with the ID.
 
-A seat whose turn the restart cut off gets one prompt in the resumed session: "Ratchet restarted during your last turn. Carry on from where you were.", then what the step would send anyway. The step runs as usual, so its hand-in, checks and review follow. A seat with no turn running gets just the step's prompt. A reload takes live sessions over and resumes nothing.
+A seat whose turn the restart cut off gets one prompt in the resumed session: "Orbit restarted during your last turn. Carry on from where you were.", then what the step would send anyway. The step runs as usual, so its hand-in, checks and review follow. A seat with no turn running gets just the step's prompt. A reload takes live sessions over and resumes nothing.
 
 ## How work reaches an agent
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
 
-The agent registry (`src/acp/agents.ts`) lists every agent Ratchet runs: its start command, adapter package, guard, effort option ID and login. Callers pass a session its owned paths and access, and `session.ts` picks the guard from the registry. A `hook` agent (Claude) gets the PreToolUse hook built from the owned paths. A `sandbox` agent (Codex) gets its `mode` option set from the access. An agent with neither never starts. An agent whose entry says `protocol: 1` speaks ACP v1 (`initialize` with `clientInfo`, replies with `agentInfo`); `probeAgent` has that path, turns over v1 aren't built. Gemini is the one such agent, and its guard is still `none` because it hasn't been verified live, so it runs no role yet (docs/findings.md, Gemini T205). `session.ts` runs in the supervisor, so `agents.ts` and `guard/owned.ts` are loaded once: a change to either needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`. Adapter versions are pinned exactly in `package.json`, and doctor fails when the installed one differs.
+The agent registry (`src/acp/agents.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and login. Callers pass a session its owned paths and access, and `session.ts` picks the guard from the registry. A `hook` agent (Claude) gets the PreToolUse hook built from the owned paths. A `sandbox` agent (Codex) gets its `mode` option set from the access. An agent with neither never starts. An agent whose entry says `protocol: 1` speaks ACP v1 (`initialize` with `clientInfo`, replies with `agentInfo`); `probeAgent` has that path, turns over v1 aren't built. Gemini is the one such agent, and its guard is still `none` because it hasn't been verified live, so it runs no role yet (docs/findings.md, Gemini T205). `session.ts` runs in the supervisor, so `agents.ts` and `guard/owned.ts` are loaded once: a change to either needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`. Adapter versions are pinned exactly in `package.json`, and doctor fails when the installed one differs.
 
 A prompt is plain text that the engine writes. It carries all the agent needs:
 
@@ -93,7 +93,7 @@ A prompt is plain text that the engine writes. It carries all the agent needs:
 
 A task saves its **Lifecycle** when it's created (`task.lifecycle`), and the engine runs from that list, not from `workflow.yaml`. `task.step` names the stage it's on. `task.stage` is the coarse one: `spec`, `build`, `review` or `merge`, with a report shown as `build`. The merge policy is the exception: it's read from the config as it is now.
 
-A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task runs one. `create_task` and `recreate_task` take an optional `lifecycle`. Code refuses a name that isn't there, and with none given the task gets `defaultLifecycle`. The task saves the name (`task.lifecycleName`) with its stage list. A switch at the spec stage, by the user in the thread or `ratchet lifecycle`, saves the new name and list and drafts the spec again. After the spec passes, it's fixed. The engine still walks `task.lifecycle`. The merge gate and the per-task views read the roles and merge policy of the lifecycle named by `task.lifecycleName` (`taskLifecycle`). "As it is now" means that lifecycle's `merge` stage in the config. If no lifecycle has the name, the gate holds the PR for the user and says why. A repo without `lifecycles:` has one lifecycle and saves no name.
+A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task runs one. `create_task` and `recreate_task` take an optional `lifecycle`. Code refuses a name that isn't there, and with none given the task gets `defaultLifecycle`. The task saves the name (`task.lifecycleName`) with its stage list. A switch at the spec stage, by the user in the thread or `orbit lifecycle`, saves the new name and list and drafts the spec again. After the spec passes, it's fixed. The engine still walks `task.lifecycle`. The merge gate and the per-task views read the roles and merge policy of the lifecycle named by `task.lifecycleName` (`taskLifecycle`). "As it is now" means that lifecycle's `merge` stage in the config. If no lifecycle has the name, the gate holds the PR for the user and says why. A repo without `lifecycles:` has one lifecycle and saves no name.
 
 | Kind | What runs | Passes when | A failure goes |
 |---|---|---|---|
@@ -101,7 +101,7 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 | `report` | A read-only agent, which hands in with `submit_report`. The result is saved as `<name>.md` and goes in later stages' prompts | The report isn't empty and the stage's checks pass | To the nearest build stage before it. With none, back to its own session |
 | `build` | That stage's worker, which hands in with `submit_build` | Only owned paths changed, and `done.checks` and the stage's checks pass | Back to its worker |
 | `review` | The stage's reviewers, each handing in with `submit_verdict` | Every reviewer approves | Findings go to the worker of the nearest build stage before it |
-| `merge` | No agent. Ratchet opens the PR and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it waits for you |
+| `merge` | No agent. Orbit opens the PR and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it waits for you |
 
 - A stage with `advance: approve` waits for you once it passes.
 - After a review's fix, every review stage runs again, from the first. The same goes for a build stage that's redone. Build stages already passed are skipped on the way.
@@ -110,19 +110,19 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 
 ### Red-green proof
 
-With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Ratchet has committed (`src/tasks/proof.ts`, called from `Engine.proveTests`), so it reads the head the PR will carry. The base side runs in the same clean checkout as `checkOnBase`, set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
+With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `Engine.proveTests`), so it reads the head the PR will carry. The base side runs in the same clean checkout as `checkOnBase`, set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
 
 ### The rebase before a build
 
 A **Send back** or retry of a task stopped at build owes a rebase, noted in the task's `rebase-due.json`. The engine does it before the worker's turn, with the same `Rebase` the merge uses (`src/tasks/rebase.ts`). A worker's turn in it that outlives a reload is rejoined: the task's stage says it was a build's rebase, not a merge's. A reload anywhere else in it leaves the task to start the build again, which drops the unfinished rebase first.
 
-An agent also reads the task's worktree. The task's own files, such as `brief.md` and `spec.md`, sit under `.ratchet/state/` (ADR 0002).
+An agent also reads the task's worktree. The task's own files, such as `brief.md` and `spec.md`, sit under `.orbit/state/` (ADR 0002).
 
 The orchestrator's prompts are your messages, your replies in a **Thread**, and **Wake-ups**.
 
 ## How an agent answers
 
-Ratchet serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
+Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
 
 | Path | Who gets it | Tools |
 |---|---|---|
@@ -147,7 +147,7 @@ A stage agent finishes with a **Hand-in** (ADR 0013). Its submit tool comes from
 The steps:
 
 1. The engine sends the prompt and marks the grant as waiting.
-2. The agent works. When it calls its submit tool, Ratchet checks the arguments against a schema. A bad one is refused, with the reason, so the agent can fix it and call again.
+2. The agent works. When it calls its submit tool, Orbit checks the arguments against a schema. A bad one is refused, with the reason, so the agent can fix it and call again.
 3. A good one is stored on the grant. The agent is told to end its turn.
 4. When the turn ends, the engine takes what the grant holds.
 5. A turn that ends with nothing handed in gets one reminder in the same session. After that, the task stops with an error.
@@ -159,15 +159,15 @@ What the agent says in its reply is never read as a result.
 A worker on a TUI task (one that owns a path under `src/tui`) hands in screenshots. They travel like this:
 
 1. `bun run shot --name "<label>" --size 130x36 --out $TMPDIR/a.png` writes the PNG and a sidecar `a.png.json` with `{ name, size }`.
-2. The worker lists the PNG paths in `submit_build`'s `screenshots`. Ratchet refuses the hand-in, naming the path, when one is relative, missing or not a `.png`.
-3. When the turn ends, the engine copies each PNG and its sidecar into `.ratchet/state/tasks/<id>/shots/`. A hand-in with screenshots replaces the folder. One with none leaves it. A TUI task with none on record gets `No screenshots handed in.` added to its build summary.
+2. The worker lists the PNG paths in `submit_build`'s `screenshots`. Orbit refuses the hand-in, naming the path, when one is relative, missing or not a `.png`.
+3. When the turn ends, the engine copies each PNG and its sidecar into `.orbit/state/tasks/<id>/shots/`. A hand-in with screenshots replaces the folder. One with none leaves it. A TUI task with none on record gets `No screenshots handed in.` added to its build summary.
 4. The build's `result` thread event carries `shots` (`name`, `size`, `path`). The thread shows a line for each, and a click opens the PNG with `openInBrowser`. The lines replay from `thread.jsonl`.
 5. The reviewers' first message has a `## Screenshots` section with each shot's name, size and absolute path, so they can open the files.
-6. When the merge stage opens or updates the PR, `src/merge/shots.ts` pushes the files to the `ratchet/shots` branch on origin, under `<task id>/`, with git plumbing (`hash-object`, `mktree`, `commit-tree`, `push`). It never touches the worktree, the task branch or `main`. The PR body's `## Screenshots` section links each as `https://github.com/<owner>/<repo>/blob/<commit sha>/<task id>/<file>?raw=true`. GitHub renders that for anyone who can see a private repo, and no image lands on `main`. With no remote, a non-GitHub remote or a failed push (logged), the body lists the names without images and the PR still opens.
+6. When the merge stage opens or updates the PR, `src/merge/shots.ts` pushes the files to the `orbit/shots` branch on origin, under `<task id>/`, with git plumbing (`hash-object`, `mktree`, `commit-tree`, `push`). It never touches the worktree, the task branch or `main`. The PR body's `## Screenshots` section links each as `https://github.com/<owner>/<repo>/blob/<commit sha>/<task id>/<file>?raw=true`. GitHub renders that for anyone who can see a private repo, and no image lands on `main`. With no remote, a non-GitHub remote or a failed push (logged), the body lists the names without images and the PR still opens.
 
 ### News for the orchestrator
 
-The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Ratchet updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
+The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. The orchestrator can also call `list_tasks`.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
 
@@ -175,13 +175,13 @@ At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reac
 
 On a spec stage with `advance: delegate`, a spec that passes its checks is held: the task is `working` with the note "The orchestrator is reading the spec", and the engine sends the draft as an update that wakes the orchestrator (`engine.ts`, `spec_held`). The orchestrator answers through MCP tools on `/mcp`. `approve_spec` moves the spec on as your approval does. `revise_spec` sends its note to the spec agent, as your reply would. Both call `heldSpec` first, and it throws, changing nothing, when the task isn't held, `advance` isn't `delegate` in the current config, or you've written in the task's thread. `approve_spec` also refuses when an owned path matches `merge.protect`. When the orchestrator's turn ends with neither call, the runtime calls `specTurnEnded` and the spec goes to you as an ordinary approval card.
 
-Moves on a stopped task (`send_back`, `waive` and the rest) are the tools the orchestrator already had. At `hands-off` they're delegated decisions too. The engine writes each one with `recordDecided`, from the tool call's arguments: a `decided` event in the task's file, a `Decided for you` line in the thread and a notice in the chat. `ratchet summary` reads the events back. A merge is never one.
+Moves on a stopped task (`send_back`, `waive` and the rest) are the tools the orchestrator already had. At `hands-off` they're delegated decisions too. The engine writes each one with `recordDecided`, from the tool call's arguments: a `decided` event in the task's file, a `Decided for you` line in the thread and a notice in the chat. `orbit summary` reads the events back. A merge is never one.
 
 ### Your message to a worker
 
 At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the worker. The runtime decides in `reply` (`runtime.ts`): it needs `hands-on` read from the config now, no open orchestrator question, no images, and `engine.canMessageWorker`. The engine's `messageWorker` saves the text first (`store.addWorkerMessage`, in the task's state folder), so a reload keeps it, then tells the orchestrator in its next updates without waking it. After that it depends on the task:
 
-- A worker mid-turn gets the message in the prompt that follows its turn, and hands in again. Ratchet sends one turn at a time.
+- A worker mid-turn gets the message in the prompt that follows its turn, and hands in again. Orbit sends one turn at a time.
 - A worker between turns gets it first in its next prompt.
 - A task stopped at build gets a turn of its own (`messageTurn`). If the worker changed no files, no hand-in is owed and the task stays as it was. If it did, the checks and flow run as usual.
 - With no worker session left, as after a restart, `startWorker` makes one and the first prompt holds the messages.
@@ -190,9 +190,9 @@ The worker's reply is shown in the thread and never read as a result. The worker
 
 A held PR at `hands-off` is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
 
-Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Ratchet couldn't see begin or end.
+Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Orbit couldn't see begin or end.
 
-## How Ratchet waits
+## How Orbit waits
 
 | What | How it waits | Limit |
 |---|---|---|
@@ -207,7 +207,7 @@ Ratchet used MCP tasks for this once (ADR 0004). A tool answered with a task han
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
-Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Ratchet quits, a waiting check never starts.
+Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a waiting check never starts.
 
 A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload forgets them.
 
@@ -221,14 +221,14 @@ At start, `Engine.resume` carries on each task still saved as working, the same 
 
 ## Named workflow runs
 
-`ratchet run` (`src/commands/run.ts`, ADR 0022) is the one case with no engine and no supervisor. It's one foreground process, and nothing in it survives a reload.
+`orbit run` (`src/commands/run.ts`, ADR 0022) is the one case with no engine and no supervisor. It's one foreground process, and nothing in it survives a reload.
 
 - **Who starts the agents.** The command itself, with `startAgent`: one session per report step, and one per reviewer of a review step. Each is read-only and starts in your checkout.
 - **How work reaches them.** One prompt: the PR's number, title and URL, the path of its worktree, the diff, the step's instructions and every earlier step's result.
 - **How they hand in.** The command listens on localhost itself (`serveStages`). Each session gets a `/stage/<token>` link with only `submit_report` or `submit_verdict`, `report_blocked` and `report_progress`. There are no knowledge tools. A turn with no hand-in gets one reminder.
-- **How it waits.** It awaits each prompt's turn, then runs the step's checks, then starts the next step. A turn has no time limit. A check gets `checks.minutes`. Ctrl-C, or `ratchet halt` seen within 2 seconds, closes every session and stops the checks.
+- **How it waits.** It awaits each prompt's turn, then runs the step's checks, then starts the next step. A turn has no time limit. A check gets `checks.minutes`. Ctrl-C, or `orbit halt` seen within 2 seconds, closes every session and stops the checks.
 
-The run's file in `.ratchet/state/runs/` is written as it goes. `TaskStore.lifetimeTokens` reads those files, so runs and tasks share the run budget.
+The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetimeTokens` reads those files, so runs and tasks share the run budget.
 
 ## Where to look
 
@@ -241,4 +241,4 @@ The run's file in `.ratchet/state/runs/` is written as it goes. `TaskStore.lifet
 | The orchestrator's turns and Wake-ups | `src/runtime.ts` |
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |
 | Merging a PR | `src/merge/` |
-| `ratchet run` | `src/commands/run.ts` |
+| `orbit run` | `src/commands/run.ts` |

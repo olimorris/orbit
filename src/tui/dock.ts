@@ -158,7 +158,7 @@ const sentence = (s: string) => {
 };
 
 /**
- * Why the ask is waiting on you, from what Ratchet saved: what held the PR, or what stopped the task. A failed check
+ * Why the ask is waiting on you, from what Orbit saved: what held the PR, or what stopped the task. A failed check
  * says it in its rows. A question is its whole message, since in quiet this is the only place its options are. Any
  * other ask with no evidence of its own is its message. The dock folds a long lead to 3 lines (x).
  */

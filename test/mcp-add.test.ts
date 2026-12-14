@@ -15,8 +15,8 @@ setDefaultTimeout(30_000);
 // One test runs a whole task, in a repo with no remote.
 skipOriginCheck();
 
-const config = (dir: string) => join(dir, ".config/ratchet/config.json");
-const temp = () => mkdtemp(join(tmpdir(), "ratchet-mcp-"));
+const config = (dir: string) => join(dir, ".config/orbit/config.json");
+const temp = () => mkdtemp(join(tmpdir(), "orbit-mcp-"));
 
 async function setup(mine?: object) {
   const repo = await temp(), home = await temp();
@@ -38,9 +38,9 @@ const names = (o: SessionOptions) => o.mcp?.map((s) => s.name);
 
 test("orchestrator.mcpServers merges both config files by name, the personal one winning", async () => {
   const repo = await temp(), home = await temp();
-  await mkdir(join(repo, ".ratchet"));
-  await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { mcpServers: [
-    { name: "a", url: "http://team" }, { name: "b", command: "team-b" }, { url: "http://nameless" }, { name: "empty" }, { name: "ratchet", url: "http://not-ours" }, null,
+  await mkdir(join(repo, ".orbit"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { mcpServers: [
+    { name: "a", url: "http://team" }, { name: "b", command: "team-b" }, { url: "http://nameless" }, { name: "empty" }, { name: "orbit", url: "http://not-ours" }, null,
   ] } }));
   await Bun.write(config(home), JSON.stringify({ orchestrator: { mcpServers: [{ name: "a", command: "mine", args: ["x"] }, { name: "c", url: "http://c" }] } }));
   expect((await loadSettings(repo, home)).orchestrator.mcpServers).toEqual([
@@ -51,7 +51,7 @@ test("orchestrator.mcpServers merges both config files by name, the personal one
 test("/mcp add saves the server and starts a fresh orchestrator with every server", async () => {
   const { home, rt, started, closed, notices } = await setup({ workers: { max: 2 }, orchestrator: { model: "sonnet", mcpServers: [{ name: "old", url: "http://old" }, { name: "docs", url: "http://before" }] } });
   try {
-    expect(names(started[0]!)).toEqual(["ratchet", "old", "docs"]);
+    expect(names(started[0]!)).toEqual(["orbit", "old", "docs"]);
     rt.mcpCommand("add docs https://example.com/mcp");
     await rt.ready;
     rt.mcpCommand(`add files bun server.ts "two words"`);
@@ -61,7 +61,7 @@ test("/mcp add saves the server and starts a fresh orchestrator with every serve
     ] } });
     expect(closed).toEqual([1, 2]);
     expect(started).toHaveLength(3);
-    expect(names(started[2]!)).toEqual(["ratchet", "old", "docs", "files"]);
+    expect(names(started[2]!)).toEqual(["orbit", "old", "docs", "files"]);
     expect(notices()).toContain("Added the MCP server docs. The orchestrator starts a fresh conversation to get it.");
     rt.mcpCommand();
     expect(notices().slice(-4)).toEqual(["The agent's own MCP servers are off.", "MCP server old: http://old", "MCP server docs: https://example.com/mcp", "MCP server files: bun server.ts two words"]);
@@ -73,7 +73,7 @@ test("/mcp add is refused, and writes nothing, for a bad line or a busy orchestr
   try {
     rt.mcpCommand();
     expect(notices().slice(-2)).toEqual(["The agent's own MCP servers are off.", expect.stringMatching(/^No MCP servers added\..*\/mcp agent on\|off/)]);
-    for (const args of ["add", "add docs", "add ratchet http://x", "add Ratchet http://x", "add docs no-such-command-here", "remove docs", "add docs http://x extra"]) rt.mcpCommand(args);
+    for (const args of ["add", "add docs", "add orbit http://x", "add Orbit http://x", "add docs no-such-command-here", "remove docs", "add docs http://x extra"]) rt.mcpCommand(args);
     expect(notices()).toHaveLength(9);
     expect(rt.model.state.items.slice(2).every((i) => i.kind === "notice" && i.tone === "bad")).toBe(true);
     const said = rt.say("hello");
@@ -92,12 +92,12 @@ test("/mcp add is refused for a config that doesn't parse, while reloading, and 
   try {
     await Bun.write(config(home), "{ nope");
     rt.mcpCommand("add docs http://x");
-    expect(notices().at(-1)).toStartWith("Couldn't add docs: ~/.config/ratchet/config.json");
+    expect(notices().at(-1)).toStartWith("Couldn't add docs: ~/.config/orbit/config.json");
     expect(await Bun.file(config(home)).text()).toBe("{ nope");
     await Bun.file(config(home)).delete();
     await rt.reload();
     rt.mcpCommand("add docs http://x");
-    expect(notices().at(-1)).toBe("Ratchet is reloading. Add the server once it's back.");
+    expect(notices().at(-1)).toBe("Orbit is reloading. Add the server once it's back.");
     expect(existsSync(config(home))).toBe(false);
     expect(started).toHaveLength(1);
   } finally { rt.stop(); }
@@ -123,7 +123,7 @@ test("/mcp agent on and off save the setting and start a fresh orchestrator that
     expect(await saved()).toEqual({ workers: { max: 2 }, orchestrator: { model: "sonnet", mcpServers: [{ name: "docs", url: "http://docs" }], agentMcpServers: true } });
     expect(closed).toEqual([1]);
     expect(started[1]!.agentMcp).toBe(true);
-    expect(names(started[1]!)).toEqual(["ratchet", "docs"]);
+    expect(names(started[1]!)).toEqual(["orbit", "docs"]);
     rt.mcpCommand();
     expect(notices().slice(-2)).toEqual(["The agent's own MCP servers are on.", "MCP server docs: http://docs"]);
     rt.mcpCommand("agent on");
@@ -158,12 +158,12 @@ test("/mcp agent is refused, and writes nothing, for a bad argument, a busy orch
     await said;
     await Bun.write(config(home), "{ nope");
     rt.mcpCommand("agent on");
-    expect(notices().at(-1)).toStartWith("Couldn't change the setting: ~/.config/ratchet/config.json");
+    expect(notices().at(-1)).toStartWith("Couldn't change the setting: ~/.config/orbit/config.json");
     expect(await Bun.file(config(home)).text()).toBe("{ nope");
     await Bun.file(config(home)).delete();
     await rt.reload();
     rt.mcpCommand("agent on");
-    expect(notices().at(-1)).toBe("Ratchet is reloading. Change it once it's back.");
+    expect(notices().at(-1)).toBe("Orbit is reloading. Change it once it's back.");
     expect(existsSync(config(home))).toBe(false);
     expect(started).toHaveLength(1);
   } finally { rt.stop(); }
@@ -179,7 +179,7 @@ test("/mcp agent is refused, and writes nothing, for a bad argument, a busy orch
 test("orchestrator.agentMcpServers: the personal file wins, and a value that isn't true or false is off and reported", async () => {
   const repo = await temp(), home = await temp();
   const load = async (team?: unknown, mine?: unknown) => {
-    await Bun.write(join(repo, ".ratchet/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: team } }));
+    await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: team } }));
     await Bun.write(config(home), JSON.stringify({ orchestrator: { agentMcpServers: mine } }));
     return { on: (await loadSettings(repo, home)).orchestrator.agentMcpServers ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
   };
@@ -187,14 +187,14 @@ test("orchestrator.agentMcpServers: the personal file wins, and a value that isn
   expect(await load(true)).toEqual({ on: true, skipped: [] });
   expect(await load(true, false)).toEqual({ on: false, skipped: [] });
   expect(await load(false, true)).toEqual({ on: true, skipped: [] });
-  expect(await load(undefined, "yes")).toEqual({ on: false, skipped: ["~/.config/ratchet/config.json: orchestrator.agentMcpServers isn't true or false, so it's off."] });
+  expect(await load(undefined, "yes")).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.agentMcpServers isn't true or false, so it's off."] });
 });
 
 test("with the setting on, only the orchestrator keeps the agent's own MCP servers", async () => {
   // The temp repo has no remote, so nothing can reach GitHub.
   const repo = await temp(), home = await temp();
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
-  await Bun.write(join(repo, ".ratchet/workflow.yaml"), "stages:\n  spec:\n    advance: auto\n  build:\n    research: {}\n    design: {}\n    implement: {}\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    advance: auto\n  build:\n    research: {}\n    design: {}\n    implement: {}\n");
   await Bun.write(config(home), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
   const started: SessionOptions[] = [];
   const idle = { async prompt() {}, async cancel() {}, close() {} };

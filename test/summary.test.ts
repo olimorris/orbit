@@ -58,7 +58,7 @@ test("no colour unless asked, and an empty run still reads", () => {
 });
 
 test("gather sorts saved tasks into ready, blocked, waiting and running, and skips dropped", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const store = new TaskStore(repo);
   await store.save(task("T1"));
   await store.write("T1", "review.json", JSON.stringify([{ reviewer: "a", verdict: "approve", risk: "medium", summary: "", findings: [] }]));
@@ -66,15 +66,15 @@ test("gather sorts saved tasks into ready, blocked, waiting and running, and ski
   await store.save(task("T3", { status: "needs-you", pr: undefined }));
   await store.save(task("T4", { status: "queued", pr: undefined }));
   await store.save(task("T5", { status: "dropped" }));
-  await store.save(task("T6", { prBase: "ratchet/t1", branch: "ratchet/t6" }));
-  await store.save({ ...task("T1"), branch: "ratchet/t1" });
+  await store.save(task("T6", { prBase: "orbit/t1", branch: "orbit/t6" }));
+  await store.save({ ...task("T1"), branch: "orbit/t1" });
   const s = await gather(repo, store);
   expect(s.ready.map((r) => [r.task.id, r.risk, r.stackedOn])).toEqual([["T1", "medium", undefined], ["T6", undefined, "T1"]]);
   expect([s.blocked, s.waiting, s.running].map((l) => l.map((t) => t.id))).toEqual([["T2"], ["T3"], ["T4"]]);
 });
 
-test("a PR Ratchet merged is listed as merged, not as one to review", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+test("a PR Orbit merged is listed as merged, not as one to review", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const store = new TaskStore(repo);
   await store.save(task("T1"));
   await store.save(task("T2"));
@@ -105,7 +105,7 @@ test("the summary lists decisions made for you, and leaves the heading out when 
 });
 
 test("gather reads saved decided events back", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "ratchet-"));
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const store = new TaskStore(repo);
   await store.save(task("T1", { status: "working", stage: "build", pr: undefined }));
   await store.event("T1", { type: "choice", move: "waive", text: "x" });

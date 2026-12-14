@@ -6,11 +6,11 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.
 - Answer a message by pressing its key. The keys it offers show under it, each with what it does.
-- A task whose checks still fail, after its fix rounds or after review fixes, also offers `e`, run checks again. Use it when the failure wasn't the work's fault, such as a flaky test. Ratchet runs the checks in the task's worktree with no worker turn and no round counted. If they pass, it commits and the task goes to review. If they fail, the message comes back with the new output.
+- A task whose checks still fail, after its fix rounds or after review fixes, also offers `e`, run checks again. Use it when the failure wasn't the work's fault, such as a flaky test. Orbit runs the checks in the task's worktree with no worker turn and no round counted. If they pass, it commits and the task goes to review. If they fail, the message comes back with the new output.
 - Or write a reply. The message stays open until you answer it or a newer one replaces it.
 - In the spec stage, your reply goes to the spec agent. After that, it goes to the orchestrator. At `hands-on`, a reply on a build stage goes to the worker, unless the orchestrator's question is open. The input says who it goes to, and the worker's answer shows in the thread.
 - The orchestrator can ask you a question in a stopped task's thread, with lettered options. Press an option's letter to answer with it. While the question is open, those letters don't do their usual jobs, such as `c` or `d`. It has no approve or reject. To answer in words, like `b, but keep the old flag`, press `i`. The letters `i`, `j`, `k` and `q` never answer, so type those. The chat shows only a one-line pointer to the thread, like "T3 needs an answer in its thread". A task holds one open question at a time. When you answer, the message it replaced shows again.
-- The orchestrator can also ask about the plan, with no task. This plan question shows in the chat under `◆ Plan question`, with its lettered options and the orchestrator's recommendation. It isn't in the Tasks tab. While it's open, the input says `answer the plan question` and your next message answers it: a letter like `b`, or words like `b, but keep the old flag`. Send the letter with `enter`. Slash commands and `!` lines run as usual and don't answer it. It stays open until you answer, through `/reload` and restarts. One is open at a time. Headless, `ratchet chat` prints it and `ratchet say` answers it.
+- The orchestrator can also ask about the plan, with no task. This plan question shows in the chat under `◆ Plan question`, with its lettered options and the orchestrator's recommendation. It isn't in the Tasks tab. While it's open, the input says `answer the plan question` and your next message answers it: a letter like `b`, or words like `b, but keep the old flag`. Send the letter with `enter`. Slash commands and `!` lines run as usual and don't answer it. It stays open until you answer, through `/reload` and restarts. One is open at a time. Headless, `orbit chat` prints it and `orbit say` answers it.
 
 | Waiting message | `a` | `r` | `e` |
 | --- | --- | --- | --- |
@@ -25,9 +25,9 @@ A retry starts the task's rounds, reviews and send-backs again. A stage gets 2 f
 
 ## Branches and rebases
 
-A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch, until that work is merged. Then it starts from the default branch too. If a merge conflicts, the task's worker resolves it. When a merge makes another task's held PR conflict, Ratchet rebases that PR at once, its worker resolves the conflicts, and the PR goes through the merge gate again. The same happens when the base moves some other way, such as a PR you merge on GitHub: Ratchet checks every 5 minutes. A PR whose branch on origin has commits the task lacks is left as it is, and so is one GitHub hasn't yet said conflicts.
+A task starts from the default branch on `origin`, so you don't need to pull. A task that builds on another starts from that task's branch, until that work is merged. Then it starts from the default branch too. If a merge conflicts, the task's worker resolves it. When a merge makes another task's held PR conflict, Orbit rebases that PR at once, its worker resolves the conflicts, and the PR goes through the merge gate again. The same happens when the base moves some other way, such as a PR you merge on GitHub: Orbit checks every 5 minutes. A PR whose branch on origin has commits the task lacks is left as it is, and so is one GitHub hasn't yet said conflicts.
 
-When a task stopped at build is sent back or you retry it, Ratchet first rebases its branch onto the base on origin, so the worker sees what has landed since. The worker resolves any conflicts, then carries on. If the rebase fails, the task blocks and says why. A task built on one unmerged task's branch isn't rebased.
+When a task stopped at build is sent back or you retry it, Orbit first rebases its branch onto the base on origin, so the worker sees what has landed since. The worker resolves any conflicts, then carries on. If the rebase fails, the task blocks and says why. A task built on one unmerged task's branch isn't rebased.
 
 ## Owned paths
 
@@ -37,10 +37,10 @@ A worker can only edit the paths its task owns. When it needs another file, the 
 
 Ask the orchestrator to run a queued task first. It still waits for the tasks it builds on, a free worker and its paths.
 
-Agents share notes about the repo, such as findings and decisions, in `.ratchet/state/knowledge/`. A `research` stage's report is saved there too.
+Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. A `research` stage's report is saved there too.
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 
 ## The spec agent and your checkout
 
-The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Ratchet leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Ratchet reloads during the turn.
+The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Orbit leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Orbit reloads during the turn.

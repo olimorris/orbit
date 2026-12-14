@@ -7,13 +7,13 @@ import { createServer } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { Engine } from "../src/tasks/engine.ts";
 
-const fresh = async () => { const repo = await mkdtemp(join(tmpdir(), "ratchet-")); return { repo, k: new Knowledge(repo) }; };
+const fresh = async () => { const repo = await mkdtemp(join(tmpdir(), "orbit-")); return { repo, k: new Knowledge(repo) }; };
 
 test("a note is a markdown file that can be listed, searched and read", async () => {
   const { repo, k } = await fresh();
   const name = await k.add({ kind: "finding", title: "Tests need the dev server", body: "Run `bun dev` first or src/api.test.ts hangs.", by: "T1" });
   expect(name).toBe("finding-tests-need-the-dev-server.md");
-  expect(await Bun.file(join(repo, ".ratchet/state/knowledge", name)).text()).toContain("# Tests need the dev server\n\n- Kind: finding\n- By: T1");
+  expect(await Bun.file(join(repo, ".orbit/state/knowledge", name)).text()).toContain("# Tests need the dev server\n\n- Kind: finding\n- By: T1");
   await k.add({ kind: "flaky-test", title: "Upload test", body: "Fails about one run in ten on CI." });
   expect((await k.list()).map((e) => e.kind).sort()).toEqual(["finding", "flaky-test"]);
   expect((await k.list("flaky-test")).map((e) => e.title)).toEqual(["Upload test"]);
@@ -32,7 +32,7 @@ test("a repeated title gets its own file, and reads can't leave the folder", asy
   expect([a, b]).toEqual(["decision-use-tabs.md", "decision-use-tabs-2.md"]);
   expect(await k.read("../task.json")).toBeUndefined();
   expect(await k.read("nope")).toBeUndefined();
-  expect(await new Knowledge("/nonexistent-ratchet").list()).toEqual([]);
+  expect(await new Knowledge("/nonexistent-orbit").list()).toEqual([]);
 });
 
 async function server(scope: "all" | "knowledge") {

@@ -47,13 +47,13 @@ function fake(fixed = false) {
 }
 
 async function setup(opts: { fixed?: boolean; supervisor?: Parameters<typeof startRuntime>[0]["supervisor"]; dir?: string; probe?: (k: AgentKind) => Promise<Probed> } = {}) {
-  const dir = opts.dir ?? await mkdtemp(join(tmpdir(), "ratchet-pick-"));
+  const dir = opts.dir ?? await mkdtemp(join(tmpdir(), "orbit-pick-"));
   if (!opts.dir) {
     await $`git init -q -b main`.cwd(dir);
-    await mkdir(join(dir, ".ratchet"));
+    await mkdir(join(dir, ".orbit"));
   }
   // The orchestrator's settings, which a pick never writes.
-  const workflow = join(dir, ".ratchet/config.json");
+  const workflow = join(dir, ".orbit/config.json");
   if (!existsSync(workflow)) await Bun.write(workflow, JSON.stringify({ orchestrator: { agent: "claude", model: "opus", effort: "medium" } }));
   const orchestrator = fake(opts.fixed);
   const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: orchestrator.start }, supervisor: opts.supervisor, probe: opts.probe ?? (async (k) => { if (k === "codex") return codexProbe; throw new Error("not logged in"); }) });
@@ -160,7 +160,7 @@ test("the same agent starts fresh when it can't switch in the session, or settin
   expect(fixed.notices()).toContain("The orchestrator now runs sonnet at medium effort. It started a fresh conversation to switch.");
 
   // A session whose setOption rejects.
-  const dir = await mkdtemp(join(tmpdir(), "ratchet-pick-"));
+  const dir = await mkdtemp(join(tmpdir(), "orbit-pick-"));
   await $`git init -q -b main`.cwd(dir);
   const started: SessionOptions[] = [];
   const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: async (o) => {
@@ -195,7 +195,7 @@ test("/model refuses with a note while the orchestrator is busy, a demo pick, an
   void r.rt.reload();
   r.rt.modelCommand();
   expect(r.rt.model.state.modelPicker).toBeUndefined();
-  expect(r.notices().at(-1)).toBe("Ratchet is reloading. Run /model once it's back.");
+  expect(r.notices().at(-1)).toBe("Orbit is reloading. Run /model once it's back.");
 });
 
 /** A fake supervisor client that keeps one orchestrator session, as a reload finds it. */
@@ -213,7 +213,7 @@ test("the pick survives a reload, and a fresh start goes back to workflow.yaml",
   const first = await setup({ supervisor: supervisor([], fake()) });
   await first.rt.pickModel({ agent: "codex", model: "gpt-5", effort: "high" });
   await first.rt.ready;
-  const pick = join(first.dir, ".ratchet/state/orchestrator-pick.json");
+  const pick = join(first.dir, ".orbit/state/orchestrator-pick.json");
   expect(JSON.parse(readFileSync(pick, "utf8"))).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
   first.rt.stop();
 

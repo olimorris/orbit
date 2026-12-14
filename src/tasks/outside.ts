@@ -1,4 +1,4 @@
-// Which errors come from outside a task: the network, the agent or GitHub. Ratchet tries those again before it blocks.
+// Which errors come from outside a task: the network, the agent or GitHub. Orbit tries those again before it blocks.
 
 export type Outside = "Network" | "Agent" | "GitHub";
 
