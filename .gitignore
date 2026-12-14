@@ -1,3 +1,4 @@
 node_modules/
 .ratchet/state/
 .ratchet/shots/
+bench/
