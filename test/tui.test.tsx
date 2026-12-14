@@ -2412,7 +2412,7 @@ test("a stopping state sits beside the counts, and they drop in order as room sh
   expect(text(90)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued · 1.2M / 5M tokens");
   expect(text(60)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued");
   expect(text(50)).toBe("◆ supervisor out of date · ⠋ 3 running");
-  expect(text(40)).toBe("◆ supervisor out of date · ⠋ 3");
+  expect(text(37)).toBe("◆ supervisor out of date · ⠋ 3");
   expect(text(20)).toBe("◆ restart · ⠋ 3");
   expect(text(12)).toBe("◆ restart");
   expect(text(4)).toBe("");
