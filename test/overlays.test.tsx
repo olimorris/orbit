@@ -20,11 +20,11 @@ const models = Array.from({ length: 40 }, (_, i) => ({ value: `m${i + 1}`, name:
 const picker: PickerState = { view: "models", agent: "claude", running: { agent: "claude", model: "m1", effort: "medium" }, efforts: {},
   groups: [{ agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models }] };
 
-type Opener = { open: (m: Model) => void; keys?: string; footer: string | RegExp; /** The screen's box ids, when the help list's id depends on the width. */ ids?: OverlayId[] };
+type Opener = { open: (m: Model) => void; keys?: string; footer: string | RegExp; /** The sizes this variant shows at, when the help list's id depends on the width (rail from 100 columns up). */ sizes?: { width: number; height: number }[] };
 
 const openers: Record<OverlayId, Opener> = {
-  "keys-chat": { open: () => {}, keys: "?", footer: "any key closes this", ids: ["keys-chat", "keys-chat-rail"] },
-  "keys-chat-rail": { open: () => {}, keys: "?", footer: "any key closes this", ids: ["keys-chat", "keys-chat-rail"] },
+  "keys-chat": { open: () => {}, keys: "?", footer: "any key closes this", sizes: [{ width: 80, height: 24 }] },
+  "keys-chat-rail": { open: () => {}, keys: "?", footer: "any key closes this", sizes: [{ width: 130, height: 50 }] },
   "keys-tasks": { open: (m) => m.toggleScreen(), keys: "?", footer: "any key closes this" },
   "keys-orbit": { open: (m) => m.openOrbit(), keys: "?", footer: "any key closes this" },
   model: { open: (m) => m.openModelPicker(picker), footer: "↑/↓ navigate" },
@@ -43,8 +43,9 @@ const find = (n: Node, id: string): Node | undefined => n.id === id ? n : n.getC
 const sizes = [{ width: 80, height: 24 }, { width: 130, height: 50 }];
 for (const size of sizes) {
   for (const o of OVERLAYS) {
+    const op = openers[o.id];
+    if (op.sizes && !op.sizes.some((z) => z.width === size.width && z.height === size.height)) continue;
     test(`${o.id} fits ${size.width}x${size.height}`, async () => {
-      const op = openers[o.id];
       useMode("dark");
       const model = createModel({ planning: false });
       loadHeavyDemo(model);
@@ -61,8 +62,7 @@ for (const size of sizes) {
       else if (op.keys) t.mockInput.pressKey(op.keys);
       await Bun.sleep(80);
       await t.renderOnce();
-      const ids = (op.ids ?? [o.id]).map(overlayId);
-      const box = ids.map((id) => find(t.renderer.root as unknown as Node, id)).find(Boolean);
+      const box = find(t.renderer.root as unknown as Node, overlayId(o.id));
       expect(box, `${o.id} is not on screen`).toBeDefined();
       expect(box!.y + box!.height, `${o.id} runs past row ${size.height}`).toBeLessThanOrEqual(size.height);
       const frame = t.captureCharFrame();
@@ -92,4 +92,58 @@ test("the key list in one column on a short screen ends above the last row, with
     expect(box.y + box.height, id).toBeLessThanOrEqual(16);
     expect(t.captureCharFrame(), id).toContain("any key closes this");
   }
+});
+
+test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes it", async () => {
+  const start = async () => {
+    useMode("dark");
+    const model = createModel({ planning: false });
+    loadHeavyDemo(model);
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 16 });
+    open.push(t);
+    await Bun.sleep(20);
+    await t.renderOnce();
+    t.mockInput.pressKey("?");
+    await Bun.sleep(80);
+    await t.renderOnce();
+    return t;
+  };
+  const press = async (t: Awaited<ReturnType<typeof start>>, key: string) => { t.mockInput.pressKey(key); await Bun.sleep(40); await t.renderOnce(); };
+  const below = (f: string) => Number(/↓ (\d+) more line/.exec(f)?.[1] ?? 0);
+  const above = (f: string) => Number(/↑ (\d+) more line/.exec(f)?.[1] ?? 0);
+  const t = await start();
+  let f = t.captureCharFrame();
+  const total = below(f);
+  expect(total).toBeGreaterThan(0);
+  expect(above(f)).toBe(0);
+  expect(f).not.toContain("… ");
+  await press(t, "ARROW_DOWN"); f = t.captureCharFrame();
+  expect([above(f), below(f)]).toEqual([1, total - 1]);
+  await press(t, "j"); f = t.captureCharFrame();
+  expect([above(f), below(f)]).toEqual([2, total - 2]);
+  await press(t, "k"); await press(t, "ARROW_UP"); f = t.captureCharFrame();
+  expect(above(f)).toBe(0);
+  for (let i = 0; i < total + 3; i++) await press(t, "j");
+  f = t.captureCharFrame();
+  expect(below(f)).toBe(0);
+  expect(above(f)).toBe(total);
+  expect(f).toContain(" keys ");
+  expect(f).toContain("any key closes this");
+  const box = find(t.renderer.root as unknown as Node, overlayId("keys-chat"))!;
+  expect(box.y + box.height).toBeLessThanOrEqual(16);
+  await press(t, "x");
+  expect(t.captureCharFrame()).not.toContain("any key closes this");
+  // Reopened, it starts at the top.
+  await press(t, "?");
+  f = t.captureCharFrame();
+  expect([above(f), below(f)]).toEqual([0, total]);
+  // ctrl+c passes through rather than being swallowed: the list stays open on the way out only if the app handles it.
+  // A list that fits closes on every key, arrows included.
+  const wide = await testRender(() => { const m = createModel({ planning: false }); return <App model={m} onSubmit={() => {}} onQuit={() => {}} />; }, { width: 60, height: 50 });
+  open.push(wide);
+  await Bun.sleep(20); await wide.renderOnce();
+  wide.mockInput.pressKey("?"); await Bun.sleep(80); await wide.renderOnce();
+  expect(wide.captureCharFrame()).toContain("any key closes this");
+  wide.mockInput.pressKey("j"); await Bun.sleep(40); await wide.renderOnce();
+  expect(wide.captureCharFrame()).not.toContain("any key closes this");
 });
