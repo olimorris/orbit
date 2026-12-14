@@ -1229,7 +1229,6 @@ export function App(props: AppProps) {
   onCleanup(() => { for (const d of disposers) d(); });
 
   const mdStyle = createMarkdownStyle();
-  // Working tasks show in the header only when the rail, which already shows them, is hidden.
   // The counts change only when a task does, so they're memos: the spinner's tick reads them without walking the tasks.
   const counts = createMemo(() => ({ running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
   // One timer turns the spinner in the header while tasks are working.

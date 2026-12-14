@@ -90,7 +90,7 @@ Every glyph is one cell wide. No emoji.
 One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: the run state, the run's tokens against its budget, `? keys`.
 
 - Run state: `⠋ 3 running · ◌ 2 queued`, counts with their glyphs. It is the only place the running and queued counts show, on every screen. A stopping state sits before the counts when both fit: `◆ supervisor out of date · ⠋ 3 running · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
-- A state that stops work replaces the run state, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
+- A state that stops work sits before the counts, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
 - It never wraps. When room runs out it drops the tokens, then the queued count, then the words beside the counts (`⠋ 3`). With a stopping state, the stopping state goes short (`■ spent`, `◆ restart`) after the words, and then the counts go. Its short form is the last thing left. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
 
 ### Rail
