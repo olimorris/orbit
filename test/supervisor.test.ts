@@ -207,3 +207,27 @@ test("a failed start and an unknown session get failed", async () => {
   c.disconnect();
   expect(client(store).got[0]).toMatchObject({ sessions: [] });
 });
+
+test("session.config sets the model or effort on the agent and answers with its options; one that can't fails", async () => {
+  const calls: string[] = [];
+  const store = sessionStore({
+    start: async (options): Promise<AgentSession> => ({
+      options: options.role === "fixed" ? undefined : [{ id: "model", current: "opus", values: ["opus", "sonnet"] }],
+      ...(options.role === "fixed" ? {} : { async setOption(what, value) { calls.push(`${what}=${value}`); if (value === "bad") throw new Error("not offered"); } }),
+      prompt: async () => {}, cancel: async () => {}, close: () => {},
+    }),
+  });
+  const c = client(store);
+  c.send(startMessage("a"));
+  c.send({ ...(startMessage("b", { role: "fixed" }) as Extract<ClientMessage, { kind: "session.start" }>), req: 2 });
+  await until(() => c.got.filter((m) => m.kind === "ok").length === 2);
+  expect(c.got.find((m) => m.kind === "ok" && m.req === 1)).toMatchObject({ options: [{ id: "model", current: "opus" }] });
+  c.send({ kind: "session.config", req: 3, session: "a", what: "model", value: "sonnet" });
+  c.send({ kind: "session.config", req: 4, session: "a", what: "effort", value: "bad" });
+  c.send({ kind: "session.config", req: 5, session: "b", what: "model", value: "sonnet" });
+  await until(() => c.got.some((m) => m.kind === "failed" && m.req === 5));
+  expect(calls).toEqual(["model=sonnet", "effort=bad"]);
+  expect(c.got.find((m) => m.kind === "ok" && m.req === 3)).toMatchObject({ options: expect.any(Array) });
+  expect(c.got.find((m) => m.kind === "failed" && m.req === 4)).toMatchObject({ error: "not offered" });
+  expect(c.got.find((m) => m.kind === "failed" && m.req === 5)).toMatchObject({ error: expect.stringContaining("can't change its model or effort") });
+});

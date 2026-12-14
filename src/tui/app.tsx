@@ -22,6 +22,8 @@ import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView } from "./orbit.tsx";
+import { ModelPicker } from "./picker.tsx";
+import { pickOf, type Pick } from "./picker.ts";
 import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -49,6 +51,8 @@ export type AppProps = {
   onShell?: (command: string) => Promise<{ output: string; code: number }>;
   /** The orchestrator's adapter and model, like "claude (opus)", shown beside the tokens. */
   agent?: string;
+  /** enter in the /model picker: the pick to apply. The picker is closed already. */
+  onPick?: (pick: Pick) => void;
   /** Copies selected text. Without it, Ratchet copies through the terminal (OSC 52). */
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
@@ -1112,6 +1116,22 @@ export function App(props: AppProps) {
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
+    // The /model picker takes every key while it's open: the arrows and enter act, esc closes it, the rest do nothing.
+    keymap.intercept("key", (ctx) => {
+      if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
+      const name = ctx.event.name;
+      if (name === "up") m.moveModelPicker(-1);
+      else if (name === "down") m.moveModelPicker(1);
+      else if (name === "left") m.cycleModelEffort(-1);
+      else if (name === "right") m.cycleModelEffort(1);
+      else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
+      else if (name === "escape") m.closeModelPicker();
+      else if (name === "return" || name === "enter") {
+        const pick = pickOf(m.state.modelPicker);
+        if (pick) { m.closeModelPicker(); props.onPick?.(pick); }
+      }
+      ctx.consume();
+    }, { priority: 110 }),
     keymap.intercept("key", (ctx) => {
       if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
       setHelp(false);
@@ -1134,7 +1154,7 @@ export function App(props: AppProps) {
   const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, props.agent, spinnerFrames[spin()], s.context);
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), working(), s.tokens, s.agent ?? props.agent, spinnerFrames[spin()], s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
@@ -1278,6 +1298,7 @@ export function App(props: AppProps) {
         </Show>
       </box>
 
+      <Show when={s.modelPicker}>{(p) => <ModelPicker picker={p()} width={dims().width} />}</Show>
       <Show when={help()}><Help groups={helpGroups} screen={s.screen} panel={showPanel()} width={dims().width} /></Show>
       </box>
     </box>

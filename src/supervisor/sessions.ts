@@ -93,7 +93,7 @@ export function sessionStore(opts: {
       kind: "welcome",
       protocol: PROTOCOL,
       ...(opts.welcome?.() ?? { mcp: "", changed: [] }),
-      sessions: [...sessions.values()].map((s) => ({ session: s.id, meta: s.meta, turn: s.turn, images: s.agent?.images, commands: s.commands, sessionId: s.agent?.sessionId })),
+      sessions: [...sessions.values()].map((s) => ({ session: s.id, meta: s.meta, turn: s.turn, images: s.agent?.images, options: s.agent?.options, commands: s.commands, sessionId: s.agent?.sessionId })),
     });
     const kept = [...sessions.values()].flatMap((s) => s.buffer).sort((a, b) => a.message.seq - b.message.seq);
     for (const e of kept) {
@@ -129,7 +129,7 @@ export function sessionStore(opts: {
       s.agent.close();
       throw new Error("The session was closed while it was starting.");
     }
-    return { images: s.agent.images, sessionId: s.agent.sessionId, resumed: s.agent.resumed, resumeFailed: s.agent.resumeFailed };
+    return { images: s.agent.images, options: s.agent.options, sessionId: s.agent.sessionId, resumed: s.agent.resumed, resumeFailed: s.agent.resumeFailed };
   }
 
   async function runTurn(s: Session, m: Extract<ClientMessage, { kind: "session.prompt" }>) {
@@ -178,6 +178,13 @@ export function sessionStore(opts: {
           const s = find(m.session);
           await (s.agent ?? (await s.started)).cancel();
           return ok();
+        }
+        case "session.config": {
+          const s = find(m.session);
+          const agent = s.agent ?? (await s.started);
+          if (!agent.setOption) throw new Error("The agent can't change its model or effort in a running session.");
+          await agent.setOption(m.what, m.value);
+          return ok({ options: agent.options });
         }
         case "session.close":
           closeSession(find(m.session));

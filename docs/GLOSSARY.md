@@ -146,6 +146,10 @@ _Avoid_: client (only in the wire code), child
 **Slash command**:
 A command typed after `/` in the chat's input, such as `/reload`. It goes to Ratchet, never to the **Orchestrator**.
 
+**Model pick**:
+What `/model` sets for the **Orchestrator**: its **Agent**, model and effort, for this run of Ratchet. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
+_Avoid_: model switch, saved model
+
 **Image**:
 A picture pasted into the chat's input or a thread reply, shown as `[Image N]` and sent to the **Orchestrator** or **Spec agent** as an ACP `image` block with the message. An **Agent** that doesn't advertise image support is sent nothing.
 

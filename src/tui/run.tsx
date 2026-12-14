@@ -105,6 +105,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     log("tui", "slash", { name });
     if (name === "mcp") return rt.mcpCommand(args);
     if (name === "new") return rt.newCommand();
+    if (name === "model") return rt.modelCommand();
     if (name === "resume") return rt.resumeCommand(args);
     if (name === "reload") return reload();
     if (name === "restart") return restart(args === "cancel");
@@ -124,6 +125,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
+      onPick={(pick) => void rt.pickModel(pick)}
       // The demo writes nothing, so its prompts last only while it runs.
       prompts={opts.demo ? undefined : filePrompts(opts.cwd)}
       colours={opts.demo ? undefined : fileColours(opts.cwd, rt.reloaded)}

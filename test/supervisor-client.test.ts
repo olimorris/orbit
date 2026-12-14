@@ -244,3 +244,26 @@ test("start passes a session to resume, and the session reports the agent's ID a
   expect(sup.of("session.start")[0]!.options.resume).toBe("acp-1");
   expect(session).toMatchObject({ sessionId: "acp-9", resumed: false, resumeFailed: "gone" });
 });
+
+test("setOption sends session.config and takes the options the supervisor answers with", async () => {
+  const after = [{ id: "model", current: "sonnet", values: ["opus", "sonnet"] }];
+  const sup = fake({ answer: (m) => {
+    if (m.kind === "session.start") { sup.send({ kind: "ok", req: m.req, images: true, options: [{ id: "model", current: "opus", values: ["opus", "sonnet"] }] }); return true; }
+    if (m.kind === "session.config") { sup.send({ kind: "ok", req: m.req, options: after }); return true; }
+  } });
+  const client = await join(sup.path);
+  const session = await client.start({ cwd: "/w", role: "orchestrator", onEvent: () => {} });
+  expect(session.options?.[0]?.current).toBe("opus");
+  await session.setOption!("model", "sonnet");
+  expect(sup.of("session.config")).toMatchObject([{ session: (session as { id?: string }).id, what: "model", value: "sonnet" }]);
+  expect(session.options).toEqual(after);
+});
+
+test("a session attached from welcome has the options welcome carried, and a failed setOption rejects", async () => {
+  const options = [{ id: "effort", current: "low", values: ["low", "high"] }];
+  const sup = fake({ sessions: [{ session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, options }], answer: (m) => { if (m.kind === "session.config") { sup.send({ kind: "failed", req: m.req, error: "nope" }); return true; } } });
+  const client = await join(sup.path);
+  const session = client.attach("s1", () => {});
+  expect(session.options).toEqual(options);
+  await expect(session.setOption!("effort", "high")).rejects.toThrow("nope");
+});

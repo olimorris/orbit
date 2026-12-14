@@ -28,8 +28,19 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 - The supervisor holds every agent session and the MCP listener. It decides nothing about tasks.
 - The reloadable part holds the engine, the TUI or `ratchet serve`, and the MCP tools themselves.
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
+- `session.config` is the one request that changes a live session without ending it: `{ session, what: "model" | "effort", value }`. The supervisor calls `AgentSession.setOption`, which `session.ts` answers with ACP `session/set_config_option` on the model option (ID or category `model`) or the agent's effort option (`effortId` in the registry). The `ok` carries the session's options as they stand. `session.start`'s `ok` and `welcome`'s `SessionInfo` carry the options too (each select option's current value, and every value with its name and description), so the child can list models without asking the agent. A supervisor that predates the request answers "can't do session.config", and `/model` starts a fresh orchestrator session instead (`/restart` loads the new one).
 - A **Reload** replaces only the child. Agents keep running, and their turns carry on.
 - A **Restart** (`/restart`, `ratchet restart`) replaces the supervisor too. The child drains: `Runtime.restart()` calls `Engine.drain()`, so no task, stage session or prompt starts (the orchestrator's queued turns hold too), and waits for running turns. Then it parks working tasks, and the TUI saves the draft and exits with `RESTART_EXIT` (76). `ratchet serve` exits the same way. The supervisor returns 76 and `bin/ratchet` starts Ratchet again, where `Engine.resume` carries the parked tasks on. `Runtime.cancelRestart()` calls `Engine.undrain()` (`Reload.resume()`): tasks that stopped at their next prompt, retries that came due and the queue carry on. A reload asked while a restart waits is refused, and the other way round.
+
+## /model
+
+`/model` opens a picker (`src/tui/picker.tsx`) for the orchestrator's agent, model and effort, for this run of Ratchet. The runtime fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (`guard: "none"`, protocol 1, or no MCP of its own while `orchestrator.agentMcpServers` is on) or whose probe fails shows its reason and has no rows. Enter (`Runtime.pickModel`):
+
+- Same agent, model or effort changed, and the session has `setOption`: it sets them on the live session. The chat and the session stay.
+- Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
+- Another agent: always a fresh session on it.
+
+The pick is applied to the runtime's orchestrator settings and saved to `orchestrator-pick.json`. No config file is written.
 
 ## What survives a reload
 
@@ -39,6 +50,7 @@ Ratchet's code starts every agent and gives it work as prompt text. An agent ans
 | The orchestrator's queued turns and news | `.ratchet/state/orchestrator-queue.json` |
 | The Chat | `.ratchet/state/chat.json`, with the ID of the orchestrator session it belongs to |
 | Tasks and Threads | `.ratchet/state/tasks/` |
+| The orchestrator's `/model` pick | `.ratchet/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.ratchet/config.json`'s settings apply again |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 

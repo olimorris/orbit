@@ -426,7 +426,9 @@ test("a Codex session with read-only access is denied edits behind its sandbox",
 test("probeAgent reads the options an agent offers", async () => {
   const { options, images } = await probeAgent("codex", tmpdir(), fake);
   expect(images).toBe(false);
-  expect(options).toContainEqual({ id: "mode", current: "auto", values: ["auto"] });
+  expect(options).toContainEqual(expect.objectContaining({ id: "mode", current: "auto", values: ["auto"] }));
+  // Each value carries its name, for the /model picker.
+  expect(options.find((o) => o.id === "model")?.choices).toEqual([{ value: "fake-small", name: "fake-small" }, { value: "fake-large", name: "fake-large" }]);
   expect(options.find((o) => o.id === "model")?.values).toEqual(["fake-small", "fake-large"]);
 });
 
@@ -607,7 +609,7 @@ test("an agent whose registry entry has no guard never starts: no process is spa
 test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1", async () => {
   const v1 = ["bun", join(import.meta.dir, "fixtures/fake-agent-v1.ts")];
   const probed = await probeAgent("gemini", tmpdir(), ["env", "FAKE_MODES=plan,default", ...v1]);
-  expect(probed.options).toEqual([{ id: "mode", current: "plan", values: ["plan", "default"] }]);
+  expect(probed.options).toEqual([{ id: "mode", current: "plan", values: ["plan", "default"], choices: [{ value: "plan", name: "plan" }, { value: "default", name: "default" }] }]);
   expect(probed.images).toBe(true);
   expect(probed.mcp).toEqual({ http: true, stdio: false });
   // The same agent over the v2 path fails at initialize, which is why the registry's protocol field matters.
@@ -653,4 +655,23 @@ test("a session/resume that errors starts a fresh session, and says why", async 
   await session.prompt("ok");
   await until(() => events.some((e) => e.kind === "done"));
   expect(text()).toContain("hello world");
+});
+
+test("a live session lists its options and sets its model or effort in place over ACP", async () => {
+  const { session, text, until } = await start({ agent: "claude", model: "fake-small", env: { FAKE_EFFORT_ID: "effort" } });
+  expect(session.options?.find((o) => o.id === "model")).toMatchObject({ current: "fake-small", values: ["fake-small", "fake-large"], choices: [{ value: "fake-small", name: "fake-small" }, { value: "fake-large", name: "fake-large" }] });
+  await session.setOption!("model", "fake-large");
+  await session.setOption!("effort", "high");
+  expect(session.options?.find((o) => o.id === "model")?.current).toBe("fake-large");
+  expect(session.options?.find((o) => o.id === "effort")?.current).toBe("high");
+  await session.prompt("config");
+  await until(() => text().includes("["));
+  expect(JSON.parse(text())).toEqual([{ configId: "model", value: "fake-large" }, { configId: "effort", value: "high" }]);
+});
+
+test("setting an option the agent doesn't offer throws, and the session's options stay", async () => {
+  const { session } = await start({ agent: "claude" });
+  await expect(session.setOption!("model", "no-such")).rejects.toThrow(/doesn't offer the model "no-such"/);
+  await expect(session.setOption!("effort", "high")).rejects.toThrow(/no effort option/);
+  expect(session.options?.find((o) => o.id === "model")?.current).toBe("fake-small");
 });
