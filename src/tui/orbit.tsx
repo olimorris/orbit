@@ -11,7 +11,7 @@ import { ago } from "./thread.tsx";
 import { clip } from "./tools.ts";
 import { CELL_ASPECT, angleFor, cellOf, fits, halfWidth, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
 
-/** How long a finished task drifts out past the outer ring before it folds into "✓ N left", in ms. */
+/** How long a finished task drifts out past the outer ring before it disappears, in ms. */
 export const DONE_DRIFT_MS = 5000;
 /** The tail behind a working task, in degrees along its ring. */
 const TAIL_DEGREES = 30;
@@ -233,13 +233,12 @@ export type CountPart = { text: string; fg: string };
 const SEP = " · ";
 
 /** What's there, with its glyphs. It shortens the way the header does: words go, then it's cut. */
-export function orbitCounts(groups: Groups, left: number, room: number): CountPart[] {
+export function orbitCounts(groups: Groups, room: number): CountPart[] {
   const needs = groups.waiting.filter((t) => t.status !== "blocked").length;
   const blocked = groups.waiting.length - needs;
   const build = (words: boolean) => {
     const items: [string, number, string, string][] = [
       ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
-      ["✓", left, "left", stageColour.merge],
     ];
     const parts: CountPart[] = [];
     for (const [glyph, n, word, fg] of items) {
@@ -304,8 +303,7 @@ export function OrbitView(props: OrbitProps) {
   const rows = () => layout().rows;
   createEffect(() => props.onSpots?.(layout().spots));
   const selected = () => [...props.groups.waiting, ...props.groups.running, ...props.groups.queued].find((t) => t.id === props.selected);
-  const left = () => props.groups.finished.length - leaving(props.groups, drift(), props.doneAt).length;
-  const counts = createMemo(() => orbitCounts(props.groups, left(), area().width));
+  const counts = createMemo(() => orbitCounts(props.groups, area().width));
   const title = () => { const t = selected(); return t ? [t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const : undefined; };
   const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now()), area().width) : ""; };
   const need = () => { const t = selected(); const ask = t && props.groups.waiting.some((w) => w.id === t.id) ? props.asks[t.id] : undefined; return t && ask ? { fg: askColour(t), text: clip(askMark(t) + " " + ask, area().width) } : undefined; };

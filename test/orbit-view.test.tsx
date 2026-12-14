@@ -214,7 +214,7 @@ test("tasks move once a second, not on every redraw", () => {
   expect(text(frameOf(g, { now: 1_000_000 }))).not.toBe(text(frameOf(g, { now: 1_030_000 })));
 });
 
-test("a done task drifts out for a few seconds, then counts in ✓ N left", () => {
+test("a done task drifts out for a few seconds, then disappears", () => {
   const g = groups({ running: [task("T2")], finished: [task("T1", { status: "done", stage: "merge" })] });
   const at = 2_000_000;
   const doneAt = () => at;
@@ -225,15 +225,15 @@ test("a done task drifts out for a few seconds, then counts in ✓ N left", () =
   expect(frame(at + 3000)).toMatch(/✓ T1/);
   expect(frame(at + 100)).not.toBe(frame(at + 3000));
   expect(frame(at + DONE_DRIFT_MS + 1)).not.toMatch(/✓ T1/);
-  expect(orbitCounts(g, 0, 80).map((p) => p.text).join("")).toBe("");
-  expect(orbitCounts(g, 1, 80).map((p) => p.text).join("")).toBe("✓ 1 left");
+  expect(orbitCounts(g, 80).map((p) => p.text).join("")).toBe("");
+  expect(frame(at + DONE_DRIFT_MS + 1)).not.toMatch(/left/);
 });
 
 test("the count line shortens instead of wrapping", () => {
   const g = groups({ running: [task("T1"), task("T2")], waiting: [task("T3", { status: "needs-you" }), task("T4", { status: "blocked" })], queued: [task("T5", { status: "queued" })] });
-  const line = (room: number) => orbitCounts(g, 3, room).map((p) => p.text).join("");
-  expect(line(80)).toBe("◆ 1 needs you · ■ 1 blocked · ✓ 3 left");
-  expect(line(25)).toBe("◆ 1 · ■ 1 · ✓ 3");
+  const line = (room: number) => orbitCounts(g, room).map((p) => p.text).join("");
+  expect(line(80)).toBe("◆ 1 needs you · ■ 1 blocked");
+  expect(line(25)).toBe("◆ 1 · ■ 1");
   expect(Bun.stringWidth(line(8))).toBeLessThanOrEqual(8);
 });
 
