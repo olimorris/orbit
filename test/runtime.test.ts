@@ -419,8 +419,8 @@ test("/new closes the kept session, starts a fresh one and saves its fingerprint
   await r.reload();
   r.stop();
   running.splice(0);
-  // The restored chat still has the first notice, and gets no other.
-  expect(offered(await start(dir, supervisor([kept])))).toHaveLength(1);
+  // /new emptied the chat, so the restored chat has no notice.
+  expect(offered(await start(dir, supervisor([kept])))).toHaveLength(0);
 });
 
 test("/new is refused while the orchestrator is busy, while reloading and in the demo", async () => {
@@ -700,4 +700,130 @@ test("/new forgets the saved session, so a restart doesn't resume the old conver
   a.newCommand();
   await a.ready;
   expect(existsSync(saved)).toBe(false);
+});
+
+/** A runtime with a first conversation "hello one" saved under acp-1, then /new into acp-2 with "hello two". */
+async function twoChats() {
+  const dir = await repo();
+  const acp = { id: "acp-1", fails: undefined as string | undefined };
+  const sup = supervisor([], [], acp);
+  const r = await start(dir, sup);
+  void r.say("hello one");
+  await until(() => sup.prompts.length === 1);
+  sup.end();
+  await r.idle();
+  acp.id = "acp-2";
+  r.newCommand();
+  await r.ready;
+  return { dir, acp, sup, r };
+}
+const texts = (r: Runtime) => items(r).map((i: { text?: string }) => i.text);
+
+test("/new empties the chat, and the chat it left is listed by /resume", async () => {
+  const { r, sup } = await twoChats();
+  expect(r.model.state.items.some((i) => i.kind === "you")).toBe(false);
+  expect(texts(r)).not.toContain("hello one");
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await r.idle();
+  r.resumeCommand();
+  const listing = r.model.state.items.at(-1);
+  expect(listing).toMatchObject({ kind: "notice", text: expect.stringContaining("1. ") });
+  const lines = (listing as { text: string }).text.split("\n");
+  expect(lines[1]).toContain("hello two");
+  expect(lines[2]).toMatch(/^2\. .*hello one$/);
+});
+
+test("/resume with no past conversations says so", async () => {
+  const r = await start(await repo(), supervisor([], [], { id: "acp-1" }));
+  r.resumeCommand();
+  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", text: "No past conversations to resume." });
+});
+
+test("/resume <n> shows that chat and resumes that agent session", async () => {
+  const { dir, sup, r } = await twoChats();
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await r.idle();
+  r.resumeCommand("2");
+  await r.ready;
+  expect(sup.starts.at(-1)!.resume).toBe("acp-1");
+  expect(texts(r)).toContain("hello one");
+  expect(texts(r)).not.toContain("hello two");
+  expect(JSON.parse(readFileSync(join(dir, ".ratchet/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
+  // The chat left behind is still listed.
+  r.resumeCommand();
+  expect((r.model.state.items.at(-1) as { text: string }).text).toContain("hello two");
+});
+
+test("a bad or missing /resume number gets a usage line and changes nothing", async () => {
+  const { sup, r } = await twoChats();
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await r.idle();
+  const before = sup.starts.length;
+  for (const arg of ["0", "9", "x", "-1"]) {
+    r.resumeCommand(arg);
+    expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("Usage: /resume <n>") });
+  }
+  await r.ready;
+  expect(sup.starts.length).toBe(before);
+  expect(texts(r)).toContain("hello two");
+});
+
+test("a /resume that can't resume starts fresh with an empty chat", async () => {
+  const { acp, sup, r } = await twoChats();
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await r.idle();
+  acp.fails = "session not found";
+  acp.id = "acp-3";
+  r.resumeCommand("2");
+  await r.ready;
+  expect(texts(r)).toContain("Couldn't resume the orchestrator's session: session not found. Started a fresh one.");
+  expect(texts(r)).not.toContain("hello one");
+  expect(texts(r)).not.toContain("hello two");
+  expect(r.model.state.items.some((i) => i.kind === "you")).toBe(false);
+});
+
+test("/resume is refused while busy, while reloading and in the demo", async () => {
+  const { sup, r } = await twoChats();
+  const last = () => r.model.state.items.at(-1);
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  r.resumeCommand("1");
+  expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("busy") });
+  sup.end();
+  await r.idle();
+  const starts = sup.starts.length;
+  await r.reload();
+  r.resumeCommand("1");
+  expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("reloading") });
+  expect(sup.starts.length).toBe(starts);
+  const demo = await startRuntime({ cwd: await repo(), demo: true, home: await repo(), agents: { orchestrator: async () => agent().session } });
+  running.push(demo);
+  demo.resumeCommand();
+  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't resume a conversation." });
+});
+
+test("after /resume a full restart resumes that session and shows its chat", async () => {
+  const { dir, sup, r } = await twoChats();
+  void r.say("hello two");
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await r.idle();
+  r.resumeCommand("2");
+  await r.ready;
+  await r.reload();
+  r.stop();
+  running.splice(0);
+  const second = supervisor([], [], { id: "acp-9" });
+  const b = await start(dir, second);
+  expect(second.starts[0]!.resume).toBe("acp-1");
+  expect(texts(b)).toContain("hello one");
 });

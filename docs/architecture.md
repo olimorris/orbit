@@ -51,6 +51,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
 | The orchestrator's ACP session ID | `.ratchet/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
+| Every past orchestrator chat | `.ratchet/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
 
 `session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and runtime write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new`) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
 

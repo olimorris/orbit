@@ -133,6 +133,8 @@ ratchet           # open the TUI
 
 Paste an image into the chat or a thread's input and it shows as `[Image N]`. N counts every image pasted this session, so it tells you roughly how much context you're sending. It carries on after `/reload` and starts again at 1 with `/new`.
 
+`/new` empties the chat and starts a fresh orchestrator conversation. The chat you leave is kept. `/resume` lists this repo's past orchestrator conversations, newest first, each with when it was last used and your first message. `/resume 2` switches to the second: its chat comes back and the orchestrator picks up its context. Both are refused while the orchestrator is busy. Tasks aren't affected. A restart resumes the conversation you used last.
+
 To look around first, with sample tasks and nothing running, use `ratchet --demo`. [First run](docs/guide/getting-started.md) says more.
 
 ## Docs
