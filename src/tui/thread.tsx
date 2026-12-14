@@ -4,6 +4,7 @@ import { ActivityLine, AgentLine, Item, Keys, Md, YouLine, clip, groupItems, sho
 import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
+import { overlayId } from "./overlays.ts";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
 import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
@@ -1090,7 +1091,7 @@ export function LifecyclePicker(props: { view: LifecycleView; width: number }) {
   const column = () => Math.max(0, ...shown().map((l) => Bun.stringWidth(l.name))) + 2;
   const room = () => props.width - 2;
   return (
-    <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={colour.needsYou} paddingLeft={1}>
+    <box id={overlayId("lifecycle")} flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={colour.needsYou} paddingLeft={1}>
       <text fg={colour.dim} wrapMode="none">
         <span style={{ fg: colour.text, bold: true }}>switch lifecycle</span>
         {clip(" · now " + props.view.name + " · the spec is drafted again", room() - 16)}

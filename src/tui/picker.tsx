@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
+import { overlayId } from "./overlays.ts";
 import { colour, stageColour } from "./theme.ts";
 import { clip } from "./tools.ts";
 import { cursorOf, effortLine, footer, heading, listLines, subtitle, windowStart, type PickerState } from "./picker.ts";
@@ -25,7 +26,7 @@ export function Picker(props: { picker: PickerState; width: number; height: numb
   // Every line is padded to the panel's width, so nothing behind it shows through.
   const fill = (s: string) => clip(" " + s, inner()).padEnd(inner());
   return (
-    <box position="absolute" top={pickerTop(props.height)} left={Math.max(0, Math.floor((props.width - width()) / 2))} width={width()}
+    <box id={overlayId("model")} position="absolute" top={pickerTop(props.height)} left={Math.max(0, Math.floor((props.width - width()) / 2))} width={width()}
       border borderColor={colour.faint} backgroundColor={colour.background} flexDirection="column" zIndex={10}>
       <text fg={stageColour.plan} bg={colour.background} attributes={TextAttributes.BOLD} wrapMode="none">{fill(heading(props.picker))}</text>
       <text fg={colour.dim} bg={colour.background} wrapMode="none">{fill(subtitle(props.picker))}</text>
