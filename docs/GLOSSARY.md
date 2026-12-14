@@ -76,6 +76,10 @@ _Avoid_: notify, alert
 
 ## Work
 
+**Prune**:
+Removing old done and dropped **Tasks**, with their worktree and local branch. `orbit prune` does it by hand, and Orbit does it on start by `pruneAfterDays`. It never touches PRs or the remote. A task another unfinished task builds on is kept.
+_Avoid_: clean up, archive, gc
+
 **Roadmap**:
 The features the **User** plans with the **Orchestrator**, split into **Tasks** with dependencies. It lives in `docs/ROADMAP.md` by default. The `roadmap` setting moves it. Orbit adds each new **Task**'s line to it.
 _Avoid_: backlog, plan (the plan is a stage)

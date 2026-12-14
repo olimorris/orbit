@@ -9,7 +9,7 @@ import { pidFile, runningServe } from "../reload.ts";
  */
 
 /** The run's own state files, beside the tasks folder. */
-const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json"];
+const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json", "next-task-id"];
 
 /** The pid of an Orbit (TUI or serve) running in this repo, other than this process. */
 export function runningOrbit(repo: string): number | undefined {
