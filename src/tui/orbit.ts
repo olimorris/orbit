@@ -8,8 +8,6 @@ export const ANGLE_TAU_MS = 10 * 60 * 1000;
 
 const INNER_ROWS = 2.5;
 const RIGHT_MARGIN_COLS = 8;
-/** Columns kept free right of the oval for the Queued list: label clearance, drift and an ID with a usable title. */
-export const RIGHT_RESERVE_COLS = 26;
 export const MIN_RING_GAP_ROWS = 1.5;
 
 export type Size = { cols: number; rows: number };
@@ -33,18 +31,18 @@ export type Dot = { x: number; y: number };
 const outerRadius = ({ cols, rows }: Size) => Math.min(rows / 2 - 0.5, (cols / 2 - RIGHT_MARGIN_COLS) / CELL_ASPECT);
 
 /** One ring per stage of the lifecycle, from the centre out, in lifecycle order. */
-export function ringsFor(size: Size, stages: readonly RingStage[]): Ring[] {
+export function ringsFor(size: Size, stages: readonly RingStage[], reserve: number): Ring[] {
   const outer = outerRadius(size);
   const step = stages.length > 1 ? (outer - INNER_ROWS) / (stages.length - 1) : 0;
-  const stretch = stretchFor(size);
+  const stretch = stretchFor(size, reserve);
   return stages.map(({ name, kind }, i) => ({ name, kind, radius: INNER_ROWS + step * i, stretch, cx: size.cols, cy: size.rows * 2 }));
 }
 
-/** How far the rings stretch sideways: the outer ring's half-width grows to the width left after the right reserve, never below round. */
-function stretchFor(size: Size): number {
+/** How far the rings stretch sideways: the outer ring's half-width grows to the width left after the right reserve (columns from the right edge), never below round. */
+function stretchFor(size: Size, reserve: number): number {
   const round = outerRadius(size) * CELL_ASPECT;
   if (!(round > 0)) return 1;
-  return Math.max(1, (size.cols / 2 - RIGHT_RESERVE_COLS) / round);
+  return Math.max(1, (Math.floor(size.cols / 2) - reserve) / round);
 }
 
 /** A ring's half-width in columns. */

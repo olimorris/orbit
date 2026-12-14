@@ -7,6 +7,7 @@ const named = (...list: [string, StageKind][]) => list.map(([name, kind]) => ({ 
 const size = { cols: 130, rows: 36 };
 const cellKey = (d: { x: number; y: number }) => `${Math.floor(d.x / 2)},${Math.floor(d.y / 4)}`;
 
+const RESERVE = 26;
 describe("constants", () => {
   test("values", () => {
     expect(CELL_ASPECT).toBe(2.2);
@@ -16,15 +17,15 @@ describe("constants", () => {
 
 describe("rings", () => {
   test("one per stage, in lifecycle order, centre out, with no task needed", () => {
-    const rings = ringsFor(size, named(["spec", "spec"], ["build", "build"], ["merge", "merge"]));
+    const rings = ringsFor(size, named(["spec", "spec"], ["build", "build"], ["merge", "merge"]), RESERVE);
     expect(rings.map((r) => r.name)).toEqual(["spec", "build", "merge"]);
     expect(rings[0]!.radius).toBeLessThan(rings[1]!.radius);
     expect(rings[1]!.radius).toBeLessThan(rings[2]!.radius);
-    expect(ringsFor(size, stages).map((r) => r.kind)).toEqual([...stageKinds]);
+    expect(ringsFor(size, stages, RESERVE).map((r) => r.kind)).toEqual([...stageKinds]);
   });
 
   test("two report stages are two rings", () => {
-    const rings = ringsFor(size, named(["spec", "spec"], ["research", "report"], ["design", "report"], ["build", "build"], ["merge", "merge"]));
+    const rings = ringsFor(size, named(["spec", "spec"], ["research", "report"], ["design", "report"], ["build", "build"], ["merge", "merge"]), RESERVE);
     expect(rings.map((r) => r.name)).toEqual(["spec", "research", "design", "build", "merge"]);
     expect(rings[1]!.kind).toBe("report");
     expect(rings[2]!.kind).toBe("report");
@@ -32,7 +33,7 @@ describe("rings", () => {
   });
 
   test("a ring plots a closed loop", () => {
-    for (const ring of ringsFor(size, stages)) {
+    for (const ring of ringsFor(size, stages, RESERVE)) {
       const dots = plotRing(ring);
       const set = new Set(dots.map((d) => `${d.x},${d.y}`));
       for (const d of dots) {
@@ -62,7 +63,7 @@ describe("rings", () => {
   test("rings never touch where the area fits", () => {
     for (const s of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }, { cols: 100, rows: 30 }, { cols: 90, rows: 24 }]) {
       if (!fits(s, stages)) continue;
-      const rings = ringsFor(s, stages);
+      const rings = ringsFor(s, stages, RESERVE);
       const cells = rings.map((r) => new Set(plotRing(r).map(cellKey)));
       for (let i = 0; i < rings.length; i++) {
         for (const c of cells[i]!) for (let j = i + 1; j < rings.length; j++) expect(cells[j]!.has(c)).toBe(false);
@@ -116,7 +117,7 @@ describe("angleFor", () => {
 });
 
 describe("placeLabels", () => {
-  const ring = ringsFor(size, stages)[2]!;
+  const ring = ringsFor(size, stages, RESERVE)[2]!;
   const span = (l: { col: number }, w: number) => [l.col - 1, l.col + w + 1];
   test("never overlap and keep order, even at the same angle", () => {
     const labels = [8, 12, 5, 9, 7, 10].map((width) => ({ angle: 30, width }));

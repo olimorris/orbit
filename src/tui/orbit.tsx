@@ -63,6 +63,21 @@ export function ringOf(t: Task, rings: readonly Ring[]): Ring | undefined {
 /** Where a task is drawn: the middle of its label on a ring, or its row in the Queued list. */
 export type OrbitSpot = { id: string; row: number; col: number; queued: boolean };
 
+/** Extra columns kept for the list while a task is leaving: it drifts past the outer ring and pushes the list right by about this much. */
+const DRIFT_SLACK = 6;
+/** The widest label on the rings or in the list: an ID with its mark and a space. */
+const widestLabel = (groups: Groups) => Math.max(0, ...[...groups.queued, ...groups.waiting, ...groups.running, ...groups.finished].map((t) => t.id.length)) + 2;
+/** The label clearance between the outer ring and the Queued list: half the widest label, plus 2. */
+const clearanceOf = (groups: Groups) => Math.ceil(widestLabel(groups) / 2) + 2;
+
+/** The columns kept free right of the rings: the label clearance, plus the Queued list's widest row when anything is queued. Every queued task counts, so the rings don't change width as the selection moves. */
+export function reserveFor(groups: Groups, leavingNow = false): number {
+  const { queued } = groups;
+  if (!queued.length) return clearanceOf(groups);
+  const rows = [Bun.stringWidth("Queued"), Bun.stringWidth("+" + queued.length + " more"), ...queued.map((t) => t.id.length + 1 + Bun.stringWidth(t.title))];
+  return clearanceOf(groups) + (leavingNow ? DRIFT_SLACK : 0) + Math.max(...rows);
+}
+
 /** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. Pass `spots` to collect where each selectable task is drawn. */
 export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | undefined {
   const { size, groups } = input;
@@ -74,7 +89,8 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   /** Blank a span of cells, so a ring never touches the text on it. */
   const clear = (row: number, from: number, to: number) => { for (let c = from; c < to; c++) put(row, c, { ch: " " }); };
 
-  const rings = ringsFor(size, stages);
+  const reserve = reserveFor(groups, leaving(groups, input.drift, input.doneAt).length > 0);
+  const rings = ringsFor(size, stages, reserve);
   const active = [...groups.waiting, ...groups.running];
   const onRing = new Map(rings.map((r) => [r, active.filter((t) => ringOf(t, rings) === r)]));
   const asked = new Set(groups.waiting.map((t) => t.id));
@@ -137,7 +153,7 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   put(centre.row, centre.col, { ch: "◉", fg: stageColour.plan });
 
   // Done tasks drift out past the outer ring on a short spiral, then fade.
-  const outer = rings[rings.length - 1] ?? ringsFor(size, [{ name: "merge", kind: "merge" }])[0]!;
+  const outer = rings[rings.length - 1] ?? ringsFor(size, [{ name: "merge", kind: "merge" }], reserve)[0]!;
   for (const t of leaving(groups, input.drift, input.doneAt)) {
     const k = (input.drift - input.doneAt(t)!) / DONE_DRIFT_MS;
     const at = pointAt({ ...outer, radius: outer.radius + k * DRIFT_ROWS }, 40 + k * 60);
@@ -150,8 +166,7 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   // The queued list: in the columns right of the outer ring, its labels and the leaving tasks, from the top down.
   const queued = groups.queued;
   if (queued.length) {
-    const widest = Math.max(...[...queued, ...active, ...groups.finished].map((t) => t.id.length)) + 2;
-    let listCol = centre.col + Math.ceil(halfWidth(outer)) + Math.ceil(widest / 2) + 2;
+    let listCol = centre.col + Math.ceil(halfWidth(outer)) + clearanceOf(groups);
     for (const t of leaving(groups, input.drift, input.doneAt)) {
       const w = Bun.stringWidth(statusMark(t) + " " + t.id);
       for (let k = 0; k <= 1; k += 0.1) {
