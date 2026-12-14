@@ -45,8 +45,8 @@ The third tab, Orbit, shows the whole run in the whole window below the header: 
 - The centre is `◉`. Queued tasks sit around it as `◌ T5`.
 - A task is its mark and ID on its kind's ring: `▸` in the stage's colour, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
 - A working task trails a tail along its ring. A task waiting on you or blocked has none.
-- A task that finishes drifts out past the outer ring for a few seconds, then folds into `✓ N left`.
-- `j`/`k` move through the tasks in the rail's order. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, for a `◆` or `■` task, what it needs from you in that colour. `enter` opens its thread in Tasks. The line under the card counts what's there: `▸ 4 working · ◆ 1 needs you · ■ 1 blocked · ✓ 1 left`. It drops words, then queued, as the terminal narrows.
+- A task that finishes drifts out past the outer ring for a few seconds, then disappears.
+- `j`/`k` move through the tasks in the rail's order. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, for a `◆` or `■` task, what it needs from you in that colour. `enter` opens its thread in Tasks. The line under the card counts only tasks that need you and blocked tasks: `◆ 1 needs you · ■ 1 blocked`. With neither, it's empty. When it's short, the words go first, then the line is cut. The running and queued counts show only in the header.
 - The input stays at the bottom, and what you send goes to the orchestrator, as in Chat. It never goes to the selected task. The reply shows in Chat. Keys start on the orbit: `i` or a click on the input types, and `esc` goes back to the orbit keys. `esc` on the orbit goes to Chat.
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
@@ -57,7 +57,7 @@ On the chat, keys type into the input. Click the rail to use keys there: `j`/`k`
 
 ## Header and narrow terminals
 
-The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. A state that stops work takes the run state's place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+The header's right end shows what's running and queued (`⠋ 3 running · ◌ 2 queued`), the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header is the only place the running and queued counts show, on every screen. The input's rule shows no running count. A state that stops work sits before the counts, not in their place: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · ⠋ 3 running · 1.2M tokens`. When the line is short, it drops the tokens first, then the queued count, then the words beside the counts. Next the stopping state goes short (`■ spent`, `◆ restart`), and then the counts go. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
 
 Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
