@@ -194,7 +194,7 @@ test("below the minimum size it shows only the notice, centred", async () => {
 test("l is in the key list", async () => {
   const { press, frame } = await start(loadDemo, 130, 36);
   await press("?");
-  expect(frame()).toMatch(/\(orbit\)/);
+  expect(frame()).toMatch(/\bl\s+orbit/);
 });
 
 // The frame, without a terminal.
