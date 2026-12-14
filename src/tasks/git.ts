@@ -232,16 +232,26 @@ export async function remoteHead(worktree: string, branch: string): Promise<stri
 }
 
 /** Stages the given files and commits them, and nothing else. Returns whether a commit was made. */
+/** A listed path covers itself and everything under it: `bench` covers `bench/a.ts`, not `benchmark.ts`. */
+function covers(listed: string, file: string): boolean {
+  const dir = listed.replace(/\/+$/, "");
+  return file === dir || file.startsWith(`${dir}/`);
+}
+
 export async function commitFiles(worktree: string, files: string[], message: string): Promise<boolean> {
   if (!files.length) return false;
   // A path gone from disk can't go through `git add`: it errors when the index lacks it too. Stage its deletion instead.
-  const here = files.filter((f) => lstatSync(join(worktree, f), { throwIfNoEntry: false }));
-  const gone = files.filter((f) => !here.includes(f));
+  const onDisk = files.filter((f) => lstatSync(join(worktree, f), { throwIfNoEntry: false }));
+  const gone = files.filter((f) => !onDisk.includes(f));
+  // An ignored path can't go through `git add` either. Its staged deletions are committed as they are.
+  const ignored = new Set<string>();
+  for (const f of onDisk) if ((await $`git check-ignore -q -- ${f}`.cwd(worktree).quiet().nothrow()).exitCode === 0) ignored.add(f);
+  const here = onDisk.filter((f) => !ignored.has(f));
   if (here.length) await logged(worktree, "git add", $`git add -- ${here}`.cwd(worktree).quiet());
   if (gone.length) await logged(worktree, "git rm", $`git rm -q -r --cached --ignore-unmatch -- ${gone}`.cwd(worktree).quiet());
   const index = async () => (await $`git diff --cached --name-only --no-renames -z`.cwd(worktree).quiet().text()).split("\0").filter(Boolean);
   // Something else may have staged more, such as a setup command or the worker's `git add -A`.
-  const others = (await index()).filter((f) => !files.includes(f));
+  const others = (await index()).filter((f) => !files.some((g) => covers(g, f)));
   if (others.length) await logged(worktree, "git reset", $`git reset -q -- ${others}`.cwd(worktree).quiet().nothrow());
   if (!(await index()).length) return false;
   await logged(worktree, `git commit -m ${message}`, $`git commit -q -m ${message}`.cwd(worktree).quiet());
