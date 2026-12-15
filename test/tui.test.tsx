@@ -1061,7 +1061,7 @@ test("d shows the Done rows in the rail, with a track that ends in ✓", async (
   expect(t.captureCharFrame()).not.toContain("Parse workflow.yaml");
 });
 
-test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N more", async () => {
+test("Queued tasks say what they wait on, and a tall rail shows every row", async () => {
   const t = await setup(130, 60);
   const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
   t.model.setTasks([
@@ -1071,15 +1071,25 @@ test("Queued tasks say what they wait on, and the lists cap at 6 and 2 with +N m
   await settle(t);
   const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
   expect(rail).toContain("Running  8");
-  expect(rail).toContain("T26 ");
-  expect(rail).toContain("Title T26");
-  expect(rail).not.toContain("Title T27");
-  expect(rail).toMatch(/\+ 2 more T27 T28/);
+  expect(rail).toContain("Title T28");
   expect(rail).toContain("Queued  3");
   // T20 isn't a task here, so only T21 holds T31 back.
   expect(rail).toMatch(/T31 +━◌·· *\n  Title T31 *\n +waits on T21/);
-  expect(rail).not.toContain("Title T33");
-  expect(rail).toMatch(/\+ 1 more T33/);
+  expect(rail).toContain("Title T33");
+  expect(rail).not.toContain("more");
+});
+
+test("a short rail folds into + N more, Queued first", async () => {
+  const t = await setup(130, 24);
+  const mk = (id: string, status: Task["status"]): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [] });
+  t.model.setTasks([
+    ...[21, 22, 23, 24, 25, 26, 27, 28].map((n) => mk("T" + n, "working")),
+    mk("T31", "queued"), mk("T32", "queued"), mk("T33", "queued"), mk("T12", "done"),
+  ]);
+  await settle(t);
+  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  expect(rail).toMatch(/\+ \d+ more T\d+/);
+  expect(rail).toContain("Done  1");
 });
 
 test("a task's second line in the rail ends in its PR number, which is the last thing cut", async () => {
