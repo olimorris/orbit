@@ -483,8 +483,8 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
     expect(at).toBeLessThan(Infinity);
     expect(f).toContain("Anywhere");
     expect(f).toContain("ctrl+c");
-    // Ring dots can show through the box's blank cells, so read them as spaces.
-    const plain = f.replace(/[\u2800-\u28ff]/g, " ");
+    // Ring dots and task marks can show through the box's blank cells, so read them as spaces.
+    const plain = f.replace(/[\u2800-\u28ff◆■▸◉]/g, " ");
     for (const [name, mark] of Object.entries(KEY_MARKS)) expect(plain.includes(mark)).toBe(name === screen);
     // The rail's keys show only while the rail does.
     expect(f.includes("go in, or")).toBe(width >= 100 && screen !== "orbit");

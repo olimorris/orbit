@@ -61,10 +61,11 @@ test("the Orbit tab fills the window: no rail, no strip, the header and the inpu
   expect(f).not.toContain("│");
   expect(f).toContain("Message the orchestrator");
   for (const kind of ["spec", "research", "design", "build", "review", "merge"]) expect(f).toContain(kind);
-  expect(f).toMatch(/Queued/);
-  expect(f).toMatch(/T8 Orbit view/);
+  expect(f).not.toMatch(/Queued/);
+  expect(f).not.toMatch(/T8 Orbit view/);
   expect(f).not.toMatch(/◌ T8/);
-  expect(f).toMatch(/▸ T4/);
+  expect(f).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T4/);
+  expect(f).not.toMatch(/▸ T4/);
   expect(f).toMatch(/◆ T3/);
   expect(f).toMatch(/■ T6/);
   expect(f).toMatch(/✓ T1/);
@@ -121,8 +122,8 @@ test("the card follows the selection and enter opens the thread", async () => {
   expect(at).toBeGreaterThan(0);
   expect(rows[at]).toContain(model.state.tasks.find((x) => x.id === "T4")!.title);
   expect(rows[at + 1]).toMatch(/^ build( · \w[\w-]*)? · \d+m/);
-  expect(rows[at + 2]!.trim()).toBe("");
-  expect(rows[at + 3]).toMatch(/^ ◆ 1 needs you/);
+  // No ask, so no ask row: the counts line follows.
+  expect(rows[at + 2]).toMatch(/^ ◆ 1 needs you/);
   t.mockInput.pressEnter();
   await Bun.sleep(10);
   await t.renderOnce();
@@ -316,85 +317,83 @@ const WIDE = { size: { cols: 130, rows: 31 } };
 const lines = (rows: ReturnType<typeof frameOf>) => text(rows).split("\n");
 const listCol = (rows: ReturnType<typeof frameOf>) => lines(rows)[0]!.indexOf("Queued");
 
-test("queued tasks are listed on the right, in order, and never drawn as ◌ among the rings", () => {
-  const rows = frameOf(crowded(queuedTasks(3)), WIDE);
-  const f = text(rows);
-  expect(f).not.toContain("◌");
-  for (const t of crowd) expect(f).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
-  const col = listCol(rows);
-  expect(col).toBeGreaterThan(40);
-  const ls = lines(rows);
-  expect(ls.slice(1, 4).map((l) => l.slice(col).trimEnd())).toEqual(["Q1 Queued job 1", "Q2 Queued job 2", "Q3 Queued job 3"]);
-  // The list sits right of everything else on its rows.
-  for (const l of ls.slice(0, 5)) expect(l.slice(0, col - 1).trim()).not.toContain("Q");
-  // The ID is bold, the title and heading dim.
-  const run = rows[1]!.find((r) => r.text.includes("Q1"))!;
-  expect(run.bold).toBe(true);
-  expect(run.fg).toBe(colour.dim);
-  expect(rows[0]!.find((r) => r.text.includes("Queued"))!.fg).toBe(colour.dim);
+const queuedFree = (rows: ReturnType<typeof frameOf>) => { const f = text(rows); expect(f).not.toContain("Queued"); expect(f).not.toContain("◌"); expect(f).not.toMatch(/\bQ\d/); };
+
+test("queued tasks aren't shown on Orbit, and the rings are as wide as with nothing queued", () => {
+  const long = queuedTasks(3, () => "A very long title that cannot possibly fit in the margin on the right of the rings");
+  const withQ = frameOf(crowded(long), WIDE);
+  queuedFree(withQ);
+  for (const t of crowd) expect(text(withQ)).toContain((t.status === "needs-you" ? "◆ " : "▸ ") + t.id);
+  expect(text(withQ)).toBe(text(frameOf(crowded([]), WIDE)));
 });
 
-test("long titles end in …, and the ID is never cut", () => {
-  const rows = frameOf(crowded(queuedTasks(2, () => "A very long title that cannot possibly fit in the margin on the right of the rings")), WIDE);
-  const col = listCol(rows);
-  const l = lines(rows)[1]!;
-  expect(l.slice(col)).toMatch(/^Q1 A very.*…$/);
-  expect(Bun.stringWidth(l)).toBeLessThanOrEqual(130);
+test("the reserve is the same with and without queued tasks, leaving or not", () => {
+  const long = queuedTasks(4, () => "A very long title that cannot possibly fit in the margin");
+  for (const leavingNow of [false, true]) expect(reserveFor(crowded(long), leavingNow)).toBe(reserveFor(crowded([]), leavingNow));
+  expect(reserveFor(crowded([]), true)).toBeGreaterThan(reserveFor(crowded([])));
 });
 
-test("with nothing queued there is no list and no heading", () => {
-  expect(text(frameOf(crowded([])))).not.toContain("Queued");
-});
-
-test("more queued tasks than rows end in +N more, the counts add up and a selected task past the cut keeps a row", () => {
-  const n = 60;
-  for (const selected of [undefined, "Q50"]) {
-    const rows = frameOf(crowded(queuedTasks(n)), { selected, ...WIDE });
-    const col = listCol(rows);
-    const list = lines(rows).slice(1).map((l) => l.slice(col).trimEnd()).filter(Boolean);
-    const more = /^\+(\d+) more$/.exec(list[list.length - 1]!);
-    expect(more).not.toBeNull();
-    const ids = list.slice(0, -1).map((l) => l.split(" ")[0]);
-    expect(ids.length + Number(more![1])).toBe(n);
-    expect(ids.slice(0, 3)).toEqual(["Q1", "Q2", "Q3"]);
-    if (selected) {
-      expect(ids[ids.length - 1]).toBe("Q50");
-      expect(rows.flat().some((r) => r.bg && r.text.includes("Q50"))).toBe(true);
-    } else expect(ids).not.toContain("Q50");
+test("a running task's label wears the spinner frame in place of ▸, and its colour is unchanged", () => {
+  const g = crowded([]);
+  const frames = ["⠋", "⠙"];
+  const a = frameOf(g, { spin: frames[0] }), b = frameOf(g, { spin: frames[1] });
+  for (const t of crowd.filter((x) => x.status === "working")) {
+    expect(text(a)).toContain(frames[0] + " " + t.id);
+    expect(text(b)).toContain(frames[1] + " " + t.id);
+    expect(text(a)).not.toContain("▸ " + t.id);
   }
+  const fgOf = (rows: ReturnType<typeof frameOf>, w: string) => rows.flat().find((r) => r.text === w)!.fg;
+  expect(fgOf(a, "⠋ ")).toBe(fgOf(frameOf(g), "▸ "));
+  // ◆ and ■ keep their marks.
+  const blocked = task("B1", { stage: "spec", status: "blocked" });
+  const f = text(frameOf(groups({ waiting: [...g.waiting, blocked], running: g.running }), { spin: "⠋" }));
+  expect(f).toContain("■ B1");
+  for (const t of g.waiting) expect(f).toContain("◆ " + t.id);
 });
 
-test("a queued task is in the list, then on its ring once it starts, with no list row", () => {
-  const q = task("Q1", { status: "queued", stage: "spec", title: "Start me" });
-  const before = text(frameOf(groups({ queued: [q] }), WIDE));
-  expect(before).toContain("Queued");
-  expect(before).toMatch(/Q1 Start me/);
-  const after = text(frameOf(groups({ running: [{ ...q, status: "working", stepAt: 1_000_000 - 60_000 }] }), WIDE));
-  expect(after).toMatch(/▸ Q1/);
-  expect(after).not.toContain("Queued");
-  expect(after).not.toContain("Start me");
+test("the real Orbit tab's spinner turns while tasks stay put", async () => {
+  const { model, frame, t } = await start(loadDemo, 130, 36);
+  model.openOrbit();
+  const mark = () => /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]) T4/.exec(frame())?.[1];
+  const seen = new Set<string>();
+  for (let i = 0; i < 12; i++) { await Bun.sleep(90); await t.renderOnce(); seen.add(mark() ?? "none"); }
+  expect(seen.has("none")).toBe(false);
+  expect(seen.size).toBeGreaterThan(1);
 });
 
-test("l onto a queued task bands its list row and shows its card", async () => {
-  const ctx = await start(loadDemo, 130, 36);
-  const { model, press, frame } = ctx;
-  model.toggleScreen();
-  await press("l");
+test("the card is two rows with no ask, three with one, and the rings get the row", async () => {
+  const { model, press, frame } = await start(loadDemo, 130, 36);
+  model.openOrbit();
+  const g = model.taskGroups();
+  const asked = g.waiting.find((t) => t.status === "needs-you")!;
+  const plain = g.running.find((t) => t.status === "working")!;
+  const at = async (id: string) => { model.selectTask(id); await press("x"); const ls = frame().split("\n"); return { ls, row: ls.findIndex((l) => l.startsWith(" " + id + "  ")) }; };
+  const a = await at(asked.id), p = await at(plain.id);
+  expect(a.row).toBeGreaterThan(0);
+  expect(a.ls[a.row + 2]).toMatch(/^ ◆ \S/);
+  expect(a.ls[a.row + 3]).toMatch(/^ ◆ 1 needs you/);
+  // No ask: the counts line follows the stage line, and the card starts a row lower, which the rings took.
+  expect(p.ls[p.row + 1]).toMatch(/^ \w+( · [\w-]+)? · \d+m/);
+  expect(p.ls[p.row + 2]).toMatch(/^ ◆ 1 needs you/);
+  expect(p.row).toBe(a.row + 1);
+});
+
+test("opening Orbit with a queued task selected picks the first task on the rings, and h/j/k/l never reach a queued one", async () => {
+  const { model, press, frame } = await start(loadDemo, 130, 36);
   const queued = model.taskGroups().queued;
   expect(queued.length).toBeGreaterThan(0);
-  const target = queued[0]!;
-  for (let i = 0; i < 40 && model.state.selectedTask !== target.id; i++) await press(queued.some((q) => q.id === model.state.selectedTask) ? "k" : "l");
-  expect(model.state.selectedTask).toBe(target.id);
-  const rows = frame().split("\n");
-  // The card: ID and title at the left, and the list row on the right.
-  expect(rows.some((l) => l.startsWith(" " + target.id + "  "))).toBe(true);
-  expect(rows.some((l) => l.includes("Queued"))).toBe(true);
-  // The band is on the live frame's list row: a run with a background holding the ID, on the "Queued" side of the screen.
-  const { t } = ctx;
-  const col = rows.find((l) => l.includes("Queued"))!.indexOf("Queued");
-  const banded = t.captureSpans().lines.some((l) => l.spans.some((x) => x.bg.a > 0 && x.bg.equals(RGBA.fromHex(colour.band ?? colour.faint)) && x.text.includes(target.id)));
-  expect(banded).toBe(true);
-  expect(col).toBeGreaterThan(60);
+  model.selectTask(queued[0]!.id);
+  model.openOrbit();
+  await press("x");
+  const drawn = [...model.taskGroups().waiting, ...model.taskGroups().running].map((t) => t.id);
+  const first = model.state.selectedTask;
+  const card = () => model.taskGroups() && /^ (\w+) {2}\S/m.exec(frame())?.[1];
+  expect(queued.some((q) => q.id === card())).toBe(false);
+  expect(drawn).toContain(card()!);
+  for (const key of ["h", "j", "k", "l", "j", "j", "l", "l", "k", "h", "down", "up"]) {
+    await press(key);
+    expect(queued.some((q) => q.id === model.state.selectedTask && q.id !== first)).toBe(false);
+  }
 });
 
 test("the heavy demo at 130x36 shows every waiting and running task's mark and ID whole", () => {
@@ -411,7 +410,7 @@ test("the real Orbit tab at 130x36 on the heavy demo shows every waiting and run
   model.openOrbit();
   await press("x");
   const g = model.taskGroups();
-  const seen = (f: string) => { for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■] ${t.id}(?!\\d)`)); };
+  const seen = (f: string) => { for (const t of [...g.waiting, ...g.running]) expect(f).toMatch(new RegExp(`[▸◆■⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] ${t.id}(?!\\d)`)); };
   seen(frame());
   for (const t of [...g.waiting, ...g.running]) { model.selectTask(t.id); await press("x"); seen(frame()); }
 });
@@ -463,8 +462,8 @@ test("each direction picks the nearest task that way on screen, and none leaves 
 });
 
 test("a task straight to the right beats a nearer one far off to the side", () => {
-  const from = { id: "X", row: 10, col: 20, queued: false };
-  const spots = [from, { id: "near-off", row: 2, col: 24, queued: false }, { id: "straight", row: 10, col: 34, queued: false }];
+  const from = { id: "X", row: 10, col: 20 };
+  const spots = [from, { id: "near-off", row: 2, col: 24 }, { id: "straight", row: 10, col: 34 }];
   expect(nearestSpot(spots, from, "right")!.id).toBe("straight");
 });
 
@@ -487,31 +486,7 @@ test("the keys move the selection on Orbit, and stay put with nothing that way",
   expect(model.state.selectedTask).toBe(stuck);
 });
 
-test("l from the right of the rings reaches the Queued list, where j and k step through the queue", async () => {
-  const { model, press } = await start(loadDemo, 130, 36);
-  model.openOrbit();
-  await press("x");
-  const queue = model.taskGroups().queued.map((q) => q.id);
-  expect(queue.length).toBeGreaterThan(0);
-  for (let i = 0; i < 20 && !queue.includes(model.state.selectedTask!); i++) await press("l");
-  expect(model.state.selectedTask).toBe(queue[0]!);
-  await press("j");
-  expect(model.state.selectedTask).toBe(queue[1] ?? queue[0]!);
-  await press("k");
-  expect(model.state.selectedTask).toBe(queue[0]!);
-});
-
-test("in the list, j and k move one task in queue order, even past +N more", () => {
-  const queued = Array.from({ length: 40 }, (_, i) => task("Q" + (i + 1), { status: "queued" }));
-  const spots = spotsOf(groups({ queued }), { size: { cols: 130, rows: 31 }, selected: "Q1" });
-  const q = spots.filter((s) => s.queued);
-  expect(q.length).toBeGreaterThan(1);
-  expect(q.map((s) => s.id)).toEqual(queued.slice(0, q.length).map((t) => t.id));
-  expect(nearestSpot(spots, q[0]!, "down")!.id).toBe(q[1]!.id);
-  expect(nearestSpot(spots, q[1]!, "up")!.id).toBe(q[0]!.id);
-});
-
-test("the rings are ovals: the outer ring is wider than a round one and leaves the Queued list its room", () => {
+test("the rings are ovals: the outer ring is wider than a round one and leaves the labels their room", () => {
   const size = { cols: 170, rows: 45 };
   const rings = ringsFor(size, fiveStages, 26);
   const outer = rings[rings.length - 1]!;
@@ -527,44 +502,20 @@ test("the rings are ovals: the outer ring is wider than a round one and leaves t
   expect(outer.radius).toBe(unstretched.radius);
 });
 
-test("the outer ring grows with the room: 5+ columns over round at 130x36 with 4 queued, 15+ with none", () => {
+test("the outer ring grows with the room: 15+ columns over round at 130x36, queued or not", () => {
   const size = { cols: 130, rows: 36 };
   const roundHalf = halfWidth(ringsFor(size, fiveStages, size.cols).at(-1)!);
   const half = (g: Groups) => halfWidth(ringsFor(size, fiveStages, reserveFor(g)).at(-1)!);
-  expect(half(crowded(queuedTasks(4))) - roundHalf).toBeGreaterThanOrEqual(5);
-  expect(half(crowded([])) - roundHalf).toBeGreaterThanOrEqual(15);
-});
-
-test("a title too long to fit stops the stretch at round, keeps the ID whole and ends in …", () => {
-  const size = { cols: 130, rows: 36 };
-  const g = crowded(queuedTasks(2, () => "A very long title that cannot possibly fit in the margin on the right of the rings, however wide"));
-  expect(ringsFor(size, fiveStages, reserveFor(g)).at(-1)!.stretch).toBe(1);
-  const rows = frameOf(g, { size });
-  const l = lines(rows)[1]!;
-  expect(l.slice(listCol(rows))).toMatch(/^Q1 A very.*…$/);
-  expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
+  expect(half(crowded(queuedTasks(4))) - roundHalf).toBeGreaterThanOrEqual(15);
+  expect(half(crowded(queuedTasks(4)))).toBe(half(crowded([])));
 });
 
 for (const size of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }]) {
-  for (const queued of [4, 0]) {
-    test(`at ${size.cols}x${size.rows} with ${queued} queued nothing draws over the Queued list or past the last column`, () => {
-      const rows = frameOf(crowded(queuedTasks(queued)), { size });
-      const ls = lines(rows);
-      for (const l of ls) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
-      for (const t of crowd) expect(ls.join("\n")).toContain(t.id);
-      if (!queued) return expect(ls.join("\n")).not.toContain("Queued");
-      const col = listCol(rows);
-      expect(col).toBeGreaterThan(size.cols / 2);
-      for (const [r, l] of ls.entries()) {
-        // The list's columns, from one left of the heading: no ring dot, no ring label, no stage name.
-        const inList = l.slice(col - 1);
-        expect(inList).not.toMatch(/[⠁-⣿]/);
-        expect(inList).not.toMatch(/[▸◆■] \w/);
-        for (const name of ["spec", "research", "design", "build", "review", "merge"]) expect(inList).not.toContain(name);
-        if (r >= 1 && r <= queued) expect(inList.trim()).toMatch(new RegExp("^Q" + r + " "));
-      }
-      expect(ls[1]!.slice(col).trimEnd()).toBe("Q1 Queued job 1");
-      expect(ls.slice(1, 5).map((l) => l.slice(0, col - 1)).join("")).not.toMatch(/Q\d/);
-    });
-  }
+  test(`at ${size.cols}x${size.rows} with tasks queued nothing queued shows and nothing draws past the last column`, () => {
+    const rows = frameOf(crowded(queuedTasks(4)), { size });
+    const ls = lines(rows);
+    for (const l of ls) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(size.cols);
+    for (const t of crowd) expect(ls.join("\n")).toContain(t.id);
+    queuedFree(rows);
+  });
 }
