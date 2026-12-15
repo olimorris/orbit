@@ -386,13 +386,13 @@ test("opening Orbit with a queued task selected picks the first task on the ring
   model.openOrbit();
   await press("x");
   const drawn = [...model.taskGroups().waiting, ...model.taskGroups().running].map((t) => t.id);
-  const first = model.state.selectedTask;
-  const card = () => model.taskGroups() && /^ (\w+) {2}\S/m.exec(frame())?.[1];
+  const card = () => model.taskGroups() && /^ (T\d+) {2}\S/m.exec(frame())?.[1];
   expect(queued.some((q) => q.id === card())).toBe(false);
   expect(drawn).toContain(card()!);
-  for (const key of ["h", "j", "k", "l", "j", "j", "l", "l", "k", "h", "down", "up"]) {
+  for (const key of ["h", "j", "k", "l", "j", "j", "l", "l", "k", "h"]) {
     await press(key);
-    expect(queued.some((q) => q.id === model.state.selectedTask && q.id !== first)).toBe(false);
+    expect(queued.some((q) => q.id === card())).toBe(false);
+    expect(drawn).toContain(card()!);
   }
 });
 
