@@ -413,9 +413,9 @@ export async function startRuntime(opts: {
       return "";
     }
   };
-  /** The news's tasks whose spec the orchestrator still holds as its turn ends. */
-  const handBack = (news: News[]) => Promise.all([
-    engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : []))).catch((e) => logError("engine", "spec_turn_ended", e)),
+  /** The news's tasks whose spec the orchestrator still holds as its turn ends. A turn that read them and ended without a call approves them. Without one (read: false), they go to the user. */
+  const handBack = (news: News[], read: boolean) => Promise.all([
+    engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : [])), read).catch((e) => logError("engine", "spec_turn_ended", e)),
     // A stopped task it was handed, and left where it was, gets its card.
     engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
   ]);
@@ -445,8 +445,8 @@ export async function startRuntime(opts: {
         if (!orchestrator) {
           leave();
           save();
-          // The news is gone with the turn, so a spec it held goes to the user.
-          void handBack(news);
+          // The news is gone with the turn and nobody read it, so a spec it held goes to the user.
+          void handBack(news, false);
           if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Orbit.`, "bad");
           setBusy(false);
           return "";
@@ -471,13 +471,14 @@ export async function startRuntime(opts: {
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
+        let ended = false;
         await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
           // A slash command may run no model, so it has no tokens to report.
-          .then(() => (metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run")), warnLimit);
+          .then(() => { ended = true; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
-        // A spec this turn was told to read, and still holds, goes to the user.
-        await handBack(news);
+        // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
+        await handBack(news, ended);
         return endTurn();
       } finally { pending--; end(); checkIdle(); }
     }));

@@ -206,6 +206,13 @@ test("a turn that ends with neither call approves the spec for the user", async 
   expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
 });
 
+test("a turn that never read the draft hands the spec to the user", async () => {
+  const h = await held(await setup());
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }], false);
+  expect((await stateOf(h)).status).toBe("needs-you");
+  expect((await stateOf(h)).stage).toBe("spec");
+});
+
 test("a turn that ends with neither call after the user wrote hands the spec to the user", async () => {
   const h = await held(await setup());
   await h.store.write("T1", "spec-user", "1");

@@ -14,7 +14,7 @@ With `advance: delegate` on the spec stage, the orchestrator reads each draft fi
 
 When the orchestrator's turn ends with neither call, Orbit approves the spec itself. It moves on as `approve_spec` does: the hold clears, the shown draft becomes `spec.md`, the card is answered and the task queues for a worker. The thread gets `Approved for you: the orchestrator didn't decide`, and the log gets `spec_auto_approved`.
 
-The spec still goes to the user when an owned path is protected by the merge policy, or when the user has written in the task's thread. A held spec found after a restart still goes to the user: the orchestrator had no turn to decide.
+The spec still goes to the user when an owned path is protected by the merge policy, or when the user has written in the task's thread. A turn that failed, hit a usage limit or never started didn't read the draft, so the spec goes to the user. A held spec found after a restart still goes to the user: the orchestrator had no turn to decide.
 
 The orchestrator is told: a spec that isn't routine must go back with `revise_spec`.
 

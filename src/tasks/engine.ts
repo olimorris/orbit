@@ -1259,16 +1259,16 @@ export class Engine {
     this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either, which approves it for the user. A spec that isn't routine must go back with revise_spec.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id, hold);
   }
 
-  /** The orchestrator's turn ended: each spec hold it was told of, and still has, is approved for the user. It goes to them instead when an owned path is protected or they've written. A newer hold is left for its own turn. */
-  async specTurnEnded(told: { id: string; hold: string }[]) {
+  /** The orchestrator's turn ended: each spec hold it was told of, and still has, is approved for the user. It goes to them instead when the turn never read it (`read` false: it failed or never started), an owned path is protected or they've written. A newer hold is left for its own turn. */
+  async specTurnEnded(told: { id: string; hold: string }[], read = true) {
     for (const { id, hold } of told) {
       await this.inSpecTurn(id, async () => {
         const task = await this.store.load(id);
         if (!task || task.stage !== "spec" || (await this.store.read(id, HELD)) !== hold) return;
         const hit = this.protectedHit(task);
-        if (hit.length || (await this.userWrote(id))) {
+        if (!read || hit.length || (await this.userWrote(id))) {
           const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
-          log("engine", "spec_to_user", { why: hit.length ? "the orchestrator's turn ended without a call, and an owned path is protected" : "the orchestrator's turn ended without a call, and the user has written" }, id);
+          log("engine", "spec_to_user", { why: !read ? "the orchestrator's turn failed or never started, so nobody read the draft" : hit.length ? "the orchestrator's turn ended without a call, and an owned path is protected" : "the orchestrator's turn ended without a call, and the user has written" }, id);
           const card = this.specCards.get(id);
           await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
           this.on.notice(`${id}'s spec is waiting for you.`);
