@@ -88,18 +88,16 @@ test("the logo blends across the lifecycle", async () => {
   expect(blend(["#000000", "#ff0000", "#ffffff"], 1)).toBe("#ffffff");
 });
 
-test("the rail is 36 columns from 120, 28 from 90, and gone below", async () => {
-  const edge = async (width: number) => {
-    const t = await setup(width);
-    // Under 90 columns line 1 is the strip, whose groups are split by │ too.
-    return t.captureCharFrame().split("\n")[width < 90 ? 2 : 1]!.indexOf("│");
-  };
+test("the rail is 36 columns from 126, where the chat keeps 90, and gone below with the strip in its place", async () => {
+  const edge = async (width: number) => (await setup(width)).captureCharFrame().split("\n")[1]!.indexOf("│");
   expect(130 - await edge(130)).toBe(36);
-  expect(120 - await edge(120)).toBe(36);
-  expect(119 - await edge(119)).toBe(28);
-  expect(90 - await edge(90)).toBe(28);
-  expect(await edge(89)).toBe(-1);
-  expect((await setup(89)).captureCharFrame()).not.toContain("Needs you  ");
+  expect(126 - await edge(126)).toBe(36);
+  for (const width of [125, 110, 90]) {
+    const f = (await setup(width)).captureCharFrame();
+    expect(f).not.toContain("Needs you  ");
+    // The strip is the line under the header: marks and IDs.
+    expect(f.split("\n")[1]).toMatch(/[◆▸■]T\d+/);
+  }
 });
 
 test("tab opens the Tasks tab: the thread on the left, the list on the right", async () => {
@@ -491,7 +489,7 @@ test("tokens sit on the input's rule, the keys hint in the header, and no runnin
   expect(ruleOf(wide)).not.toContain("running");
   const narrow = (await setup(80)).captureCharFrame();
   expect(ruleOf(narrow)).not.toContain("running");
-  expect(narrow.split("\n")[0]).toContain("4 running");
+  expect(narrow.split("\n")[0]).not.toContain("running");
 });
 
 test("there's no status line: the input is the last thing on screen", async () => {
@@ -886,7 +884,7 @@ test("the header's first line has no band, the ID and title bold in the foregrou
   const model = createModel();
   model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
   model.openThread("T1");
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
   await t.renderOnce();
   const spans = t.captureSpans().lines[1]!.spans;
   const find = (text: string) => spans.find((x) => x.text.includes(text))!;
@@ -1038,9 +1036,9 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
   expect(rail).toMatch(/◆ T3 +━━◆· *\n  ACP session wrapper/);
   expect(rail).toMatch(/■ T6 +━■·· *\n  Key bar and modes/);
-  // A working task in its spec stage shows the plain mark, not the spinner.
-  // Only the header spins: a working row is a still ▸, with its stage under it.
-  expect(rail).toMatch(/▸ T7 +▸··· *\n  Task drawer *\n  spec/);
+  // Every running row's lead mark is the spinner, a spec-stage one too. The track cell keeps the still ▸.
+  expect(rail).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T7 +▸··· *\n  Task drawer *\n  spec/);
+  expect(rail.match(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T\d/gm)?.length).toBe(4);
   // A task that needs you says what it wants on a second dim line.
   expect(rail).toMatch(/T3 .*\n.*\n +review ready/);
   expect(rail).toMatch(/T6 .*\n.*\n +blocked/);
@@ -1657,15 +1655,15 @@ test("a done task's mark is dim in the rail, and a blocked task's mark keeps its
 });
 
 test("a wide-character task title in the Tasks list stays inside its row", async () => {
-  const t = await setup(100);
+  const t = await setup(130);
   t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
   await toTasks(t);
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
   const at = lines.findIndex((l) => /│ \S T1 /.test(l));
-  expect(Bun.stringWidth(lines[at]!)).toBeLessThanOrEqual(100);
+  expect(Bun.stringWidth(lines[at]!)).toBeLessThanOrEqual(130);
   // The title is alone on line 2: cut with …, inside the row.
-  expect(Bun.stringWidth(lines[at + 1]!)).toBeLessThanOrEqual(100);
+  expect(Bun.stringWidth(lines[at + 1]!)).toBeLessThanOrEqual(130);
   expect(lines[at + 1]).toContain("…");
 });
 
@@ -2443,11 +2441,11 @@ async function narrowApp(width: number, height: number, prepare?: (m: ReturnType
   return { model, ...t };
 }
 
-test("the header shows running and queued counts, the run's tokens against its budget, and ? keys on one line", async () => {
+test("the header has no running or queued count, only the run's tokens against its budget and ? keys", async () => {
   const t = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working"), T("T2", "working"), T("T3", "queued")]); m.setRun(1_234_567, 5_000_000); });
-  expect(headerOf(t.captureCharFrame())).toMatch(/Chat {2}Tasks.* 2 running · ◌ 1 queued · 1\.2M \/ 5M tokens {2}\? keys $/);
-  const none = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working")]); m.setRun(1_234_567); });
-  expect(headerOf(none.captureCharFrame())).toMatch(/1 running · 1\.2M tokens {2}\? keys $/);
+  const head = headerOf(t.captureCharFrame());
+  expect(head).toMatch(/Chat {2}Tasks.* 1\.2M \/ 5M tokens {2}\? keys $/);
+  expect(head).not.toMatch(/running|queued/);
 });
 
 const stateCases: [string, (m: ReturnType<typeof createModel>) => void, RegExp][] = [
@@ -2461,7 +2459,7 @@ for (const [name, set, want] of stateCases) {
     const t = await narrowApp(130, 30, (m) => { m.setTasks([T("T1", "working"), T("T3", "queued")]); set(m); });
     const head = headerOf(t.captureCharFrame());
     expect(head).toMatch(want);
-    expect(head).toContain("1 running");
+    expect(head).not.toContain("running");
     expect(head).toContain("? keys");
   });
 }
@@ -2469,48 +2467,39 @@ for (const [name, set, want] of stateCases) {
 test("a state that stops work keeps its glyph and colour, and goes short before it goes", async () => {
   const { headerRun } = await import("../src/tui/header.tsx");
   const { colour } = await import("../src/tui/theme.ts");
-  const base = { running: 1, queued: 1, tokens: 100, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
+  const base = { tokens: 100, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
   const full = headerRun(80, base);
   expect(full[0]).toEqual({ text: "◆ supervisor out of date", fg: colour.needsYou });
-  expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart · ⠋ 1");
+  expect(headerRun(20, base).map((p) => p.text).join("")).toBe("◆ restart");
   expect(headerRun(10, base).map((p) => p.text).join("")).toBe("◆ restart");
   expect(headerRun(4, base)).toEqual([]);
   expect(headerRun(80, { ...base, outOfDate: false, halted: true })[0]).toEqual({ text: "■ halted", fg: colour.blocked });
 });
 
-test("a stopping state sits beside the counts, and they drop in order as room shrinks", async () => {
+test("a stopping state sits beside the tokens, which drop first as room shrinks, then it goes short, then nothing", async () => {
   const { headerRun } = await import("../src/tui/header.tsx");
-  const s = { running: 3, queued: 2, tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
+  const s = { tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: true, spinner: "⠋" };
   const text = (room: number, o = {}) => headerRun(room, { ...s, ...o }).map((p) => p.text).join("");
-  const both = text(80, { queued: 0 });
-  expect(both).toContain("◆ supervisor out of date");
-  expect(both).toContain("3 running");
-  expect(text(90)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued · 1.2M / 5M tokens");
-  expect(text(60)).toBe("◆ supervisor out of date · ⠋ 3 running · ◌ 2 queued");
-  expect(text(50)).toBe("◆ supervisor out of date · ⠋ 3 running");
-  expect(text(37)).toBe("◆ supervisor out of date · ⠋ 3");
-  expect(text(20)).toBe("◆ restart · ⠋ 3");
-  expect(text(12)).toBe("◆ restart");
+  expect(text(90)).toBe("◆ supervisor out of date · 1.2M / 5M tokens");
+  expect(text(30)).toBe("◆ supervisor out of date");
+  expect(text(20)).toBe("◆ restart");
   expect(text(4)).toBe("");
-  expect(text(100, { halted: true })).toStartWith("■ halted · ⠋ 3 running");
-  expect(text(100, { halted: true, reloading: true })).toStartWith("⠋ reloading · ⠋ 3 running");
+  expect(text(100, { halted: true })).toStartWith("■ halted · 1.2M");
+  expect(text(100, { halted: true, reloading: true })).toStartWith("⠋ reloading · 1.2M");
 });
 
 test("a budget of a trillion tokens reads 1T in the header", async () => {
   const { headerRun } = await import("../src/tui/header.tsx");
-  const s = { running: 1, queued: 0, tokens: 2_100_000, budget: 1_000_000_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
+  const s = { tokens: 2_100_000, budget: 1_000_000_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
   expect(headerRun(120, s).map((p) => p.text).join("")).toContain("2.1M / 1T tokens");
 });
 
-test("the header drops tokens, then queued, then the words beside the counts, and keeps the tabs and ? keys", async () => {
+test("the header drops tokens first, with nothing else but a stop state, and keeps the tabs and ? keys", async () => {
   const { headerRun } = await import("../src/tui/header.tsx");
-  const s = { running: 3, queued: 2, tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
+  const s = { tokens: 1_234_567, budget: 5_000_000, halted: false, reloading: false, outOfDate: false, spinner: "⠋" };
   const text = (room: number) => headerRun(room, s).map((p) => p.text).join("");
-  expect(text(60)).toBe("⠋ 3 running · ◌ 2 queued · 1.2M / 5M tokens");
-  expect(text(30)).toBe("⠋ 3 running · ◌ 2 queued");
-  expect(text(20)).toBe("⠋ 3 running");
-  expect(text(10)).toBe("⠋ 3");
-  expect(text(2)).toBe("");
+  expect(text(60)).toBe("1.2M / 5M tokens");
+  expect(text(10)).toBe("");
   // And on screen: at 60 columns the heavy demo has lost its tokens and kept its tabs and ? keys on the one line.
   const model = createModel();
   loadHeavyDemo(model);
@@ -2518,15 +2507,15 @@ test("the header drops tokens, then queued, then the words beside the counts, an
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
   await t.renderOnce();
   const head = headerOf(t.captureCharFrame());
-  expect(head).toMatch(/Chat {2}Tasks ◆ 8 .*running.*\? keys $/);
-  expect(head).not.toContain("tokens");
+  expect(head).toMatch(/Chat {2}Tasks ◆ 8 .*\? keys $/);
+  expect(head).not.toContain("running");
 });
 
-test("under 90 columns a strip under the header lists every task, Needs you first, grouped by │, ending in +N", async () => {
+test("under 126 columns a strip under the header lists every task, Needs you first, grouped by │, ending in +N", async () => {
   const model = createModel();
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 110, height: 30 });
   await t.renderOnce();
   const strip = () => t.captureCharFrame().split("\n")[1]!;
   expect(strip()).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
@@ -2534,8 +2523,8 @@ test("under 90 columns a strip under the header lists every task, Needs you firs
   t.mockInput.pressTab();
   await settle(t);
   expect(strip()).toMatch(/^ ◆T6 .* \+\d+ *$/);
-  // From 90 columns the rail takes over and there is no strip.
-  const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height: 30 });
+  // From 126 columns the rail takes over and there is no strip.
+  const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 126, height: 30 });
   await wide.renderOnce();
   expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/◆T6/);
 });
@@ -3523,7 +3512,7 @@ test("the breakdown names an 8-stage task's rows by stage, and keeps tokens unde
 });
 
 test("the rail puts the series prefix beside the track and the rest of the title on its own line", async () => {
-  for (const [width, offset] of [[130, 96], [100, 74]] as const) {
+  for (const [width, offset] of [[130, 96]] as const) {
     const model = createModel();
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
     const mk = (id: string, title: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title, stage: "build", status, owned: [], ...extra });
@@ -3537,7 +3526,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
     const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
     const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
     // 1: prefix on the ID line beside the track, the rest alone below.
-    expect(rail[at("T184")]).toMatch(/^▸ T184 Lifecycles 5 +━▸··/);
+    expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 Lifecycles 5 +━▸··/);
     expect(rail[at("T184") + 1]!.trimEnd()).toBe("  Turn on lifecycles");
     // Line 2 is italic, with and without a series.
     await t.renderOnce();
@@ -3552,17 +3541,13 @@ test("the rail puts the series prefix beside the track and the rest of the title
     expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌··/);
     expect(rail[at("T185") + 1]).toMatch(/^  No series here, just a title|^  No series here/);
     // 3: a long title ends in …, and the ID and track stay whole.
-    expect(rail[at("T186")]).toMatch(/^▸ T186 Series 2 +━▸··/);
+    expect(rail[at("T186")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T186 Series 2 +━▸··/);
     expect(rail[at("T186") + 1]).toMatch(/^  Xxxx|^  xxx/);
     expect(rail[at("T186") + 1]).toContain("…");
-    // 4: the status line is line 3, only on the wide rail.
-    if (width >= 120) {
-      expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
-      expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
-      expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · #9");
-    } else {
-      expect(rail[at("T184") + 2]!.trim()).not.toBe("build");
-    }
+    // 4: the status line is line 3.
+    expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
+    expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
+    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · #9");
     t.renderer.destroy();
   }
 });
@@ -4148,14 +4133,14 @@ test("resumeLine pads the number so 10+ rows keep their columns", async () => {
   expect(resumeLine(c, 0, 80)).toBe(`1. ${d}  hello`);
 });
 
-test("one task working in its spec stage counts 1 in the header only", async () => {
+test("one task working in its spec stage counts in no header, and the rule shows no running", async () => {
   const model = createModel({ quiet: false });
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   model.setTasks([{ id: "T1", title: "a", stage: "spec", status: "working", owned: [] }]);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
   const f = t.captureCharFrame();
-  expect(f.split("\n")[0]).toContain("1 running");
+  expect(f.split("\n")[0]).not.toContain("running");
   expect(ruleOf(f)).not.toContain("running");
 });
 

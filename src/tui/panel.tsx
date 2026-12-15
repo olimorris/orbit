@@ -34,13 +34,11 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
 /** A worker is on it now. Spec work is the orchestrator's, so it doesn't count. */
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
 
-/** The rail's width, wide and narrow. Under RAIL_MIN_COLUMNS it's gone. */
-export const RAIL_WIDE = 36;
-export const RAIL_NARROW = 28;
-export const RAIL_WIDE_COLUMNS = 120;
-export const RAIL_MIN_COLUMNS = 90;
+/** The rail's width. It shows only when the chat keeps CHAT_MIN_COLUMNS beside it; under that the strip takes over. */
+export const RAIL_WIDTH = 36;
+export const CHAT_MIN_COLUMNS = 90;
 /** The rail's width at a terminal width: 0 when it's hidden. */
-export const railWidth = (columns: number) => (columns >= RAIL_WIDE_COLUMNS ? RAIL_WIDE : columns >= RAIL_MIN_COLUMNS ? RAIL_NARROW : 0);
+export const railWidth = (columns: number) => (columns - RAIL_WIDTH >= CHAT_MIN_COLUMNS ? RAIL_WIDTH : 0);
 
 export type Groups = { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] };
 
@@ -128,7 +126,7 @@ const idColour = (t: Task) =>
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
-  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void;
+  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; spinner?: string; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void;
 }) {
   // Memos, worked out once per change: every row reads them.
   const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
@@ -151,8 +149,9 @@ export function Rail(props: {
     const on = () => p.t.id === props.selected;
     const bg = () => (on() ? (colour.band ?? colour.faint) : undefined);
     const asked = () => askedIds().has(p.t.id);
-    // Only the header spins. A working row is a still mark in its stage's colour.
+    // A running row's leading mark is the shared spinner, in its stage's colour. The track cell keeps the still mark.
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
+    const leadOf = () => (!asked() && p.t.status === "working" && props.spinner ? props.spinner : markOf());
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
     const titleWidth = () => Math.max(1, props.width - 4 - stagesOf(p.t).length - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
@@ -193,7 +192,7 @@ export function Rail(props: {
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
         <text wrapMode="none">
-          <span style={{ fg: markFg(), bg: bg() }}>{markOf() + " "}</span>
+          <span style={{ fg: markFg(), bg: bg() }}>{leadOf() + " "}</span>
           <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
           <span style={{ bg: bg() }}>{" "}</span>
           <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(split().prefix, titleWidth()), titleWidth())}</span>
@@ -255,7 +254,7 @@ export function Rail(props: {
 }
 
 /** The strip is shown under this width, in place of the rail. */
-export const STRIP_COLUMNS = RAIL_MIN_COLUMNS;
+export const STRIP_COLUMNS = RAIL_WIDTH + CHAT_MIN_COLUMNS;
 
 export type StripPart = { text: string; fg: string };
 

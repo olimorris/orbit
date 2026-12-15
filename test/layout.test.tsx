@@ -124,7 +124,7 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
 };
 
-for (const width of [60, 80, 89, 100, 130, 170]) {
+for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
   for (const [name, v] of Object.entries(views)) {
     test(`${name} at ${width} columns has no wrapped one-line element`, async () => {
       const model = heavy();
@@ -132,8 +132,8 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
       const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
       open.push(t);
       await t.renderOnce();
-      // Under 90 columns the strip is one more line under the header.
-      const strip = width < 90 ? 1 : 0;
+      // Under 126 columns the strip is one more line under the header.
+      const strip = width < 126 ? 1 : 0;
       if (v.press) t.mockInput.pressKey(v.press);
       await Bun.sleep(10);
       await t.renderOnce();
@@ -167,11 +167,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         expect(lines[1 + strip]).not.toMatch(/review|claude/);
         expect(lines[2 + strip]).toMatch(/^ ✓ spec/);
         expect(lines[2 + strip]).toMatch(/[▸◆] review/);
-        // The rail, from 90 columns, takes the right end of the frame.
+        // The rail, from 126 columns, takes the right end of the frame.
         const main = lines[2 + strip]!.split("│")[0]!.trimEnd();
         expect(main).toMatch(/· merge/);
         // The agent is whole where it fits, and cut with … where it doesn't.
-        if (width !== 60 && width !== 100) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
+        if (width !== 60) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
         else expect(main).toMatch(/merge {1,}c.*…$/);
         // Each stage round is a section: its heading in capitals, with what it handed in.
         const f = lines.join("\n");
@@ -209,14 +209,14 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
         // Where the two reviewers don't fit, the models are cut with … and nothing else is.
         if (width < 89) expect(f).toMatch(/claude\/claude-opus-5-5, \S*…/);
       }
-      // The rail at 120 columns and up is 36 wide, from 90 it is 28, and under 90 there is none. Both screens show it.
+      // From 126 columns the rail is 36 wide, so the chat keeps 90. Under that there is none, and the strip stands in. Both screens show it.
       if (name === "chat" || name === "tasks") {
         const f = t.captureCharFrame();
         const lines = f.split("\n");
         const at = lines[1]!.indexOf("│");
-        if (width < 90) expect(f).not.toMatch(/Needs you {2}\d/);
+        if (width < 126) expect(f).not.toMatch(/Needs you {2}\d/);
         else {
-          expect(width - at).toBe(width >= 120 ? 36 : 28);
+          expect(width - at).toBe(36);
           expect(f).toMatch(/◆ Needs you {2}\d+/);
           expect(f).toMatch(/Running {2}\d+/);
           // The caps and "+ N more" lines show in the tall test below: three-line rows push them past this height.
@@ -225,8 +225,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
           expect(f).toMatch(/T16 +━━━━━◆··/);
           // T8's prefix sits beside its track, and the rest of its title is alone on the next line.
           expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
-          if (width >= 120) expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
-          else expect(f).not.toMatch(/│ .*(review ready|waits on)/);
+          expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
         }
       }
       if (name === "held") {
@@ -373,7 +372,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
 }
 
 // A tall terminal, so the whole rail shows: every group, Running in full, Queued filling the height, and the second lines.
-for (const width of [100, 130, 170]) {
+for (const width of [126, 130, 170]) {
   test(`the whole rail at ${width} columns has its groups, height-filled rows and second lines`, async () => {
     const model = heavy();
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
@@ -383,7 +382,7 @@ for (const width of [100, 130, 170]) {
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     const f = t.captureCharFrame();
-    const rail = f.split("\n").map((l) => l.slice(width - (width >= 120 ? 35 : 27))).join("\n");
+    const rail = f.split("\n").map((l) => l.slice(width - 35)).join("\n");
     expect(rail).toMatch(/◆ Needs you {2}8/);
     // Each running row has its stage under it.
     const between = (from: RegExp, to: RegExp) => rail.split(from)[1]!.split(to)[0]!;
@@ -398,13 +397,12 @@ for (const width of [100, 130, 170]) {
     // Every row has its title on line 2. T8's prefix is on its ID line.
     expect(rail).toMatch(/T8 +Lifecycles 5 +\S+\s*\n\s*Rework the/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
-    if (width >= 120) expect(rail).toContain("waits on T16");
-    else expect(rail).not.toContain("waits on");
+    expect(rail).toContain("waits on T16");
   });
 }
 
 // Narrow terminals: the strip and the full-width list at the two widths either side of the cut-over, on both tabs.
-for (const width of [60, 89]) {
+for (const width of [60, 89, 110, 125]) {
   for (const tab of ["chat", "tasks"] as const) {
     test(`the strip and the narrow list at ${width} columns on the ${tab} tab`, async () => {
       const model = heavy();
@@ -430,7 +428,7 @@ for (const width of [60, 89]) {
         expect(f).toMatch(/Running {2}7/);
         expect(f).not.toMatch(/\+ \d+ more T30/);
         expect(f).toMatch(/\+ \d+ more T\d+/);
-        expect(f).toMatch(/Rework the[^\n]*…/);
+        if (width < 100) expect(f).toMatch(/Rework the[^\n]*…/);
         expect(f).toMatch(/T16 +━━━━━◆··/);
         expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);

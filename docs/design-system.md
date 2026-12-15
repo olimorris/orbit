@@ -50,7 +50,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◆` | Needs you |
 | `■` | Blocked |
 | `▸` | Working, still, in the stage's colour |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: the header and the orchestrator thinking. One shared timer. Never on a task's row |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, and the orchestrator thinking. One shared timer. The track cell and the strip keep `▸` |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
@@ -79,9 +79,8 @@ Every glyph is one cell wide. No emoji.
 
 | Width | Rail |
 | --- | --- |
-| 120 columns and up | 36 columns, up to three lines for each task |
-| 90 to 119 | 28 columns, two lines for each task (no status line) |
-| Under 90 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
+| 126 columns and up | 36 columns, up to three lines for each task. The chat keeps at least 90 columns beside it |
+| Under 126 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
 
 ## Parts
@@ -90,9 +89,9 @@ Every glyph is one cell wide. No emoji.
 
 One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: the run state, the run's tokens against its budget, `? keys`.
 
-- Run state: `⠋ 3 running · ◌ 2 queued`, counts with their glyphs. It is the only place the running and queued counts show, on every screen. A stopping state sits before the counts when both fit: `◆ supervisor out of date · ⠋ 3 running · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
-- A state that stops work sits before the counts, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
-- It never wraps. When room runs out it drops the tokens, then the queued count, then the words beside the counts (`⠋ 3`). With a stopping state, the stopping state goes short (`■ spent`, `◆ restart`) after the words, and then the counts go. Its short form is the last thing left. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
+- Run state: no running or queued count. The rail and the strip show what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
+- A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
+- It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
 
 ### Rail
 
@@ -101,6 +100,7 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 - A row is up to three lines. **Line 1:** mark, ID, the title's series prefix (the title up to its first `: `, without the colon) and the **track** at the right edge. **Line 2:** the rest of the title, first letter capitalised, under the ID (`Lifecycles 5` then `Turn on lifecycles`), in italic. A title with no `: ` has just the mark, ID and track on line 1 and the whole title on line 2. **Line 3:** the status line below. The ID column is as wide as the longest ID. A title that's too wide is cut with `…` and never wraps. The mark, ID and track never are. The selected row's band covers every line.
 - The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━◆·` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
 - At 36 columns a task that needs you gets a third dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · #147`). A long line is cut before the number, which is the last thing to go. A click on the number opens the PR in the browser, and doesn't open or select the task.
+- A running task's leading mark is the spinner in its stage's colour, on the shared timer, so several spin together. Its track cell keeps `▸`.
 - Needs you always shows in full. Running and Queued fill the rail's height, row by row (2 lines, 3 with a second line): Running first, then Queued. What doesn't fit folds into `+ N more` and the IDs that fit, Queued before Running. Headers, rows, `+ N more` lines and the Done header all fit inside the panel. Done is one line, folded, `d` shows it, and its rows come after the budget and scroll. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past the fold.
 - On the Tasks tab the open thread's row sits on the band. On the chat, a click on the rail takes focus; `j`/`k` or the arrows move the selection, `enter` or `space` opens it, `d` folds or shows Done, `esc` goes back to typing.
 - The track's passed cells are in their stage's colour, the current cell in the task's mark colour, later cells faint.
@@ -112,18 +112,18 @@ ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third
 - Tabs: Chat, Tasks, Orbit. `tab` cycles them, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail, no strip. The input stays at the bottom and talks to the orchestrator, as on Chat.
 - Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `tab` leaves Orbit too. `l` does not: on Orbit it moves right.
 - One ring for each stage of the repo's lifecycle, from the centre out, first stage to merge, whether or not a task is on it. Two stages of one kind (research and design) get two rings. A ring is drawn in braille, in its kind's colour, dim. Its stage's name sits at 12 o'clock in that colour. A ring with no waiting or running task is dimmer still, for both dots and name. A task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring.
-- The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the Tasks panel and the header's `◌ N queued` already show them.
-- A task is its mark and ID on its kind's ring: a spinner frame (`⠋ T4`, the header's braille frames) in the stage's colour for a running task, `◆ T3` yellow, `■ T6` red. The spinner turns at its own rate while positions move once a second. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
+- The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the rail and the strip already show them.
+- A task is its mark and ID on its kind's ring: a spinner frame (`⠋ T4`, the shared braille frames) in the stage's colour for a running task, `◆ T3` yellow, `■ T6` red. The spinner turns at its own rate while positions move once a second. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
 - Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
 - Done tasks leave past the outer ring on a short spiral for about 5 seconds, then disappear.
 - `h`/`j`/`k`/`l` move to the nearest task left, down, up and right, by where the orbit draws it (a label on its ring), from the orbit's own layout. Queued tasks can't be selected here, and opening Orbit with one selected picks the first task on the rings. `↑`/`↓` work like `k`/`j`. With none that way, the selection stays. The selected one sits on the band. Under the rings is a card for it, taking only the rows it uses: its ID (bold) and title, then `stage · step · time` (`build · implement · 4m`) dim, then, only for a `◆` or `■` task, what it needs from you in the ask's colour, with the ask's mark, as the rail's ask line. With no ask there is no third row: the rings take it. `enter` opens its thread in Tasks.
-- One line under the card counts what's there with its glyphs: `◆ 1 needs you · ■ 1 blocked`. Running and queued counts are the header's, not here. With none of these the line is empty. Words go first, then the line is cut.
+- One line under the card counts what's there with its glyphs: `◆ 1 needs you · ■ 1 blocked`. Running and queued counts aren't here. With none of these the line is empty. Words go first, then the line is cut.
 - The rings are ovals stretched sideways to use the width. `CELL_ASPECT` (cell height over width) is 2.2 and gives the round shape. One horizontal stretch, the same for every ring, widens them until a right reserve is left. The reserve is the widest label's clearance alone, plus six columns while a done task drifts out. Nothing else is reserved, queued tasks included. The centre and vertical radius don't change, and no ring is narrower than the round one. Checked by screenshot at 130x36 and 170x45.
 - Below the size its rings need, it shows "Make the terminal larger to see the orbit", centred.
 
 ### Strip
 
-The rail under 90 columns: one line under the header, on Chat and Tasks. The Orbit tab has none. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 90 columns there is none.
+The rail's stand-in under 126 columns: one line under the header, on Chat and Tasks. The Orbit tab has none. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 126 columns there is none.
 
 ### Thread header
 
