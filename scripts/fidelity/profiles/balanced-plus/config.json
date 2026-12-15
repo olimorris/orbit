@@ -1,5 +1,0 @@
-{
-  "autonomy": "balanced",
-  "orchestrator": { "agent": "claude", "model": "sonnet" },
-  "workers": { "max": 1 }
-}
