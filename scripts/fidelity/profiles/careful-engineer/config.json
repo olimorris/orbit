@@ -1,0 +1,6 @@
+{
+  "autonomy": "hands-on",
+  "orchestrator": { "agent": "claude", "model": "sonnet" },
+  "budget": { "task": 1200000 },
+  "workers": { "max": 1 }
+}

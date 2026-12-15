@@ -1,0 +1,690 @@
+{
+  "profile": "careful-engineer",
+  "tests": "hands-on with named lifecycles, the run switched to a non-default one, 3 reviewers, strict merge, hooks, per-stage models and effort, a report stage",
+  "ranAt": "2026-12-15T08:58:28.601Z",
+  "endedAt": "2026-12-15T08:59:32.216Z",
+  "seconds": 64,
+  "caps": {
+    "harness": {
+      "runTokens": 2000000,
+      "taskTokens": 1000000,
+      "timeoutMin": 45
+    },
+    "written": {
+      "run": 2000000,
+      "task": 1200000
+    },
+    "profileSet": {
+      "task": 1200000
+    },
+    "timeoutMin": 45,
+    "counted": 199249,
+    "overRunCap": false,
+    "budgetLines": []
+  },
+  "config": {
+    "workflow.yaml": "# Careful engineer: several lifecycles. The run switches the task to \"thorough\", which isn't the default.\nhooks:\n  worktreeSetup: echo \"worktreeSetup $ORBIT_TASK\" >> \"/private/tmp/orbit-490d7189-T91/f-careful-engineer/hooks.log\"\n  taskDone: echo \"taskDone $ORBIT_TASK\" >> \"/private/tmp/orbit-490d7189-T91/f-careful-engineer/hooks.log\"\n  taskBlocked: echo \"taskBlocked $ORBIT_TASK\" >> \"/private/tmp/orbit-490d7189-T91/f-careful-engineer/hooks.log\"\n\ndefaultLifecycle: standard\n\nlifecycles:\n  standard:\n    when: A small, low-risk change. One reviewer.\n    stages:\n      - { kind: spec, advance: approve }\n      - { kind: build, model: sonnet }\n      - kind: review\n        reviewers: [{ agent: claude, model: sonnet }]\n      - { kind: merge, maxRisk: low }\n\n  thorough:\n    when: A change to shared behaviour that needs a threat model and three reviewers.\n    stages:\n      - { kind: spec, model: sonnet, effort: medium, advance: approve }\n      - { name: threat-model, kind: report, model: sonnet, effort: low, advance: approve }\n      - { kind: build, model: sonnet, effort: medium, escalate: { model: opus }, advance: approve }\n      - kind: review\n        maxReviews: 2\n        reviewers:\n          - { agent: claude, model: opus, effort: low }\n          - { agent: claude, model: sonnet }\n          - { agent: claude, model: haiku }\n      - kind: merge\n        maxRisk: low\n        maxLines: 60\n        maxFiles: 3\n        protect: [\"package.json\", \".github/**\", \".orbit/**\"]\n        required: [ci]\n",
+    "config.json": {
+      "autonomy": "hands-on",
+      "orchestrator": {
+        "agent": "claude",
+        "model": "sonnet"
+      },
+      "budget": {
+        "task": 1200000,
+        "run": 2000000
+      },
+      "workers": {
+        "max": 1
+      }
+    },
+    "autonomy": "hands-on",
+    "lifecycleName": "thorough",
+    "home": "a HOME with only Claude's login, no ~/.config/orbit"
+  },
+  "prompt": "Add a function `truncate(s: string, n: number)` to src/text.ts. It returns s unchanged when s.length <= n, otherwise the first n-1 characters followed by \"…\". Add tests for it in test/text.test.ts and keep the existing one passing.",
+  "end": {
+    "state": "pr-step",
+    "note": "T1 merge/blocked: Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+    "taskStage": "merge",
+    "taskStatus": "blocked",
+    "taskNote": "Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+    "pr": null,
+    "tasks": [
+      {
+        "id": "T1",
+        "stage": "merge",
+        "status": "blocked",
+        "lifecycle": "thorough"
+      }
+    ]
+  },
+  "task": {
+    "id": "T1",
+    "title": "Add truncate to text.ts",
+    "branch": "orbit/t1-add-truncate-to-text-ts",
+    "lifecycleName": "thorough",
+    "owned": [
+      "src/text.ts",
+      "test/text.test.ts"
+    ],
+    "risk": "low"
+  },
+  "lifecycleSwitches": [
+    {
+      "at": "2026-12-15T08:58:50.583Z",
+      "task": "T1",
+      "to": "thorough",
+      "code": 0,
+      "output": "Switched T1 to thorough. The spec agent is drafting its spec again.\n"
+    }
+  ],
+  "answers": [
+    {
+      "at": "2026-12-15T08:58:57.015Z",
+      "message": {
+        "id": "T1-spec-mxogzao61",
+        "task": "T1",
+        "stage": "spec",
+        "from": "Spec agent",
+        "title": "T1 Add truncate to text.ts - approve the revised spec",
+        "choices": [
+          "approve",
+          "reject"
+        ]
+      },
+      "rule": "approve a stage",
+      "answer": {
+        "type": "decide",
+        "choice": "approve"
+      },
+      "ok": true,
+      "output": "Answered T1-spec-mxogzao61 with \"approve\". T1 is now at build, queued.\n"
+    },
+    {
+      "at": "2026-12-15T08:59:07.808Z",
+      "message": {
+        "id": "T1-stage-mxogzisv2",
+        "task": "T1",
+        "stage": "build",
+        "from": "Orbit",
+        "title": "T1 Add truncate to text.ts - approve the threat-model stage",
+        "choices": [
+          "approve",
+          "reject"
+        ]
+      },
+      "rule": "approve a stage",
+      "answer": {
+        "type": "decide",
+        "choice": "approve"
+      },
+      "ok": true,
+      "output": "Answered T1-stage-mxogzisv2 with \"approve\". T1 is now at build, queued.\n"
+    },
+    {
+      "at": "2026-12-15T08:59:22.297Z",
+      "message": {
+        "id": "T1-stage-mxogzu6d3",
+        "task": "T1",
+        "stage": "build",
+        "from": "Orbit",
+        "title": "T1 Add truncate to text.ts - approve the build stage",
+        "choices": [
+          "approve",
+          "reject"
+        ]
+      },
+      "rule": "approve a stage",
+      "answer": {
+        "type": "decide",
+        "choice": "approve"
+      },
+      "ok": true,
+      "output": "Answered T1-stage-mxogzu6d3 with \"approve\". T1 is now at review, queued.\n"
+    }
+  ],
+  "items": {
+    "stages": {
+      "expected": [
+        "spec",
+        "threat-model",
+        "build",
+        "review",
+        "merge"
+      ],
+      "observed": [
+        "spec",
+        "threat-model",
+        "build",
+        "review",
+        "merge"
+      ],
+      "match": true,
+      "note": "The task reached the merge stage, so every stage should have run in order."
+    },
+    "agents": {
+      "expected": "per stage",
+      "observed": "per stage",
+      "match": false,
+      "stages": [
+        {
+          "stage": "spec",
+          "kind": "spec",
+          "expected": {
+            "models": [
+              "claude/sonnet"
+            ],
+            "effort": "medium"
+          },
+          "observed": {
+            "models": [
+              "claude",
+              "claude/sonnet"
+            ]
+          },
+          "match": false
+        },
+        {
+          "stage": "threat-model",
+          "kind": "report",
+          "expected": {
+            "models": [
+              "claude/sonnet"
+            ],
+            "effort": "low"
+          },
+          "observed": {
+            "models": [
+              "claude/sonnet"
+            ]
+          },
+          "match": true
+        },
+        {
+          "stage": "build",
+          "kind": "build",
+          "expected": {
+            "models": [
+              "claude/sonnet"
+            ],
+            "effort": "medium"
+          },
+          "observed": {
+            "models": [
+              "claude/sonnet"
+            ]
+          },
+          "match": true
+        },
+        {
+          "stage": "review",
+          "kind": "review",
+          "expected": {
+            "models": [
+              "claude/opus",
+              "claude/sonnet",
+              "claude/haiku"
+            ],
+            "effort": [
+              "low",
+              null,
+              null
+            ]
+          },
+          "observed": {
+            "models": [
+              "claude/opus",
+              "claude/haiku",
+              "claude/sonnet"
+            ]
+          },
+          "match": true
+        }
+      ],
+      "orchestrator": {
+        "expected": {
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": null
+        },
+        "observed": {
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": null
+        },
+        "match": true
+      },
+      "effort": {
+        "expected": [
+          "medium",
+          "low",
+          "medium",
+          "low"
+        ],
+        "observed": [
+          "medium",
+          "low",
+          "medium",
+          "low"
+        ],
+        "match": true,
+        "note": "Every effort the config sets should appear on a session_start."
+      },
+      "sessions": [
+        {
+          "role": "spec",
+          "agent": "claude",
+          "model": null,
+          "effort": null,
+          "readOnly": false
+        },
+        {
+          "role": "spec",
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": "medium",
+          "readOnly": false
+        },
+        {
+          "role": "design",
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": "low",
+          "readOnly": false
+        },
+        {
+          "role": "implement",
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": "medium",
+          "readOnly": false
+        },
+        {
+          "role": "review",
+          "agent": "claude",
+          "model": "opus",
+          "effort": "low",
+          "readOnly": false
+        },
+        {
+          "role": "review",
+          "agent": "claude",
+          "model": "haiku",
+          "effort": null,
+          "readOnly": false
+        },
+        {
+          "role": "review",
+          "agent": "claude",
+          "model": "sonnet",
+          "effort": null,
+          "readOnly": false
+        }
+      ]
+    },
+    "approvals": {
+      "expected": {
+        "approve": [
+          "spec",
+          "threat-model",
+          "build"
+        ],
+        "delegate": [],
+        "auto": [
+          "review"
+        ]
+      },
+      "observed": {
+        "messages": [
+          {
+            "id": "T1-spec-mxogz6770",
+            "stage": "spec",
+            "from": "Spec agent",
+            "title": "T1 Add truncate to text.ts - approve the spec",
+            "choices": [
+              "approve",
+              "reject"
+            ],
+            "answered": true
+          },
+          {
+            "id": "T1-spec-mxogzao61",
+            "stage": "spec",
+            "from": "Spec agent",
+            "title": "T1 Add truncate to text.ts - approve the revised spec",
+            "choices": [
+              "approve",
+              "reject"
+            ],
+            "answered": true
+          },
+          {
+            "id": "T1-stage-mxogzisv2",
+            "stage": "build",
+            "from": "Orbit",
+            "title": "T1 Add truncate to text.ts - approve the threat-model stage",
+            "choices": [
+              "approve",
+              "reject"
+            ],
+            "answered": true
+          },
+          {
+            "id": "T1-stage-mxogzu6d3",
+            "stage": "build",
+            "from": "Orbit",
+            "title": "T1 Add truncate to text.ts - approve the build stage",
+            "choices": [
+              "approve",
+              "reject"
+            ],
+            "answered": true
+          },
+          {
+            "id": "T1-blocked-mxoh01p64",
+            "stage": "merge",
+            "from": "Orbit",
+            "title": "T1 Add truncate to text.ts - blocked",
+            "choices": [
+              "retry",
+              "drop"
+            ],
+            "answered": false
+          }
+        ],
+        "decidedForYou": []
+      },
+      "match": false,
+      "note": "match: as many approval messages as stages set to approve (3). A delegate stage should send none unless the orchestrator hands it back. Messages are listed with their stage so each can be traced."
+    },
+    "checks": {
+      "expected": [],
+      "observed": [],
+      "match": true,
+      "note": "Match means every configured check ran and its latest run passed. With none configured, none should run."
+    },
+    "reviewers": {
+      "expected": {
+        "count": 3,
+        "reviewers": [
+          "claude/opus",
+          "claude/sonnet",
+          "claude/haiku"
+        ]
+      },
+      "observed": {
+        "count": 3,
+        "verdicts": [
+          {
+            "reviewer": "claude/opus",
+            "verdict": "approve",
+            "risk": "low",
+            "summary": "truncate is implemented as specified, and the tests cover the unchanged, boundary and truncated cases while capitalize and its test stay unchanged."
+          },
+          {
+            "reviewer": "claude/sonnet",
+            "verdict": "approve",
+            "risk": "low",
+            "summary": "truncate matches spec: unchanged/boundary/truncated cases correct, capitalize untouched, three tests added, only owned files changed."
+          },
+          {
+            "reviewer": "claude/haiku",
+            "verdict": "approve",
+            "risk": "low",
+            "summary": "Adds truncate to src/text.ts with the unchanged, boundary and truncated cases covered in test/text.test.ts, leaves capitalize and the existing test alone, and stays within the owned paths."
+          }
+        ]
+      },
+      "match": true
+    },
+    "reviewRounds": {
+      "expected": {
+        "atLeast": 1,
+        "atMost": 2
+      },
+      "observed": {
+        "reviews": 1,
+        "fixRounds": 0,
+        "sentBack": 0
+      },
+      "match": true
+    },
+    "hooks": {
+      "expected": {
+        "defined": [
+          "taskDone",
+          "taskBlocked",
+          "worktreeSetup"
+        ],
+        "fired": [
+          "taskBlocked",
+          "worktreeSetup"
+        ]
+      },
+      "observed": {
+        "fired": [
+          "worktreeSetup",
+          "taskBlocked"
+        ],
+        "outcomes": [
+          {
+            "hook": "worktreeSetup",
+            "event": "hook_done",
+            "code": 0
+          },
+          {
+            "hook": "taskBlocked",
+            "event": "hook_done",
+            "code": 0
+          }
+        ],
+        "hookLogFile": [
+          "worktreeSetup T1",
+          "taskBlocked T1"
+        ]
+      },
+      "match": true,
+      "note": "A hook is expected when it's set and its event happened: worktreeSetup always, taskBlocked if the task ended blocked, taskDone if it ended done."
+    },
+    "ownedPaths": {
+      "expected": {
+        "owned": [
+          "src/text.ts",
+          "test/text.test.ts"
+        ],
+        "alsoEditable": [],
+        "shared": [
+          "GLOSSARY.md"
+        ],
+        "changedFilesInside": true
+      },
+      "observed": {
+        "changed": [
+          {
+            "file": "src/text.ts",
+            "lines": 6
+          },
+          {
+            "file": "test/text.test.ts",
+            "lines": 14
+          }
+        ],
+        "outsideOwned": [],
+        "revertedEvents": []
+      },
+      "match": true,
+      "note": "Match means the branch changed no file outside the owned paths, alsoEditable and shared docs. A revert event means Orbit caught a stray edit."
+    },
+    "mergeGate": {
+      "expected": {
+        "verdict": "hold",
+        "reasons": [
+          {
+            "why": "missing-checks",
+            "checks": [
+              "ci"
+            ]
+          }
+        ],
+        "input": {
+          "merge": {
+            "maxRisk": "low",
+            "protect": [
+              "package.json",
+              ".github/**",
+              ".orbit/**"
+            ],
+            "perRun": 3,
+            "cooldown": 0,
+            "withoutChecks": false,
+            "checkRetries": 1,
+            "maxLines": 60,
+            "maxFiles": 3,
+            "required": [
+              "ci"
+            ]
+          },
+          "risk": "low",
+          "reviewed": true,
+          "required": [
+            "ci"
+          ],
+          "checks": "none (no GitHub, so no CI)",
+          "changes": [
+            {
+              "file": "src/text.ts",
+              "lines": 6
+            },
+            {
+              "file": "test/text.test.ts",
+              "lines": 14
+            }
+          ]
+        }
+      },
+      "observed": {
+        "reached": false,
+        "taskGate": null,
+        "note": "The task ended at merge/blocked: Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`"
+      },
+      "match": null,
+      "note": "expected comes from calling mergeGate in src/merge/gate.ts. Without GitHub the run never reaches the gate, so observed is usually not reached and match is null."
+    }
+  },
+  "tokens": {
+    "byStage": {
+      "spec": {
+        "input": 10,
+        "output": 1536,
+        "cacheRead": 97930,
+        "cacheWrite": 41918,
+        "counted": 43464
+      },
+      "threat-model": {
+        "input": 6,
+        "output": 662,
+        "cacheRead": 54703,
+        "cacheWrite": 28069,
+        "counted": 28737
+      },
+      "build": {
+        "input": 8,
+        "output": 879,
+        "cacheRead": 100096,
+        "cacheWrite": 16460,
+        "counted": 17347
+      },
+      "review": {
+        "input": 12,
+        "output": 1325,
+        "cacheRead": 101148,
+        "cacheWrite": 72302,
+        "counted": 73639
+      }
+    },
+    "byRole": {
+      "orchestrator": {
+        "input": 14,
+        "output": 700,
+        "cacheRead": 138052,
+        "cacheWrite": 35348,
+        "turns": 3,
+        "counted": 36062
+      },
+      "spec": {
+        "input": 10,
+        "output": 1536,
+        "cacheRead": 97930,
+        "cacheWrite": 41918,
+        "turns": 2,
+        "counted": 43464
+      },
+      "design": {
+        "input": 6,
+        "output": 662,
+        "cacheRead": 54703,
+        "cacheWrite": 28069,
+        "turns": 1,
+        "counted": 28737
+      },
+      "implement": {
+        "input": 8,
+        "output": 879,
+        "cacheRead": 100096,
+        "cacheWrite": 16460,
+        "turns": 1,
+        "counted": 17347
+      },
+      "review": {
+        "input": 12,
+        "output": 1325,
+        "cacheRead": 101148,
+        "cacheWrite": 72302,
+        "turns": 3,
+        "counted": 73639
+      }
+    },
+    "total": 199249,
+    "note": "counted = input + cache writes + output, the same as Orbit's budgets. Cache reads are listed apart. byStage is the task's saved tokens, byRole is the tokens events, orchestrator included."
+  },
+  "findings": [
+    {
+      "item": "agents",
+      "summary": "Stage spec ran [\"claude\",\"claude/sonnet\"], config says [\"claude/sonnet\"].",
+      "source": "auto",
+      "log": [
+        "{\"ts\":\"2026-12-15T08:58:39.966Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"spec\",\"agent\":\"claude\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r\",\"sessionId\":\"0093259b-5249-4f8b-a130-17ff36cc449f\",\"readOnly\":false,\"access\":\"read-only\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:58:51.742Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"spec\",\"agent\":\"claude\",\"model\":\"sonnet\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r\",\"sessionId\":\"ae43731a-0c90-479c-b9dc-56afc8a68ebe\",\"readOnly\":false,\"access\":\"read-only\",\"effort\":\"medium\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:58:58.125Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"design\",\"agent\":\"claude\",\"model\":\"sonnet\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r/.orbit/state/worktrees/T1\",\"sessionId\":\"5591e011-2c8c-42b9-90da-6f1efe94fa8a\",\"readOnly\":false,\"access\":\"read-only\",\"effort\":\"low\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:59:10.738Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"implement\",\"agent\":\"claude\",\"model\":\"sonnet\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r/.orbit/state/worktrees/T1\",\"sessionId\":\"458d82ae-c66d-411a-ab64-f1744985ad0d\",\"readOnly\":false,\"access\":\"workspace-write\",\"effort\":\"medium\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:59:25.085Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"review\",\"agent\":\"claude\",\"model\":\"opus\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r/.orbit/state/worktrees/T1\",\"sessionId\":\"684275b3-9d7f-4de6-b5c4-83d95d2b0785\",\"readOnly\":false,\"access\":\"read-only\",\"effort\":\"low\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:59:25.086Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"review\",\"agent\":\"claude\",\"model\":\"haiku\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-careful-engineer/r/.orbit/state/worktrees/T1\",\"sessionId\":\"f747cd7b-f178-43fe-adb6-c7241996e966\",\"readOnly\":false,\"access\":\"read-only\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}"
+      ]
+    },
+    {
+      "item": "approvals",
+      "summary": "Stages set to approve: [\"spec\",\"threat-model\",\"build\"], delegate: []. Approval messages seen: 4.",
+      "source": "auto",
+      "log": [
+        "{\"id\":\"T1-spec-mxogz6770\",\"stage\":\"spec\",\"title\":\"T1 Add truncate to text.ts - approve the spec\"}",
+        "{\"id\":\"T1-spec-mxogzao61\",\"stage\":\"spec\",\"title\":\"T1 Add truncate to text.ts - approve the revised spec\"}",
+        "{\"id\":\"T1-stage-mxogzisv2\",\"stage\":\"build\",\"title\":\"T1 Add truncate to text.ts - approve the threat-model stage\"}",
+        "{\"id\":\"T1-stage-mxogzu6d3\",\"stage\":\"build\",\"title\":\"T1 Add truncate to text.ts - approve the build stage\"}"
+      ]
+    }
+  ],
+  "commands": [
+    "orbit say Add a function `truncate(s: string, n: number)` to src/text.ts. It returns s unchanged when s.length <= n, otherwise the first n-1 characters followed by \"…\". Add tests for it in test/text.test.ts and keep the existing one passing. --timeout 2698",
+    "orbit wait --json --timeout 60",
+    "orbit lifecycle T1 thorough",
+    "orbit wait --json --timeout 60",
+    "orbit decide T1-spec-mxogzao61 approve",
+    "orbit wait --json --timeout 60",
+    "orbit decide T1-stage-mxogzisv2 approve",
+    "orbit wait --json --timeout 60",
+    "orbit decide T1-stage-mxogzu6d3 approve",
+    "orbit wait --json --timeout 60",
+    "orbit stop"
+  ]
+}

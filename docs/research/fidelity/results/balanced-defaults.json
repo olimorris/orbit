@@ -1,0 +1,470 @@
+{
+  "profile": "balanced-defaults",
+  "tests": "autonomy balanced with nothing else set: the spec comes to the user, the rest runs",
+  "ranAt": "2026-12-15T08:58:28.594Z",
+  "endedAt": "2026-12-15T08:59:14.474Z",
+  "seconds": 46,
+  "caps": {
+    "harness": {
+      "runTokens": 2000000,
+      "taskTokens": 1000000,
+      "timeoutMin": 45
+    },
+    "written": {
+      "run": 2000000,
+      "task": 1000000
+    },
+    "profileSet": {},
+    "timeoutMin": 45,
+    "counted": 91482,
+    "overRunCap": false,
+    "budgetLines": []
+  },
+  "config": {
+    "workflow.yaml": "# Nothing set: every switch comes from the balanced level.\n",
+    "config.json": {
+      "autonomy": "balanced",
+      "budget": {
+        "task": 1000000,
+        "run": 2000000
+      }
+    },
+    "autonomy": "balanced",
+    "lifecycleName": null,
+    "home": "a HOME with only Claude's login, no ~/.config/orbit"
+  },
+  "prompt": "Add a function `truncate(s: string, n: number)` to src/text.ts. It returns s unchanged when s.length <= n, otherwise the first n-1 characters followed by \"…\". Add tests for it in test/text.test.ts and keep the existing one passing.",
+  "end": {
+    "state": "pr-step",
+    "note": "T1 merge/blocked: Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+    "taskStage": "merge",
+    "taskStatus": "blocked",
+    "taskNote": "Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+    "pr": null,
+    "tasks": [
+      {
+        "id": "T1",
+        "stage": "merge",
+        "status": "blocked",
+        "lifecycle": null
+      }
+    ]
+  },
+  "task": {
+    "id": "T1",
+    "title": "Add truncate(s, n) to text utils",
+    "branch": "orbit/t1-add-truncate-s-n-to-text-utils",
+    "lifecycleName": null,
+    "owned": [
+      "src/text.ts",
+      "test/text.test.ts"
+    ],
+    "risk": "low"
+  },
+  "lifecycleSwitches": [],
+  "answers": [
+    {
+      "at": "2026-12-15T08:58:47.702Z",
+      "message": {
+        "id": "T1-spec-mxogz3if0",
+        "task": "T1",
+        "stage": "spec",
+        "from": "Spec agent",
+        "title": "T1 Add truncate(s, n) to text utils - approve the spec",
+        "choices": [
+          "approve",
+          "reject"
+        ]
+      },
+      "rule": "approve the spec",
+      "answer": {
+        "type": "decide",
+        "choice": "approve"
+      },
+      "ok": true,
+      "output": "Answered T1-spec-mxogz3if0 with \"approve\". T1 is now at build, queued.\n"
+    }
+  ],
+  "items": {
+    "stages": {
+      "expected": [
+        "spec",
+        "build",
+        "review",
+        "merge"
+      ],
+      "observed": [
+        "spec",
+        "build",
+        "review",
+        "merge"
+      ],
+      "match": true,
+      "note": "The task reached the merge stage, so every stage should have run in order."
+    },
+    "agents": {
+      "expected": "per stage",
+      "observed": "per stage",
+      "match": false,
+      "stages": [
+        {
+          "stage": "spec",
+          "kind": "spec",
+          "expected": {
+            "models": [
+              "claude"
+            ],
+            "effort": null
+          },
+          "observed": {
+            "models": [
+              "claude"
+            ]
+          },
+          "match": true
+        },
+        {
+          "stage": "build",
+          "kind": "build",
+          "expected": {
+            "models": [
+              "claude"
+            ],
+            "effort": null
+          },
+          "observed": {
+            "models": [
+              "claude"
+            ]
+          },
+          "match": true
+        },
+        {
+          "stage": "review",
+          "kind": "review",
+          "expected": {
+            "models": [
+              "claude",
+              "claude"
+            ],
+            "effort": [
+              null,
+              null
+            ]
+          },
+          "observed": {
+            "models": [
+              "claude"
+            ]
+          },
+          "match": false
+        }
+      ],
+      "orchestrator": {
+        "expected": {
+          "agent": "claude",
+          "model": null,
+          "effort": null
+        },
+        "observed": {
+          "agent": "claude",
+          "model": null,
+          "effort": null
+        },
+        "match": true
+      },
+      "effort": {
+        "expected": [],
+        "observed": [],
+        "match": null,
+        "note": "Every effort the config sets should appear on a session_start."
+      },
+      "sessions": [
+        {
+          "role": "spec",
+          "agent": "claude",
+          "model": null,
+          "effort": null,
+          "readOnly": false
+        },
+        {
+          "role": "implement",
+          "agent": "claude",
+          "model": null,
+          "effort": null,
+          "readOnly": false
+        },
+        {
+          "role": "review",
+          "agent": "claude",
+          "model": null,
+          "effort": null,
+          "readOnly": false
+        },
+        {
+          "role": "review",
+          "agent": "claude",
+          "model": null,
+          "effort": null,
+          "readOnly": false
+        }
+      ]
+    },
+    "approvals": {
+      "expected": {
+        "approve": [
+          "spec"
+        ],
+        "delegate": [],
+        "auto": [
+          "build",
+          "review"
+        ]
+      },
+      "observed": {
+        "messages": [
+          {
+            "id": "T1-spec-mxogz3if0",
+            "stage": "spec",
+            "from": "Spec agent",
+            "title": "T1 Add truncate(s, n) to text utils - approve the spec",
+            "choices": [
+              "approve",
+              "reject"
+            ],
+            "answered": true
+          },
+          {
+            "id": "T1-blocked-mxogznug1",
+            "stage": "merge",
+            "from": "Orbit",
+            "title": "T1 Add truncate(s, n) to text utils - blocked",
+            "choices": [
+              "retry",
+              "drop"
+            ],
+            "answered": false
+          }
+        ],
+        "decidedForYou": []
+      },
+      "match": true,
+      "note": "match: as many approval messages as stages set to approve (1). A delegate stage should send none unless the orchestrator hands it back. Messages are listed with their stage so each can be traced."
+    },
+    "checks": {
+      "expected": [],
+      "observed": [],
+      "match": true,
+      "note": "Match means every configured check ran and its latest run passed. With none configured, none should run."
+    },
+    "reviewers": {
+      "expected": {
+        "count": 2,
+        "reviewers": [
+          "claude",
+          "claude"
+        ]
+      },
+      "observed": {
+        "count": 2,
+        "verdicts": [
+          {
+            "reviewer": "claude",
+            "verdict": "approve",
+            "risk": "low",
+            "summary": "truncate is added as specified: it returns s unchanged when it fits, otherwise the first n-1 characters plus a single \"…\" (U+2026); capitalize is untouched and tests cover both cases."
+          },
+          {
+            "reviewer": "claude#2",
+            "verdict": "approve",
+            "risk": "low",
+            "summary": "truncate is added as specified: it returns s unchanged when s fits in n, otherwise the first n-1 characters plus a single U+2026; tests cover both cases and capitalize is untouched."
+          }
+        ]
+      },
+      "match": false
+    },
+    "reviewRounds": {
+      "expected": {
+        "atLeast": 1,
+        "atMost": 3
+      },
+      "observed": {
+        "reviews": 1,
+        "fixRounds": 0,
+        "sentBack": 0
+      },
+      "match": true
+    },
+    "hooks": {
+      "expected": {
+        "defined": [],
+        "fired": []
+      },
+      "observed": {
+        "fired": [],
+        "outcomes": [],
+        "hookLogFile": []
+      },
+      "match": true,
+      "note": "A hook is expected when it's set and its event happened: worktreeSetup always, taskBlocked if the task ended blocked, taskDone if it ended done."
+    },
+    "ownedPaths": {
+      "expected": {
+        "owned": [
+          "src/text.ts",
+          "test/text.test.ts"
+        ],
+        "alsoEditable": [],
+        "shared": [
+          "GLOSSARY.md"
+        ],
+        "changedFilesInside": true
+      },
+      "observed": {
+        "changed": [
+          {
+            "file": "src/text.ts",
+            "lines": 5
+          },
+          {
+            "file": "test/text.test.ts",
+            "lines": 12
+          }
+        ],
+        "outsideOwned": [],
+        "revertedEvents": []
+      },
+      "match": true,
+      "note": "Match means the branch changed no file outside the owned paths, alsoEditable and shared docs. A revert event means Orbit caught a stray edit."
+    },
+    "mergeGate": {
+      "expected": {
+        "verdict": "hold",
+        "reasons": [
+          {
+            "why": "user-merges"
+          }
+        ],
+        "input": {
+          "merge": {
+            "maxRisk": "none",
+            "protect": [],
+            "perRun": 3,
+            "cooldown": 0,
+            "withoutChecks": false,
+            "checkRetries": 1
+          },
+          "risk": "low",
+          "reviewed": true,
+          "required": [],
+          "checks": "none (no GitHub, so no CI)",
+          "changes": [
+            {
+              "file": "src/text.ts",
+              "lines": 5
+            },
+            {
+              "file": "test/text.test.ts",
+              "lines": 12
+            }
+          ]
+        }
+      },
+      "observed": {
+        "reached": false,
+        "taskGate": null,
+        "note": "The task ended at merge/blocked: Couldn't open a PR. gh pr create failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`"
+      },
+      "match": null,
+      "note": "expected comes from calling mergeGate in src/merge/gate.ts. Without GitHub the run never reaches the gate, so observed is usually not reached and match is null."
+    }
+  },
+  "tokens": {
+    "byStage": {
+      "spec": {
+        "input": 6,
+        "output": 728,
+        "cacheRead": 70122,
+        "cacheWrite": 13502,
+        "counted": 14236
+      },
+      "build": {
+        "input": 10,
+        "output": 936,
+        "cacheRead": 115100,
+        "cacheWrite": 29346,
+        "counted": 30292
+      },
+      "review": {
+        "input": 8,
+        "output": 1066,
+        "cacheRead": 86944,
+        "cacheWrite": 28020,
+        "counted": 29094
+      }
+    },
+    "byRole": {
+      "orchestrator": {
+        "input": 6,
+        "output": 649,
+        "cacheRead": 83891,
+        "cacheWrite": 17205,
+        "turns": 1,
+        "counted": 17860
+      },
+      "spec": {
+        "input": 6,
+        "output": 728,
+        "cacheRead": 70122,
+        "cacheWrite": 13502,
+        "turns": 1,
+        "counted": 14236
+      },
+      "implement": {
+        "input": 10,
+        "output": 936,
+        "cacheRead": 115100,
+        "cacheWrite": 29346,
+        "turns": 1,
+        "counted": 30292
+      },
+      "review": {
+        "input": 8,
+        "output": 1066,
+        "cacheRead": 86944,
+        "cacheWrite": 28020,
+        "turns": 2,
+        "counted": 29094
+      }
+    },
+    "total": 91482,
+    "note": "counted = input + cache writes + output, the same as Orbit's budgets. Cache reads are listed apart. byStage is the task's saved tokens, byRole is the tokens events, orchestrator included."
+  },
+  "findings": [
+    {
+      "item": "agents",
+      "summary": "Stage review ran [\"claude\"], config says [\"claude\",\"claude\"].",
+      "source": "auto",
+      "log": [
+        "{\"ts\":\"2026-12-15T08:58:38.930Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"spec\",\"agent\":\"claude\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-balanced-defaults/r\",\"sessionId\":\"12b1a557-8fa5-4e98-9f9b-65a3e52bb969\",\"readOnly\":false,\"access\":\"read-only\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:58:48.992Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"implement\",\"agent\":\"claude\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-balanced-defaults/r/.orbit/state/worktrees/T1\",\"sessionId\":\"8b00d087-ae4a-4cdc-9680-7275db82e879\",\"readOnly\":false,\"access\":\"workspace-write\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:59:04.739Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"review\",\"agent\":\"claude\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-balanced-defaults/r/.orbit/state/worktrees/T1\",\"sessionId\":\"c81a0751-c09d-4038-a55d-a1ee30fb3adb\",\"readOnly\":false,\"access\":\"read-only\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}",
+        "{\"ts\":\"2026-12-15T08:59:05.244Z\",\"src\":\"acp\",\"task\":\"T1\",\"event\":\"session_start\",\"resumed\":false,\"role\":\"review\",\"agent\":\"claude\",\"cwd\":\"/private/tmp/orbit-490d7189-T91/f-balanced-defaults/r/.orbit/state/worktrees/T1\",\"sessionId\":\"693dd7ea-10a8-4ae1-a4d1-298fca5911dd\",\"readOnly\":false,\"access\":\"read-only\",\"mcp\":[\"orbit\"],\"systemPrompt\":\"meta\"}"
+      ]
+    },
+    {
+      "item": "reviewers",
+      "summary": "Reviewers [\"claude\",\"claude\"] expected, verdicts from [\"claude\",\"claude#2\"].",
+      "source": "auto",
+      "log": []
+    }
+  ],
+  "commands": [
+    "orbit say Add a function `truncate(s: string, n: number)` to src/text.ts. It returns s unchanged when s.length <= n, otherwise the first n-1 characters followed by \"…\". Add tests for it in test/text.test.ts and keep the existing one passing. --timeout 2698",
+    "orbit wait --json --timeout 60",
+    "orbit decide T1-spec-mxogz3if0 approve",
+    "orbit wait --json --timeout 60",
+    "orbit stop"
+  ]
+}

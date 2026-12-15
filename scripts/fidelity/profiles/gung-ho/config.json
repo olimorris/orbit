@@ -1,0 +1,6 @@
+{
+  "autonomy": "hands-off",
+  "orchestrator": { "agent": "claude", "model": "haiku" },
+  "budget": { "task": 300000, "run": 600000 },
+  "workers": { "max": 1 }
+}
