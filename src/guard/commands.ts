@@ -7,6 +7,13 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * so no session may, and the orchestrator can only read the repo. This is a best-effort scan of the command line, with
  * the quotes understood: a commit message or a report that only mentions `git push` still runs. A script file or an
  * alias that pushes isn't seen.
+ *
+ * It covers, for both roles outside a worker's scratch repo: `-c` or `--config-env` setting an `alias.*` key or
+ * core.hooksPath, `git config` setting an `alias.*` key, transport plumbing (send-pack and the like), and GIT_DIR,
+ * GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG* set inline, through env or by export earlier in the command line.
+ *
+ * It still can't see: aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
+ * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
  */
 export type Role = "orchestrator" | "agent";
 
@@ -62,10 +69,15 @@ const READ_GIT = new Set(["status", "log", "diff", "show", "rev-parse", "ls-file
 // These only list when they get no names and no change flags.
 const LISTS = new Set(["branch", "tag", "remote", "worktree"]);
 const LIST_ARGS = /^(list|show|-a|-r|-v|-vv|-l|--list|--all|--show-current|--verbose|--porcelain|--get|--get-all|--short)$/;
-const NEVER_GIT = new Set(["push", "pull", "commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
+const NEVER_GIT = new Set(["push", "pull", "commit", "merge", "rebase", "cherry-pick", "revert", "am", "send-pack", "receive-pack", "http-push"]);
 const NEVER_PR = new Set(["merge", "review", "ready", "close", "reopen", "create", "edit", "update-branch", "revert", "checkout", "comment"]);
 const READ_GH = new Set(["pr view", "pr list", "pr diff", "pr checks", "pr status", "issue view", "issue list", "issue status", "repo view", "run list", "run view", "auth status", "--version", "help"]);
 const WRITERS = new Set(["rm", "rmdir", "mv", "cp", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "ln", "install", "dd", "unlink", "rsync", "patch"]);
+
+const GIT_ENV = /^(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_CONFIG[A-Z0-9_]*)=/;
+const OWN_TREE = "Run git inside your own worktree, not on another directory with -C, --git-dir or --work-tree.";
+const BAD_CONFIG = /^(alias\.|core\.hookspath(=|$))/i;
+const NO_ALIAS = "Setting a git alias or core.hooksPath is blocked: it can hide a push. Run the git command itself.";
 
 const WHY = "Only Orbit's own code merges, pushes, pulls, commits and approves PRs. Don't run it another way. If the user wants it done by hand, they run it themselves.";
 
@@ -123,11 +135,14 @@ function git(args: string[], role: Role, cwd: string, tmp?: string): string | un
   for (; i < args.length && args[i]!.startsWith("-"); i++) {
     const a = args[i]!;
     if (a === "-C" || a === "--git-dir" || a === "--work-tree" || /^--(git-dir|work-tree)=/.test(a)) redirected = true;
-    if (valued.has(a)) i++;
+    const cfg = a === "-c" || a === "--config-env" ? args[i + 1] : /^-c./.test(a) ? a.slice(2) : a.startsWith("--config-env=") ? a.slice(13) : undefined;
+    if (cfg !== undefined && BAD_CONFIG.test(cfg)) return NO_ALIAS;
+    if (valued.has(a) || a === "--config-env") i++;
   }
   const sub = args[i], rest = args.slice(i + 1);
-  if (redirected) return "Run git inside your own worktree, not on another directory with -C, --git-dir or --work-tree.";
+  if (redirected) return OWN_TREE;
   if (!sub) return undefined;
+  if (sub === "config" && rest.some((a) => /^alias\./i.test(a)) && !rest.some((a) => /^--(get|list)|^-l$/.test(a))) return NO_ALIAS;
   if (NEVER_GIT.has(sub)) return `git ${sub} is blocked. ${WHY}`;
   if (role !== "orchestrator") return sub === "switch" || sub === "worktree" ? `git ${sub} is blocked: stay on your task's branch in your own worktree.` : undefined;
   if (READ_GIT.has(sub)) return undefined;
@@ -174,9 +189,12 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   const safe = (t: string) => SAFE_PLACES().some((p) => resolve(cwd, t) === p || resolve(cwd, t).startsWith(p + "/"));
   const rawCalls = calls(command);
   const tmp = role === "agent" ? scratchAllowed(rawCalls.flatMap((r) => [r, ...unwrap(r)]), cwd) : undefined;
+  let envSet = false;
   for (const raw of rawCalls) {
+    if (raw.some((w) => GIT_ENV.test(w))) envSet = true;
     for (const words of unwrap(raw)) {
       const name = basename(words[0]!);
+      if (name === "git" && (envSet || words.some((w) => GIT_ENV.test(w)))) return OWN_TREE;
       const why = name === "git" ? git(words.slice(1), role, cwd, tmp) : name === "gh" ? gh(words.slice(1), role) : undefined;
       if (why) return why;
       const bad = writeTargets(words).filter((t) => (role === "orchestrator" ? !safe(t) : !inside(cwd, t)));

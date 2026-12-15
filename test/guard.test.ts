@@ -162,3 +162,35 @@ test("in a scratch repo, commit messages and refspecs pass but outside paths, cd
     ]) expect(worker(c, repo)).toBeDefined();
   });
 });
+
+const ALIASES = [
+  "git -c alias.p=push p origin main", "git -c alias.p='!git push' p", "git --config-env=alias.p=X p", "git --config-env alias.p=X p",
+  "git -c core.hooksPath=h status", "git config alias.p push", "git config --global alias.p push && git p",
+];
+const PLUMBING = ["git send-pack origin main", "git receive-pack .", "git http-push x main"];
+const ENVS = [
+  "GIT_DIR=/x git status", "GIT_WORK_TREE=/x git status", "env GIT_DIR=/x git log", "export GIT_DIR=/x; git status",
+  "GIT_COMMON_DIR=/x git status", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
+];
+
+test("git alias, hooksPath, plumbing and env-redirect bypasses are refused for both roles", () => {
+  for (const role of ["agent", "orchestrator"] as const) {
+    for (const c of [...ALIASES, ...PLUMBING, ...ENVS]) expect(forbiddenCommand(c, role, "/repo/wt")).toBeDefined();
+  }
+  for (const c of PLUMBING) expect(forbiddenCommand(c, "agent", "/repo/wt")).toContain(`git ${c.split(" ")[1]} is blocked`);
+  for (const c of ENVS) expect(forbiddenCommand(c, "agent", "/repo/wt")).toContain("own worktree");
+});
+
+test("harmless git variables and config reads still run", () => {
+  for (const c of ["GIT_PAGER=cat git log", "GIT_EDITOR=true git status", "git -c color.ui=never diff", "git config --get user.name"])
+    expect(forbiddenCommand(c, "agent", "/repo/wt")).toBeUndefined();
+});
+
+test("in a scratch repo, git config alias and send-pack still run", () => {
+  const tmp = taskDir();
+  const repo = scratch(tmp, join(tmp, "t.origin.git"));
+  withTmp(tmp, () => {
+    expect(worker("git config alias.p push", repo)).toBeUndefined();
+    expect(worker("git send-pack origin main", repo)).toBeUndefined();
+  });
+});
