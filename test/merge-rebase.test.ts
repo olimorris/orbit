@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
+import * as git from "../src/tasks/git.ts";
 import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
@@ -139,7 +140,8 @@ for (const answer of ["MERGEABLE", "UNKNOWN"]) {
     const s = await two([answer]);
     const cards = s.cards.length;
     await s.mergeT1();
-    await Bun.sleep(300);
+    // T2's PR was read after T1's merge, so the check ran and found nothing to rebase.
+    await until(() => s.asked.length > 0);
     expect(await remote(s.repo, s.t2.branch!)).toBe(s.before);
     expect(s.cards.length).toBe(cards);
     expect((await s.store.load("T2"))!).toMatchObject({ stage: "merge", status: "needs-you", note: s.t2.note });
@@ -191,7 +193,10 @@ test("a held PR that a move of main outside Orbit makes conflict is rebased and 
 test("held PRs whose base hasn't moved aren't looked at", async () => {
   const s = await two(["CONFLICTING"], 50);
   const views = s.views.length;
-  await Bun.sleep(600);
-  expect(s.views.length).toBe(views);
-  s.engine.closeAll();
+  // The watcher fetches each held base on every tick. Two fetches after this point prove it has looked at least twice.
+  const fetch = spyOn(git, "fetchBranch");
+  try {
+    await until(() => fetch.mock.calls.length >= 2);
+    expect(s.views.length).toBe(views);
+  } finally { fetch.mockRestore(); s.engine.closeAll(); }
 });

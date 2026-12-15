@@ -37,7 +37,7 @@ const lifecycles = { feature: { when: "New behaviour.", stages: feature }, bugfi
 const named: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles };
 const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 
-type Session = { options: SessionOptions; prompts: string[]; closed: boolean };
+type Session = { options: SessionOptions; prompts: string[]; closed: boolean; /** Its turn has run to its end, late hand-in and done event included. */ ended?: boolean };
 /** Spec agents hand in a draft that names their rules. hold: rules whose agent keeps its turn open. Workers never finish. */
 function agents(hold: string[] = []) {
   const sessions: Session[] = [];
@@ -53,6 +53,7 @@ function agents(hold: string[] = []) {
         if (hold.includes(rules)) await new Promise<void>((r) => release.push(r));
         await callTool(options, "submit_spec", { markdown: specMarkdown(["a.txt"], `${rules} DRAFT ${s.prompts.length}`) }).catch(() => {});
         options.onEvent({ kind: "done", stopReason: "end_turn" });
+        s.ended = true;
       },
       async cancel() {},
       close() { s.closed = true; },
@@ -134,7 +135,9 @@ test("a switch mid-draft stands the old draft down, and nothing it does late is 
   await until(() => h.cards.length === 1);
   // The old agent's turn ends after the new card is up.
   h.release[0]!();
-  await Bun.sleep(200);
+  // Wait for the old turn to end, and for the engine to be done with it, then check it saved nothing.
+  await until(() => h.specs()[0]!.ended === true);
+  await h.engine.reload.idle("turn", "flow");
   expect(await h.load()).toMatchObject({ stage: "spec", status: "needs-you", lifecycleName: "chore" });
   expect(h.cards).toHaveLength(1);
   expect(h.specs()[0]!.closed).toBe(true);

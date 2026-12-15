@@ -8,6 +8,7 @@ import { OVERLAYS, overlayId, type OverlayId } from "../src/tui/overlays.ts";
 import type { PickerState } from "../src/tui/picker.ts";
 import { useMode } from "../src/tui/theme.ts";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
+import { pollUntil, renderUntil } from "./poll.ts";
 
 // No window runs past the terminal's last row (design-system.md, Overflow). Each overlay in the registry opens at 80x24
 // and 130x50 with enough content to overflow. Its box must end on a screen row, and its footer must show.
@@ -40,6 +41,19 @@ test("every overlay in the registry has an opener in this test", () => {
 type Node = { id?: string; y: number; height: number; getChildren?: () => Node[] };
 const find = (n: Node, id: string): Node | undefined => n.id === id ? n : n.getChildren?.().map((c) => find(c, id)).find(Boolean);
 
+type T = Awaited<ReturnType<typeof testRender>>;
+/** Renders until the app has drawn something. */
+const drawn = (t: T) => renderUntil(t, (f) => f.trim().length > 0);
+/** Renders until the overlay's box is in the tree and its footer is drawn. */
+const boxShown = (t: T, id: OverlayId, footer: string | RegExp) =>
+  renderUntil(t, (f) => find(t.renderer.root as unknown as Node, overlayId(id)) !== undefined && (typeof footer === "string" ? f.includes(footer) : footer.test(f)));
+/** Runs a step, then renders until the frame differs from the one before it. */
+const afterChange = async (t: T, step: () => void | Promise<void>) => {
+  const before = t.captureCharFrame();
+  await step();
+  await renderUntil(t, (f) => f !== before);
+};
+
 // A narrow, short terminal too: the key list is one column there, and cuts itself with a count when it can't fit.
 const sizes = [{ width: 80, height: 24 }, { width: 130, height: 50 }];
 for (const size of sizes) {
@@ -54,15 +68,10 @@ for (const size of sizes) {
       setFallbackLifecycle(defaultWorkflow.lifecycle);
       const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
       open.push(t);
-      await Bun.sleep(20);
-      await t.renderOnce();
+      await drawn(t);
       op.open(model);
-      await Bun.sleep(20);
-      await t.renderOnce();
-      if (op.keys === "/") { t.mockInput.pressKey("/"); }
-      else if (op.keys) t.mockInput.pressKey(op.keys);
-      await Bun.sleep(80);
-      await t.renderOnce();
+      if (op.keys) { await t.renderOnce(); t.mockInput.pressKey(op.keys); }
+      await boxShown(t, o.id, op.footer);
       const box = find(t.renderer.root as unknown as Node, overlayId(o.id));
       expect(box, `${o.id} is not on screen`).toBeDefined();
       expect(box!.y + box!.height, `${o.id} runs past row ${size.height}`).toBeLessThanOrEqual(size.height);
@@ -80,14 +89,11 @@ test("the key list in one column on a short screen ends above the last row, with
     loadHeavyDemo(model);
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 16 });
     open.push(t);
-    await Bun.sleep(20);
-    await t.renderOnce();
+    await drawn(t);
     openers[id].open(model);
-    await Bun.sleep(20);
     await t.renderOnce();
     t.mockInput.pressKey("?");
-    await Bun.sleep(80);
-    await t.renderOnce();
+    await boxShown(t, id, "any key closes this");
     const box = find(t.renderer.root as unknown as Node, overlayId(id))!;
     expect(box, id).toBeDefined();
     expect(box.y + box.height, id).toBeLessThanOrEqual(16);
@@ -102,14 +108,12 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
     loadHeavyDemo(model);
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 16 });
     open.push(t);
-    await Bun.sleep(20);
-    await t.renderOnce();
+    await drawn(t);
     t.mockInput.pressKey("?");
-    await Bun.sleep(80);
-    await t.renderOnce();
+    await boxShown(t, "keys-chat", "any key closes this");
     return t;
   };
-  const press = async (t: Awaited<ReturnType<typeof start>>, key: string) => { t.mockInput.pressKey(key); await Bun.sleep(40); await t.renderOnce(); };
+  const press = (t: Awaited<ReturnType<typeof start>>, key: string) => afterChange(t, () => t.mockInput.pressKey(key));
   const below = (f: string) => Number(/↓ (\d+) more line/.exec(f)?.[1] ?? 0);
   const above = (f: string) => Number(/↑ (\d+) more line/.exec(f)?.[1] ?? 0);
   const t = await start();
@@ -124,7 +128,8 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   expect([above(f), below(f)]).toEqual([2, total - 2]);
   await press(t, "k"); await press(t, "ARROW_UP"); f = t.captureCharFrame();
   expect(above(f)).toBe(0);
-  for (let i = 0; i < total + 3; i++) await press(t, "j");
+  for (let i = 0; i < total + 3; i++) t.mockInput.pressKey("j");
+  await renderUntil(t, (fr) => below(fr) === 0);
   f = t.captureCharFrame();
   expect(below(f)).toBe(0);
   expect(above(f)).toBe(total);
@@ -142,22 +147,23 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   let quits = 0;
   const cc = await testRender(() => { const m = createModel({ planning: false }); loadHeavyDemo(m); return <App model={m} onSubmit={() => {}} onQuit={() => { quits++; }} />; }, { width: 60, height: 16 });
   open.push(cc);
-  await Bun.sleep(20); await cc.renderOnce();
-  await press(cc, "?");
-  expect(cc.captureCharFrame()).toContain(" keys ");
-  cc.mockInput.pressKey("c", { ctrl: true }); await Bun.sleep(40); await cc.renderOnce();
+  await drawn(cc);
+  cc.mockInput.pressKey("?");
+  await renderUntil(cc, (fr) => fr.includes(" keys "));
+  // The first ctrl+c arms the quit: wait for the arm to show before checking nothing quit.
+  await afterChange(cc, () => cc.mockInput.pressKey("c", { ctrl: true }));
   expect(quits).toBe(0);
   expect(cc.captureCharFrame()).toContain(" keys ");
-  cc.mockInput.pressKey("c", { ctrl: true }); await Bun.sleep(40); await cc.renderOnce();
-  expect(quits).toBe(1);
+  cc.mockInput.pressKey("c", { ctrl: true });
+  await pollUntil(() => quits === 1);
   // A list that fits closes on every key, arrows included.
   const wide = await testRender(() => { const m = createModel({ planning: false }); return <App model={m} onSubmit={() => {}} onQuit={() => {}} />; }, { width: 60, height: 50 });
   open.push(wide);
-  await Bun.sleep(20); await wide.renderOnce();
-  wide.mockInput.pressKey("?"); await Bun.sleep(80); await wide.renderOnce();
-  expect(wide.captureCharFrame()).toContain("any key closes this");
-  wide.mockInput.pressKey("j"); await Bun.sleep(40); await wide.renderOnce();
-  expect(wide.captureCharFrame()).not.toContain("any key closes this");
+  await drawn(wide);
+  wide.mockInput.pressKey("?");
+  await renderUntil(wide, (fr) => fr.includes("any key closes this"));
+  wide.mockInput.pressKey("j");
+  await renderUntil(wide, (fr) => !fr.includes("any key closes this"));
 });
 
 test("the resume picker keeps the cursor row in view while it scrolls", async () => {
@@ -166,14 +172,11 @@ test("the resume picker keeps the cursor row in view while it scrolls", async ()
     const model = createModel({ planning: false });
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
     open.push(t);
-    await Bun.sleep(20);
-    await t.renderOnce();
+    await drawn(t);
     openers.resume.open(model);
-    await Bun.sleep(20);
-    await t.renderOnce();
+    await boxShown(t, "resume", "enter resume");
     for (let i = 0; i < 39; i++) t.mockInput.pressKey("ARROW_DOWN");
-    await Bun.sleep(80);
-    await t.renderOnce();
+    await renderUntil(t, (fr) => fr.includes("40. "));
     const frame = t.captureCharFrame();
     expect(frame).toContain("40. ");
     expect(frame).toContain("enter resume");
