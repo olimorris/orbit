@@ -14,7 +14,6 @@ export type MergeConfig = {
   maxLines?: number;
   maxFiles?: number;
   /** Most merges Orbit makes in one run. */
-  perRun: number;
   /** Minutes Orbit waits after a merge before the next one. */
   cooldown: number;
   /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
@@ -27,8 +26,7 @@ export type MergeConfig = {
   problem?: string;
 };
 
-export const DEFAULT_PER_RUN = 3;
-export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], perRun: DEFAULT_PER_RUN, cooldown: 0, withoutChecks: false, checkRetries: 1 };
+export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], cooldown: 0, withoutChecks: false, checkRetries: 1 };
 
 /**
  * Reads the `merge:` block. A key left unset is filled from base, the autonomy level's policy. A bad value turns merging
@@ -47,9 +45,9 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     if (v === undefined) return undefined;
     return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
   };
-  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), perRun = count("perRun", 1), checkRetries = count("checkRetries", 0);
+  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), checkRetries = count("checkRetries", 0);
   const cooldown = m.cooldown === undefined ? base.cooldown : m.cooldown;
-  for (const v of [maxLines, maxFiles, perRun, checkRetries]) if (v instanceof Error) return bad(v.message);
+  for (const v of [maxLines, maxFiles, checkRetries]) if (v instanceof Error) return bad(v.message);
   if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
   const list = (key: string): string[] | undefined | Error => {
     const v = m[key];
@@ -64,7 +62,6 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     protect: (protect as string[] | undefined) ?? base.protect,
     ...(maxLines !== undefined ? { maxLines: maxLines as number } : {}),
     ...(maxFiles !== undefined ? { maxFiles: maxFiles as number } : {}),
-    perRun: (perRun as number | undefined) ?? base.perRun,
     cooldown,
     ...(required ? { required: required as string[] } : {}),
     withoutChecks: m.withoutChecks === undefined ? base.withoutChecks : m.withoutChecks === true,
@@ -98,7 +95,6 @@ export type Reason =
   | { why: "lines-uncounted"; files: string[]; max: number }
   | { why: "max-files"; files: number; max: number }
   | { why: "merges-unreadable" }
-  | { why: "quota-reached"; merged: number; max: number }
   | { why: "cooldown"; minutes: number; waitMs: number };
 
 export type Gate = { verdict: "allow" } | { verdict: "hold"; reasons: Reason[] };
@@ -196,7 +192,6 @@ function paceReasons({ merge, merges, now }: GateInput): Reason[] {
   if (!merges) return [{ why: "merges-unreadable" }];
   const waitMs = Math.max(0, ...merges) + merge.cooldown * 60_000 - now;
   return [
-    ...(merges.length >= merge.perRun ? [{ why: "quota-reached" as const, merged: merges.length, max: merge.perRun }] : []),
     ...(merge.cooldown > 0 && merges.length && waitMs > 0 ? [{ why: "cooldown" as const, minutes: merge.cooldown, waitMs }] : []),
   ];
 }
@@ -232,7 +227,6 @@ export function reasonText(r: Reason): string {
     case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
     case "max-files": return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
     case "merges-unreadable": return "the record of Orbit's merges (.orbit/state/merges.jsonl) couldn't be read";
-    case "quota-reached": return `quota reached: Orbit already merged ${r.merged} in this run (merge.perRun is ${r.max})`;
     case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldown is ${r.minutes})`;
   }
 }
@@ -261,7 +255,6 @@ export function tryText(r: Reason): string {
     case "lines-uncounted": return `Look at ${andList(r.files)} in the PR.`;
     case "max-files": return "Read every changed file, or reply to have the task made smaller.";
     case "merges-unreadable": return "Check .orbit/state/merges.jsonl. You can still merge this PR.";
-    case "quota-reached": return "Merge it yourself: your merges don't count against merge.perRun.";
     case "cooldown": return "Wait out the cooldown, or merge it now.";
   }
 }

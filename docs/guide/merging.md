@@ -54,7 +54,6 @@ These sit under `stages.merge`.
 | `stages.merge.protect` | It touches one of these paths or globs | None |
 | `stages.merge.maxLines` | It changes more lines than this | No limit |
 | `stages.merge.maxFiles` | It changes more files than this | No limit |
-| `stages.merge.perRun` | Orbit has already merged this many since it started or reloaded. Your own approvals don't count | `3` |
 | `stages.merge.cooldown` | Orbit's last merge was fewer than this many minutes ago | `0` |
 | `stages.merge.required` | One of these checks hasn't passed | GitHub's required checks for the base branch |
 | `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |

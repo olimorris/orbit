@@ -113,16 +113,16 @@ test("with no base from GitHub or the caller, the repo's default branch is used"
   expect(await attemptMerge(input(repo, stuck.forge))).toEqual({ error: "The PR conflicts with trunk, so GitHub can't merge it.", conflict: { base: "trunk" } });
 });
 
-test("perRun counts the gate's own merges, not yours, and only since the run began", async () => {
+test("the cooldown counts the gate's own merges, not yours, and only since the run began", async () => {
   const repo = await tmp();
   recordMerge(repo, { task: "T0", pr: "p0", sha: "s", by: "gate" }, 1000);
   recordMerge(repo, { task: "T9", pr: "p9", sha: "s", by: "user" }, 3000);
   expect(runMerges(repo, 0)).toEqual([1000]);
   expect(runMerges(repo, 2000)).toEqual([]);
   const f = fakeForge();
-  const m = { ...defaultMerge, maxRisk: "high" as const, perRun: 1 };
-  expect(await attemptMerge(input(repo, f.forge, { merge: m }))).toMatchObject({ merged: false, reasons: [{ why: "quota-reached" }] });
-  expect(await attemptMerge(input(repo, f.forge, { merge: m, runStart: 5000 }))).toMatchObject({ merged: true });
+  const m = { ...defaultMerge, maxRisk: "high" as const, cooldown: 5 };
+  expect(await attemptMerge(input(repo, f.forge, { merge: m, now: () => 2000 }))).toMatchObject({ merged: false, reasons: [{ why: "cooldown" }] });
+  expect(await attemptMerge(input(repo, f.forge, { merge: m, runStart: 5000, now: () => 6000 }))).toMatchObject({ merged: true });
 });
 
 test("a damaged merges.jsonl holds the PR", async () => {

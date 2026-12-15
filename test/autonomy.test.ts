@@ -24,7 +24,7 @@ async function load(files: { workflow?: string; team?: object; mine?: object } =
 const steps = "stages:\n  build:\n    research: {}\n    design: {}\n";
 const written = "lifecycle:\n  - kind: spec\n  - kind: report\n    name: research\n  - kind: report\n    name: design\n  - kind: build\n  - kind: review\n  - kind: merge\n";
 const all = (spec: string, rest: string) => [["spec", spec], ["report", rest], ["report", rest], ["build", rest], ["review", "auto"]];
-const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, perRun: 10, cooldown: 0, checkRetries: 1, withoutChecks: false } as const;
+const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, cooldown: 0, checkRetries: 1, withoutChecks: false } as const;
 
 test("the level comes from the two config files, the personal one winning, and a bad value counts as balanced", () => {
   expect(autonomyOf({}, {})).toBe("balanced");
@@ -72,7 +72,7 @@ test("a written switch wins over the level key by key, even a personal one", asy
     workflow: "stages:\n  spec:\n    advance: approve\n  merge:\n    maxRisk: none\nowned:\n  alsoEditable: []\n",
   });
   expect(r.workflow.spec.advance).toBe("approve");
-  expect(r.workflow.merge).toMatchObject({ maxRisk: "none", maxLines: 400, maxFiles: 15, perRun: 10 });
+  expect(r.workflow.merge).toMatchObject({ maxRisk: "none", maxLines: 400, maxFiles: 15 });
   expect(r.workflow.owned.alsoEditable).toEqual([]);
   expect(r.orchestrator).toMatchObject({ foundIssues: "ask", reviewNits: "ignore" });
 

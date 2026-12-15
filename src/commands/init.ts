@@ -71,7 +71,6 @@ stages:
 #   protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
 #   maxLines: 400
 #   maxFiles: 15
-#   perRun: 3            # most merges in one run
 #   cooldown: 0          # minutes to wait between merges
 #   required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
@@ -115,7 +114,6 @@ lifecycle:
     # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
     # maxLines: 400
     # maxFiles: 15
-    # perRun: 3            # most merges in one run
     # cooldown: 0          # minutes to wait between merges
     # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
@@ -166,7 +164,6 @@ lifecycles:
         # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
         # maxLines: 400
         # maxFiles: 15
-        # perRun: 3            # most merges in one run
         # cooldown: 0          # minutes to wait between merges
         # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
 

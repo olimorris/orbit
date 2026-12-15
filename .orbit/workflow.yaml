@@ -47,7 +47,6 @@ stages:
 merge:
   maxRisk: low
   maxLines: 400
-  perRun: 3
   required: [check]
   protect:
     - ".github/**"

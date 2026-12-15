@@ -152,9 +152,9 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     else {
       const entry = written ? written.find((s: any) => s.kind === "merge") : y.stages?.merge ?? y.merge;
       const own = obj(entry);
-      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required", "withoutChecks", "checkRetries"] as const) {
+      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "withoutChecks", "checkRetries"] as const) {
         const value = key === "required" ? (w.merge.required ?? "GitHub's required checks") : w.merge[key];
-        const set = ["maxRisk", "protect", "maxLines", "maxFiles", "perRun"].includes(key);
+        const set = ["maxRisk", "protect", "maxLines", "maxFiles"].includes(key);
         // maxRisk written empty is none, the level's value never.
         merge.push(row(key, value, key in own && (own[key] !== undefined || key === "maxRisk") ? REPO_WORKFLOW : set ? byLevel : DEFAULT));
       }

@@ -33,7 +33,7 @@ export const autonomyTable: Record<Autonomy, Level> = {
   },
   "hands-off": {
     advance: { spec: "delegate", report: "auto", build: "auto", review: "auto" },
-    merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, perRun: 10 },
+    merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15 },
     foundIssues: "task",
     reviewNits: "roadmap",
     alsoEditable: ["test/**", "README.md"],
