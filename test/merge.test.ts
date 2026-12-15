@@ -327,6 +327,9 @@ test("a task whose reviewers want changes never merges, and opening its PR past 
   // maxRisk high: the risk rule alone would let a PR through.
   const h = engineWith(repo, { maxRisk: "high" }, f.forge, wanting);
   await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-review-")));
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-review-"))!.id, "approve");
   await until(() => h.cards.some((c) => c.id.includes("-merge-")));
   expect(h.tasks.get("T1")?.gate?.reasons).toContainEqual(expect.objectContaining({ why: "overruled" }));
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
