@@ -130,7 +130,9 @@ test("a message on a task stopped at build runs a turn, and a turn that changes 
   expect(await h.engine.messageWorker(h.id, "Why did you stop?")).toBe(true);
   await until(() => workers(h.seen).length === 2);
   expect(workers(h.seen)[1]!.text).toContain("Why did you stop?");
-  await Bun.sleep(300);
+  // The second turn has ended and the engine is done with it: its answer is out and nothing is in flight.
+  await until(() => h.shown.length === 1);
+  await h.engine.reload.idle("turn", "flow", "opening", "tidy");
   // No reminder to hand in.
   expect(workers(h.seen)).toHaveLength(2);
   const after = (await h.store.load(h.id))!;

@@ -613,7 +613,8 @@ test("a reload waits for the running turn, starts nothing new, and the next Orbi
   await until(() => h.status("T2") === "queued");
   let drained = false;
   const d = h.engine.drain().then(() => (drained = true));
-  await Bun.sleep(100);
+  // Drain is on and waiting: Orbit is draining, and T1's held turn is still open.
+  await until(() => h.engine.reload.draining && h.status("T1") === "working");
   expect(drained).toBe(false);
   held.open();
   await d;

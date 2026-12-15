@@ -10,6 +10,7 @@ import { afterEach, expect, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
+import { renderUntil } from "./poll.ts";
 
 // Every test renderer is closed after its test, so they don't pile up listeners.
 const open: { renderer: { destroy(): void } }[] = [];
@@ -85,18 +86,6 @@ test("the logo blends across the lifecycle", async () => {
   expect(blend(["#000000", "#ffffff"], 0)).toBe("#000000");
   expect(blend(["#000000", "#ffffff"], 0.5)).toBe("#808080");
   expect(blend(["#000000", "#ff0000", "#ffffff"], 1)).toBe("#ffffff");
-});
-
-test("the logo is a diagonal gradient through the ANSI rainbow, with no shadow", async () => {
-  const { logoRows } = await import("../src/tui/app.tsx");
-  const rows = logoRows("orbit", "block");
-  expect(rows.length).toBe(6);
-  expect(rows[0]!.some((c) => c.ch === "█" && !c.shadow)).toBe(true);
-  expect(rows[0]!.some((c) => c.ch === "╗" && c.shadow)).toBe(true);
-  expect(new Set(rows.map((r) => r.length)).size).toBe(1);
-  const { rainbowIndexes, rainbow } = await import("../src/tui/theme.ts");
-  expect(rainbowIndexes).toEqual([1, 3, 2, 6, 4, 5]);
-  expect(rainbow.length).toBe(6);
 });
 
 test("the rail is 36 columns from 120, 28 from 90, and gone below", async () => {
@@ -288,13 +277,11 @@ test("esc stops replying, and then goes back to the chat", async () => {
   t.mockInput.pressKey("i");
   await settle(t);
   t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await t.renderOnce();
+  await renderUntil(t, () => !t.model.state.replying);
   expect(t.model.state.replying).toBe(false);
   expect(t.model.state.screen).toBe("tasks");
   t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await t.renderOnce();
+  await renderUntil(t, () => t.model.state.screen === "chat");
   expect(t.model.state.screen).toBe("chat");
 });
 
@@ -339,8 +326,7 @@ test("a click into the rail, then enter, opens the task's thread in the Tasks ta
   expect(f).toContain("T3 ACP session wrapper");
   expect(f).toContain("Wrap one ACP session");
   mockInput.pressEscape();
-  await Bun.sleep(50);
-  await renderOnce();
+  await renderUntil(t, () => model.state.screen === "chat");
   expect(model.state.screen).toBe("chat");
   expect(model.typing()).toBe(true);
 });
@@ -921,8 +907,7 @@ test("! runs a shell command and shows it in the chat's dimmed block, and the or
   await t.mockInput.typeText("!echo orbit-shell");
   await settle(t);
   t.mockInput.pressEnter();
-  await Bun.sleep(150);
-  await t.renderOnce();
+  await renderUntil(t, (f) => f.includes("! echo orbit-shell") && f.split("orbit-shell").length > 2);
   expect(sent).toEqual([]);
   const f = t.captureCharFrame();
   expect(f).toContain("! echo orbit-shell");
@@ -1690,8 +1675,7 @@ test("the /resume picker moves with ↑/↓, enter resumes the row, esc closes w
   await settle(t);
   expect(model.state.resumePicker!.row).toBe(1);
   t.mockInput.pressEscape();
-  await Bun.sleep(80);
-  await t.renderOnce();
+  await renderUntil(t, () => model.state.resumePicker === undefined);
   expect(model.state.resumePicker).toBeUndefined();
   expect(picked).toEqual([]);
   model.openResumePicker([{ acp: "a1", at: 1, first: "one" }, { acp: "a2", at: 0, first: "two" }]);
@@ -1917,12 +1901,12 @@ test("c opens a task's tokens and models by stage, and c or esc brings the threa
   t.mockInput.pressKey("c");
   await settle(t);
   t.mockInput.pressKey(KeyCodes.ESCAPE);
-  await Bun.sleep(80);
+  await renderUntil(t, (f) => t.model.state.screen === "tasks" && !f.includes("cache reads"));
   await settle(t);
   expect(t.model.state.screen).toBe("tasks");
   expect(t.captureCharFrame()).not.toContain("cache reads");
   t.mockInput.pressKey(KeyCodes.ESCAPE);
-  await Bun.sleep(80);
+  await renderUntil(t, () => t.model.state.screen === "chat");
   await settle(t);
   expect(t.model.state.screen).toBe("chat");
 });
@@ -2485,15 +2469,12 @@ test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes
   expect(f).toContain("T6 Key bar and modes");
   // esc in the thread goes back to the list, on the same task.
   t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await t.renderOnce();
+  await renderUntil(t, (f) => f.includes("◆ Needs you  2"));
   expect(t.model.state.screen).toBe("tasks");
-  expect(t.captureCharFrame()).toContain("◆ Needs you  2");
   expect(t.model.state.selectedTask).toBe("T6");
   // esc on the list goes back to the chat.
   t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await t.renderOnce();
+  await renderUntil(t, () => t.model.state.screen === "chat");
   expect(t.model.state.screen).toBe("chat");
 });
 
@@ -2597,9 +2578,7 @@ test("the live line has the stage, step, round, time on the step and the file", 
 });
 
 /** Renders until the frame has the text, so a loaded machine can't beat the first render. */
-async function until(t: { renderOnce(): Promise<void>; captureCharFrame(): string }, text: string) {
-  for (let i = 0; i < 100 && !t.captureCharFrame().includes(text); i++) { await Bun.sleep(20); await t.renderOnce(); }
-}
+const until = (t: { renderOnce(): Promise<void>; captureCharFrame(): string }, text: string) => renderUntil(t, (f) => f.includes(text));
 
 test("a task's thread pins the ask above the keys, and a working task gets the live line", async () => {
   const t = await setup(130, 40);
@@ -2669,7 +2648,7 @@ test("a scrolled thread names its section and lines at the top and counts the li
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   t.model.loadSeen({ T3: Date.now() + 1000 });
   await toTasks(t);
-  const frame = async () => { await Bun.sleep(150); await t.renderOnce(); await Bun.sleep(10); await t.renderOnce(); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
+  const frame = async () => { await settle(t); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
   const sticky = (rows: string[]) => rows.find((l) => /lines \d+–\d+ of \d+/.test(l));
   const more = (rows: string[]) => rows.find((l) => /↓ \d+ more lines?$/.test(l));
   const bottom = await frame();

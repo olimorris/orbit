@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { createSignal } from "solid-js";
 import { testRender } from "@opentui/solid";
 import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import { DONE_DRIFT_MS, leaving, nearestSpot, orbitCounts, orbitRows, reserveFor, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
+import { DONE_DRIFT_MS, OrbitView, leaving, nearestSpot, orbitCounts, orbitRows, reserveFor, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
 import { CELL_ASPECT, halfWidth, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
@@ -210,9 +211,22 @@ test("a working task trails a tail, and a waiting or blocked one doesn't", () =>
   expect(shades(task("T1", { ...at, status: "blocked" }), false)).toBe(base);
 });
 
-test("tasks move once a second, not on every redraw", () => {
-  const g = groups({ running: [task("T1", { stepAt: 1_000_000 - 120_000 })] });
-  expect(text(frameOf(g, { now: 1_000_000 }))).not.toBe(text(frameOf(g, { now: 1_030_000 })));
+test("tasks move once a second, not on every redraw", async () => {
+  // Through the real view: it floors the clock to the second, however often the redraw tick fires.
+  const now = 1_000_000;
+  const g = groups({ running: [task("T1", { stepAt: now - 59_800 })] });
+  // Selected, its card shows the time on the step by the minute: "now" until 60s, "1m" after. 200ms short of the minute: an unthrottled clock crosses it at +400, the floored one only at +1000.
+  const [tick, setTick] = createSignal(0);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const t = await testRender(() => <OrbitView groups={g} selected="T1" asks={{}} tick={tick()} width={90} height={30} doneAt={() => undefined} />, { width: 90, height: 30 });
+    open.push(t);
+    const at = async (ms: number) => { clock.mockReturnValue(now + ms); setTick((n) => n + 1); await t.renderOnce(); await t.renderOnce(); return t.captureCharFrame(); };
+    const start = await at(0);
+    expect(start).toMatch(BRAILLE_RUN);
+    expect(await at(400)).toBe(start);
+    expect(await at(1000)).not.toBe(start);
+  } finally { clock.mockRestore(); }
 });
 
 test("a done task drifts out for a few seconds, then disappears", () => {

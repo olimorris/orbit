@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as gitLib from "../src/tasks/git.ts";
 import { checkBehind, runningCommit, watchBehind } from "../src/behind.ts";
+import { pollUntil as until } from "./poll.ts";
 import { formatStatus } from "../src/commands/remote.ts";
 import type { Status } from "../src/commands/serve.ts";
 
@@ -79,10 +81,14 @@ test("one notice when newly behind, none while still behind", async () => {
   const { work, other } = await setup();
   await pushTwo(other);
   const notices: string[] = [];
+  // Each check fetches twice (running Orbit, then local main). Several more fetches after the first check prove the timer ran again while still behind.
+  const fetch = spyOn(gitLib, "fetchBranch");
   const w = watchBehind({ cwd: work, dir: work, every: 30, notice: (t) => notices.push(t) });
-  await w.ready;
-  await Bun.sleep(300);
-  w.stop();
+  try {
+    await w.ready;
+    const first = fetch.mock.calls.length;
+    await until(() => fetch.mock.calls.length >= first + 6);
+  } finally { w.stop(); fetch.mockRestore(); }
   expect(notices.length).toBe(2);
   expect(notices[0]).toContain("Running Orbit is 2 commits behind origin/main");
   expect(notices[1]).toContain("Local main is 2 commits behind origin/main");
