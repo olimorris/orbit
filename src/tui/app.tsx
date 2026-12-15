@@ -29,7 +29,7 @@ import type { Pick } from "./picker.ts";
 import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
-/** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
+/** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that it's none and the strip stands in. */
 export { RAIL_WIDTH, CHAT_MIN_COLUMNS, railWidth } from "./panel.tsx";
 
 export type AppProps = {
