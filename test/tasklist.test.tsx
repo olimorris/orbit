@@ -70,21 +70,58 @@ test("a list taller than the panel keeps its lines and scrolls to the selected t
   t.renderer.destroy();
 });
 
-test("Running shows 6 and Queued 2, then +N more with the IDs that fit, and the selected task always has a row", async () => {
-  const t = await setup(30);
-  t.move({ running: Array.from({ length: 9 }, (_, i) => "T" + (i + 1)), queued: ["T20", "T21", "T22", "T23"] });
-  let f = (await t.frame()).join("\n");
-  expect(f).toContain("Running  9");
-  expect(f).toContain("  Title T6");
-  expect(f).toContain("+ 3 more T7 T8 T9");
-  expect(f).toContain("+ 2 more T22 T23");
-  expect(f).not.toContain("  Title T22");
-  // T9 is past the cap: it takes the sixth place, so its row shows.
-  t.select("T9");
-  f = (await t.frame()).join("\n");
-  expect(f).toContain("  Title T9");
-  expect(f).not.toContain("  Title T6");
-  expect(f).toContain("+ 3 more T6 T7 T8");
+const ids = (prefix: string, n: number, from = 1) => Array.from({ length: n }, (_, i) => prefix + (i + from));
+
+test("a tall rail shows every Running and Queued row, with no +N more", async () => {
+  const t = await setup(40);
+  t.move({ running: ids("T", 3), queued: ids("T", 8, 20), finished: ["T90"] });
+  const f = (await t.frame()).join("\n");
+  for (const id of [...ids("T", 3), ...ids("T", 8, 20)]) expect(f).toContain("  Title " + id);
+  expect(f).not.toContain("more");
+  t.renderer.destroy();
+});
+
+test("a short rail folds Queued first, then Running, and keeps the Done header inside the panel", async () => {
+  const t = await setup(20);
+  t.move({ running: ids("T", 3), queued: ids("T", 8, 20), finished: ["T90"] });
+  // Done header 2 + Running header 1 + Queued header 2: 15 lines left. Running takes 6, Queued gets 9: 4 rows and the fold.
+  let f = await t.frame();
+  let text = f.join("\n");
+  expect(text).toContain("  Title T3");
+  expect(text).toContain("  Title T23");
+  expect(text).not.toContain("  Title T24");
+  expect(text).toContain("+ 4 more T24 T25 T26 T27");
+  expect(f.slice(0, 20).some((l) => l.startsWith("Done  1"))).toBe(true);
+  expect(f.slice(20).join("").trim()).toBe("");
+
+  // Shorter: Queued shows no rows and Running folds only then.
+  const s = await setup(10);
+  s.move({ running: ids("T", 3), queued: ids("T", 8, 20), finished: ["T90"] });
+  f = await s.frame();
+  text = f.join("\n");
+  expect(text).toContain("+ 8 more T20 T21");
+  expect(text).not.toContain("Title T20");
+  expect(text).toContain("  Title T1");
+  expect(text).toContain("+ 2 more T2 T3");
+  expect(f.slice(0, 10).some((l) => l.startsWith("Done  1"))).toBe(true);
+  s.renderer.destroy();
+  t.renderer.destroy();
+});
+
+test("Needs you is never folded, and the selected task has a row even past the fold", async () => {
+  const t = await setup(16);
+  t.move({ waiting: ["T50", "T51"], running: ids("T", 5), queued: ["T20"] });
+  let text = (await t.frame()).join("\n");
+  expect(text).toContain("  Title T50");
+  expect(text).toContain("  Title T51");
+  expect(text).toContain("more");
+  expect(text).not.toContain("  Title T5\n");
+  // T5 is past the fold: it takes the last place.
+  t.select("T5");
+  const shown = (await t.frame()).join("\n");
+  expect(shown).toContain("  Title T5");
+  expect(shown).toMatch(/\+ \d more T/);
+  expect(shown).not.toContain("  Title T3\n  ");
   t.renderer.destroy();
 });
 

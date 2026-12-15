@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, on } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour } from "./theme.ts";
 import { currentKind, stageAt, stagesOf } from "./stages.ts";
@@ -42,27 +42,59 @@ export const RAIL_MIN_COLUMNS = 90;
 /** The rail's width at a terminal width: 0 when it's hidden. */
 export const railWidth = (columns: number) => (columns >= RAIL_WIDE_COLUMNS ? RAIL_WIDE : columns >= RAIL_MIN_COLUMNS ? RAIL_NARROW : 0);
 
-export const RUNNING_CAP = 6;
-export const QUEUED_CAP = 2;
-
 export type Groups = { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] };
 
-/** The first n tasks, and the rest. The selected task always has a row, in the last place if it would fall past the cap. */
-function capped(tasks: Task[], n: number, selected: string | null | undefined) {
-  if (tasks.length <= n) return { shown: tasks, more: [] as Task[] };
-  const at = tasks.findIndex((t) => t.id === selected);
-  const shown = at >= n ? [...tasks.slice(0, n - 1), tasks[at]!] : tasks.slice(0, n);
+/**
+ * The first tasks that fit in `lines`, and the rest. Everything fits, or the "+ N more" line takes one line of the room.
+ * The selected task always has a row: if it falls past the fold it takes the last place.
+ */
+function fill(tasks: Task[], lines: number, selected: string | null | undefined, heightOf: (t: Task) => number) {
+  const total = tasks.reduce((n, t) => n + heightOf(t), 0);
+  if (total <= lines) return { shown: tasks, more: [] as Task[] };
+  const room = lines - 1;
+  const sel = tasks.find((t) => t.id === selected);
+  let left = room;
+  const rest = sel ? tasks.filter((t) => t !== sel) : tasks;
+  const first: Task[] = [];
+  if (sel) left -= heightOf(sel);
+  for (const t of rest) {
+    if (heightOf(t) > left) break;
+    left -= heightOf(t);
+    first.push(t);
+  }
+  const shown = tasks.filter((t) => t === sel || first.includes(t));
   return { shown, more: tasks.filter((t) => !shown.includes(t)) };
 }
 
-/** What the rail shows: each group's rows, and the tasks left out behind a "+ N more" line. Done has rows only when shown. */
-export function railLayout(groups: Groups, showDone: boolean, selected?: string | null) {
-  return {
-    waiting: groups.waiting,
-    running: capped(groups.running, RUNNING_CAP, selected),
-    queued: capped(groups.queued, QUEUED_CAP, selected),
-    finished: showDone ? groups.finished : [],
-  };
+/**
+ * What the rail shows in `height` lines: each group's rows, and the tasks left out behind a "+ N more" line. Needs you shows
+ * in full, then Running fills, then Queued. The Done header always has its line. Done has rows only when shown, after the budget.
+ */
+export function railLayout(groups: Groups, showDone: boolean, selected: string | null | undefined, height: number, heightOf: (t: Task) => number = () => 2) {
+  const sum = (ts: Task[]) => ts.reduce((n, t) => n + heightOf(t), 0);
+  // A group's header is a line, and a blank line above it unless it's first.
+  const header = (n: number, first: boolean) => (n ? 1 + (first ? 0 : 1) : 0);
+  const used = header(groups.waiting.length, true) + sum(groups.waiting)
+    + header(groups.running.length, !groups.waiting.length)
+    + header(groups.queued.length, !groups.waiting.length && !groups.running.length)
+    + header(groups.finished.length, !groups.waiting.length && !groups.running.length && !groups.queued.length);
+  const avail = height - used;
+  const runAll = sum(groups.running);
+  let running: { shown: Task[]; more: Task[] };
+  let queued: { shown: Task[]; more: Task[] };
+  if (runAll + sum(groups.queued) <= avail) {
+    running = { shown: groups.running, more: [] };
+    queued = { shown: groups.queued, more: [] };
+  } else if (!groups.queued.length || runAll + 1 <= avail) {
+    // Queued folds first: Running keeps its rows while any room is left for Queued's "+ N more" line.
+    running = fill(groups.running, avail, selected, heightOf);
+    queued = fill(groups.queued, avail - sum(running.shown), selected, heightOf);
+  } else {
+    // Running folds only once Queued shows no rows.
+    running = fill(groups.running, avail - 1, selected, heightOf);
+    queued = fill(groups.queued, 1, selected, heightOf);
+  }
+  return { waiting: groups.waiting, running, queued, finished: showDone ? groups.finished : [] };
 }
 
 /** A cell per stage of the task's: ━ for the stages passed, the task's mark at its stage, · for the stages to come. */
@@ -99,10 +131,21 @@ export function Rail(props: {
   groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void;
 }) {
   // Memos, worked out once per change: every row reads them.
-  const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected));
+  const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
+  // The second line: what a task that needs you wants, why a queued task waits, or a working task's stage. Wide rails only.
+  const secondOf = (t: Task) => {
+    if (!props.wide) return undefined;
+    if (t.halted && t.status === "blocked") return "stopped by the halt";
+    if (t.status === "queued") { const ids = waitsOn(t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
+    const asked = askedIds().has(t.id);
+    if (!asked && t.status === "working") return t.step && t.step !== t.stage ? t.stage + " · " + t.step : t.stage;
+    return asked ? props.asks[t.id] : undefined;
+  };
+  // The panel's height, so the groups fill it and only what doesn't fit folds. Unmeasured, every row shows.
+  const [height, setHeight] = createSignal(Infinity);
+  const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected, height(), (t) => (secondOf(t) ? 3 : 2)));
   const rows = createMemo(() => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; });
   const idWidth = createMemo(() => Math.max(2, ...rows().map((t) => t.id.length)));
-  const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
 
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
@@ -121,13 +164,7 @@ export function Rail(props: {
       const body = rest || t.trim();
       return { prefix: rest ? t.slice(0, at) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
     };
-    const second = () => {
-      if (!props.wide) return undefined;
-      if (p.t.halted && p.t.status === "blocked") return "stopped by the halt";
-      if (p.t.status === "queued") { const ids = waitsOn(p.t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
-      if (!asked() && p.t.status === "working") return p.t.step && p.t.step !== p.t.stage ? p.t.stage + " · " + p.t.step : p.t.stage;
-      return asked() ? props.asks[p.t.id] : undefined;
-    };
+    const second = () => secondOf(p.t);
     // A stage line or an ask line ends in the PR's number. The text before it is cut first.
     const secondLine = (s: string) => {
       const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
@@ -193,7 +230,7 @@ export function Rail(props: {
   }));
   // A scrollbox, because a plain column that's too tall squeezes its one-line texts to nothing.
   return (
-    <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
+    <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} onSizeChange={() => { if (list) setHeight(list.height); }} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
       <Show when={g().waiting.length}>
         <Header title="◆ Needs you" count={g().waiting.length} colour={colour.needsYou} first />

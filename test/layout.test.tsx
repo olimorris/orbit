@@ -372,9 +372,9 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
   });
 }
 
-// A tall terminal, so the whole rail shows: every group, both caps, and the second lines.
+// A tall terminal, so the whole rail shows: every group, Running in full, Queued filling the height, and the second lines.
 for (const width of [100, 130, 170]) {
-  test(`the whole rail at ${width} columns has its groups, caps and second lines`, async () => {
+  test(`the whole rail at ${width} columns has its groups, height-filled rows and second lines`, async () => {
     const model = heavy();
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
     open.push(t);
@@ -388,10 +388,13 @@ for (const width of [100, 130, 170]) {
     // Each running row has its stage under it.
     const between = (from: RegExp, to: RegExp) => rail.split(from)[1]!.split(to)[0]!;
     const rows = (s: string) => s.split("\n").filter((l) => /^ ?\S T\d+/.test(l)).length;
-    expect(rail).toMatch(/\+ 1 more T30/);
-    expect(rows(between(/Running {2}7.*\n/, /\+ 1 more T30/))).toBe(6);
+    // Running has room for every row. Queued fills what is left of the height, then folds.
+    expect(rail).not.toMatch(/\+ \d+ more T30/);
+    expect(rows(between(/Running {2}7.*\n/, /Queued {2}36/))).toBe(7);
     expect(rail).toMatch(/Queued {2}36/);
-    expect(rows(between(/Queued {2}36.*\n/, /\+ 34 more T31 T32/))).toBe(2);
+    const queuedRows = rows(between(/Queued {2}36.*\n/, /\+ \d+ more T\d+/));
+    expect(queuedRows).toBeGreaterThan(2);
+    expect(rail).toMatch(new RegExp(`\\+ ${36 - queuedRows} more T`));
     // Every row has its title on line 2. T8's prefix is on its ID line.
     expect(rail).toMatch(/T8 +Lifecycles 5 +\S+\s*\n\s*Rework the/);
     expect(rail).toMatch(/Done {2}13 · d to show/);
@@ -425,7 +428,8 @@ for (const width of [60, 89]) {
         // The list at full width: every group, the caps, and titles cut with …. No thread.
         expect(f).toMatch(/◆ Needs you {2}8/);
         expect(f).toMatch(/Running {2}7/);
-        expect(f).toMatch(/\+ 1 more T30/);
+        expect(f).not.toMatch(/\+ \d+ more T30/);
+        expect(f).toMatch(/\+ \d+ more T\d+/);
         expect(f).toMatch(/Rework the[^\n]*…/);
         expect(f).toMatch(/T16 +━━━━━◆··/);
         expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
