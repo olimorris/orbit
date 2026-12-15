@@ -28,7 +28,7 @@ export type AttemptInput = {
   /** Whether any reviewer gave a verdict on the task. */
   reviewed: boolean;
   changes: () => Promise<Change[] | undefined>;
-  /** When this run began, in ms. the cooldown counts the gate's merges since then. */
+  /** When this run began, in ms. The cooldown counts the gate's merges since then. */
   runStart: number;
   /** You approved the held PR: the gate is skipped, but a halt still stops it. */
   byUser?: boolean;

@@ -13,7 +13,6 @@ export type MergeConfig = {
   protect: string[];
   maxLines?: number;
   maxFiles?: number;
-  /** Most merges Orbit makes in one run. */
   /** Minutes Orbit waits after a merge before the next one. */
   cooldown: number;
   /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */

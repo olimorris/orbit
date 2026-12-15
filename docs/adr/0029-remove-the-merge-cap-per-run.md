@@ -6,8 +6,6 @@ Accepted, 2026-12-15.
 
 Supersedes the `merge.perRun` row of the level table in [ADR 0024](0024-set-how-involved-you-are-with-one-autonomy-level.md). The rest of 0024 stands.
 
-This file shares number 0029 with `0029-approve-a-delegated-spec-the-orchestrator-leaves.md`, which landed first. Renumber it to 0030 when convenient.
-
 ## Context
 
 `merge.perRun` held a PR once Orbit had merged that many in a run. It was `3` at `hands-on` and `balanced`, and `10` at `hands-off`.
