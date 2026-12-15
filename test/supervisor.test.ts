@@ -231,3 +231,15 @@ test("session.config sets the model or effort on the agent and answers with its 
   expect(c.got.find((m) => m.kind === "failed" && m.req === 4)).toMatchObject({ error: "not offered" });
   expect(c.got.find((m) => m.kind === "failed" && m.req === 5)).toMatchObject({ error: expect.stringContaining("can't change its model or effort") });
 });
+
+test("session.meta with a new grant is what a reconnect's welcome carries", async () => {
+  const { store, first } = await running();
+  const grant = { token: "tok", task: "T1", role: "implement" as const, context: { template: "## What" }, waiting: true };
+  const next: SessionMeta = { ...meta, role: "implement", label: "worker", grant };
+  first.send({ kind: "session.meta", req: 9, session: "a", meta: next });
+  await until(() => first.got.some((m) => m.kind === "ok" && m.req === 9));
+  first.disconnect();
+  const second = client(store);
+  const welcome = second.got[0] as Extract<SupervisorMessage, { kind: "welcome" }>;
+  expect(welcome.sessions[0]!.meta).toEqual(next);
+});

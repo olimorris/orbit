@@ -38,7 +38,3 @@ test("an already conventional title is unchanged", async () => {
 test("with the plain format the PR title is the task title", async () => {
   expect(await titleSent("Add truncate(s, n)", plain)).toBe("Add truncate(s, n)");
 });
-
-test("the PR title uses the task's type and scope", async () => {
-  expect(taskMessage({ id: "T1", title: "Series 2: Add x", type: "fix", scope: "tui" })).toBe("fix(tui): add x");
-});

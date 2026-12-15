@@ -65,9 +65,7 @@ test("at hands-off a blocked task a move can clear goes to the orchestrator firs
   expect(h.news[0]!.wake).toBe(true);
   expect(h.news[0]!.stopped).toBeTruthy();
   expect(h.news[0]!.text).toContain("T1 is blocked at build: No disk");
-  expect(h.news[0]!.text).toContain("you decide it for the user");
-  expect(h.news[0]!.text).toContain("a move you have answers it, the answer stays inside the approved spec and brief, and it can be undone before merge");
-  expect(h.news[0]!.text).toContain("ask_user");
+  expect(h.news[0]!.text).toContain(DECIDES);
 });
 
 test("at hands-off reviewers who still want changes, and checks that still fail, go to the orchestrator first", async () => {

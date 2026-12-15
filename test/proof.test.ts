@@ -215,3 +215,19 @@ test("a malformed proof: block is a config error, never a silent off", async () 
   expect(proofProblems({ test: "t {file}", tests: ["a"] })).toEqual([]);
   expect(proofOf({ test: "t {file}", tests: [] })).toBeUndefined();
 });
+
+test("with two test files, the reason names the bad one and not the proven one", async () => {
+  const passing = `import { test, expect } from "bun:test";\nimport { add } from "../src/lib.ts";\ntest("add", () => expect(add(1, 1)).toBe(2));\n`;
+  const s = await scratch({ "src/lib.ts": lib }, { "src/lib.ts": libSub, "test/sub.test.ts": subTest, "test/add.test.ts": passing });
+  const r = await proveIn(s);
+  expect(r.status).toBe("fail");
+  expect(r.reason).toContain("test/add.test.ts");
+  expect(r.reason).not.toContain("test/sub.test.ts");
+});
+
+test("base results red, broken, red are broken, not flaky", () => {
+  const run = (kind: "red" | "broken" | "green") => ({ kind, detail: kind === "broken" ? "didn't run cleanly" : "" }) as any;
+  const reason = judgeFile([run("red"), run("broken"), run("red")], [run("green"), run("green"), run("green")]);
+  expect(reason).toContain("broken on the base commit");
+  expect(reason).not.toContain("flaky");
+});

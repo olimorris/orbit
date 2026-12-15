@@ -230,14 +230,19 @@ const start = async (h: ReturnType<typeof harness>) => { await h.engine.createTa
 test("the results are saved as files, and every session's link is closed when the task is done", async () => {
   const repo = await tempRepo();
   const h = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "Built it." }); } }));
+  const urls: string[] = [];
+  const open = h.engine.stages.open.bind(h.engine.stages);
+  (h.engine.stages as any).open = (...a: any[]) => { const g = (open as any)(...a); urls.push(g.url); return g; };
   await start(h);
   await until(() => h.tasks.get("T1")?.status === "done");
+  const closedGrant = urls[0];
   expect(await h.store.read("T1", "spec.md")).toContain("## Owned paths");
   expect(await h.store.read("T1", "build.md")).toBe("Built it.");
   const verdicts = JSON.parse((await h.store.read("T1", "review.json"))!);
   expect(verdicts).toHaveLength(defaultWorkflow.reviewers.length);
   expect(verdicts.every((v: any) => v.verdict === "approve" && v.risk === "low" && v.summary === "ok")).toBe(true);
-  expect((h.engine.stages as any).grants.size).toBe(0);
+  expect(closedGrant).toBeDefined();
+  expect((await fetch(closedGrant!, { method: "POST", body: "{}" })).status).toBe(404);
 });
 
 test("a worker that ends without calling submit_build gets one reminder in the same session, then the task goes on", async () => {
@@ -297,6 +302,8 @@ test("a reviewer's refused verdict can be fixed in the same turn, and a reviewer
   // Each reviewer: two tries, each a prompt and a reminder. Work was never sent back.
   // The first reviewer to fail blocks the task while the other may still be trying, so wait for it, then give a ninth prompt a moment to show up.
   await until(() => sessions.length === 4 * 2);
+  // Both reviewers' last prompts arrived: the run has settled.
+  expect(failing.tasks.get("T1")!.status).toBe("blocked");
   await Bun.sleep(100);
   expect(sessions.length).toBe(4 * 2);
   expect(await failing.store.read("T1", "review.json")).toBeUndefined();

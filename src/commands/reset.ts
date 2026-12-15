@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { pidFile, runningServe } from "../reload.ts";
 
 /**
- * orbit reset: a clean start for this repo. It removes every task worktree, the local orbit/t* branches, the tasks
+ * orbit reset: a clean start for this repo. It removes every task worktree, the local task branches (orbit/t<n>-...), the tasks
  * and the run's files. It keeps the knowledge notes, ROADMAP.md and the config. It never touches the remote.
  */
 
 /** The run's own state files, beside the tasks folder. */
 const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json", "next-task-id"];
+
+/** Orbit's task branches: orbit/t<n>-<slug>. A user branch like orbit/tweaks is not one. */
+export const TASK_BRANCH = /^orbit\/t\d+-/;
 
 /** The pid of an Orbit (TUI or serve) running in this repo, other than this process. */
 export function runningOrbit(repo: string): number | undefined {
@@ -31,7 +34,7 @@ export type ResetPlan = { worktrees: string[]; branches: string[]; files: string
 export async function resetPlan(repo: string): Promise<ResetPlan> {
   const list = await $`git worktree list --porcelain`.cwd(repo).quiet().nothrow().text();
   const worktrees = list.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).filter((p) => p.includes("/.orbit/state/worktrees/"));
-  const branches = (await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter(Boolean);
+  const branches = (await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter((b) => TASK_BRANCH.test(b));
   const state = join(repo, ".orbit/state");
   const files = ["tasks", "worktrees", ...RUN_FILES].filter((f) => existsSync(join(state, f))).map((f) => ".orbit/state/" + f);
   return { worktrees, branches, files };

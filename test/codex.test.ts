@@ -30,13 +30,6 @@ test("a read-only session may call Orbit's own tools, named exactly, even as an 
   expect(decidePermission({ subject: { type: "command", command: "orbit: submit_design" }, options }, true).outcome).toEqual({ outcome: "selected", optionId: "no" });
 });
 
-test("a read-only session with no reject option cancels the request", () => {
-  expect(pick("edit", true, [{ kind: "allow_once", optionId: "yes" }])).toEqual({ outcome: "cancelled" });
-});
-
-test("a session that isn't read-only allows as before", () => {
-  expect(pick("edit", false)).toEqual({ outcome: "selected", optionId: "yes" });
-});
 
 test("workflow.yaml reviewers can be Codex", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));

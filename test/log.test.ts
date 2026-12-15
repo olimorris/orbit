@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clip, flushLog, initLog, log, logError, stopLog, timed, watchStalls } from "../src/log.ts";
@@ -63,9 +63,14 @@ test("never throws, whatever it's given, and does nothing before init", () => {
   expect(() => log("engine", "cycle", cycle)).not.toThrow();
   expect(() => log("engine", "big", { n: 10n })).not.toThrow();
   const bad = join(dir, "a-file");
-  Bun.write(bad, "");
+  writeFileSync(bad, "");
   expect(() => initLog(join(bad, "x"), {}, join(bad, "x/log.jsonl"))).not.toThrow();
   expect(() => log("engine", "after-bad-init")).not.toThrow();
+  flushLog();
+  // The bad init turned logging off, so nothing was written to either log.
+  const written = existsSync(join(dir, "log.jsonl")) ? readFileSync(join(dir, "log.jsonl"), "utf8") : "";
+  expect(written).not.toContain("after-bad-init");
+  expect(existsSync(join(bad, "x/log.jsonl"))).toBe(false);
 });
 
 test("a blocked event loop logs a stall with its length and what was running", async () => {

@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import { stopState } from "../src/tui/header.tsx";
-import { demoStates } from "../src/tui/demo.ts";
+import { createModel } from "../src/tui/model.ts";
+import { demoStates, loadDemo } from "../src/tui/demo.ts";
 
 const orchestrator = async () => ({ async prompt() {}, async cancel() {}, close() {} });
+const expectedIds = () => { const m = createModel({ quiet: false }); loadDemo(m); return m.state.tasks.map((t) => t.id); };
 const temp = () => mkdtemp(join(tmpdir(), "orbit-demo-"));
 
 test("--demo loads the sample tasks, and --demo heavy the worst case", async () => {
   const sample = await startRuntime({ cwd: await temp(), demo: true, home: await temp(), agents: { orchestrator } });
-  expect(sample.model.state.tasks.map((t) => t.id)).toEqual(["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"]);
+  expect(sample.model.state.tasks.map((t) => t.id)).toEqual(expectedIds());
   sample.stop();
   const heavy = await startRuntime({ cwd: await temp(), demo: true, heavy: true, home: await temp(), agents: { orchestrator } });
   expect(heavy.model.state.tasks).toHaveLength(64);

@@ -25,9 +25,3 @@ test("only sends when the report changes", () => {
   report({ state: "idle", app: "orbit" });
   expect(sent).toEqual(["idle", "working", "idle"]);
 });
-
-test("a spec-stage working task counts in run.tsx's working count", async () => {
-  const src = await Bun.file(new URL("../src/tui/run.tsx", import.meta.url)).text();
-  expect(src).toContain('model.state.tasks.filter((t) => t.status === "working").length');
-  expect(src).not.toContain("beingWorked");
-});

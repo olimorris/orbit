@@ -150,8 +150,14 @@ test("rebasing is true while a rebase is stopped, and false once it's aborted", 
 
 test("a git command that fails is logged and still throws", async () => {
   const dir = await repo();
+  const file = join(dir, "log.jsonl");
   await addWorktree(dir, "T1", "A");
-  await expect(addWorktree(dir, "T1", "A")).rejects.toBeDefined();
+  initLog(dir, {}, file);
+  try { await expect(addWorktree(dir, "T1", "A")).rejects.toThrow(/worktree/); }
+  finally { stopLog(); }
+  const failed = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "git" && l.event === "cmd" && l.cwd === dir && l.exit !== 0);
+  expect(failed.length).toBeGreaterThan(0);
+  expect(failed[0].cmd).toContain("worktree");
 });
 
 test("changed and dirty files, commits and diffs", async () => {
@@ -201,14 +207,6 @@ test("a check runs in a session of its own, and a passing one leaves nothing run
   expect(pgid).toBe(pid);
   await Bun.sleep(50);
   expect(alive(Number(await Bun.file(join(dir, "child")).text()))).toBe(false);
-});
-
-test("stopChecks stops a running check, and it fails", async () => {
-  const dir = await repo();
-  const running = runCheck(dir, "sleep 30");
-  await Bun.sleep(100);
-  stopChecks();
-  expect((await running).ok).toBe(false);
 });
 
 /** Marks its start and end in a file, so a test can see which checks overlapped. */

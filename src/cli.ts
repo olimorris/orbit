@@ -37,7 +37,7 @@ Usage:
   orbit summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
   orbit run <name> <PR number or URL>
                      Run a named workflow from workflow.yaml on one PR. Exit 0 approved, 3 changes wanted, 1 not finished
-  orbit reset      Remove task worktrees, orbit/t* branches and task state, after you confirm (--yes skips it).
+  orbit reset      Remove task worktrees, task branches (orbit/t<n>-...) and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Orbit runs here
   orbit prune      Remove done and dropped tasks older than --days N (default pruneAfterDays, else 30), with their
                      worktrees and local branches, after you confirm (--yes skips it). Refuses while Orbit runs here
@@ -114,7 +114,7 @@ if (cmd === "reset") {
   const other = runningOrbit(repo);
   if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`); process.exit(1); }
   const plan = await resetPlan(repo);
-  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, orbit/t* branches or task state here."); process.exit(0); }
+  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, task branches (orbit/t<n>-...) or task state here."); process.exit(0); }
   console.log(describe(repo, plan).join("\n"));
   if (!rest.includes("--yes")) {
     if (!process.stdin.isTTY) { console.error("\nNothing removed. Run orbit reset --yes to confirm without a prompt."); process.exit(1); }
