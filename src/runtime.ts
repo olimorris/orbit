@@ -40,7 +40,7 @@ const delegates = (w: Workflow) => w.spec.advance === "delegate" || Object.value
 const delegatedSpecRule = `The user talks to the spec agent about a spec still waiting, so you never see those replies. A routine spec comes to you first, as an update with the whole draft and its owned paths. Read it, then do one of three things:
   - Call \`approve_spec\` (task id and a one-line reason) when the spec is routine. It moves on as the user's approval does.
   - Call \`revise_spec\` (task id, a note and a reason) to send it back to the spec agent, when it can be made routine with a change.
-  - End your turn with neither, and say why in one line, when it isn't routine. The spec goes to the user.
+  - End your turn with neither only when you have no objection: Orbit then approves the spec for the user. A spec that isn't routine must go back with \`revise_spec\`, never be left.
   A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Orbit refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
 
 const foundIssuesRule: Record<FoundIssues, string> = {

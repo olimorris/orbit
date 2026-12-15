@@ -1256,22 +1256,49 @@ export class Engine {
     this.postSpec(task, text, revised);
     await this.moves.update(task, { status: "working", note: "The orchestrator is reading the spec." });
     log("engine", "spec_held", {}, task.id);
-    this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either to hand it to the user.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id, hold);
+    this.on.update?.(`${task.id}'s spec draft is ready, and you read it first: the user hasn't been asked to approve it yet. Call approve_spec to approve it, revise_spec to send it back to the spec agent with a note, or end your turn without either, which approves it for the user. A spec that isn't routine must go back with revise_spec.\n\nOwned paths: ${task.owned.join(", ")}\n\nDraft:\n\n${text}`, true, task.id, hold);
   }
 
-  /** The orchestrator's turn ended: each spec hold it was told of, and still has, goes to the user. A newer hold is left for its own turn. */
+  /** The orchestrator's turn ended: each spec hold it was told of, and still has, is approved for the user. It goes to them instead when an owned path is protected or they've written. A newer hold is left for its own turn. */
   async specTurnEnded(told: { id: string; hold: string }[]) {
     for (const { id, hold } of told) {
       await this.inSpecTurn(id, async () => {
         const task = await this.store.load(id);
         if (!task || task.stage !== "spec" || (await this.store.read(id, HELD)) !== hold) return;
-        const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
-        log("engine", "spec_to_user", { why: "the orchestrator's turn ended without approve_spec or revise_spec" }, id);
-        const card = this.specCards.get(id);
-        await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
-        this.on.notice(`${id}'s spec is waiting for you.`);
+        const hit = this.protectedHit(task);
+        if (hit.length || (await this.userWrote(id))) {
+          const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
+          log("engine", "spec_to_user", { why: hit.length ? "the orchestrator's turn ended without a call, and an owned path is protected" : "the orchestrator's turn ended without a call, and the user has written" }, id);
+          const card = this.specCards.get(id);
+          await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
+          this.on.notice(`${id}'s spec is waiting for you.`);
+          return;
+        }
+        log("engine", "spec_auto_approved", { why: "the orchestrator's turn ended without approve_spec or revise_spec" }, id);
+        const line = "Approved for you: the orchestrator didn't decide";
+        this.threadLine(task, line);
+        this.on.notice(`${id}: ${line}`);
+        await this.approveHeld(task, `The orchestrator didn't decide on ${id}'s spec, so Orbit approved it.`);
       });
     }
+  }
+
+  /** The owned paths the merge policy protects. */
+  private protectedHit(task: Task): string[] {
+    const { protect } = (taskLifecycle(this.workflow, task.lifecycleName) ?? this.workflow).merge;
+    // An owned folder overlaps a glob when it holds, or sits in, the glob's literal folder.
+    const base = (g: string) => { const at = g.search(/[*?[{]/); return at < 0 ? g : g.slice(0, at).replace(/[^/]*$/, ""); };
+    return task.owned.filter((p) => isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])));
+  }
+
+  /** Moves a held spec on as your approval does: the hold clears, the shown draft becomes spec.md and the task queues. */
+  private async approveHeld(task: Task, why: string) {
+    const id = task.id;
+    await this.store.write(id, HELD, "");
+    const shown = this.drafts.get(id);
+    if (shown !== undefined) await this.store.write(id, "spec.md", shown);
+    this.on.answered?.(id, "approved");
+    await this.queue(task, why);
   }
 
   /** What approve_spec and revise_spec check. Throws with why they can't, having changed nothing. */
@@ -1289,18 +1316,12 @@ export class Engine {
   approveSpec(id: string, reason: string): Promise<Task> {
     return this.inSpecTurn(id, async () => {
       const task = await this.heldSpec(id, "approve_spec");
+      const hit = this.protectedHit(task);
       const { protect } = (taskLifecycle(this.workflow, task.lifecycleName) ?? this.workflow).merge;
-      // An owned folder overlaps a glob when it holds, or sits in, the glob's literal folder.
-      const base = (g: string) => { const at = g.search(/[*?[{]/); return at < 0 ? g : g.slice(0, at).replace(/[^/]*$/, ""); };
-      const hit = task.owned.filter((p) => isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])));
       if (hit.length) throw new Error(`${id} owns ${hit.join(", ")}, which the merge policy protects (${protect.join(", ")}), so the user approves its spec. approve_spec is refused.`);
       await this.choice(task, "approve_spec", reason);
       await this.recordDecided(task, "approve_spec", "Approved the spec", reason);
-      await this.store.write(id, HELD, "");
-      const shown = this.drafts.get(id);
-      if (shown !== undefined) await this.store.write(id, "spec.md", shown);
-      this.on.answered?.(id, "approved");
-      await this.queue(task, `The orchestrator approved ${id}'s spec: ${reason}`);
+      await this.approveHeld(task, `The orchestrator approved ${id}'s spec: ${reason}`);
       return task;
     });
   }

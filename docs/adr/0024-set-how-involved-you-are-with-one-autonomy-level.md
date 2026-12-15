@@ -87,7 +87,7 @@ The orchestrator judges these:
 - It drops nothing you asked for.
 - It does nothing hard to undo, such as deleting data, a migration, a new dependency, a breaking change to something others use, or anything about secrets, security or money.
 
-A spec that isn't routine goes to you with `ask_user` or as the usual approval. When the orchestrator's turn ends and it has called neither spec tool, Orbit puts the spec in Needs you. A draft is never left with nobody.
+A spec that isn't routine goes to you with `ask_user` or as the usual approval. ~~When the orchestrator's turn ends and it has called neither spec tool, Orbit puts the spec in Needs you. A draft is never left with nobody.~~ Superseded by [0029](0029-approve-a-delegated-spec-the-orchestrator-leaves.md): Orbit approves it, unless an owned path is protected or you've written.
 
 #### A routine task question
 
