@@ -918,6 +918,24 @@ test("! runs a shell command and shows it in the chat's dimmed block, and the or
   expect(model.withShell("again")).toBe("again");
 });
 
+test("! turns the input rule's labels yellow, and clearing it turns them dim again", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 24 });
+  await t.renderOnce();
+  const tokens = () => t.captureSpans().lines.flatMap((l) => l.spans).filter((x) => x.text.includes("tokens")).at(-1)!.fg.toInts();
+  const ints = (hex: string) => RGBA.fromHex(hex).toInts();
+  expect(tokens()).toEqual(ints(colour.dim));
+  await t.mockInput.typeText("!");
+  await settle(t);
+  expect(tokens()).toEqual(ints(colour.needsYou!));
+  t.mockInput.pressBackspace();
+  await settle(t);
+  expect(tokens()).toEqual(ints(colour.dim));
+  t.renderer.destroy();
+});
+
 test("a command's output shows its last 20 lines", async () => {
   const { shellTail } = await import("../src/tui/app.tsx");
   const out = Array.from({ length: 30 }, (_, i) => "line " + (i + 1)).join("\n") + "\n";

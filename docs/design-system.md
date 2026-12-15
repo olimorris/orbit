@@ -285,6 +285,7 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 ### Input
 
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker.
+- While the input starts with `!`, the rule and all its labels are the Needs you colour.
 - What you type grows to 6 lines, then scrolls inside itself. Once there's more than one line, the rule shows the line count first (`3 lines · 1.2M tokens`).
 - A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. Ten lines or fewer go in as typed.
 
