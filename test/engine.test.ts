@@ -1,11 +1,11 @@
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Engine, type Card, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
+import { Engine, MAX_ROUNDS, type Card, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, lifecycleOf, spent, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, defaultWorkflow, loadSpecTemplate, loadWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { combine } from "../src/tasks/review.ts";
@@ -462,7 +462,7 @@ test("a repo with no commits refuses the task, so the orchestrator can tell you"
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q`.cwd(dir);
   const h = harness(dir, fakeAgents({ write: [] }));
-  expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");
+  await expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");
 });
 
 test("a repo without a GitHub origin refuses the task, in the chat too", async () => {
@@ -813,6 +813,10 @@ for (const stop of ["drop", "halt", "close"] as const) {
     if (stop === "drop") await h.engine.dropTask("T1", "no longer wanted");
     else if (stop === "halt") { halt(h.repo); h.engine.halt(); await h.reach("T1", "blocked"); }
     else h.engine.closeAll();
+    // A positive signal first: the stop has taken effect. Then wait out the retry delay to see nothing starts.
+    if (stop === "drop") await until(() => h.tasks.get("T1")?.status === "dropped");
+    else if (stop === "halt") await until(() => h.tasks.get("T1")?.halted === true);
+    else await until(() => h.engine.reload.closing);
     await Bun.sleep(600);
     expect(prompts).toHaveLength(1);
     expect((await h.store.load("T1"))!.status).toBe(stop === "drop" ? "dropped" : stop === "halt" ? "blocked" : "working");
@@ -925,7 +929,7 @@ test("a task whose dependency is dropped comes to you", async () => {
 test("create_task refuses a dependency that doesn't exist", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  expect(h.engine.createTask({ title: "b", brief: "b", owned: ["src"], after: ["T9"] })).rejects.toThrow("There's no task T9");
+  await expect(h.engine.createTask({ title: "b", brief: "b", owned: ["src"], after: ["T9"] })).rejects.toThrow("There's no task T9");
 });
 
 test("owned paths overlap when one contains the other", async () => {
@@ -1139,18 +1143,33 @@ test("a draft approved while the revision's checks run keeps its own spec.md", a
   expect(h.cards.map((c) => c.id)).toEqual([first]);
 });
 
-test("a failing spec check gives the spec agent another round, then blocks the task, and retry drafts again", async () => {
+/** Records each spec agent prompt, then runs the fake agents. */
+function specPrompts(inner: StartAgent, into: string[]): StartAgent {
+  return async (o) => {
+    const s = await inner(o);
+    return o.instructions?.includes("You are a spec agent") ? { ...s, prompt: (text: string) => (into.push(text), s.prompt(text)) } : s;
+  };
+}
+
+test("a failing spec check gives the spec agent MAX_ROUNDS fix prompts, then blocks the task, and retry gives it fresh rounds", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, { checks: ["false"] });
+  const prompts: string[] = [];
+  const h = harness(repo, specPrompts(fakeAgents({ write: ownFile }), prompts), 3, undefined, { checks: ["echo SPEC-CHECK-OUTPUT; false"] });
   await h.engine.createTask({ title: "a", brief: "b", owned: ["src/T1.ts"] });
   await h.reach("T1", "blocked");
   expect(h.tasks.get("T1")?.stage).toBe("spec");
   expect(h.tasks.get("T1")?.note).toContain("spec's checks still fail");
+  expect(prompts).toHaveLength(MAX_ROUNDS + 1);
+  expect(prompts[1]).toContain("checks on your spec failed");
+  expect(prompts[1]).toContain("SPEC-CHECK-OUTPUT");
   const blocked = h.cards.at(-1)!;
   expect(blocked.id).toMatch(/^T1-blocked-/);
   await h.engine.decide(blocked.id, "approve");
   await until(() => h.cards.filter((c) => c.id.startsWith("T1-blocked-")).length === 2);
   expect(h.tasks.get("T1")?.stage).toBe("spec");
+  // Fresh rounds: the retry drafts MAX_ROUNDS + 1 more times, not once.
+  expect(prompts).toHaveLength(2 * (MAX_ROUNDS + 1));
+  expect(prompts.slice(MAX_ROUNDS + 1).filter((p) => p.includes("checks on your spec failed"))).toHaveLength(MAX_ROUNDS);
 });
 
 test("every card gets its own ID", async () => {
@@ -1286,7 +1305,11 @@ test("tokens are recorded per step: input, cache writes and output count, cache 
 
 test("saved orchestrator tokens count toward the run budget and Engine.usage()", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { run: 1000 });
+  // The agent reports tokens, so only the saved orchestrator total can be what stops the task.
+  const inner = fakeAgents({ write: ["a.txt"], tokens: 100 });
+  const starts: string[] = [];
+  const agents: StartAgent = async (o) => { if (!o.instructions?.includes("You are a spec agent")) starts.push(o.role ?? "?"); return inner(o); };
+  const h = harness(repo, agents, 3, { run: 1000 });
   await h.store.addOrchestratorTokens({ input: 700, output: 200, cacheRead: 99_999, cacheWrite: 100 });
   expect((await h.engine.usage()).tokens).toBe(1000);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -1294,8 +1317,9 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
   await until(() => h.notices.some((n) => n.includes("run's token budget")));
   // pump runs one pass at a time, so this resolves once the pass that refused to start the task is over.
   await h.engine.pump();
-  expect(h.tasks.get(t.id)?.stage).not.toBe("done");
-  expect(h.tasks.get(t.id)?.status).not.toBe("done");
+  expect(starts).toEqual([]);
+  expect(h.tasks.get(t.id)?.status).toBe("queued");
+  expect(h.tasks.get(t.id)?.note).toContain("run's token budget");
   expect(spent((await h.store.load(t.id))!)).toBe(0);
 });
 
@@ -1370,7 +1394,8 @@ test("a budget block in review waits for the other reviewer, so its late turn ca
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await until(() => (h.tasks.get(t.id)?.tokens?.review?.input ?? 0) > 0);
-  // The grace is for what must not happen: the block, with a reviewer still working.
+  // The second reviewer has started, so the block is held back by it. The grace is for what must not happen.
+  await until(() => reviewing === 2);
   await Bun.sleep(200);
   expect(h.tasks.get(t.id)?.status).toBe("working");
   release();
@@ -2094,7 +2119,8 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
 
 test("a halt stops a task without a card, and lifting it carries the task on", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: [] }));
+  const prompts: string[] = [];
+  const h = harness(repo, fakeAgents({ write: (p) => (prompts.push(p), []) }));
   halt(repo);
   // Orbit closed while T1 was working, under a halt: it waits, with nothing for you to answer.
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "working", owned: ["src"] });
@@ -2105,16 +2131,19 @@ test("a halt stops a task without a card, and lifting it carries the task on", a
   lift(repo);
   await h.engine.lifted();
   expect(h.tasks.get("T1")?.halted).toBeUndefined();
+  await until(() => prompts.length > 0);
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
   expect(h.notices).toContain("Halt lifted. T1 carries on from where it was.");
 });
 
 test("a task a halt stopped carries on at start when the halt was lifted while Orbit was closed", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: [] }));
+  const prompts: string[] = [];
+  const h = harness(repo, fakeAgents({ write: (p) => (prompts.push(p), []) }));
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by orbit halt." });
   await h.engine.resume();
   expect(h.cards).toEqual([]);
+  await until(() => prompts.length > 0);
   expect(h.tasks.get("T1")?.status).not.toBe("blocked");
 });
 
@@ -3066,4 +3095,60 @@ test("with no proof: block no proof runs and none is saved", async () => {
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(await h.store.read("T1", "proof.json")).toBeUndefined();
   expect(thread.filter((l) => l.includes("Red-green"))).toEqual([]);
+});
+
+test("a task that has spent exactly budget.task tokens blocks with the budget note, and one token under doesn't", async () => {
+  for (const [spentTokens, blocks] of [[1000, true], [999, false]] as const) {
+    const repo = await tempRepo();
+    const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { task: 1000 });
+    await h.store.save({ id: "T1", title: "a", stage: "build", status: "queued", owned: ["a.txt"], tokens: { build: { input: spentTokens, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+    await h.engine.pump();
+    if (blocks) {
+      expect(h.tasks.get("T1")?.status).toBe("blocked");
+      expect(h.tasks.get("T1")?.note).toContain("its budget is");
+    } else {
+      expect(h.tasks.get("T1")?.note ?? "").not.toContain("budget");
+      expect(h.tasks.get("T1")?.status).not.toBe("blocked");
+    }
+  }
+});
+
+test("a task blocked at the round cap gets fresh rounds on retry: 2 fix prompts and a fresh review", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  let reviews = 0;
+  // Each turn counts 1011 tokens. The budget runs out on the third review, after both fix rounds.
+  const budget: { task?: number } = { task: 8500 };
+  const inner = fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; }, verdict: "changes", tokens: 1 });
+  const agents: StartAgent = async (o) => {
+    const s = await inner(o);
+    return o.instructions?.includes("You are a reviewer") ? { ...s, prompt: (t: string) => { reviews++; return s.prompt(t); } } : s;
+  };
+  const h = harness(repo, agents, 3, budget);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  const fixes = () => prompts.filter((p) => p.includes("The reviewers asked for changes")).length;
+  await h.reach("T1", "blocked");
+  expect(fixes()).toBe(MAX_ROUNDS);
+  expect((await h.store.load("T1"))!.rounds).toBe(MAX_ROUNDS);
+  const before = reviews;
+  budget.task = 1_000_000;
+  await h.engine.decide(h.cards.at(-1)!.id, "approve");
+  // Retry resets rounds, so the reviewers' next "changes" gets 2 more fix prompts, not an instant cap.
+  await until(() => fixes() === 2 * MAX_ROUNDS);
+  expect(reviews).toBeGreaterThan(before);
+  await until(() => h.cards.some((c) => c.id.includes("-review-")));
+  expect(fixes()).toBe(2 * MAX_ROUNDS);
+});
+
+test("with done.checkRetries 0 a failing build check is not rerun in the task's worktree", async () => {
+  const repo = await tempRepo();
+  const log = join(await mkdtemp(join(tmpdir(), "orbit-runs-")), "runs");
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [`pwd >> ${log}; false`], checkRetries: 0 } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  // The one run in the worktree, then the one on the base commit. A rerun would be a second line in the worktree.
+  await until(() => existsSync(log) && readFileSync(log, "utf8").trim().split("\n").length >= 2);
+  const worktree = realpathSync((await h.store.load("T1"))!.worktree!);
+  expect(readFileSync(log, "utf8").trim().split("\n").filter((l) => l === worktree)).toHaveLength(1);
 });

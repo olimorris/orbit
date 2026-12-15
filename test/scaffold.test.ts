@@ -33,8 +33,8 @@ test("resets a used test repo and never touches the remote", async () => {
 test("refuses a missing fixture and a folder that isn't a repo", async () => {
   const dir = mkdtempSync(join(tmpdir(), "orbit-scaffold-"));
   mkdirSync(dir, { recursive: true });
-  expect(scaffold(dir, "nope")).rejects.toThrow("No fixture");
-  expect(scaffold(dir, "full")).rejects.toThrow("isn't a git repo");
+  await expect(scaffold(dir, "nope")).rejects.toThrow("No fixture");
+  await expect(scaffold(dir, "full")).rejects.toThrow("isn't a git repo");
 });
 
 test("--new builds a repo and a bare origin beside it, and refuses an existing path", async () => {
@@ -49,5 +49,5 @@ test("--new builds a repo and a bare origin beside it, and refuses an existing p
   expect(sh(repo, "git status --porcelain")).toBe("");
   expect(await Bun.file(join(repo, ".orbit/workflow.yaml")).text()).toContain("agent: codex");
   expect(existsSync(join(repo, ".orbit/config.json"))).toBe(true);
-  expect(scaffoldNew(repo)).rejects.toThrow("already exists");
+  await expect(scaffoldNew(repo)).rejects.toThrow("already exists");
 });

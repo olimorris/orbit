@@ -231,6 +231,8 @@ test("a report's checks that never pass after a build use up the task's rounds, 
   await h.retry();
   await until(() => h.said().length > before);
   expect(h.said()[before]).toBe("audit agent");
+  // The audit's checks still fail, so the retry sends the build another fix prompt.
+  await until(() => h.prompts.filter((p) => p.text.includes("checks failed at the audit stage")).length >= 2);
 });
 
 test("a retry restarts the stage it stopped in, and no earlier one", async () => {

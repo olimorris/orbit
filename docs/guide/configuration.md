@@ -26,8 +26,8 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
 | `workers.max` | How many tasks are worked on at once | `3` |
-| `budget.task` | Tokens | No limit |
-| `budget.run` | Tokens | No limit |
+| `budget.task` | Tokens: a number of 0 or more | No limit |
+| `budget.run` | Tokens: a number of 0 or more | No limit |
 | `roadmap` | A path from the repo root | `"docs/ROADMAP.md"` |
 | `adr` | A folder from the repo root | Unset |
 | `checks.minutes` | A number above 0 | `15` |
@@ -35,6 +35,8 @@ These go in either `config.json`. Your personal file wins.
 | `keepAwake` | `true` or `false` | `true` |
 | `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
+
+A `budget` that isn't an object, or a `budget.task` or `budget.run` that isn't a number of 0 or more, stops Orbit launching, and `orbit doctor` names the file and key.
 
 For example:
 
