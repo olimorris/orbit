@@ -100,8 +100,10 @@ function leadsEnv(words: string[], depth = 0): boolean {
 
 /** Whether a call exports a GIT_* variable, or is only assignments, one of them a GIT_* variable. */
 function setsEnv(words: string[]): boolean {
-  if (!words.some((w) => GIT_ENV.test(w))) return false;
-  return basename(words[0] ?? "") === "export" || words.every((w) => ASSIGN.test(w));
+  let w = words;
+  while (w.length && (w[0] === "{" || RUNNERS.has(basename(w[0]!)))) { w = w.slice(1); while (w[0]?.startsWith("-")) w = w.slice(1); }
+  if (!w.some((x) => GIT_ENV.test(x))) return false;
+  return ["export", "declare", "typeset"].includes(basename(w[0] ?? "")) || w.every((x) => ASSIGN.test(x));
 }
 
 const WHY = "Only Orbit's own code merges, pushes, pulls, commits and approves PRs. Don't run it another way. If the user wants it done by hand, they run it themselves.";

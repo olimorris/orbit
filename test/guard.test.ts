@@ -170,7 +170,9 @@ const ALIASES = [
 const PLUMBING = ["git send-pack origin main", "git receive-pack .", "git http-push x main"];
 const ENVS = [
   "GIT_DIR=/x git status", "GIT_WORK_TREE=/x git status", "env GIT_DIR=/x git log", "export GIT_DIR=/x; git status",
-  "GIT_DIR=/x; git status", "GIT_COMMON_DIR=/x git status", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
+  "GIT_DIR=/x; git status", "if true; then export GIT_DIR=/x; git status; fi", "{ export GIT_DIR=/x; git status; }",
+  "builtin export GIT_DIR=/x; git status", "declare -x GIT_DIR=/x; git status", "typeset -x GIT_DIR=/x; git status",
+  "GIT_COMMON_DIR=/x git status", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
 ];
 
 test("git alias, hooksPath, plumbing and env-redirect bypasses are refused for both roles", () => {
