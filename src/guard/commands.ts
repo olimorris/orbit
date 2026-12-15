@@ -8,9 +8,12 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * the quotes understood: a commit message or a report that only mentions `git push` still runs. A script file or an
  * alias that pushes isn't seen.
  *
- * It covers, for both roles outside a worker's scratch repo: `-c` or `--config-env` setting an `alias.*` key or
- * core.hooksPath, `git config` setting an `alias.*` key, transport plumbing (send-pack and the like), and GIT_DIR,
- * GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG* set inline, through env or by export earlier in the command line.
+ * It covers, for both roles outside a worker's scratch repo: `-c` or `--config-env` setting an `alias.*` key,
+ * core.hooksPath, `include.path` or an `includeIf.*` key (an include can load a file that defines an alias), `git
+ * config` setting an `alias.*`, `include.path` or `includeIf.*` key, transport plumbing (send-pack and the like), and
+ * GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG* set as a real assignment: before the git command (also after
+ * env), or earlier in the command line by export or a call that is only assignments. A name that is just an argument
+ * (`rg 'GIT_DIR='`) doesn't count.
  *
  * It still can't see: aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
@@ -76,8 +79,30 @@ const WRITERS = new Set(["rm", "rmdir", "mv", "cp", "mkdir", "touch", "tee", "tr
 
 const GIT_ENV = /^(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_CONFIG[A-Z0-9_]*)=/;
 const OWN_TREE = "Run git inside your own worktree, not on another directory with -C, --git-dir or --work-tree.";
-const BAD_CONFIG = /^(alias\.|core\.hookspath(=|$))/i;
-const NO_ALIAS = "Setting a git alias or core.hooksPath is blocked: it can hide a push. Run the git command itself.";
+const BAD_CONFIG = /^(alias\.|include\.path(=|$)|includeif\.|core\.hookspath(=|$))/i;
+const BAD_CONFIG_KEY = /^(alias\.|include\.path$|includeif\.)/i;
+const NO_ALIAS = "Setting a git alias, include or core.hooksPath is blocked: it can hide a push. Run the git command itself.";
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** Whether a call sets a GIT_* variable before its command name (also after env and the like), in a bash -c string too. */
+function leadsEnv(words: string[], depth = 0): boolean {
+  let w = words;
+  for (;;) {
+    if (ASSIGN.test(w[0] ?? "")) { if (GIT_ENV.test(w[0]!)) return true; w = w.slice(1); continue; }
+    if (RUNNERS.has(basename(w[0] ?? ""))) { w = w.slice(1); while (w[0]?.startsWith("-")) w = w.slice(1); continue; }
+    break;
+  }
+  const c = w.indexOf("-c");
+  if (["sh", "bash", "zsh", "dash", "fish"].includes(basename(w[0] ?? "")) && c > 0 && w[c + 1] && depth < 4)
+    return calls(w[c + 1]!, depth + 1).some((x) => leadsEnv(x, depth + 1) || setsEnv(x));
+  return false;
+}
+
+/** Whether a call exports a GIT_* variable, or is only assignments, one of them a GIT_* variable. */
+function setsEnv(words: string[]): boolean {
+  if (!words.some((w) => GIT_ENV.test(w))) return false;
+  return basename(words[0] ?? "") === "export" || words.every((w) => ASSIGN.test(w));
+}
 
 const WHY = "Only Orbit's own code merges, pushes, pulls, commits and approves PRs. Don't run it another way. If the user wants it done by hand, they run it themselves.";
 
@@ -142,7 +167,7 @@ function git(args: string[], role: Role, cwd: string, tmp?: string): string | un
   const sub = args[i], rest = args.slice(i + 1);
   if (redirected) return OWN_TREE;
   if (!sub) return undefined;
-  if (sub === "config" && rest.some((a) => /^alias\./i.test(a)) && !rest.some((a) => /^--(get|list)|^-l$/.test(a))) return NO_ALIAS;
+  if (sub === "config" && rest.some((a) => BAD_CONFIG_KEY.test(a)) && !rest.some((a) => /^--(get|list)|^-l$/.test(a))) return NO_ALIAS;
   if (NEVER_GIT.has(sub)) return `git ${sub} is blocked. ${WHY}`;
   if (role !== "orchestrator") return sub === "switch" || sub === "worktree" ? `git ${sub} is blocked: stay on your task's branch in your own worktree.` : undefined;
   if (READ_GIT.has(sub)) return undefined;
@@ -191,10 +216,11 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   const tmp = role === "agent" ? scratchAllowed(rawCalls.flatMap((r) => [r, ...unwrap(r)]), cwd) : undefined;
   let envSet = false;
   for (const raw of rawCalls) {
-    if (raw.some((w) => GIT_ENV.test(w))) envSet = true;
+    if (setsEnv(raw)) envSet = true;
+    const leads = leadsEnv(raw);
     for (const words of unwrap(raw)) {
       const name = basename(words[0]!);
-      if (name === "git" && (envSet || words.some((w) => GIT_ENV.test(w)))) return OWN_TREE;
+      if (name === "git" && (envSet || leads)) return OWN_TREE;
       const why = name === "git" ? git(words.slice(1), role, cwd, tmp) : name === "gh" ? gh(words.slice(1), role) : undefined;
       if (why) return why;
       const bad = writeTargets(words).filter((t) => (role === "orchestrator" ? !safe(t) : !inside(cwd, t)));

@@ -170,7 +170,7 @@ const ALIASES = [
 const PLUMBING = ["git send-pack origin main", "git receive-pack .", "git http-push x main"];
 const ENVS = [
   "GIT_DIR=/x git status", "GIT_WORK_TREE=/x git status", "env GIT_DIR=/x git log", "export GIT_DIR=/x; git status",
-  "GIT_COMMON_DIR=/x git status", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
+  "GIT_DIR=/x; git status", "GIT_COMMON_DIR=/x git status", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
 ];
 
 test("git alias, hooksPath, plumbing and env-redirect bypasses are refused for both roles", () => {
@@ -179,6 +179,22 @@ test("git alias, hooksPath, plumbing and env-redirect bypasses are refused for b
   }
   for (const c of PLUMBING) expect(forbiddenCommand(c, "agent", "/repo/wt")).toContain(`git ${c.split(" ")[1]} is blocked`);
   for (const c of ENVS) expect(forbiddenCommand(c, "agent", "/repo/wt")).toContain("own worktree");
+});
+
+const INCLUDES = [
+  "git -c include.path=./x status", "git -c includeIf.gitdir:/.path=./x status", "git --config-env=include.path=X status",
+  "git config include.path ./x", "git config --global includeIf.onbranch:main.path ./x",
+];
+
+test("git include.path and includeIf bypasses are refused for both roles", () => {
+  for (const role of ["agent", "orchestrator"] as const)
+    for (const c of INCLUDES) expect(forbiddenCommand(c, role, "/repo/wt")).toContain("include");
+  expect(forbiddenCommand("git config --get include.path", "agent", "/repo/wt")).toBeUndefined();
+});
+
+test("a GIT_* name that is only an argument doesn't count as an assignment", () => {
+  for (const c of ["rg 'GIT_DIR=' src; git diff", "grep -r GIT_WORK_TREE= . && git status", "echo GIT_DIR=/x | cat; git log"])
+    expect(forbiddenCommand(c, "agent", "/repo/wt")).toBeUndefined();
 });
 
 test("harmless git variables and config reads still run", () => {
@@ -192,5 +208,6 @@ test("in a scratch repo, git config alias and send-pack still run", () => {
   withTmp(tmp, () => {
     expect(worker("git config alias.p push", repo)).toBeUndefined();
     expect(worker("git send-pack origin main", repo)).toBeUndefined();
+    expect(worker("git config include.path ./x", repo)).toBeUndefined();
   });
 });
