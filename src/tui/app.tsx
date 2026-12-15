@@ -14,7 +14,7 @@ import { applyColours, colour, rainbow, stageColour, type ColourStore, type Term
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
-import { Rail, Strip, STRIP_COLUMNS, askOf, fitIds, railWidth } from "./panel.tsx";
+import { Rail, Strip, askOf, fitIds, railWidth } from "./panel.tsx";
 import { SWITCH_KEY, dockOf, foldLead, shortTokens } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -30,7 +30,7 @@ import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker
 export { clip };
 
 /** The rail's width at 120 columns and up, 28 from 90, and none below that, so the chat keeps its room. */
-export { RAIL_NARROW, RAIL_WIDE, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
+export { RAIL_WIDTH, CHAT_MIN_COLUMNS, railWidth } from "./panel.tsx";
 
 export type AppProps = {
   model: Model;
@@ -898,8 +898,8 @@ export function App(props: AppProps) {
     return n ? [shortTokens(n) + " tokens"] : [];
   };
   const rail = () => railWidth(dims().width);
-  /** Under STRIP_COLUMNS the strip replaces the rail, and Tasks opens on a full-width list. */
-  const narrow = () => dims().width < STRIP_COLUMNS;
+  /** When the rail is hidden the strip replaces the rail, and Tasks opens on a full-width list. */
+  const narrow = () => rail() === 0;
   /** The input talks to the orchestrator: on Chat and on Orbit. On Tasks it replies in a thread. */
   const talking = () => s.screen !== "tasks";
   /** The tab whose content sits under the Orbit tab, kept mounted so it is as you left it. */
@@ -1277,7 +1277,6 @@ export function App(props: AppProps) {
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
-    running: counts().running, queued: counts().queued,
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
   }));
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
@@ -1316,7 +1315,7 @@ export function App(props: AppProps) {
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
           <Show when={under() === "chat"} fallback={
             <Show when={!listing()} fallback={
-              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
+              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
@@ -1413,7 +1412,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={rail() >= 36} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
+            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
           </box>
         </Show>
       </box>

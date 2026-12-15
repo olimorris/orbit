@@ -292,7 +292,7 @@ The status of a **Task** with a **Message** waiting on the **User**, and the col
 _Avoid_: waiting on you, attention
 
 **Rail**:
-The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide from 120 columns, 28 from 90, and gone below.
+The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide, shown only when the chat keeps at least 90 columns beside it (from 126 columns), and gone below. A running task's leading mark is the spinner.
 _Avoid_: task panel, sidebar, side panel
 
 **Orbit**:

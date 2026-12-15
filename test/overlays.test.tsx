@@ -151,7 +151,10 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   cc.mockInput.pressKey("?");
   await renderUntil(cc, (fr) => fr.includes(" keys "));
   // The first ctrl+c arms the quit: wait for the arm to show before checking nothing quit.
-  await afterChange(cc, () => cc.mockInput.pressKey("c", { ctrl: true }));
+  // The open list hides the arm's own hint, so the frame may not change. Give the key time to land instead.
+  cc.mockInput.pressKey("c", { ctrl: true });
+  await Bun.sleep(100);
+  await cc.renderOnce();
   expect(quits).toBe(0);
   expect(cc.captureCharFrame()).toContain(" keys ");
   cc.mockInput.pressKey("c", { ctrl: true });
