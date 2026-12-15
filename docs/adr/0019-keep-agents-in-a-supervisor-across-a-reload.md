@@ -6,13 +6,13 @@ Accepted, 2026-12-08. Not built yet. Reconnecting mid-turn is checked live with 
 
 ## Context
 
-A reload restarts the whole Ratchet process (`src/reload.ts`, exit 75). Every ACP agent is a child on stdio pipes (`src/acp/session.ts`), so it dies too. So a reload first waits for every running turn to end, which can take many minutes, and nothing new starts meanwhile. A message you send while it waits is refused.
+A reload restarts the whole Orbit process (`src/reload.ts`, exit 75). Every ACP agent is a child on stdio pipes (`src/acp/session.ts`), so it dies too. So a reload first waits for every running turn to end, which can take many minutes, and nothing new starts meanwhile. A message you send while it waits is refused.
 
 A pipe can't be handed to a new process through Bun. So the process that holds the pipes has to be one that doesn't reload.
 
 ## Decision
 
-Ratchet splits into a small **supervisor** and a **reloadable part**. You start the supervisor. It runs the reloadable part as its child, with your terminal, and starts a new one on exit code 75. The two talk over a local socket. A reload no longer waits for agent turns.
+Orbit splits into a small **supervisor** and a **reloadable part**. You start the supervisor. It runs the reloadable part as its child, with your terminal, and starts a new one on exit code 75. The two talk over a local socket. A reload no longer waits for agent turns.
 
 ### Where the line falls
 
@@ -26,13 +26,13 @@ The supervisor holds what must not die, and decides nothing about tasks.
 
 The reloadable part imports only types from `src/acp/session.ts`. It gets an `AgentSession` that forwards over the socket, so the engine's `StartAgent` seam stays as it is.
 
-The supervisor also takes over `ratchet.pid`, so `ratchet reset` still refuses during a reload. `ratchet serve`'s own socket stays in the reloadable part: its commands fail for the seconds a reload takes, as today.
+The supervisor also takes over `orbit.pid`, so `orbit reset` still refuses during a reload. `orbit serve`'s own socket stays in the reloadable part: its commands fail for the seconds a reload takes, as today.
 
 The supervisor watches the halt flag only while no client is connected, and stops every session if it appears.
 
 ### The wire protocol
 
-**Transport.** A unix socket in a new `0700` folder under `/tmp`, made at each start. The child gets its path in `RATCHET_SUPERVISOR`. A short path avoids macOS's limit of about 104 characters, and a fresh one can't be stale.
+**Transport.** A unix socket in a new `0700` folder under `/tmp`, made at each start. The child gets its path in `ORBIT_SUPERVISOR`. A short path avoids macOS's limit of about 104 characters, and a fresh one can't be stale.
 
 **Framing.** One JSON object per line, in UTF-8. Both ends must queue what `write` doesn't take and send it on `drain`.
 
@@ -74,9 +74,9 @@ While no client is connected, text chunks are joined. If a session's buffer pass
 The supervisor owns the HTTP listener and forwards each request as `mcp.call`. It never reads a tool's arguments.
 
 - **A call that arrives while it's down is held.** It's delivered after `ready`.
-- **A held call times out after 45 seconds.** The agent gets a tool result with `isError`: "Ratchet is reloading. Nothing happened. Call this again." This is meant to land before an agent's own tool timeout (Codex documents 60 seconds). Neither agent's timeout is checked live.
-- **A call already delivered is finished first.** On a planned reload the client sends `reloading`, answers what it has, then exits. Ratchet's tools answer at once (0012), so this is quick.
-- **A delivered call the client never answered fails at once.** The agent gets `isError`: "Ratchet restarted during this call. It may or may not have happened. Check before you call it again." It's never delivered twice, since `create_task` twice makes two tasks.
+- **A held call times out after 45 seconds.** The agent gets a tool result with `isError`: "Orbit is reloading. Nothing happened. Call this again." This is meant to land before an agent's own tool timeout (Codex documents 60 seconds). Neither agent's timeout is checked live.
+- **A call already delivered is finished first.** On a planned reload the client sends `reloading`, answers what it has, then exits. Orbit's tools answer at once (0012), so this is quick.
+- **A delivered call the client never answered fails at once.** The agent gets `isError`: "Orbit restarted during this call. It may or may not have happened. Check before you call it again." It's never delivered twice, since `create_task` twice makes two tasks.
 
 `initialize` and `tools/list` are held the same way, and time out as a JSON-RPC error.
 
@@ -113,18 +113,18 @@ If the new part exits before `ready`, such as on a syntax error, the supervisor 
 
 At start, the supervisor hashes the files it runs: everything it imports from `src/`, plus `package.json` and `bun.lock`, which pin the adapters. On each `hello` it hashes them again and puts what changed in `welcome`.
 
-- **Something changed:** the reload still happens, and the old supervisor carries on. The chat says in red: "Reloaded. The supervisor changed too (src/acp/session.ts). Quit and start Ratchet again to use it." `ratchet status` says the same, and the notice comes back on every reload until you do.
-- **The protocol number differs:** the two can't talk. Ratchet says why and exits with 76, and `bin/ratchet` starts it again in full. Agents stop, and working tasks carry on from their step, as a reload does today.
+- **Something changed:** the reload still happens, and the old supervisor carries on. The chat says in red: "Reloaded. The supervisor changed too (src/acp/session.ts). Quit and start Orbit again to use it." `orbit status` says the same, and the notice comes back on every reload until you do.
+- **The protocol number differs:** the two can't talk. Orbit says why and exits with 76, and `bin/orbit` starts it again in full. Agents stop, and working tasks carry on from their step, as a reload does today.
 
 ## ADRs this changes
 
 None is superseded.
 
 - [0002](0002-keep-all-state-in-plain-files.md): the buffer and session list live in the supervisor's memory. They're only worth anything while its agents are alive, so they aren't state a restart needs.
-- [0012](0012-wake-the-orchestrator-from-ratchet.md): queued wake-ups are now saved, so a reload doesn't lose them.
+- [0012](0012-wake-the-orchestrator-from-orbit.md): queued wake-ups are now saved, so a reload doesn't lose them.
 - [0013](0013-stage-agents-submit-through-tools.md): a hand-in can be held or time out, and open tokens are known on both sides.
 - [0015](0015-run-every-session-on-acp-v2.md): `src/acp/session.ts` runs in a different process from the engine.
-- [0018](0018-run-your-commands-on-ratchets-events.md): the reload it triggers no longer waits for agent turns. It still waits for hooks.
+- [0018](0018-run-your-commands-on-orbits-events.md): the reload it triggers no longer waits for agent turns. It still waits for hooks.
 
 ## Consequences
 
@@ -133,7 +133,7 @@ None is superseded.
 - Harder: the engine must be able to join a step part way through, not only start one. This is most of the work.
 - Harder: there's a second process and a protocol to keep compatible.
 - If the supervisor dies, so do its agents: both adapters exit when their stdin closes.
-- Ctrl+C while the reloadable part is down quits Ratchet, agents included.
+- Ctrl+C while the reloadable part is down quits Orbit, agents included.
 
 ## Build tasks
 
@@ -147,5 +147,5 @@ Before relying on the design for Codex, run `bun scripts/spike/run.ts` with a ke
 4. **Client:** `StartAgent` over the socket, and grants that save to and restore from `meta`. `src/supervisor/client.ts`, `src/tasks/stages.ts`, `test/supervisor-client.test.ts`
 5. **Engine rejoins:** save in-memory step state, take over live sessions, join a running turn. `src/tasks/`, `test/engine.test.ts`, `test/queue.test.ts`
 6. **Runtime rejoins:** take over the orchestrator, save its queued messages and news, restore the running turn in the chat. `src/runtime.ts`, `src/tui/model.ts`, `test/runtime.test.ts`
-7. **Switch over:** the supervisor loop, reload without draining turns, failed-start retry, exit 76, SPEC and glossary. `src/supervisor/main.ts`, `src/cli.ts`, `src/reload.ts`, `src/tui/run.tsx`, `src/commands/`, `bin/ratchet`, `docs/SPEC.md`, `docs/GLOSSARY.md`, `test/serve.test.ts`
+7. **Switch over:** the supervisor loop, reload without draining turns, failed-start retry, exit 76, SPEC and glossary. `src/supervisor/main.ts`, `src/cli.ts`, `src/reload.ts`, `src/tui/run.tsx`, `src/commands/`, `bin/orbit`, `docs/SPEC.md`, `docs/GLOSSARY.md`, `test/serve.test.ts`
 8. **Restart notice and live check:** hash the supervisor's files, show the notice, then a headless run with Claude and Codex in different roles, reloading mid-turn. `src/supervisor/`, `src/runtime.ts`, `docs/findings.md`

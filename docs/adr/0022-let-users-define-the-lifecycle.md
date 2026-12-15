@@ -14,7 +14,7 @@ Users also want to run work that isn't a roadmap task, such as reviewing someone
 
 ## Decision
 
-You write the lifecycle as an ordered list of stages. Each stage has a **kind**, and Ratchet's code owns what each kind does. You choose which stages there are, their order and what runs in them.
+You write the lifecycle as an ordered list of stages. Each stage has a **kind**, and Orbit's code owns what each kind does. You choose which stages there are, their order and what runs in them.
 
 ### Stage kinds
 
@@ -22,7 +22,7 @@ You write the lifecycle as an ordered list of stages. Each stage has a **kind**,
 | --- | --- | --- | --- | --- |
 | `spec` | Writes the task's acceptance criteria and owned paths | read-only | `submit_spec` | Every template heading and an owned path |
 | `report` | Writes notes for later stages, such as research or a design | read-only | `submit_report` | The report isn't empty |
-| `build` | Changes code in the task's worktree. Ratchet commits | owned paths | `submit_build` | Only owned paths changed, and `done.checks` pass |
+| `build` | Changes code in the task's worktree. Orbit commits | owned paths | `submit_build` | Only owned paths changed, and `done.checks` pass |
 | `review` | Reviewers judge the change side by side | read-only | `submit_verdict` | Every reviewer approves |
 | `merge` | Opens the PR and runs the merge gate. No agent | none | nothing | The merge policy |
 
@@ -30,7 +30,7 @@ The kind says how a stage hands in. You don't set the tool. `report_blocked` sta
 
 ### What you write
 
-`lifecycle:` in `.ratchet/workflow.yaml` is a list, and the list order is the run order.
+`lifecycle:` in `.orbit/workflow.yaml` is a list, and the list order is the run order.
 
 ```yaml
 done:
@@ -73,7 +73,7 @@ lifecycle:
 
   - kind: merge
     maxRisk: low
-    protect: [".github/**", ".ratchet/**"]
+    protect: [".github/**", ".orbit/**"]
     required: [ci]
 ```
 
@@ -101,9 +101,9 @@ The order rules:
 5. `report` stages go anywhere between `spec` and `merge`.
 6. At most 8 stages, so the TUI can draw them.
 
-A lifecycle that breaks a rule stops Ratchet launching. The error names the stage and the rule, and `ratchet doctor` shows it. Ratchet never falls back to another lifecycle.
+A lifecycle that breaks a rule stops Orbit launching. The error names the stage and the rule, and `orbit doctor` shows it. Orbit never falls back to another lifecycle.
 
-There are no `depends_on`, branches, conditions or loops. The only way back is the one Ratchet already has: failed checks or review findings return the task to the nearest `build` stage before them. After that fix, every `review` stage runs again, from the first. Rounds stay capped for the task's life.
+There are no `depends_on`, branches, conditions or loops. The only way back is the one Orbit already has: failed checks or review findings return the task to the nearest `build` stage before them. After that fix, every `review` stage runs again, from the first. Rounds stay capped for the task's life.
 
 `plan` isn't in the list. It's your chat with the orchestrator, which makes the tasks.
 
@@ -111,22 +111,22 @@ There are no `depends_on`, branches, conditions or loops. The only way back is t
 
 The default lifecycle is today's: `spec`, `research`, `design`, `build`, `review`, `merge`. `research` and `design` are `report` stages, and each is there only when `stages.build` sets it. The default is built from the `stages:` block and the `merge:` policy, so existing configs keep working unchanged.
 
-A file with `lifecycle:` and also `stages:` or a top-level `merge:` stops Ratchet launching, so no setting is silently ignored.
+A file with `lifecycle:` and also `stages:` or a top-level `merge:` stops Orbit launching, so no setting is silently ignored.
 
 A task keeps the stage list it started with, saved in its folder. A change to the config reaches new tasks. The merge policy and halt are always read as they are now.
 
 ### What no lifecycle can turn off
 
 - A stage passes only on code-run checks.
-- Stage agents hand in only through a tool. Ratchet reads no reply as a result (0013).
+- Stage agents hand in only through a tool. Orbit reads no reply as a result (0013).
 - A worker edits only its owned paths. Every other stage is read-only (0005, 0014).
-- Only Ratchet's code commits, pushes and merges, and a merge goes through the merge gate (0011).
-- Ratchet merges nothing by itself without a reviewer's verdict.
+- Only Orbit's code commits, pushes and merges, and a merge goes through the merge gate (0011).
+- Orbit merges nothing by itself without a reviewer's verdict.
 - Rounds, budgets and halt stop any stage.
-- Every role runs on any agent Ratchet supports (0014).
+- Every role runs on any agent Orbit supports (0014).
 - All state is in plain files (0002).
 
-Three kinds of stage are required: `spec`, because it sets the owned paths and the criteria; `build`, because there's nothing to merge without it; and `merge`, because it's where the work leaves Ratchet. `review` and `report` are optional.
+Three kinds of stage are required: `spec`, because it sets the owned paths and the criteria; `build`, because there's nothing to merge without it; and `merge`, because it's where the work leaves Orbit. `review` and `report` are optional.
 
 ### The merge gate
 
@@ -138,7 +138,7 @@ With several `review` stages, all must pass, and the task's risk is the highest 
 
 ### Named workflows
 
-A **named workflow** is a short list of steps you run on demand: `ratchet run <name>`. It isn't a second lifecycle. It makes no task, has no roadmap entry or owned paths, and changes nothing. A lifecycle needs `spec`, `build` and `merge`, and a PR review needs none of them.
+A **named workflow** is a short list of steps you run on demand: `orbit run <name>`. It isn't a second lifecycle. It makes no task, has no roadmap entry or owned paths, and changes nothing. A lifecycle needs `spec`, `build` and `merge`, and a PR review needs none of them.
 
 It's defined under `workflows:` in the same file:
 
@@ -164,16 +164,16 @@ workflows:
           skills: [security-review]
 ```
 
-`ratchet run pr 123` reviews PR 123. It takes a PR number or URL.
+`orbit run pr 123` reviews PR 123. It takes a PR number or URL.
 
-- **What it runs on.** `on: pr` is the only target to start with. Ratchet's code fetches the PR's head into a throwaway worktree. Agents run in your checkout, read-only, with the diff and the worktree's path. So the PR can't change the config, settings or skills that review it.
+- **What it runs on.** `on: pr` is the only target to start with. Orbit's code fetches the PR's head into a throwaway worktree. Agents run in your checkout, read-only, with the diff and the worktree's path. So the PR can't change the config, settings or skills that review it.
 - **Skills in order.** Steps run one at a time, in list order. Each is its own session and gets the earlier results. A step starts only when the one before has handed in and passed its checks, so code holds the order. Skills listed within one step are only asked for in that order. For a strict order, use a step per skill.
-- **Step kinds.** Only `report` and `review`. A `build` or `merge` step stops Ratchet launching.
-- **Checks.** A step's `checks` run in the PR's worktree. They run the PR's code, so Ratchet refuses to run them for a PR from a fork.
-- **Result.** It's printed and saved in `.ratchet/state/runs/`. With `post: comment`, Ratchet's code also posts it as one PR comment. It never approves, requests changes or merges.
-- **How you run it.** In the foreground, with no TUI or `ratchet serve`. It exits 0 when every step passed and every reviewer approved, 3 when a reviewer wants changes, and 1 when it couldn't finish.
+- **Step kinds.** Only `report` and `review`. A `build` or `merge` step stops Orbit launching.
+- **Checks.** A step's `checks` run in the PR's worktree. They run the PR's code, so Orbit refuses to run them for a PR from a fork.
+- **Result.** It's printed and saved in `.orbit/state/runs/`. With `post: comment`, Orbit's code also posts it as one PR comment. It never approves, requests changes or merges.
+- **How you run it.** In the foreground, with no TUI or `orbit serve`. It exits 0 when every step passed and every reviewer approved, 3 when a reviewer wants changes, and 1 when it couldn't finish.
 
-The guarantees that apply: code-run checks, hand-in through a tool, read-only access, only Ratchet's code writing to GitHub, budgets (its tokens count against the run budget), halt, any agent and plain files. Owned paths and the merge gate have nothing to apply to, because it edits and merges nothing.
+The guarantees that apply: code-run checks, hand-in through a tool, read-only access, only Orbit's code writing to GitHub, budgets (its tokens count against the run budget), halt, any agent and plain files. Owned paths and the merge gate have nothing to apply to, because it edits and merges nothing.
 
 ## Alternatives Considered
 
@@ -214,7 +214,7 @@ The guarantees that apply: code-run checks, hand-in through a tool, read-only ac
 - A `report` or `review` stage before the end costs tokens on every task. Budgets are the limit.
 - A named skill is asked for in the prompt. Code can't check that the agent loaded it.
 - A PR that changes `workflow.yaml` waits for you only if `merge.protect` lists it, as today.
-- Until the build tasks ship, Ratchet runs only the default lifecycle.
+- Until the build tasks ship, Orbit runs only the default lifecycle.
 
 ## Build tasks
 
@@ -226,5 +226,5 @@ The guarantees that apply: code-run checks, hand-in through a tool, read-only ac
 6. **Draw any lifecycle.** Track, ladder, stage headings, cost view and colours come from the task's stage list. Touches `src/tui/`, `docs/design-system.md`. Depends on: 2.
 7. **Turn on `lifecycle:`.** Accept a written lifecycle, test one end to end and document it. Touches `src/config/workflow.ts`, `src/commands/init.ts`, `README.md`, `docs/architecture.md`, `docs/GLOSSARY.md`, `AGENTS.md`. Depends on: 5, 6.
 8. **Load named workflows.** Read and validate `workflows:`. Touches `src/config/workflow.ts`, `src/commands/doctor.ts`. Depends on: 1.
-9. **`ratchet run <name>`.** Fetch the PR, run the steps read-only, then save and print the result. Document it. Touches `src/commands/run.ts`, `src/cli.ts`, `src/merge/forge.ts`, `README.md`, `docs/architecture.md`. Depends on: 3, 8.
-10. **Post the result.** `post: comment` writes one PR comment from Ratchet's code. Touches `src/commands/run.ts`, `src/merge/forge.ts`, `README.md`. Depends on: 9.
+9. **`orbit run <name>`.** Fetch the PR, run the steps read-only, then save and print the result. Document it. Touches `src/commands/run.ts`, `src/cli.ts`, `src/merge/forge.ts`, `README.md`, `docs/architecture.md`. Depends on: 3, 8.
+10. **Post the result.** `post: comment` writes one PR comment from Orbit's code. Touches `src/commands/run.ts`, `src/merge/forge.ts`, `README.md`. Depends on: 9.

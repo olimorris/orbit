@@ -1,14 +1,14 @@
 # Findings
 
-What we've learned about the agents and tools Ratchet drives. Add to it when something surprises you.
+What we've learned about the agents and tools Orbit drives. Add to it when something surprises you.
 
 ## claude-agent-acp
 
 - Hooks can't be passed as `_meta.claudeCode.options.hooks`: the SDK wants callbacks, and ACP only carries JSON. Pass `_meta.claudeCode.options.settings` instead. It's a Claude Code settings object, so command hooks in it run. That's how the owned-paths hook gets in.
-- Every session loads the user's own settings too, including their hooks. A SessionStart hook that acts on "this terminal tab" (like Rex's session naming) would act on Ratchet's tab, so workers and reviewers run without terminal identity env vars (`headlessEnv` in `src/acp/session.ts`).
+- Every session loads the user's own settings too, including their hooks. A SessionStart hook that acts on "this terminal tab" (like Rex's session naming) would act on Orbit's tab, so workers and reviewers run without terminal identity env vars (`headlessEnv` in `src/acp/session.ts`).
 - The package exports only its library. Run `node_modules/.bin/claude-agent-acp`, not a path inside `dist/`.
 - Sessions start in `auto` permission mode.
-- `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Ratchet reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Ratchet counts input + cache write + output (thought as output) and keeps cache reads apart.
+- `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Orbit reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Orbit counts input + cache write + output (thought as output) and keeps cache reads apart.
 - A usage limit doesn't come back as an error. The turn ends normally and the agent's reply is the limit message, such as "You've hit your 5-hour limit · resets 12:40pm". `src/acp/session.ts` raises `UsageLimitError` when that message is the turn's whole reply, never when a longer reply mentions it. Codex stops with an error instead ("Quota exceeded. Check your plan and billing details."), which raises the same.
 
 ## ACP v2 (both adapters, 6 Dec 2026)
@@ -16,14 +16,14 @@ What we've learned about the agents and tools Ratchet drives. Add to it when som
 Checked live against claude-agent-acp 0.114.0 and codex-acp 2.13.0, with the SDK's `experimental/v2/unstable` entry point.
 
 - `initialize` with `protocolVersion: 2` works on both. The request has `info` (not `clientInfo`) and `capabilities`. The response has `info` and `capabilities.session`.
-- `session/prompt` returns at once with `{ messageId }`. The turn's progress is `session/update` `state_update`: `running`, then `idle` with `stopReason` and `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Codex's idle had no `stopReason`, so Ratchet reads it as `end_turn`. User messages echo as `user_message` (Claude) or `user_message_chunk` (Codex).
+- `session/prompt` returns at once with `{ messageId }`. The turn's progress is `session/update` `state_update`: `running`, then `idle` with `stopReason` and `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Codex's idle had no `stopReason`, so Orbit reads it as `end_turn`. User messages echo as `user_message` (Claude) or `user_message_chunk` (Codex).
 - Idle's `usage` is an unstable field. With the stable `experimental/v2` import the SDK drops it without a word, and no tokens arrive. Use `experimental/v2/unstable`.
-- An idle snapshot can repeat, and Codex sends `running` when the session starts, before any prompt. Ratchet ends a turn at an idle only when something happened since the last one (a state change, a user message echo, text or a tool update), so a repeated snapshot doesn't end the next turn early or count tokens twice.
-- A prompt sent while a turn runs is inserted into it. Claude answered both. Codex steered and answered only the newer one. So Ratchet never relies on it: one turn at a time per session, queued by the caller.
-- `session/new` returns `configOptions`. Both have a `model` select (`configId: "model"`, `category: "model"`). Claude's values include aliases (`opus`, `sonnet`, `haiku`, `default`) and full IDs. Codex's are like `gpt-6.2-sol`, so a name like `gpt-6.2` isn't one. Set it with `session/set_config_option { sessionId, configId, type: "id", value }`. An unknown value is an `Invalid params` error. Ratchet checks the list first, so the error can name the models on offer.
-- Both advertise `capabilities.session.systemPrompt`. Claude lists only `mode.override`, which per the spec means append is supported too, and a `session/new` with append is accepted. Ratchet still uses Claude's `_meta.systemPrompt` (`{ append }`) and `_meta.claudeCode.options` (settings, hooks), which keep Claude Code's own system prompt. Codex took `systemPrompt: { mode: "append", content: [text] }` and followed it.
+- An idle snapshot can repeat, and Codex sends `running` when the session starts, before any prompt. Orbit ends a turn at an idle only when something happened since the last one (a state change, a user message echo, text or a tool update), so a repeated snapshot doesn't end the next turn early or count tokens twice.
+- A prompt sent while a turn runs is inserted into it. Claude answered both. Codex steered and answered only the newer one. So Orbit never relies on it: one turn at a time per session, queued by the caller.
+- `session/new` returns `configOptions`. Both have a `model` select (`configId: "model"`, `category: "model"`). Claude's values include aliases (`opus`, `sonnet`, `haiku`, `default`) and full IDs. Codex's are like `gpt-6.2-sol`, so a name like `gpt-6.2` isn't one. Set it with `session/set_config_option { sessionId, configId, type: "id", value }`. An unknown value is an `Invalid params` error. Orbit checks the list first, so the error can name the models on offer.
+- Both advertise `capabilities.session.systemPrompt`. Claude lists only `mode.override`, which per the spec means append is supported too, and a `session/new` with append is accepted. Orbit still uses Claude's `_meta.systemPrompt` (`{ append }`) and `_meta.claudeCode.options` (settings, hooks), which keep Claude Code's own system prompt. Codex took `systemPrompt: { mode: "append", content: [text] }` and followed it.
 - A permission request has `title`, `subject` and `options`: no `toolCall`. `subject` is `{ type: "tool_call", toolCall }` or `{ type: "command", command, cwd }`. A tool call arrives only as `tool_call_update` upserts (the first for an ID has the title, later ones may have none), not `tool_call`. Both adapters ran an `echo` without a permission request, in their default modes.
-- Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Ratchet leaves them alone.
+- Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Orbit leaves them alone.
 
 ## ACP session limits and turn ends (T202, 12 Dec 2026)
 
@@ -41,24 +41,24 @@ Live checks with claude-agent-acp 0.114.0 through `probeAgent` and a real `start
 - In ACP v2 `session/resume` is a baseline method: `capabilities.session` being non-null means it's there. The SDK's `SessionCapabilities` (2.12.1) has no `resume` key, and its zod schema strips unknown ones, so a `resume` capability can't be read from the parsed reply. Claude's adapter advertises none either (it lists `prompt`, `mcp`, `delete`, `fork`, `additionalDirectories`, `systemPrompt`, `status`, `options`, `title`) but handles `session/resume`. codex-acp advertises `resume: {}`. `session.ts` treats "no session capabilities" as "can't resume".
 - A `session/resume` reply has no `sessionId`. Build the session from `{ ...reply, sessionId }`.
 - Claude, live (claude-agent-acp 0.114.0, `startAgent` twice): told a secret word, closed, then started with `resume: <sessionId>`. It came back `resumed: true` with the same session ID, and answered with the word. A resume without `replayFrom` replays nothing.
-- Codex wasn't checked live: its quota was used up. A full headless run (scaffold, `ratchet serve`, kill Ratchet mid-build, start again) wasn't done either, and the user waived it. A scratch repo can't start a task: Ratchet needs a GitHub `origin`, and the worker sandbox can't commit or point one at a real repo. Resume through the engine is checked only with fakes. The fake-agent tests cover the success and both fallbacks.
+- Codex wasn't checked live: its quota was used up. A full headless run (scaffold, `orbit serve`, kill Orbit mid-build, start again) wasn't done either, and the user waived it. A scratch repo can't start a task: Orbit needs a GitHub `origin`, and the worker sandbox can't commit or point one at a real repo. Resume through the engine is checked only with fakes. The fake-agent tests cover the success and both fallbacks.
 - A resumed session is given the current system prompt (Claude's `_meta`, or `systemPrompt` where the agent advertises it). A Codex session whose instructions went in front of its first prompt isn't given them again: the resumed history already has them.
 
 ## codex-acp
 
-- A Codex reviewer's first turn often ended `cancelled` (7 Dec 2026, codex-acp in this repo): it asked to run `bun test`, which its read-only sandbox can't, and Ratchet refused by picking the first `reject_once` option. Codex offers two: `decline` ("No, continue without running it") and `cancel` ("No, and tell Codex what to do differently"), which ends the turn. Ratchet now prefers a reject whose ID isn't cancel or abort, the reviewer prompt says it can't run commands, and the reminder names what was refused.
-- Both adapters report `thoughtTokens` that are already inside `outputTokens`: Codex's `totalTokens` is input + cached + output, and Claude's adapter says it bills thinking inside output and sets reasoning to 0. Ratchet added them again, so Codex's reasoning counted twice. It now adds them only when `totalTokens` shows they're apart. codex-acp already reports each prompt's own usage (the session total's delta), so turns aren't summed twice.
+- A Codex reviewer's first turn often ended `cancelled` (7 Dec 2026, codex-acp in this repo): it asked to run `bun test`, which its read-only sandbox can't, and Orbit refused by picking the first `reject_once` option. Codex offers two: `decline` ("No, continue without running it") and `cancel` ("No, and tell Codex what to do differently"), which ends the turn. Orbit now prefers a reject whose ID isn't cancel or abort, the reviewer prompt says it can't run commands, and the reminder names what was refused.
+- Both adapters report `thoughtTokens` that are already inside `outputTokens`: Codex's `totalTokens` is input + cached + output, and Claude's adapter says it bills thinking inside output and sets reasoning to 0. Orbit added them again, so Codex's reasoning counted twice. It now adds them only when `totalTokens` shows they're apart. codex-acp already reports each prompt's own usage (the session total's delta), so turns aren't summed twice.
 - The SDK's client (`ClientContext`) has `buildSession` for `session/new` but no helper for `session/resume`. `session.ts` sends `session/resume` with `ctx.request` and wraps the reply with `ClientContext.attachSession(...)`, which is private in the types but is what the SDK's own `start()` uses. See "Resuming sessions after a restart".
 - Run `node_modules/.bin/codex-acp`. The package ships no docs, so the README is all there is. Login is Codex's own (`codex login`) or `CODEX_API_KEY` / `OPENAI_API_KEY`.
-- It takes no Claude Code `_meta`, so Ratchet sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. (On v1 it had none, and Ratchet put them in front of the first prompt. That's now the fallback.)
-- The model is its `model` config option, as for every agent. The `CODEX_CONFIG` env var is no longer used. Ratchet denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
+- It takes no Claude Code `_meta`, so Orbit sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. (On v1 it had none, and Orbit put them in front of the first prompt. That's now the fallback.)
+- The model is its `model` config option, as for every agent. The `CODEX_CONFIG` env var is no longer used. Orbit denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
 
 ## gemini (T201, 12 Dec 2026)
 
 Gemini CLI 0.72.0, started with `gemini --acp`. Checked by hand over stdio.
 
-- **It speaks ACP protocol v1.** `initialize` with `protocolVersion: 1` answers `protocolVersion: 1`, with `agentInfo` (not `info`) and `agentCapabilities`: `loadSession`, images, audio, embedded context, MCP over `http` and `sse` (no `stdio` listed). Ratchet's v2 SDK sends `info` and the reply fails to parse, so `probeAgent` with `gemini --acp` failed at `initialize`. (T205 added a v1 path.)
-- **`session/new` needs a login first.** With no API key it answers "Gemini API key is missing or not configured." So the config options of a session weren't read live. Not checked: whether it offers a `mode` option (its CLI has `--approval-mode`, with a `plan` choice that's read-only) or hooks Ratchet could set.
+- **It speaks ACP protocol v1.** `initialize` with `protocolVersion: 1` answers `protocolVersion: 1`, with `agentInfo` (not `info`) and `agentCapabilities`: `loadSession`, images, audio, embedded context, MCP over `http` and `sse` (no `stdio` listed). Orbit's v2 SDK sends `info` and the reply fails to parse, so `probeAgent` with `gemini --acp` failed at `initialize`. (T205 added a v1 path.)
+- **`session/new` needs a login first.** With no API key it answers "Gemini API key is missing or not configured." So the config options of a session weren't read live. Not checked: whether it offers a `mode` option (its CLI has `--approval-mode`, with a `plan` choice that's read-only) or hooks Orbit could set.
 - **A folder it doesn't trust loses its project hooks.** stderr says "Project hooks disabled because the folder is not trusted." A hook guard would need the folder trusted.
 - **No sandbox mode in ACP that holds a worker to its owned paths.** So Gemini's registry guard is `none`: a session on it never starts, and doctor fails each role that names it. Making it run a role needs a v1 path and a verified mode or hook. Follow-up.
 - **No adapter package.** Gemini is started from PATH, so there's no pin. Doctor reports `gemini --version`.
@@ -77,14 +77,14 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 
 ## Build steps
 
-- `research` and `design` can't edit, so Ratchet runs them with the same no-edit guard as reviewers (`guardSettings([])`) and writes their reply to `research.md` or `design.md` itself. The agent never has to be trusted to save a file.
+- `research` and `design` can't edit, so Orbit runs them with the same no-edit guard as reviewers (`guardSettings([])`) and writes their reply to `research.md` or `design.md` itself. The agent never has to be trusted to save a file.
 - A retry skips a step whose file already exists, so a blocked implement doesn't pay for research again.
 
 ## Claude Code and MCP
 
-- History: Ratchet used MCP tasks to wake the orchestrator, which only worked through claude-agent-acp with `CLAUDE_AUTO_BACKGROUND_TASKS=1`, and made the adapter start turns with no `session/prompt` open (no stop reason). Both are gone: Ratchet wakes the orchestrator itself ([0012](adr/0012-wake-the-orchestrator-from-ratchet.md)), and every turn is one Ratchet started.
+- History: Orbit used MCP tasks to wake the orchestrator, which only worked through claude-agent-acp with `CLAUDE_AUTO_BACKGROUND_TASKS=1`, and made the adapter start turns with no `session/prompt` open (no stop reason). Both are gone: Orbit wakes the orchestrator itself ([0012](adr/0012-wake-the-orchestrator-from-orbit.md)), and every turn is one Orbit started.
 
-- Claude Code defers MCP tool schemas behind tool search. A model that calls a deferred tool before searching sends no arguments and gets a validation error, then retries. Sonnet does this, Opus searches first. Ratchet marks its tools with `_meta: { "anthropic/alwaysLoad": true }` so their schemas are always loaded.
+- Claude Code defers MCP tool schemas behind tool search. A model that calls a deferred tool before searching sends no arguments and gets a validation error, then retries. Sonnet does this, Opus searches first. Orbit marks its tools with `_meta: { "anthropic/alwaysLoad": true }` so their schemas are always loaded.
 
 ## OpenTUI
 
@@ -104,13 +104,13 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 - A revised spec's card reuses the first card's ID (`T1-spec`). Anything that finds a message by ID must skip answered ones, or it answers the old card and the new one stays waiting.
 - A column that's taller than its space shrinks its one-line texts to height 0. Rows vanish, and headers turn into the blank line of their margin, which looks like a Solid insert bug. Put a list that can grow in a `<scrollbox>` with `minHeight={0}`.
 - The chat snapped to the bottom while you read back because of our own `scrollTo`, not OpenTUI's follow or a re-render. Solid's `on(deps, fn)` reruns `fn` whenever anything `deps` reads changes, even if `deps` returns the same value. Counting your messages with a `filter` over `s.items` reran it on every new item. Put such a value in a `createMemo` first.
-- **A Solid memo outside the TUI never updates.** Without the TUI, `ratchet serve` and the supervisor's child load Solid's server build. There `createMemo` works out its value once and keeps it. Memoise in components, never in `src/tui/model.ts`, which runs headless too.
+- **A Solid memo outside the TUI never updates.** Without the TUI, `orbit serve` and the supervisor's child load Solid's server build. There `createMemo` works out its value once and keeps it. Memoise in components, never in `src/tui/model.ts`, which runs headless too.
 - **A list the rail reads per row must be a memo.** `m.taskGroups()` was a plain function, and each rail row read it through `idWidth` and `asked`. With 111 tasks a thread switch took about 175ms, and up to 900ms. The memo in `App` brought it to about 8ms.
-- **A chat message that starts mid-word is a split reply, not a layout fault.** A record, notice or warning that landed while the orchestrator was typing ended its chat item, so the rest began a new one further down, under its own section line. `openReply` in `src/tui/model.ts` now looks past those lines within a turn. To tell the two apart, compare `.ratchet/state/chat.json` with `agent_text` in `log.jsonl`.
+- **A chat message that starts mid-word is a split reply, not a layout fault.** A record, notice or warning that landed while the orchestrator was typing ended its chat item, so the rest began a new one further down, under its own section line. `openReply` in `src/tui/model.ts` now looks past those lines within a turn. To tell the two apart, compare `.orbit/state/chat.json` with `agent_text` in `log.jsonl`.
 
 ## Threads
 
-- Every orchestrator turn is one Ratchet starts (your messages, thread replies and wake-ups), so Ratchet knows where a turn answers. A thread reply answers in that thread, and everything else in the chat. Text that arrives with no turn running goes to the chat.
+- Every orchestrator turn is one Orbit starts (your messages, thread replies and wake-ups), so Orbit knows where a turn answers. A thread reply answers in that thread, and everything else in the chat. Text that arrives with no turn running goes to the chat.
 - Live run, 6 Dec 2026: a wake-up answered in T1's thread said the task had merged, but the user was in the chat and never saw it. So wake-ups now answer in the chat (ADR 0016).
 - Thread events are saved from the TUI's model, not the engine, since answers and your replies happen there. Saves are chained on one promise: unawaited appends to the same file landed out of order in the test.
 - The live tool feed isn't saved to `thread.jsonl`. Tool calls are already in `events.jsonl`, and a long build would swamp the thread.
@@ -123,14 +123,14 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 ## Workers and git
 
 - `git status --porcelain` without `-uall` lists a new folder (`src/`), not the new files in it. The owned-path backstop read that, so a task owning `src/new.ts` in a new folder failed its checks every round. It now lists each file.
-- A clone's `refs/remotes/origin/HEAD` is set when it's cloned and never follows the remote. In the test repo it named a branch deleted long ago, so a PR targeted it. Ratchet asks origin (`git ls-remote --symref origin HEAD`) first.
+- A clone's `refs/remotes/origin/HEAD` is set when it's cloned and never follows the remote. In the test repo it named a branch deleted long ago, so a PR targeted it. Orbit asks origin (`git ls-remote --symref origin HEAD`) first.
 - A parent task's PR is squash-merged, so its commits land on main as one new commit. A child built from the parent's branch still carries the originals. Rebasing with `--onto origin/main <task base>` replays only the child's own commits. Stacking a PR on the parent's branch fails once GitHub deletes it ("Base ref must be a branch").
 
-- User settings load into every Claude Code session, headless workers included, so a user's permission rules can deny `git commit` ("Permission denied: [Destructive or Unwanted Actions]"). A worker can't be relied on to commit. Ratchet's code stages and commits instead, within owned paths.
+- User settings load into every Claude Code session, headless workers included, so a user's permission rules can deny `git commit` ("Permission denied: [Destructive or Unwanted Actions]"). A worker can't be relied on to commit. Orbit's code stages and commits instead, within owned paths.
 
 ## Reviewers
 
-- Codex answers a model it can't use with a normal text reply ("The model `gpt-6.2` does not exist or you do not have access to it."), not a thrown error, so the turn looks finished. Ratchet now sets the model through the session config option, which fails the start with the list of models, and a reviewer that never calls `submit_verdict` counts as a failed review.
+- Codex answers a model it can't use with a normal text reply ("The model `gpt-6.2` does not exist or you do not have access to it."), not a thrown error, so the turn looks finished. Orbit now sets the model through the session config option, which fails the start with the list of models, and a reviewer that never calls `submit_verdict` counts as a failed review.
 - Leaving `model` unset is safest: the adapter then uses the agent's own default.
 
 ## Spec agent
@@ -148,9 +148,9 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 
 ## Theme changes
 
-- OpenTUI emits `theme_mode` (`CliRenderEvents.THEME_MODE`) when the terminal reports a light or dark switch (mode 2031 reports), and clears its own palette cache first. The event carries only the mode, not colours, so Ratchet queries `getPalette` again. It still calls `clearPaletteCache()` before, which is harmless. Terminals that don't send the report never switch live. Not checked in a live terminal.
+- OpenTUI emits `theme_mode` (`CliRenderEvents.THEME_MODE`) when the terminal reports a light or dark switch (mode 2031 reports), and clears its own palette cache first. The event carries only the mode, not colours, so Orbit queries `getPalette` again. It still calls `clearPaletteCache()` before, which is harmless. Terminals that don't send the report never switch live. Not checked in a live terminal.
 - Colours were already Solid stores, so a re-read repaints everything. Only the Markdown `SyntaxStyle` is native and needed rebuilding. The old one is destroyed a frame later, because markdown still points at it during the update.
-- The terminal's palette reply can miss the 300 ms timeout on a reload, while the new process is busy rejoining. `getPalette` then resolves with nulls or only some colours. Ratchet keeps the last reply in `.ratchet/state/palette.json` and a reload fills the gaps from it.
+- The terminal's palette reply can miss the 300 ms timeout on a reload, while the new process is busy rejoining. `getPalette` then resolves with nulls or only some colours. Orbit keeps the last reply in `.orbit/state/palette.json` and a reload fills the gaps from it.
 
 ## Owned paths
 
@@ -162,36 +162,36 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 - Measured 6 Dec 2026, Claude Sonnet, one-line prompt in the test repo: 23.8k tokens counted with the user's full setup, 17.3k lean (no plugins, MCP servers or claude.ai connectors). The rest is Claude Code's own prompt and tools, rules and the skills list.
 - Most MCP tools load on demand, so MCP servers cost less than their tool count suggests. The plugins' session-start hooks and skills cost more.
 - `strictMcpConfig` keeps the MCP servers passed over ACP. Turning a plugin off takes `enabledPlugins: { id: false }` in the session's settings, one entry per plugin the user turned on.
-- Leaving out `strictMcpConfig` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` is all it takes for claude-agent-acp to load the user's own servers and claude.ai connectors, beside the ones passed over ACP (live, 10 Dec 2026). Not every configured one showed up: one server in `~/.claude.json` and some once-connected connectors were missing from the model's list, with no error to Ratchet.
-- A shell inside Claude Code already has `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and agents inherit Ratchet's environment. A Ratchet started from one has no connectors even with `orchestrator.agentMcpServers` on. Unset it for live tests.
+- Leaving out `strictMcpConfig` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` is all it takes for claude-agent-acp to load the user's own servers and claude.ai connectors, beside the ones passed over ACP (live, 10 Dec 2026). Not every configured one showed up: one server in `~/.claude.json` and some once-connected connectors were missing from the model's list, with no error to Orbit.
+- A shell inside Claude Code already has `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and agents inherit Orbit's environment. An Orbit started from one has no connectors even with `orchestrator.agentMcpServers` on. Unset it for live tests.
 
 ## Terminal status
 
-- OpenTUI already speaks OSC 7501: renderer.setProgramStatus({ state, app, kind, message }) encodes it (base64 message) and writes it in order with the frame, so Ratchet writes no raw escapes. programStatusSequence in src/tui/status.ts builds the same bytes for tests only.
+- OpenTUI already speaks OSC 7501: renderer.setProgramStatus({ state, app, kind, message }) encodes it (base64 message) and writes it in order with the frame, so Orbit writes no raw escapes. programStatusSequence in src/tui/status.ts builds the same bytes for tests only.
 - Not verified in a live Rex tab: whether it shows the msg text, or reads the process name for the icon.
-- Bun ignores `process.title` on macOS: `ps` still shows `bun`. A symlink to bun shows `bun` too. Only a hard link or copy named `ratchet` changes the name, so `bin/ratchet` execs one (6 Dec 2026).
+- Bun ignores `process.title` on macOS: `ps` still shows `bun`. A symlink to bun shows `bun` too. Only a hard link or copy named `orbit` changes the name, so `bin/orbit` execs one (6 Dec 2026).
 
 ## Stage hand-in
 
 - Reading a reply as the result was fragile: a verdict was the last json block in the text, a spec was "the whole reply", and a reviewer on a model that doesn't exist answered in plain prose that looked like a finished turn. Stage agents now submit through tools (ADR 0013). Text is read only to spot a usage limit and to quote in a block note.
-- Ratchet opens a session's window with `expect()` before a prompt and closes it with `take()` after, so a late call from an earlier turn can't pass for the next one.
+- Orbit opens a session's window with `expect()` before a prompt and closes it with `take()` after, so a late call from an earlier turn can't pass for the next one.
 - A refused call comes back as a tool result with `isError: true`, not a JSON-RPC error. Bad argument shapes become the same kind of result.
 - `parseOwnedPaths` reads only the first "Owned paths" heading, and the template's placeholder bullet starts with `<`, so a spec that echoes its prompt hides its own paths.
-- Not verified live: whether a read-only session may call the tools without a permission prompt. `decidePermission` allows a read-only session to call a tool whose title names Ratchet's server and one of its tools (`mcp__ratchet__submit_spec`, `ratchet/submit_spec`). The title shape is a guess. Check the `permission` lines in the log.
+- Not verified live: whether a read-only session may call the tools without a permission prompt. `decidePermission` allows a read-only session to call a tool whose title names Orbit's server and one of its tools (`mcp__orbit__submit_spec`, `orbit/submit_spec`). The title shape is a guess. Check the `permission` lines in the log.
 
 ## Codex permission requests
 
-- Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and its subject carries only the tool call's ID. The tool's name ("ratchet: submit_design") is in the `tool_call_update` that comes just before. Ratchet remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0.
-- Ratchet's tools pass only when the whole title is the tool's name, so a command that mentions one never does.
+- Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and its subject carries only the tool call's ID. The tool's name ("orbit: submit_design") is in the `tool_call_update` that comes just before. Orbit remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0.
+- Orbit's tools pass only when the whole title is the tool's name, so a command that mentions one never does.
 
 ## Knowledge tools
 
-- Every agent session gets Ratchet's knowledge tools over a second MCP URL (`/knowledge`) on the same server, so only the orchestrator sees the task tools. Tested through the JSON-RPC layer only, not in a live Claude or Codex session.
+- Every agent session gets Orbit's knowledge tools over a second MCP URL (`/knowledge`) on the same server, so only the orchestrator sees the task tools. Tested through the JSON-RPC layer only, not in a live Claude or Codex session.
 - Not verified: whether a read-only Claude session lets MCP tool calls through without a permission prompt, and whether the Codex read-only denial blocks `knowledge_add` (it denies anything that isn't a read, so it likely does).
 
 ## Retries and budgets
 
-- A live test showed a human can press retry on two stale messages for the same block, seconds apart. Ratchet now treats a block with an unchanged note as already announced until the task works again.
+- A live test showed a human can press retry on two stale messages for the same block, seconds apart. Orbit now treats a block with an unchanged note as already announced until the task works again.
 - A tiny task (spec, research, design, implement, two reviewers) counts about 270k tokens, because every step starts a fresh session that reads the repo. Budget accordingly.
 
 ## The merge guard
@@ -202,19 +202,19 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 
 ## Branches
 
-- Task IDs start again at T1 in a fresh state folder, so a new task can get an old run's branch name. The branch is still on GitHub with other commits, the push is rejected as non-fast-forward, and the task blocks. Ratchet now checks local, remote-tracking and `git ls-remote` branches and adds -2, -3 and so on.
+- Task IDs start again at T1 in a fresh state folder, so a new task can get an old run's branch name. The branch is still on GitHub with other commits, the push is rejected as non-fast-forward, and the task blocks. Orbit now checks local, remote-tracking and `git ls-remote` branches and adds -2, -3 and so on.
 - A failed git or gh command used to surface only as "Failed with exit code 1". The error now names the command and git's own reason line, without its hints.
 
 ## codex-acp
 
-- Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Ratchet sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
-- Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Ratchet maps one `effort` setting to whichever the agent has.
-- Codex has no hooks, so nothing stops it before it edits outside the owned paths. Ratchet reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
-- Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Ratchet doesn't revert there.
+- Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Orbit sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
+- Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Orbit maps one `effort` setting to whichever the agent has.
+- Codex has no hooks, so nothing stops it before it edits outside the owned paths. Orbit reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
+- Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Orbit doesn't revert there.
 
 ## Testing sessions
 
-- A fake ACP agent is a few dozen lines of newline-delimited JSON-RPC on stdio. `SessionOptions.command` swaps it in for the adapter's bin, so session tests need no live Claude or Codex. It covers Ratchet's side of the protocol only, not what the real adapters send.
+- A fake ACP agent is a few dozen lines of newline-delimited JSON-RPC on stdio. `SessionOptions.command` swaps it in for the adapter's bin, so session tests need no live Claude or Codex. It covers Orbit's side of the protocol only, not what the real adapters send.
 - `git commit -q` with nothing to commit still prints "On branch ... nothing to commit" to stdout. Bun's `$` shows that unless the call has `.quiet()`.
 
 ## GitHub
@@ -228,15 +228,15 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 ## Headless
 
 - `Bun.serve({ unix })` closes a request that sits idle for 10 seconds, with the same default as over TCP, and the types won't take `idleTimeout` for a unix socket. So `say` and `reply` don't hold one request open: they start the turn and ask for its answer in calls of at most 8 seconds.
-- A unix socket path can't pass about 104 characters on macOS. `ratchet serve` refuses a repo whose `.ratchet/state/ratchet.sock` is longer than 100.
-- The agent sessions' SIGTERM handler calls `process.exit(0)` first, so `ratchet serve` also removes its socket and `serve.json` in an `exit` handler.
-- `fetch(url, { unix: path })` needs a URL with a host (any name works, Ratchet uses `http://ratchet`). A dead socket throws a connection error, which the client reports as "no serve running".
-- `solid-js` loads its server build when Bun runs without the OpenTUI preload (as `ratchet serve` does). The model's store works there, since nothing in the headless run needs a reactive effect.
+- A unix socket path can't pass about 104 characters on macOS. `orbit serve` refuses a repo whose `.orbit/state/orbit.sock` is longer than 100.
+- The agent sessions' SIGTERM handler calls `process.exit(0)` first, so `orbit serve` also removes its socket and `serve.json` in an `exit` handler.
+- `fetch(url, { unix: path })` needs a URL with a host (any name works, Orbit uses `http://orbit`). A dead socket throws a connection error, which the client reports as "no serve running".
+- `solid-js` loads its server build when Bun runs without the OpenTUI preload (as `orbit serve` does). The model's store works there, since nothing in the headless run needs a reactive effect.
 
 ## Pasted images
 
-- A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Ratchet reads the clipboard itself (`src/tui/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
-- `onPaste` on the `<textarea>` runs before the default insert. Calling `event.preventDefault()` stops the text going in, but the clipboard read is async, so Ratchet only prevents the default when the paste is empty or names an image file. Other text pastes as usual, so copying cells from a spreadsheet (which also puts a PNG on the clipboard) pastes the text.
+- A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Orbit reads the clipboard itself (`src/tui/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
+- `onPaste` on the `<textarea>` runs before the default insert. Calling `event.preventDefault()` stops the text going in, but the clipboard read is async, so Orbit only prevents the default when the paste is empty or names an image file. Other text pastes as usual, so copying cells from a spreadsheet (which also puts a PNG on the clipboard) pastes the text.
 - In ACP v2 `capabilities.session.prompt.image` is an object, and `{}` means supported. A bare `true` fails the SDK's schema and is dropped, so a fake agent must send `image: {}`.
 - Checked with `probeAgent` on 2026-12-07: claude-agent-acp and codex-acp both advertise `session.prompt.image`. Not checked: that either model reads the image it's sent.
 
@@ -245,7 +245,7 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 
 - `bun test` used to abort a stopped rebase in the worktree it ran in (T14, T26). Two `overrule` tests (`test/engine.test.ts`, `test/mcp.test.ts`) saved a task with no `worktree`. The overrule opens the PR in the background, so `Engine.merge` ran git with `cwd: undefined`. Bun's `.cwd(undefined)` means the process cwd. There it fetched from origin, ran `git rebase --abort`, tried a rebase of its own, then restored dirty files. Both tests passed.
 - It only bites in a linked worktree. There `git rev-parse --git-dir` is absolute. In a plain clone it's `.git`, and `join(undefined, ".git")` throws first, so a clone can't reproduce it.
-- The test log goes elsewhere, so `.ratchet/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
+- The test log goes elsewhere, so `.orbit/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
 - Rule for tests: never run git code where the cwd could fall through to the enclosing repo. Give every task that can reach a git step a `worktree` in a repo the test made.
 
 ## Supervisor spike (8 Dec 2026)
@@ -266,7 +266,7 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 
 ### Repo assumptions
 
-- **High** - `src/mcp/server.ts:135` (told to by `prompts/orchestrator.md:7`): `update_roadmap` replaces the repo's own `ROADMAP.md` in your checkout. A tracked one is left dirty, which also stops the local base update. Fix: keep the roadmap under `.ratchet/`, or make the path a setting.
+- **High** - `src/mcp/server.ts:135` (told to by `prompts/orchestrator.md:7`): `update_roadmap` replaces the repo's own `ROADMAP.md` in your checkout. A tracked one is left dirty, which also stops the local base update. Fix: keep the roadmap under `.orbit/`, or make the path a setting.
 - **Medium** - `src/tasks/git.ts:89`: a new worktree has no untracked setup (`.env`, virtualenv, submodules, installed packages), so checks can fail for reasons the worker can't fix. Fix: add a worktree setup hook.
 - **Medium** - `src/tasks/engine.ts:944` and `:686`: output a check or tool writes that isn't gitignored counts as an edit outside owned paths. It fails later checks, or is deleted after a worker turn. Fix: count only what the worker's turn changed, not what checks made.
 - **Medium** - `src/config/workflow.ts:50`: `SPEC.md` and `GLOSSARY.md` are shared by default. A repo using those names for something else gets parallel edits and conflicts. Fix: default `shared` to `[]` and set it in this repo's `workflow.yaml`.
@@ -274,8 +274,8 @@ Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reprod
 - **Medium** - `src/commands/init.ts:15` and `:23`: only `package.json` scripts become checks. Other repos get none, and `init` doesn't say so. Fix: say no checks were found, and add a `doctor` warning.
 - **Medium** - `prompts/reviewer.md:3`: reviewers are told the checks ran and passed, even when `done.checks` is empty. Fix: say which checks ran, or that none did.
 - **Medium** - `src/tasks/git.ts:158` and `:164`: commits and PR titles are forced to conventional commits, and your commit hooks run on them. A repo with another convention blocks the task or gets wrong titles. Fix: make the message format a setting.
-- **Low** - `prompts/orchestrator.md:10`: every repo's orchestrator is told about tasks that change Ratchet itself. Fix: add the line only when the repo is Ratchet's.
-- **Low** - `src/cli.ts:32`: help says to "scaffold the test repo first", which only exists in Ratchet's repo. Fix: drop the clause.
+- **Low** - `prompts/orchestrator.md:10`: every repo's orchestrator is told about tasks that change Orbit itself. Fix: add the line only when the repo is Orbit's.
+- **Low** - `src/cli.ts:32`: help says to "scaffold the test repo first", which only exists in Orbit's repo. Fix: drop the clause.
 
 ### Agent assumptions
 
@@ -284,7 +284,7 @@ Fixed since the audit: every agent gets the head and push checks, the spec agent
 - **Medium** - `src/config/workflow.ts:45` and `:53`: with no config, every role is Claude (`opus`, `sonnet`). A Codex-only user can't run anything until each role is set. Fix: one default-agent setting, with no model names.
 - **Medium** - `src/commands/doctor.ts:61`: a missing Claude login is a failure even when no role uses Claude. Fix: warn only, as for Codex.
 - **Medium** - `src/config/workflow.ts:71` (and `src/commands/doctor.ts:136`): an unknown agent name silently runs Claude. `doctor` misses it for the orchestrator and `escalate`. Fix: refuse unknown names.
-- **Medium** - `src/commands/doctor.ts`: an agent that reports no token usage never trips a budget. Ratchet warns once per run, but `doctor` has no line for it. Fix: add one.
+- **Medium** - `src/commands/doctor.ts`: an agent that reports no token usage never trips a budget. Orbit warns once per run, but `doctor` has no line for it. Fix: add one.
 - **Low** - `src/mcp/server.ts:88`: `overrule` gives `claude-opus` as a reviewer name, but names are `claude/opus`. Fix: correct the example.
 
 ### Setup assumptions
@@ -297,7 +297,7 @@ Fixed since the audit: every agent gets the head and push checks, the spec agent
 - **Low** - `src/tasks/git.ts:230`: the default branch falls back to `main` when origin can't be asked and `origin/HEAD` is unset. A `master` or `trunk` repo offline targets the wrong branch. Fix: fail with a message.
 - **Low** - `src/merge/deliver.ts:64`, `:82`, `:112`, `:130`: `main` is assumed when neither GitHub nor the task names a base. Rare. Fix: use `defaultBranch`.
 - **Low** - `src/commands/doctor.ts:125`: required checks are read for the checked-out branch, else `main`. Fix: use `defaultBranch`.
-- **Low** - `src/commands/serve.ts:85`: a deep repo path can't run `ratchet serve` (socket path limit). The error is clear. Fix: put the socket in a short temp path.
+- **Low** - `src/commands/serve.ts:85`: a deep repo path can't run `orbit serve` (socket path limit). The error is clear. Fix: put the socket in a short temp path.
 - **Low** - `src/tasks/git.ts:180` and `src/hooks.ts:36`: checks and hooks need `sh`, so plain Windows fails. Fix: say macOS and Linux only, or check in `doctor`.
 - **Low** - `src/tui/clipboard.ts:28`: pasting a clipboard image works only on macOS, and elsewhere does nothing (`src/tui/app.tsx:452`). Fix: show a notice.
 
@@ -309,11 +309,11 @@ Fixed since the audit: a failed fetch at task start or rebase, a local base not 
 
 - Concurrent `git worktree add` in one repo races: one reads the other's half-written `.git/worktrees/<id>/` and dies with `failed to read .git/worktrees/T2/commondir`. The queue starts tasks in parallel, so it blocked real tasks and showed in CI as 15s test timeouts.
 - `git fetch` and `git branch` die on a half-written entry too. A failed fetch would start a task from local HEAD.
-- Ratchet runs `worktree add`, `worktree remove` and `fetchBranch` one at a time per repo (`oneAtATime` in `src/tasks/git.ts`). The queue is in-process, so two Ratchet processes on one repo can still race.
+- Orbit runs `worktree add`, `worktree remove` and `fetchBranch` one at a time per repo (`oneAtATime` in `src/tasks/git.ts`). The queue is in-process, so two Orbit processes on one repo can still race.
 
 ## Supervisor live check (8 Dec 2026, T71)
 
-`ratchet serve` in the test repo, Claude (`sonnet`) as orchestrator, spec agent, worker and reviewer. Two tasks, eight reloads. Read from `.ratchet/state/log.jsonl` and Claude's own transcript. Codex is no longer used, so ADR 0019's Codex mid-turn kill stays unchecked.
+`orbit serve` in the test repo, Claude (`sonnet`) as orchestrator, spec agent, worker and reviewer. Two tasks, eight reloads. Read from `.orbit/state/log.jsonl` and Claude's own transcript. Codex is no longer used, so ADR 0019's Codex mid-turn kill stays unchecked.
 
 ### Mid-turn reloads
 
@@ -327,30 +327,30 @@ Fixed since the audit: a failed fetch at task start or rebase, a local base not 
 
 No turn was lost or run twice, and no step was prompted again.
 
-- **A held call times out and the retry works.** The spec agent called `submit_spec` while the new part couldn't start. At 45s it got "Ratchet is reloading. Nothing happened. Call this again." It called again at once. That call was held about 9s, delivered after `ready`, and submitted once.
+- **A held call times out and the retry works.** The spec agent called `submit_spec` while the new part couldn't start. At 45s it got "Orbit is reloading. Nothing happened. Call this again." It called again at once. That call was held about 9s, delivered after `ready`, and submitted once.
 - **Not checked:** a held call whose request the agent gave up on, a delivered call that was never answered, a permission request while down, and a held `initialize` or `tools/list`.
 
 ### The restart notice
 
-- Editing `src/supervisor/main.ts` and reloading put the notice in the chat and in `ratchet status`, naming that file. It came back on the next reload.
+- Editing `src/supervisor/main.ts` and reloading put the notice in the chat and in `orbit status`, naming that file. It came back on the next reload.
 - Putting the file back and reloading cleared it: the check is on contents, not times.
 - **Not checked live:** the TUI, so its red colour. Tests cover the tone.
 
 ### Surprises, not fixed here
 
-- **Every reload posts each waiting message again** (`Engine.resume`, `src/tasks/engine.ts`). One held PR had 8 copies in its thread by the end. Each copy has a new ID, so an ID you noted before a reload no longer works with `ratchet decide`.
+- **Every reload posts each waiting message again** (`Engine.resume`, `src/tasks/engine.ts`). One held PR had 8 copies in its thread by the end. Each copy has a new ID, so an ID you noted before a reload no longer works with `orbit decide`.
 - **The orchestrator gets a news line per reload.** "Picked up from the last run: ..." piled up and arrived as a long list of repeats in its next turn. Same cause.
 - **The chat starts empty after a reload**, apart from a turn that's running.
-- **While the code on disk doesn't parse, `ratchet status` and `ratchet reload` fail too.** The client commands load the same files (`src/commands/remote.ts` imports `serve.ts`).
+- **While the code on disk doesn't parse, `orbit status` and `orbit reload` fail too.** The client commands load the same files (`src/commands/remote.ts` imports `serve.ts`).
 
 ## Checks
 
-- A `bun run test` check in T108 hung for 16 hours (9 Dec 2026). One bun test worker sat stopped (macOS state `T`) in its own process group on Ratchet's terminal, and the check had no time limit, so the task stayed at build with no card. Quitting Ratchet left it running. What stopped it isn't known: it didn't happen again under a pseudo-terminal. A check now runs in a session of its own with no terminal, gets `checks.minutes`, and is stopped with its process group on timeout, on quit and on reload.
-- A check that leaves a background process running keeps its output pipe open, so reading the output waits for that process. Ratchet stops the check's process group as soon as the check exits, then reads the output.
+- A `bun run test` check in T108 hung for 16 hours (9 Dec 2026). One bun test worker sat stopped (macOS state `T`) in its own process group on Orbit's terminal, and the check had no time limit, so the task stayed at build with no card. Quitting Orbit left it running. What stopped it isn't known: it didn't happen again under a pseudo-terminal. A check now runs in a session of its own with no terminal, gets `checks.minutes`, and is stopped with its process group on timeout, on quit and on reload.
+- A check that leaves a background process running keeps its output pipe open, so reading the output waits for that process. Orbit stops the check's process group as soon as the check exits, then reads the output.
 
 ## Typing lag
 
-The TUI's input sometimes stalled while agents streamed. Every run now logs each event-loop stall over 50ms as `tui stall { ms, during? }` in `.ratchet/state/log.jsonl` (`watchStalls` in `src/log.ts`, started by `startRuntime`). `during` names the slowest `timed(label, fn)` step since the last check, such as `watcher`, `ThreadScroll read`. It's best effort: a stall in untagged code has no `during`.
+The TUI's input sometimes stalled while agents streamed. Every run now logs each event-loop stall over 50ms as `tui stall { ms, during? }` in `.orbit/state/log.jsonl` (`watchStalls` in `src/log.ts`, started by `startRuntime`). `during` names the slowest `timed(label, fn)` step since the last check, such as `watcher`, `ThreadScroll read`. It's best effort: a stall in untagged code has no `during`.
 
 - **Repro:** `ITEMS=1000 bun test/stall-repro.tsx 8` (`COALESCE=1` for the fix). A `testRender` of the heavy demo, a 1000-event thread open, five tasks streaming a chunk every 30ms plus the chat and the open thread's reply, a key every 40ms, a frame every 33ms. Not a live agent run.
 - **Cause:** every streamed chunk was applied to the model at once. Each `threadStream`/`feed` call re-ran what reads the thread (all the items rebuilt, the list diffed) inside the call, 30-100ms with a long thread. It showed as `during: feed` and `threadStream`. It grows with thread length: 200 events had no stalls, 3000 had 25-45 stalls of up to 1s.
@@ -361,17 +361,17 @@ The TUI's input sometimes stalled while agents streamed. Every run now logs each
 
 Each level ran headless with live Claude (sonnet orchestrator, spec agent, worker and one reviewer) in a scratch repo from `bun run scaffold --new`, with a one-line README task. Lifecycle `spec -> build -> review -> merge`, so no `report` stage. The scaffold's `full` fixture needed its `advance: approve`, merge keys and Codex lines removed first. Codex and the other agents were not run.
 
-- **hands-on:** spec waited, then build waited ("Approve the build stage"), review advanced by itself. `ratchet reply` at build went to the worker as a prompt (`prompt` with "The user sent you a message directly" in the log) and its answer showed in `ratchet thread`.
+- **hands-on:** spec waited, then build waited ("Approve the build stage"), review advanced by itself. `orbit reply` at build went to the worker as a prompt (`prompt` with "The user sent you a message directly" in the log) and its answer showed in `orbit thread`.
 - **balanced:** spec waited, build and review advanced by themselves, same as before autonomy.
-- **hands-off:** the orchestrator called `approve_spec` in about 3s. `Decided for you` showed in the thread, in the chat (as a `notice`) and in `ratchet summary`.
-- **`ratchet config`:** checked at all three levels. Each row's source was `autonomy <level>` unless a file wrote it. `cooldown` says `the default` at every level because the levels all set 0.
+- **hands-off:** the orchestrator called `approve_spec` in about 3s. `Decided for you` showed in the thread, in the chat (as a `notice`) and in `orbit summary`.
+- **`orbit config`:** checked at all three levels. Each row's source was `autonomy <level>` unless a file wrote it. `cooldown` says `the default` at every level because the levels all set 0.
 - **Guard:** the hook refused the scratch repo's commits and pushes when run after a `cd`, or with a shell variable in the path. They passed with the repo's literal absolute path and no `cd`, one command per call. It also refuses a command whose text only mentions a commit, such as a heredoc.
 
 Bugs found and fixed:
 
-- **A worker's answer showed only after a reload.** `Engine.handoff` wrote it to `thread.jsonl` and never told the model, so the TUI and `ratchet thread` missed it until the next launch. It now goes through a `said` hook that adds it to the live thread, which saves it.
-- **`ratchet reply` at hands-on printed `(The orchestrator said nothing.)`.** `POST /reply` treated every non-spec reply as an orchestrator turn. A worker reply now returns at once, with "Sent to T1's worker".
-- **`ratchet wait` returned for a spec the orchestrator was still reading (hands-off).** The spec's card is up so `a` and `r` win, which put it in `waiting`, and `needsYou` counted it. A delegated task's cards no longer signal.
+- **A worker's answer showed only after a reload.** `Engine.handoff` wrote it to `thread.jsonl` and never told the model, so the TUI and `orbit thread` missed it until the next launch. It now goes through a `said` hook that adds it to the live thread, which saves it.
+- **`orbit reply` at hands-on printed `(The orchestrator said nothing.)`.** `POST /reply` treated every non-spec reply as an orchestrator turn. A worker reply now returns at once, with "Sent to T1's worker".
+- **`orbit wait` returned for a spec the orchestrator was still reading (hands-off).** The spec's card is up so `a` and `r` win, which put it in `waiting`, and `needsYou` counted it. A delegated task's cards no longer signal.
 - **The thread said `the orchestrator approved by the orchestrator`.** `answered` adds its own prefix.
 
 Not seen live:
@@ -385,5 +385,5 @@ Not seen live:
 - **A rejoin never saved the agent session ID.** `startOrchestrator` set `chatAcp` (the chat's link to the agent session) and wrote `orchestrator-session.json`. `adopt`, which takes over the supervisor's kept session after `/reload`, did neither, so `chat.json` was saved with no `acp`. A full restart then resumed the session but `readChat(..., acp)` matched nothing, and the chat was gone. Fixed: `adopt` saves the ID from the supervisor's `welcome`.
 - **A failed resume threw the chat away.** It now stays on screen above the "Couldn't resume" notice. The fresh session gets no history.
 - **Not found: what wrote `3d2c57cb`.** On 2026-12-14 the saved ID was `3d2c57cb`, which has no transcript. Ruled out: only `startOrchestrator` writes `orchestrator-session.json`, from a started session's ID, and `log.jsonl` has no orchestrator `session_start` between the resume of `5aba44ad` at 17:48:10 on 13 Dec and the failure at 07:13. The tests use temp repos. So the write came from outside this log, which is still unexplained. The only trace of the ID is an empty `~/.claude/session-env/3d2c57cb` folder made at 20:54:07 on 13 Dec.
-- **Unproven hypothesis:** `claude-agent-acp` (`dist/v1/acp-agent.js`, `createSession`) gives a probe (`optionsOnly`) a random Claude session ID, and a fresh-context restart (`publicSessionId`) a random private ID under the kept public one. Either could make an empty session-env folder. Nothing shows the adapter told Ratchet such an ID.
+- **Unproven hypothesis:** `claude-agent-acp` (`dist/v1/acp-agent.js`, `createSession`) gives a probe (`optionsOnly`) a random Claude session ID, and a fresh-context restart (`publicSessionId`) a random private ID under the kept public one. Either could make an empty session-env folder. Nothing shows the adapter told Orbit such an ID.
 - **Self-check:** on a start with no kept session, if `chat.json`'s `acp` differs from `orchestrator-session.json`, the chat's ID is resumed and `orchestrator_session_mismatch` is logged. A live headless run (start, chat, `/reload`, restart) kept one ID and resumed it.

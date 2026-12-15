@@ -198,7 +198,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 |---|---|---|
 | An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
-| A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-ratchet-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
+| A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-orbit-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
 | A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | 45 seconds a call, then it says to call again |
 | A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |

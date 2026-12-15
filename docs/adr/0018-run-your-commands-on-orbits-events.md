@@ -1,4 +1,4 @@
-# Run your commands on Ratchet's events
+# Run your commands on Orbit's events
 
 ## Status
 
@@ -6,11 +6,11 @@ Accepted, 2026-12-08.
 
 ## Context
 
-After its own merges Ratchet fast-forwards your local base branch, and reloads when that changed its own source. That suits a repo you only keep up to date. Other repos want something else after a merge, such as a deploy, or a notification when a task finishes or blocks.
+After its own merges Orbit fast-forwards your local base branch, and reloads when that changed its own source. That suits a repo you only keep up to date. Other repos want something else after a merge, such as a deploy, or a notification when a task finishes or blocks.
 
 ## Decision
 
-- `hooks:` in `.ratchet/workflow.yaml` runs your shell commands on `postMerge`, `taskDone` and `taskBlocked`.
+- `hooks:` in `.orbit/workflow.yaml` runs your shell commands on `postMerge`, `taskDone` and `taskBlocked`.
 - The fast-forward and reload are now postMerge's default. They run only when `hooks.postMerge` is unset.
 - Setting `postMerge` to anything, `[]` included, replaces the default. It doesn't add to it.
 - A hook never changes a task. A failure is a red line in the chat and a log entry.

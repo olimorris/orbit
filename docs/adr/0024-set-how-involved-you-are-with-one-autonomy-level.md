@@ -8,9 +8,9 @@ Changes two points of [0010](0010-give-each-task-a-thread.md): you can message a
 
 ## Context
 
-Ratchet is a factory. You're the owner. The orchestrator is the floor manager who knows every task. Owners differ in how involved they want to be. One wants to see each step and talk to whoever is building. Another wants to give the order and come back to finished work.
+Orbit is a factory. You're the owner. The orchestrator is the floor manager who knows every task. Owners differ in how involved they want to be. One wants to see each step and talk to whoever is building. Another wants to give the order and come back to finished work.
 
-Today that choice is spread over many switches in two files: `stages.spec.advance`, `advance` on the other stages, the merge policy with `perRun`, `orchestrator.foundIssues`, `orchestrator.reviewNits` and `owned.autoWiden`. You have to know all of them to turn Ratchet up or down. And no switch lets the orchestrator decide for you, or lets you talk to a worker.
+Today that choice is spread over many switches in two files: `stages.spec.advance`, `advance` on the other stages, the merge policy with `perRun`, `orchestrator.foundIssues`, `orchestrator.reviewNits` and `owned.autoWiden`. You have to know all of them to turn Orbit up or down. And no switch lets the orchestrator decide for you, or lets you talk to a worker.
 
 ## Decision
 
@@ -18,9 +18,9 @@ One setting, `autonomy: hands-on | balanced | hands-off`, says how involved you 
 
 ### Where it lives
 
-`autonomy` is a top-level setting in `.ratchet/config.json`. Your personal `~/.config/ratchet/config.json` overrides it, as it does every setting there.
+`autonomy` is a top-level setting in `.orbit/config.json`. Your personal `~/.config/orbit/config.json` overrides it, as it does every setting there.
 
-A value that isn't one of the three stops Ratchet launching, and `ratchet doctor` says which file holds it. Skipping a mistyped personal `hands-on` could leave you on the team's `hands-off`.
+A value that isn't one of the three stops Orbit launching, and `orbit doctor` says which file holds it. Skipping a mistyped personal `hands-on` could leave you on the team's `hands-off`.
 
 ### What each level sets
 
@@ -30,7 +30,7 @@ A value that isn't one of the three stops Ratchet launching, and `ratchet doctor
 | `advance` on `report` and `build` | `approve` | `auto` | `auto` |
 | `advance` on `review` | `auto` | `auto` | `auto` |
 | `merge.maxRisk` | `none` | `none` | `low` |
-| `merge.protect` | None | None | `[".github/**", ".ratchet/**"]` |
+| `merge.protect` | None | None | `[".github/**", ".orbit/**"]` |
 | `merge.maxLines` | No limit | No limit | `400` |
 | `merge.maxFiles` | No limit | No limit | `15` |
 | `merge.perRun` | `3` | `3` | `10` |
@@ -54,13 +54,13 @@ Notes on the values:
 
 The level only fills what you left unset. A switch written in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, and `[]` counts as written. A bad merge value still turns merging off.
 
-`ratchet init` writes `advance: approve` on the spec today. It will stop, so a new repo follows its level. A repo that already has the line keeps it until you delete it. `ratchet doctor` prints each switch, its value and where it came from.
+`orbit init` writes `advance: approve` on the spec today. It will stop, so a new repo follows its level. A repo that already has the line keeps it until you delete it. `orbit doctor` prints each switch, its value and where it came from.
 
 A change of level is read like the rest of the config, at start and reload. As 0022 says, a task keeps the `advance` it started with, and the merge policy is read as it is now. One rule is stricter: the orchestrator decides for you only while the current config also allows it. So turning the level down stops that for running tasks too.
 
 ### Hands-off: the orchestrator decides for you
 
-A **delegated decision** is one the orchestrator makes where Ratchet would otherwise have waited for you. It makes each one by calling a tool. Ratchet never reads its words as a decision.
+A **delegated decision** is one the orchestrator makes where Orbit would otherwise have waited for you. It makes each one by calling a tool. Orbit never reads its words as a decision.
 
 | Decision | Tool |
 | --- | --- |
@@ -72,7 +72,7 @@ It gets no tool to merge, to open a PR you didn't get, to retry a task, to raise
 
 #### A routine spec
 
-When a delegated spec passes its checks, Ratchet wakes the orchestrator with the draft. The spec is routine only when all of this holds.
+When a delegated spec passes its checks, Orbit wakes the orchestrator with the draft. The spec is routine only when all of this holds.
 
 Code checks these, and `approve_spec` is refused otherwise:
 
@@ -87,7 +87,7 @@ The orchestrator judges these:
 - It drops nothing you asked for.
 - It does nothing hard to undo, such as deleting data, a migration, a new dependency, a breaking change to something others use, or anything about secrets, security or money.
 
-A spec that isn't routine goes to you with `ask_user` or as the usual approval. When the orchestrator's turn ends and it has called neither spec tool, Ratchet puts the spec in Needs you. A draft is never left with nobody.
+A spec that isn't routine goes to you with `ask_user` or as the usual approval. When the orchestrator's turn ends and it has called neither spec tool, Orbit puts the spec in Needs you. A draft is never left with nobody.
 
 #### A routine task question
 
@@ -114,11 +114,11 @@ At every level:
 
 #### How you see what was decided
 
-Ratchet's code writes a record for each delegated decision from the tool call:
+Orbit's code writes a record for each delegated decision from the tool call:
 
 - A line in the task's thread, starting `Decided for you`, with the decision and the orchestrator's reason. For a spec, the approved draft is already in the thread above it.
-- The same as one line in the chat, under `RATCHET`.
-- A `Decided for you` list in `ratchet summary`.
+- The same as one line in the chat, under `ORBIT`.
+- A `Decided for you` list in `orbit summary`.
 
 You can still act on a delegated spec before the orchestrator does: `a` or `r` in its thread wins. After it, a reply in the thread or a drop changes course.
 
@@ -126,15 +126,15 @@ You can still act on a delegated spec before the orchestrator does: `a` or `r` i
 
 **Where you type.** In the task's thread, in the input you use now. While the task is at a `build` stage, your reply goes to that stage's worker, and the input says so. This covers a task being built and one stopped at build. In the spec stage your reply goes to the spec agent, and at other stages to the orchestrator, as now. An open question from the orchestrator is still answered to the orchestrator. The chat always reaches the orchestrator.
 
-**How it reaches the worker.** Ratchet's code sends your words as a prompt in the worker's session. No agent passes them on. Ratchet saves the message first, so it survives a reload.
+**How it reaches the worker.** Orbit's code sends your words as a prompt in the worker's session. No agent passes them on. Orbit saves the message first, so it survives a reload.
 
-- A worker mid-turn gets it when the turn ends. Ratchet sends one turn at a time (0012). If the worker had already handed in, that hand-in is set aside, and the worker hands in again after your message.
+- A worker mid-turn gets it when the turn ends. Orbit sends one turn at a time (0012). If the worker had already handed in, that hand-in is set aside, and the worker hands in again after your message.
 - A stopped task starts a worker turn. If the worker only answers you and changes nothing, no hand-in is owed and the message waiting on you stays open. If files changed, the worker hands in as usual.
-- With no worker session left, such as after a restart, Ratchet starts one with the task's usual prompt and your messages.
+- With no worker session left, such as after a restart, Orbit starts one with the task's usual prompt and your messages.
 
 Your message uses none of the orchestrator's send-backs. It resets no round count. The checks after it, and their fix rounds, are the usual ones.
 
-**What the others see.** The orchestrator gets your message word for word in its next "[Ratchet updates]". It doesn't wake for it. Reviewers, later workers and the held PR's message get your messages too, so nobody judges the work without knowing what you asked. The thread holds your message and the worker's reply. That reply is only shown, never read as a result.
+**What the others see.** The orchestrator gets your message word for word in its next "[Orbit updates]". It doesn't wake for it. Reviewers, later workers and the held PR's message get your messages too, so nobody judges the work without knowing what you asked. The thread holds your message and the worker's reply. That reply is only shown, never read as a result.
 
 A message to a worker changes no acceptance criterion and no owned path. To change those, tell the orchestrator.
 
@@ -149,7 +149,7 @@ Every item in 0022's "What no lifecycle can turn off" holds at every level:
 | A stage passes only on code-run checks | A delegated approval comes after the checks pass. A message to a worker passes nothing |
 | Stage agents hand in only through a tool | The worker still ends with `submit_build` or `report_blocked`. Its replies to you are never a result. The orchestrator decides through tools too |
 | A worker edits only its owned paths. Every other stage is read-only | Your message widens nothing. The guard checks the worker's turn as always. Auto-widen is the switch it is today |
-| Only Ratchet's code commits, pushes and merges, through the merge gate | No new tool does any of them. A level only fills the merge policy's keys |
+| Only Orbit's code commits, pushes and merges, through the merge gate | No new tool does any of them. A level only fills the merge policy's keys |
 | Nothing merges by itself without a reviewer's verdict | The gate's rules don't change. With no `review` stage, every PR is held |
 | Rounds, budgets and halt stop any stage | They apply to turns your message starts and to tasks the orchestrator approved |
 | Every role runs on any supported agent | A message is a plain prompt, and the new tools are MCP tools |
@@ -157,7 +157,7 @@ Every item in 0022's "What no lifecycle can turn off" holds at every level:
 
 ### What interrupts you
 
-**Now** means Ratchet puts it in front of you: it joins Needs you, your terminal is told Ratchet is waiting on you, and `ratchet wait` returns. **Waits** means it's recorded where you'll find it when you look, with no signal.
+**Now** means Orbit puts it in front of you: it joins Needs you, your terminal is told Orbit is waiting on you, and `orbit wait` returns. **Waits** means it's recorded where you'll find it when you look, with no signal.
 
 | Event | `hands-on` | `balanced` | `hands-off` |
 | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ Every item in 0022's "What no lifecycle can turn off" holds at every level:
 | A task done or merged | Waits | Waits | Waits |
 | A delegated decision | - | Waits | Waits |
 
-At hands-off, a held PR joins Needs you at once but raises no signal while other work runs. When nothing is left running, Ratchet signals once for everything that waits, so `ratchet wait` returns too. A delegated item isn't in Needs you while the orchestrator has it. A spec written `advance: delegate` at another level works as in the hands-off column.
+At hands-off, a held PR joins Needs you at once but raises no signal while other work runs. When nothing is left running, Orbit signals once for everything that waits, so `orbit wait` returns too. A delegated item isn't in Needs you while the orchestrator has it. A spec written `advance: delegate` at another level works as in the hands-off column.
 
 Hooks run as they do now, whatever the level.
 
@@ -185,7 +185,7 @@ Later, you may define your own scale in `workflow.yaml`. This ADR doesn't design
 ### Keep only the switches
 
 - Pros: Nothing new to learn or build.
-- Cons: Turning Ratchet up or down means knowing every switch. No switch gives delegated decisions or a line to the worker.
+- Cons: Turning Orbit up or down means knowing every switch. No switch gives delegated decisions or a line to the worker.
 - Rejected: How involved you are is one choice.
 
 ### The level overrides the switches
@@ -210,7 +210,7 @@ Later, you may define your own scale in `workflow.yaml`. This ADR doesn't design
 
 - Pros: One route for everything you say.
 - Cons: It costs a turn and rewords you. A hands-on owner wants to speak to whoever is building.
-- Rejected: Ratchet's code carries your words as they are.
+- Rejected: Orbit's code carries your words as they are.
 
 ### The team's file alone sets the level
 
@@ -220,21 +220,21 @@ Later, you may define your own scale in `workflow.yaml`. This ADR doesn't design
 
 ## Consequences
 
-- Easier: one line turns Ratchet up or down.
+- Easier: one line turns Orbit up or down.
 - Easier: at hands-off, a run no longer stops on a spec nobody needed to read.
 - Easier: at hands-on, a small nudge goes straight to the worker.
-- Harder: what Ratchet does now depends on the level and the switches together. `ratchet doctor` is how you tell.
+- Harder: what Orbit does now depends on the level and the switches together. `orbit doctor` is how you tell.
 - Harder: at hands-off, one person's personal file can turn auto-merge on for a repo whose team wrote no merge policy.
 - Harder: at hands-off, the orchestrator may approve a spec built from its own brief. Reviewers, checks and the merge policy are what's left between that and `main`.
 - Harder: at hands-off, found issues become tasks. Budgets are the limit.
 - Harder: at hands-on, a worker can be asked for something its spec doesn't say. Reviewers see the message, but the spec isn't the whole story.
 - The guarantees in 0022 don't change. "You never talk to a worker" holds except at hands-on. "Only the user approves a spec" holds except where `advance` is `delegate`.
-- Until the build tasks ship, `autonomy` does nothing and Ratchet behaves as at `balanced`.
+- Until the build tasks ship, `autonomy` does nothing and Orbit behaves as at `balanced`.
 
 ## Build tasks
 
 1. **Resolve the level.** Read `autonomy` from both `config.json` files, refuse a bad value, and fill every unset switch from the level. Accept `advance: delegate` on `spec`. Touches `src/config/`, `src/merge/gate.ts`. Depends on: nothing.
-2. **Show where each switch came from.** `ratchet doctor` prints the level and each switch's value and source, and `ratchet init` stops writing `advance: approve`. Touches `src/commands/doctor.ts`, `init.ts`. Depends on: 1.
+2. **Show where each switch came from.** `orbit doctor` prints the level and each switch's value and source, and `orbit init` stops writing `advance: approve`. Touches `src/commands/doctor.ts`, `init.ts`. Depends on: 1.
 3. **Delegate specs.** Add `approve_spec` and `revise_spec` with their code checks, and hand a spec to you when the orchestrator makes no call. Touches `src/mcp/`, `src/tasks/engine.ts`, `moves.ts`, `src/runtime.ts`, `prompts/orchestrator.md`. Depends on: 1.
 4. **Record delegated decisions.** Write `Decided for you` to the thread, chat and summary, for spec tools and for moves on a task question. Touches `src/tasks/engine.ts`, `thread.ts`, `src/commands/summary.ts`. Depends on: 3.
 5. **Interrupt or wait.** Signal by the table above, and give the orchestrator a stopped task first at hands-off. Touches `src/tasks/moves.ts`, `src/runtime.ts`, `src/tui/`, `src/commands/`. Depends on: 3.
