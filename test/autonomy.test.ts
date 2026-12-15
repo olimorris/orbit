@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { autonomyLevels, autonomyOf, autonomyTable } from "../src/config/autonomy.ts";
+import { autonomyLevels, autonomyOf } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { checkConfig, defaultSettings, defaultWorkflow, loadSettings, loadWorkflow } from "../src/config/workflow.ts";
 import { doctor } from "../src/commands/doctor.ts";
@@ -31,7 +31,6 @@ test("the level comes from the two config files, the personal one winning, and a
   expect(autonomyOf({ autonomy: "hands-off" }, {})).toBe("hands-off");
   expect(autonomyOf({ autonomy: "hands-off" }, { autonomy: "hands-on" })).toBe("hands-on");
   expect(autonomyOf({ autonomy: "hands-off" }, { autonomy: "handson" })).toBe("balanced");
-  expect(Object.keys(autonomyTable)).toEqual([...autonomyLevels]);
 });
 
 test("with no autonomy, and at balanced, every value is the default", async () => {

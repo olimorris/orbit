@@ -1,5 +1,5 @@
 /**
- * Repro for typing lag (T203). Not a test: `bun test/stall-repro.tsx [seconds]`. A long thread is open, several agents
+ * Repro for typing lag (T203). Not a test: `bun scripts/stall-repro.tsx [seconds]`. A long thread is open, several agents
  * stream into their feeds and the chat while keys are typed. Event-loop stalls go to a log, which this then summarises.
  */
 import { mkdtempSync, readFileSync } from "node:fs";

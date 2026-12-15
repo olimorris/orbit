@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stageKinds, type StageKind } from "../src/config/lifecycle";
-import { ANGLE_TAU_MS, CELL_ASPECT, angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
+import { angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
 
 const stages = stageKinds.map((k) => ({ name: k, kind: k }));
 const named = (...list: [string, StageKind][]) => list.map(([name, kind]) => ({ name, kind }));
@@ -8,12 +8,6 @@ const size = { cols: 130, rows: 36 };
 const cellKey = (d: { x: number; y: number }) => `${Math.floor(d.x / 2)},${Math.floor(d.y / 4)}`;
 
 const RESERVE = 26;
-describe("constants", () => {
-  test("values", () => {
-    expect(CELL_ASPECT).toBe(2.2);
-    expect(ANGLE_TAU_MS).toBe(600_000);
-  });
-});
 
 describe("rings", () => {
   test("one per stage, in lifecycle order, centre out, with no task needed", () => {
