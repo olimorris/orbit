@@ -22,7 +22,7 @@ import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
 
-async function setup(width: number, height = 30) {
+async function setup(width: number, height = 30, kitty = false) {
   // These tests read a thread's whole history, which is the full view. Quiet has tests of its own.
   const model = createModel({ quiet: false });
   loadDemo(model);
@@ -33,7 +33,7 @@ async function setup(width: number, height = 30) {
   const t = await testRender(() => (
     <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}}
       onDecide={(id, choice) => { decided.push(id + " " + choice); recordDecision(model, id, choice); }} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />
-  ), { width, height });
+  ), { width, height, kittyKeyboard: kitty });
   await t.renderOnce();
   return { model, sent, decided, replies, ...t };
 }
@@ -1473,6 +1473,70 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   await settle(t);
   expect(still(t.captureCharFrame())).toBe(up);
   expect(t.model.state.thread).toBe("T3");
+});
+
+const longThread = async (kitty = false) => {
+  const t = await setup(130, 30, kitty);
+  for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
+  t.model.loadSeen({ T3: Date.now() + 1000 });
+  await toTasks(t);
+  return t;
+};
+const shows = async (t: Setup) => { await settle(t); return t.captureCharFrame(); };
+
+test("in a thread, cmd+up and cmd+down jump to the top and the bottom", async () => {
+  const t = await longThread(true);
+  t.mockInput.pressKey("END");
+  expect(await shows(t)).toContain("line 59");
+  t.mockInput.pressArrow("up", { super: true });
+  const top = await shows(t);
+  expect(top).toContain("Brief from the orchestrator");
+  expect(top).not.toContain("line 59");
+  t.mockInput.pressArrow("down", { super: true });
+  const bottom = await shows(t);
+  expect(bottom).toContain("line 59");
+  expect(bottom).not.toContain("Brief from the orchestrator");
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("in a thread, Home and End jump and PgUp and PgDn scroll a page", async () => {
+  const t = await longThread();
+  const bottom = still(await shows(t));
+  t.mockInput.pressKey("\x1b[5~");
+  const page = still(await shows(t));
+  expect(page).not.toBe(bottom);
+  expect(page).not.toContain("line 59");
+  t.mockInput.pressKey("\x1b[6~");
+  expect(still(await shows(t))).not.toBe(page);
+  t.mockInput.pressKey("HOME");
+  const top = await shows(t);
+  expect(top).toContain("Brief from the orchestrator");
+  expect(top).not.toContain("line 59");
+  t.mockInput.pressKey("END");
+  expect(await shows(t)).toContain("line 59");
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("in the chat, cmd+up and cmd+down scroll with text in the input, and Home scrolls only while it's empty", async () => {
+  const t = await setup(130, 20, true);
+  for (let i = 0; i < 40; i++) t.model.notice("line " + i);
+  expect(await shows(t)).toContain("line 39");
+  await t.mockInput.typeText("draft");
+  t.mockInput.pressArrow("up", { super: true });
+  const top = await shows(t);
+  expect(top).toContain("line 0");
+  expect(top).not.toContain("line 39");
+  expect(top).toContain("draft");
+  t.mockInput.pressArrow("down", { super: true });
+  expect(await shows(t)).toContain("line 39");
+  // Home with text moves the cursor and leaves the chat at the bottom.
+  t.mockInput.pressKey("HOME");
+  expect(await shows(t)).toContain("line 39");
+  t.mockInput.pressKey("END");
+  for (let i = 0; i < 5; i++) t.mockInput.pressBackspace();
+  await settle(t);
+  t.mockInput.pressKey("HOME");
+  expect(await shows(t)).not.toContain("line 39");
 });
 
 /** The thread's first row: the one under its header (two lines) and the sticky row. T3 has an ask open, so the dock says it, not the header. */

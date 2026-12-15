@@ -19,8 +19,9 @@ One screen shows the whole run, in your terminal's colours.
 | `enter` / `space` | Open a task from the rail or the narrow task list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. In the chat's input only while it's empty |
-| `PgDn` / `PgUp` | Scroll the chat a full page, even with text in the input |
-| `End` | Jump to the latest message in the chat, while the input is empty. New messages follow again |
+| `PgDn` / `PgUp` | Scroll the chat or the thread a full page. In the chat, even with text in the input |
+| `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
+| `Home` / `End` | The same, for terminals that keep cmd+arrows. In the chat only while the input is empty, otherwise they move the cursor. New messages follow again at the bottom |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks and from the rail. On Orbit it goes back to the tab you came from |
@@ -28,6 +29,8 @@ One screen shows the whole run, in your terminal's colours.
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks or Orbit tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+
+**cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
 | `enter` | Send, in an input |
