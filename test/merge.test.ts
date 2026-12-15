@@ -327,16 +327,23 @@ test("a task whose reviewers want changes never merges, and opening its PR past 
   // maxRisk high: the risk rule alone would let a PR through.
   const h = engineWith(repo, { maxRisk: "high" }, f.forge, wanting);
   await approvedTask(h);
-  await until(() => h.cards.some((c) => c.id.includes("-review-") || c.id.includes("-merge-")));
-  const review = h.cards.find((c) => c.id.includes("-review-"));
-  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
-  if (review) {
-    expect(h.tasks.get("T1")?.status).toBe("needs-you");
-    await h.engine.decide(review.id, "approve");
-  }
   await until(() => h.cards.some((c) => c.id.includes("-merge-")));
   expect(h.tasks.get("T1")?.gate?.reasons).toContainEqual(expect.objectContaining({ why: "overruled" }));
-  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+});
+
+test("opening a PR past failing checks from the review card holds it as overruled, and nothing merges", async () => {
+  const repo = await remoteRepo();
+  const f = fakeForge();
+  // The worker's src.txt fails this check every round, so the task stops at a review card.
+  const h = engineWith(repo, { maxRisk: "high" }, f.forge, agents, { done: { checks: ["! test -f src.txt"], criteria: [], docs: [] } });
+  await approvedTask(h);
+  await until(() => h.cards.some((c) => c.id.includes("-review-")));
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  await h.engine.decide(h.cards.find((c) => c.id.includes("-review-"))!.id, "approve");
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you", overruled: expect.any(String) });
+  expect(h.tasks.get("T1")?.gate?.reasons).toContainEqual(expect.objectContaining({ why: "overruled" }));
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
 });
 
