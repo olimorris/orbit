@@ -418,7 +418,15 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
 
   const commands = (list: unknown) => {
     const found = (Array.isArray(list) ? list : []).map((c) => ({ name: String(c.name), desc: String(c.description ?? "") }));
-    note("commands", { count: found.length, names: found.map((c) => c.name) });
+    // log's clip cuts arrays at 50 and strings at 2000 chars, so the names go in comma-joined chunks under that.
+    const names: string[] = [];
+    let chunk = "";
+    for (const c of found) {
+      if (chunk && chunk.length + c.name.length > 1500) { names.push(chunk); chunk = ""; }
+      chunk += (chunk ? "," : "") + c.name;
+    }
+    if (chunk) names.push(chunk);
+    note("commands", { count: found.length, names });
     opts.onEvent({ kind: "commands", commands: found });
   };
   // ACP v2 lists them in the session/new reply, in later updates, or both.

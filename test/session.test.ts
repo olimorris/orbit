@@ -675,3 +675,17 @@ test("setting an option the agent doesn't offer throws, and the session's option
   await expect(session.setOption!("effort", "high")).rejects.toThrow(/no effort option/);
   expect(session.options?.find((o) => o.id === "model")?.current).toBe("fake-small");
 });
+
+test("the commands log event holds every name, past the log's 50-item cut", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  const names = Array.from({ length: 130 }, (_, i) => `skill-${i}`);
+  const { session } = await start({ task: "T-cmds" });
+  await session.prompt("offer:" + names.join(","));
+  flushLog(); stopLog();
+  const ev = (await events_of(file)).find((l) => l.task === "T-cmds" && l.event === "commands");
+  const logged = (ev as unknown as { count: number; names: string[] });
+  expect(logged.count).toBe(130);
+  expect(logged.names.join(",").split(",")).toEqual(names);
+});

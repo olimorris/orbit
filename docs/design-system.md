@@ -324,3 +324,5 @@ Quiet keeps the header, ladder, brief, one line per stage, results, messages to 
 4. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.
 5. Compare the 80x24 and 130x36 screenshots against the user's reference, when there is one, before hand-in. The reviewer looks at the screenshots too.
 6. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.
+
+**The `/` list** opens on a `/word` under or just before the input's cursor, so it can sit mid-line. Mid-line it lists only the agent's commands. It's the same overlay, so the same rules apply: it stays inside the terminal and scrolls to the highlighted row.
