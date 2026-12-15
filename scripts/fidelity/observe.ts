@@ -21,7 +21,7 @@ const clip = (l: unknown) => { const s = typeof l === "string" ? l : JSON.string
 const isTaskId = (n: string) => n.length > 1 && n[0] === "T" && !Number.isNaN(Number(n.slice(1)));
 
 /** Whether a changed file is inside an owned path: an exact file, a folder, or a glob. */
-const owns = (file: string, owned: string[]) => owned.some((p) => { const q = p.replace(/^\.\//, ""); return q === file || file.startsWith(q.replace(/\/+$/, "") + "/") || new Bun.Glob(q).match(file); });
+export const owns = (file: string, owned: string[]) => owned.some((p) => { const q = p.replace(/^\.\//, ""); return q === file || file.startsWith(q.replace(/\/+$/, "") + "/") || new Bun.Glob(q).match(file); });
 
 /** Builds the run's JSON from the driven run and the repo's state. */
 export async function observe(d: Driven & { config: any; workflow: string; profileConfig: any }, profile: Profile) {
@@ -189,9 +189,9 @@ export async function observe(d: Driven & { config: any; workflow: string; profi
   const approveWanted = (approvals.expected as any).approve as string[];
   const approvalMsgs = messages.filter((m) => (m.actions ?? ["approve", "reject"]).includes("approve"));
   if (task) {
-    approvals.match = approvalMsgs.length >= approveWanted.length && (approveWanted.length > 0 || approvalMsgs.length === 0);
-    approvals.note = `match: at least one approval message per stage set to approve (${approveWanted.length}), and none when the task has no approve stage. Messages are listed with their stage so each can be traced.`;
-    if (!approvals.match) add("approvals", `Stages set to approve: ${JSON.stringify(approveWanted)}. Approval messages seen: ${approvalMsgs.length}.`, approvalMsgs);
+    approvals.match = approvalMsgs.length === approveWanted.length;
+    approvals.note = `match: as many approval messages as stages set to approve (${approveWanted.length}). A delegate stage should send none unless the orchestrator hands it back. Messages are listed with their stage so each can be traced.`;
+    if (!approvals.match) add("approvals", `Stages set to approve: ${JSON.stringify(approveWanted)}, delegate: ${JSON.stringify((approvals.expected as any).delegate)}. Approval messages seen: ${approvalMsgs.length}.`, [...mine(["spec_held", "spec_to_user", "spec_stood_down"]), ...approvalMsgs.map((m) => ({ id: m.id, stage: m.stage, title: m.title }))]);
   }
 
   // --- anything else that went wrong in the log
