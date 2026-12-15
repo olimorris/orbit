@@ -1378,9 +1378,9 @@ export function App(props: AppProps) {
             {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
             <box flexDirection="row" height={1} flexShrink={0}>
               <Show when={replyLabel()}>
-                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || talking() ? colour.needsYou : colour.dim} />
+                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || talking() || bang() ? colour.needsYou : colour.dim} />
               </Show>
-              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() ? colour.needsYou : colour.dim} />
+              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() || bang() ? colour.needsYou : colour.dim} />
             </box>
             <textarea
               ref={(el: TextareaRenderable) => (input = el)}
