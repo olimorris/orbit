@@ -98,7 +98,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
     },
     {
       name: "approve_spec",
-      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, the spec goes to the user.",
+      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, Orbit approves the spec when your turn ends, so send a spec that isn't routine back with revise_spec.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why the spec is routine and fine to approve, in a short sentence" },

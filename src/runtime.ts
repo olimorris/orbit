@@ -40,7 +40,7 @@ const delegates = (w: Workflow) => w.spec.advance === "delegate" || Object.value
 const delegatedSpecRule = `The user talks to the spec agent about a spec still waiting, so you never see those replies. A routine spec comes to you first, as an update with the whole draft and its owned paths. Read it, then do one of three things:
   - Call \`approve_spec\` (task id and a one-line reason) when the spec is routine. It moves on as the user's approval does.
   - Call \`revise_spec\` (task id, a note and a reason) to send it back to the spec agent, when it can be made routine with a change.
-  - End your turn with neither, and say why in one line, when it isn't routine. The spec goes to the user.
+  - End your turn with neither only when you have no objection: Orbit then approves the spec for the user. A spec that isn't routine must go back with \`revise_spec\`, never be left.
   A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Orbit refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
 
 const foundIssuesRule: Record<FoundIssues, string> = {
@@ -413,9 +413,9 @@ export async function startRuntime(opts: {
       return "";
     }
   };
-  /** The news's tasks whose spec the orchestrator still holds as its turn ends. */
-  const handBack = (news: News[]) => Promise.all([
-    engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : []))).catch((e) => logError("engine", "spec_turn_ended", e)),
+  /** The news's tasks whose spec the orchestrator still holds as its turn ends. A turn that read them and ended without a call approves them. Without one (read: false), they go to the user. */
+  const handBack = (news: News[], read: boolean) => Promise.all([
+    engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : [])), read).catch((e) => logError("engine", "spec_turn_ended", e)),
     // A stopped task it was handed, and left where it was, gets its card.
     engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
   ]);
@@ -445,8 +445,8 @@ export async function startRuntime(opts: {
         if (!orchestrator) {
           leave();
           save();
-          // The news is gone with the turn, so a spec it held goes to the user.
-          void handBack(news);
+          // The news is gone with the turn and nobody read it, so a spec it held goes to the user.
+          void handBack(news, false);
           if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Orbit.`, "bad");
           setBusy(false);
           return "";
@@ -471,13 +471,14 @@ export async function startRuntime(opts: {
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
+        let ended = false;
         await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
           // A slash command may run no model, so it has no tokens to report.
-          .then(() => (metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run")), warnLimit);
+          .then(() => { ended = true; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
-        // A spec this turn was told to read, and still holds, goes to the user.
-        await handBack(news);
+        // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
+        await handBack(news, ended);
         return endTurn();
       } finally { pending--; end(); checkIdle(); }
     }));

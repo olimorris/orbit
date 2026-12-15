@@ -115,7 +115,8 @@ for (const tool of ["approve_spec", "revise_spec"]) {
   const args = tool === "revise_spec" ? { id: "T1", note: "n", reason: "r" } : { id: "T1", reason: "r" };
 
   test(`${tool} is refused when the orchestrator isn't holding the draft`, async () => {
-    const h = await held(await setup());
+    // A protected path sends the spec to the user when the turn ends.
+    const h = await held(await setup("delegate", [".github/"], [".github/**"]));
     await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
     const r = await h.call(tool, args);
     expect(h.refused(r)).toBe(true);
@@ -195,12 +196,29 @@ for (const [owned, ok] of [[[".github/"], false], [[".github/workflows/ci.yml"],
   });
 }
 
-test("a turn that ends with neither call hands the spec to the user", async () => {
+test("a turn that ends with neither call approves the spec for the user", async () => {
   const h = await held(await setup());
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
+  expect((await stateOf(h)).stage).toBe("build");
+  expect(h.answers).toContain("the orchestrator approved");
+  expect(h.thread).toContain("T1: Approved for you: the orchestrator didn't decide");
+  expect(await h.store.read("T1", "spec.md")).toContain("DRAFT 1");
+  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
+});
+
+test("a turn that never read the draft hands the spec to the user", async () => {
+  const h = await held(await setup());
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }], false);
+  expect((await stateOf(h)).status).toBe("needs-you");
+  expect((await stateOf(h)).stage).toBe("spec");
+});
+
+test("a turn that ends with neither call after the user wrote hands the spec to the user", async () => {
+  const h = await held(await setup());
+  await h.store.write("T1", "spec-user", "1");
   await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
   expect((await stateOf(h)).status).toBe("needs-you");
   expect(h.cards.some((c) => c.taskId === "T1" && c.id.includes("-spec-"))).toBe(true);
-  expect(h.refused(await h.call("approve_spec", { id: "T1", reason: "r" }))).toBe(true);
 });
 
 test("a refused call still ends with the spec going to the user", async () => {

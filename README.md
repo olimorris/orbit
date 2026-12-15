@@ -36,7 +36,7 @@ That's a factory, and you're its owner. The orchestrator is your floor manager. 
 
 Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. Add research, design or stages of your own in [`workflow.yaml`](docs/guide/configuration.md#your-own-lifecycle). Name [several lifecycles](docs/guide/configuration.md#several-lifecycles) in one repo, such as `bugfix` and `feature`. Each task runs one.
 
-On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). Otherwise, or once you write in the task's thread, the spec comes to you to approve.
+On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). If its turn ends with neither call, Orbit approves the spec for you, so it sends a spec that isn't routine back. Without `delegate`, or once you write in the task's thread, the spec comes to you to approve.
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 
@@ -67,7 +67,7 @@ One setting, `autonomy`, says how involved you are. It goes in `.orbit/config.js
 
 At every level, merging stays with code. The orchestrator never merges a held PR.
 
-**Delegated decisions.** At `hands-off`, `advance` on the spec is `delegate`. You can write `advance: delegate` at any level. A **delegated decision** is one the orchestrator makes through a tool where Orbit would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `orbit summary`. Orbit writes it from the tool call, never from the orchestrator's words. The orchestrator can't approve a spec once you've written in its thread, or when an owned path is protected by the merge policy. If its turn ends without a call, the spec comes to you.
+**Delegated decisions.** At `hands-off`, `advance` on the spec is `delegate`. You can write `advance: delegate` at any level. A **delegated decision** is one the orchestrator makes through a tool where Orbit would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `orbit summary`. Orbit writes it from the tool call, never from the orchestrator's words. The orchestrator can't approve a spec once you've written in its thread, or when an owned path is protected by the merge policy. If its turn ends without a call, Orbit approves the spec and writes `Approved for you: the orchestrator didn't decide` in the thread. The spec still comes to you when an owned path is protected or you've written in the thread.
 
 **Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `orbit reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Orbit's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
 
@@ -85,7 +85,7 @@ These come to you at once at every level: a block no move can clear (a spent tas
 Today you can get part of the way with these switches:
 
 - **Fewer stops.** [`advance: auto`](docs/guide/configuration.md#workflowyaml) on the spec sends it straight on, with nobody approving it. A [merge policy](docs/guide/merging.md#merge-policy), such as `maxRisk: low`, lets some PRs merge by themselves.
-- **Orchestrator reads the spec first.** `stages.spec.advance: delegate` has the orchestrator approve a routine spec for you, or send it back to the spec agent. A spec on a protected path, or one you've written about, still waits for you.
+- **Orchestrator reads the spec first.** `stages.spec.advance: delegate` has the orchestrator approve a routine spec for you, or send it back to the spec agent. A turn that ends with neither call approves the spec. A spec on a protected path, or one you've written about, still waits for you.
 - **More stops.** [`advance: approve`](docs/guide/configuration.md#your-own-lifecycle) on a report or build stage makes its result wait for you.
 - **Found issues.** [`orchestrator.foundIssues`](docs/guide/configuration.md#settings) takes `ask`, `roadmap` or `task`.
 
