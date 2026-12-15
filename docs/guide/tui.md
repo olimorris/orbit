@@ -29,8 +29,6 @@ One screen shows the whole run, in your terminal's colours.
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks or Orbit tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
-
-**cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
 | `enter` | Send, in an input |
@@ -40,6 +38,8 @@ One screen shows the whole run, in your terminal's colours.
 | `up` / `down` | Move through the `/` list |
 | `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
 | `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
+
+**cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
 
 ## The orbit
 
