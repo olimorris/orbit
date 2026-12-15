@@ -128,7 +128,7 @@ orbit           # open the TUI
 ```
 
 1. Plan with the orchestrator.
-2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
+2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it. In a thread, `cmd+up` and `cmd+down` jump to the top and bottom (`Home` and `End` where your terminal keeps cmd), and `PgUp` and `PgDn` scroll a page. The chat has the same keys.
 3. Walk away. Orbit builds and reviews each approved task, then opens a PR. A task that changes the TUI hands in screenshots: the thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images in a `## Screenshots` section.
 4. Answer what's under "Needs you". Press `tab` twice, or `l`, for the Orbit tab: the whole run as rings, one per stage of the lifecycle, with each task on its ring and empty rings dimmer. Queued tasks aren't drawn there: the Tasks tab and the header show them. Running tasks wear a spinner. It fills the window, and what you type there goes to the orchestrator. `h`, `j`, `k` and `l` move to the nearest task left, down, up and right on screen. `tab` and `esc` leave it.
 5. Run `orbit summary` in the morning. It also lists the decisions the orchestrator made for you, with its reasons.

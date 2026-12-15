@@ -1112,6 +1112,10 @@ export function App(props: AppProps) {
       { key: "pageup", cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
       { key: "pagedown", cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
       { key: "end", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollTo(Infinity); } },
+      { key: "home", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollTo(0); } },
+      // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
+      { key: "super+up", cmd: () => { if (!chat) return false; chat.scrollTo(0); } },
+      { key: "super+down", cmd: () => { if (!chat) return false; chat.scrollTo(Infinity); } },
     ] },
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
@@ -1135,6 +1139,12 @@ export function App(props: AppProps) {
       { key: "up", cmd: () => moveThread(-1) },
       { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: "pageup", cmd: () => threadScroll?.scrollBy(-Math.max(1, threadScroll.height)) },
+      { key: "pagedown", cmd: () => threadScroll?.scrollBy(Math.max(1, threadScroll.height)) },
+      { key: "home", cmd: () => threadScroll?.scrollTo(0) },
+      { key: "end", cmd: () => threadScroll?.scrollTo(Infinity) },
+      { key: "super+up", cmd: () => threadScroll?.scrollTo(0) },
+      { key: "super+down", cmd: () => threadScroll?.scrollTo(Infinity) },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
       { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
@@ -1195,8 +1205,8 @@ export function App(props: AppProps) {
   ];
   // Each screen's own keys, then Anywhere, then the rail's while it shows.
   const helpGroups = () => keyList(layers, {
-    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["End", "scroll to latest"]],
-    Tasks: [["a, b, c…", "answer a question"]],
+    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home", "scroll to top"], ["End", "scroll to latest"]],
+    Tasks: [["a, b, c…", "answer a question"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
     Rail: [["click", "go in, or open a task"]],
   }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere", ...(showPanel() ? ["Rail" as const] : [])]);
   const keymap = createDefaultOpenTuiKeymap(renderer);

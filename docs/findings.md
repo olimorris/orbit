@@ -394,3 +394,10 @@ Not seen live:
 - **Why the skill seemed missing.** The `/` list opened only when `/` was the first character, so a skill typed mid-line (`please use /wor`) showed nothing. It now opens on a `/word` anywhere and offers the agent's commands.
 - **The log cut the names.** `clip` in `src/log.ts` keeps 50 items per array and 2000 chars per string. The `commands` event now logs `names` as comma-joined chunks of at most 1500 chars, so every name is there. Join the chunks with `,` to read them.
 - **Not run:** other agents (Codex, Gemini, and the rest). Only Claude was run live.
+
+## cmd+up and cmd+down as `super` (15 Dec 2026, T107)
+
+- **OpenTUI already asks for it.** `createCliRenderer` builds the kitty keyboard flags from `useKittyKeyboard ?? {}`, so with no option it still sends disambiguate + alternate keys. A terminal that speaks the protocol reports cmd as the `super` modifier (`key.super`, binding string `super+up`). `src/tui/run.tsx` needs no change, and no existing key changes. In `testRender`, pass `kittyKeyboard: true` or `mockInput` sends no `super`.
+- **Checked live:** only that Ghostty is installed here. Its default keybind list (`ghostty +list-keybinds --default`) binds `super+home` and `super+end` (scroll to top and bottom) and nothing on `super+up` or `super+down`, so those reach the app. Rex was not driven by hand: not checked.
+- **Only read about (not run):** Terminal.app has no kitty protocol and keeps cmd+arrows for its own scrollback, so Orbit never sees them. iTerm2 (3.5+) and kitty support the protocol, but their own key mappings (iTerm profiles, kitty's macOS `cmd+up`/`cmd+down` scroll defaults) win over the app unless you remove them. WezTerm ships with the protocol off (`enable_kitty_keyboard = true` turns it on). Treat all of these as unverified.
+- **So the fallback keys matter.** `Home`, `End`, `PgUp` and `PgDn` work in every terminal, and the `? keys` list shows both.
