@@ -1002,8 +1002,8 @@ export function App(props: AppProps) {
   const inRail = railFocused;
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
-  /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left. */
-  const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped");
+  /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
+  const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
   const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
   /** l: the orbit opens on the task you have open, or the one the rail has selected. */
   const openOrbit = () => {
@@ -1014,16 +1014,10 @@ export function App(props: AppProps) {
   const orbitThen = (f: () => void) => { const id = orbitSelected(); if (!id) return; openTask(id); f(); };
   // Where the orbit last drew each task. h/j/k/l move by it.
   let orbitSpots: OrbitSpot[] = [];
-  /** h, j, k, l: the nearest task in that direction on screen. Inside the Queued list, j and k step through the queue. Nothing there, nothing moves. */
+  /** h, j, k, l: the nearest task in that direction on screen. Nothing there, nothing moves. */
   const moveOrbit = (dir: "left" | "right" | "up" | "down") => {
     const from = orbitSpots.find((p) => p.id === orbitSelected());
     if (!from) { const first = orbitSpots[0]; if (first) m.selectTask(first.id); return; }
-    if (from.queued && (dir === "up" || dir === "down")) {
-      const queue = groups().queued;
-      const next = queue[queue.findIndex((t) => t.id === from.id) + (dir === "down" ? 1 : -1)];
-      if (next) m.selectTask(next.id);
-      return;
-    }
     const to = nearestSpot(orbitSpots, from, dir);
     if (to) m.selectTask(to.id);
   };
@@ -1306,7 +1300,7 @@ export function App(props: AppProps) {
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "orbit"}>
-            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
+            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} spin={spinnerFrames[spin()]} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
           </Show>
           {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
