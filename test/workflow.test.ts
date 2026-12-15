@@ -595,3 +595,27 @@ test("a workflow that writes only the old owned key loads with owned.alsoEditabl
   const old = await setup({ workflow: "owned:\n  auto" + "Widen: [test/**]\n" });
   expect((await loadWorkflow(old.repo, old.home)).owned.alsoEditable).toEqual([]);
 });
+
+test("a budget that isn't a number of 0 or more stops launch, naming the file and key", async () => {
+  const bad: [string, object, string][] = [
+    ["team", { budget: { task: "2M" } }, `.orbit/config.json: budget.task is "2M". It must be a number of 0 or more.`],
+    ["team", { budget: { task: -1 } }, `.orbit/config.json: budget.task is -1. It must be a number of 0 or more.`],
+    ["team", { budget: { run: -1 } }, `.orbit/config.json: budget.run is -1. It must be a number of 0 or more.`],
+    ["mine", { budget: { task: "2M" } }, `~/.config/orbit/config.json: budget.task is "2M". It must be a number of 0 or more.`],
+    ["mine", { budget: { run: -1 } }, `~/.config/orbit/config.json: budget.run is -1. It must be a number of 0 or more.`],
+    ["team", { budget: 5 }, `.orbit/config.json: budget is 5. It must be an object with task and run, each a number of 0 or more.`],
+  ];
+  for (const [who, cfg, message] of bad) {
+    const { repo, home } = await setup({ [who === "team" ? "team" : "mine"]: cfg });
+    expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([message]);
+  }
+  for (const budget of [{ task: 2000000 }, { task: 0, run: 5 }, undefined]) {
+    const { repo, home } = await setup({ team: budget ? { budget } : {} });
+    expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
+  }
+});
+
+test("a personal budget layers over the team's", async () => {
+  const { repo, home } = await setup({ team: { budget: { task: 1, run: 2 } }, mine: { budget: { task: 3 } } });
+  expect((await loadSettings(repo, home)).budget).toEqual({ task: 3, run: 2 });
+});

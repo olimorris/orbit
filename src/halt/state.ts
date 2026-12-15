@@ -9,7 +9,9 @@ export const haltFile = (repo: string) => join(repo, ".orbit/state/halt.json");
 
 export function loadHalt(repo: string): Halt | undefined {
   try {
-    return JSON.parse(readFileSync(haltFile(repo), "utf8")) as Halt;
+    const h = JSON.parse(readFileSync(haltFile(repo), "utf8"));
+    // null, 0 or false in the file still means halted.
+    return h && typeof h === "object" && typeof h.at === "string" ? (h as Halt) : { at: "an unknown time" };
   } catch {
     // A halt file Orbit can't read still means the user asked it to stop.
     return existsSync(haltFile(repo)) ? { at: "an unknown time" } : undefined;

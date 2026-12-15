@@ -580,6 +580,16 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     try { c = read(); } catch {}
     if (c.autonomy !== undefined && c.autonomy !== null && !isAutonomy(c.autonomy))
       found.lifecycle.push({ file: shown, message: `${shown}: autonomy is ${JSON.stringify(c.autonomy)}. It must be ${autonomyLevels.join(", ").replace(/, (?=[^,]*$)/, " or ")}.` });
+    const b = c.budget;
+    if (b !== undefined && b !== null) {
+      if (typeof b !== "object" || Array.isArray(b))
+        found.lifecycle.push({ file: shown, message: `${shown}: budget is ${JSON.stringify(b)}. It must be an object with task and run, each a number of 0 or more.` });
+      else for (const k of ["task", "run"] as const) {
+        const v = b[k];
+        if (v !== undefined && v !== null && !(typeof v === "number" && Number.isFinite(v) && v >= 0))
+          found.lifecycle.push({ file: shown, message: `${shown}: budget.${k} is ${JSON.stringify(v)}. It must be a number of 0 or more.` });
+      }
+    }
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
     const own = c.orchestrator?.agentMcpServers;

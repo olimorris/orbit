@@ -33,6 +33,15 @@ test("a halt file that can't be read still halts", async () => {
   expect(haltRefusal(dir)).toContain("an unknown time");
 });
 
+test("a halt file holding null, 0 or false still halts", async () => {
+  const dir = await repo();
+  for (const body of ["null", "0", "false"]) {
+    await Bun.write(haltFile(dir), body);
+    expect(loadHalt(dir)).toEqual({ at: "an unknown time" });
+    expect(haltRefusal(dir)).toContain("an unknown time");
+  }
+});
+
 test("orbit halt and orbit halt --lift print what happened", async () => {
   const dir = await repo();
   expect(haltCommand(dir, []).join("\n")).toContain("Halted Orbit");
