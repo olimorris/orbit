@@ -223,3 +223,15 @@ test("the proof hold is told in words, with what to try", () => {
   expect(tryText({ why: "proof", state: "stale" })).toContain("retry the task");
   expect(held([failed])).toContain("- its red-green proof failed: a.test.ts: it fails on the branch");
 });
+
+test("a failing check that isn't required still holds the PR, naming it", () => {
+  const g = mergeGate(ok({ required: ["ci"], checks: [{ name: "ci", state: "pass" }, { name: "lint", state: "fail" }] }));
+  expect(g).toEqual({ verdict: "hold", reasons: [{ why: "failed-checks", checks: ["lint"] }] });
+});
+
+test("maxLines and maxFiles are inclusive: at the limit passes, one over holds", () => {
+  const m = { maxLines: 10, maxFiles: 2 };
+  expect(mergeGate(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 4 }] }, m))).toEqual({ verdict: "allow" });
+  expect(why(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 5 }] }, m))).toEqual(["max-lines"]);
+  expect(why(ok({ changes: [{ file: "a", lines: 1 }, { file: "b", lines: 1 }, { file: "c", lines: 1 }] }, m))).toEqual(["max-files"]);
+});
