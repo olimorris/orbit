@@ -4087,3 +4087,71 @@ test("one task working in its spec stage counts 1 in the header only", async () 
   expect(f.split("\n")[0]).toContain("1 running");
   expect(ruleOf(f)).not.toContain("running");
 });
+
+test("a mid-line /word lists only agent commands, and tab completes just that word", async () => {
+  const agent = [{ name: "worthwhile-tests", desc: "tests" }, { name: "reload-skill", desc: "x" }];
+  expect(slashMatches("please use /wor", agent).map((c) => c.name)).toEqual(["worthwhile-tests"]);
+  expect(slashMatches("fix this /reload", agent).map((c) => c.name)).toEqual(["reload-skill"]);
+  expect(slashMatches("fix this /reload", []).length).toBe(0);
+  expect(slashMatches("a /wor b", agent, 1)).toEqual([]);
+  expect(slashMatches("a /wor b", agent, 6).map((c) => c.name)).toEqual(["worthwhile-tests"]);
+
+  const model = createModel();
+  model.setCommands(agent);
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 24 });
+  await t.renderOnce();
+  await t.mockInput.typeText("please use /wor");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("/worthwhile-tests");
+  expect(f).not.toContain("/reload ");
+  t.mockInput.pressTab();
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("please use /worthwhile-tests");
+  await t.mockInput.typeText(" now");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual(["please use /worthwhile-tests now"]);
+
+  await t.mockInput.typeText("fix this /reload");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent[1]).toBe("fix this /reload-skill");
+  expect(commands).toEqual([]);
+  await t.mockInput.typeText("and /restart");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent[2]).toBe("and /restart");
+  expect(commands).toEqual([]);
+});
+
+test("a ! shell line's /word isn't completed, and a long paste before a mid-line /word doesn't shift the completion", async () => {
+  const agent = [{ name: "readme", desc: "r" }, { name: "worthwhile-tests", desc: "tests" }];
+  expect(slashMatches("!ls /", agent)).toEqual([]);
+  const model = createModel();
+  model.setCommands(agent);
+  const sent: string[] = [];
+  const ran: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onShell={async (c) => { ran.push(c); return { code: 0, output: "" }; }} />, { width: 100, height: 24 });
+  await t.renderOnce();
+  await t.mockInput.typeText("!ls /");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("/readme");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(ran).toEqual(["ls /"]);
+  expect(sent).toEqual([]);
+
+  const long = Array.from({ length: 12 }, (_, i) => `pasted /wor${i}`).join("\n");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  await t.mockInput.typeText(" use /wor");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual([`${long} use /worthwhile-tests`]);
+});

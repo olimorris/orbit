@@ -85,12 +85,29 @@ type SlashMatch = SlashCommand & { agent?: boolean };
  * The commands a line starting with / could mean, Orbit's first, then the agent's. While the line is one word, any
  * that start with it. With more words, only the agent command it names exactly. Anything else is a message.
  */
-export function slashMatches(text: string, commands: SlashCommand[] = []): SlashMatch[] {
+export function slashMatches(text: string, commands: SlashCommand[] = [], cursor = text.length): SlashMatch[] {
+  const mid = text.trimStart().startsWith("!") ? undefined : slashWord(text, cursor);
+  if (mid) return commands.filter((c) => c.name.startsWith(mid.word)).map((c) => ({ ...c, agent: true }));
   if (!text.startsWith("/")) return [];
   const agent = commands.map((c) => ({ ...c, agent: true }));
   if (/\s/.test(text.trim())) { const named = agentCommand(text, agent); return named ? [named] : []; }
   const word = text.trim().slice(1);
   return [...SLASH_COMMANDS, ...agent].filter((c) => c.name.startsWith(word));
+}
+
+/**
+ * The /word under or just before the cursor, when it isn't the line's first word: where it sits and what follows the /.
+ * Orbit's commands only run as a whole line, so a word like this only completes the agent's.
+ */
+export function slashWord(text: string, cursor = text.length): { start: number; end: number; word: string } | undefined {
+  if (text.trimStart().startsWith("!")) return undefined;
+  const at = Math.min(Math.max(0, cursor), text.length);
+  let start = at;
+  while (start > 0 && !/\s/.test(text[start - 1]!)) start--;
+  let end = at;
+  while (end < text.length && !/\s/.test(text[end]!)) end++;
+  if (start === 0 || text[start] !== "/") return undefined;
+  return { start, end, word: text.slice(start + 1, end) };
 }
 
 /** The match highlighted until you move: the one typed in full, or the first. */
@@ -646,7 +663,8 @@ export function App(props: AppProps) {
   const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Map<number, Image>; longPastes: string[] } }>();
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
-  const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands)));
+  const [cursor, setCursor] = createSignal(0);
+  const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands, cursor())));
   /** How far up / down have moved the highlight. Any edit puts it back. */
   const [moved, setMoved] = createSignal(0);
   /** The highlighted row of the / list, which tab completes and Enter runs. It wraps at both ends. */
@@ -709,7 +727,13 @@ export function App(props: AppProps) {
     void pasteInto(text);
   };
   const send = () => {
-    const typed = input?.plainText.trim() ?? "";
+    // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
+    // is right. The line then goes as a message. A ! shell line is left alone.
+    let raw = input?.plainText ?? "";
+    const mid = talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
+    const pick = mid ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
+    if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
+    const typed = raw.trim();
     if (!typed) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
     if (talking() && typed !== "!") prompts.add(typed);
@@ -719,7 +743,7 @@ export function App(props: AppProps) {
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
     const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
-    const matches = talking() && mcpArgs === undefined && !restartCancel ? slashMatches(text, s.commands) : [];
+    const matches = talking() && mcpArgs === undefined && !restartCancel && !mid ? slashMatches(text, s.commands) : [];
     const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
@@ -776,6 +800,7 @@ export function App(props: AppProps) {
   const measureInput = () => {
     setBang(talking() && !!input?.plainText.startsWith("!"));
     setLine(talking() ? (input?.plainText ?? "") : "");
+    setCursor(input?.cursorOffset ?? 0);
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
@@ -1060,7 +1085,12 @@ export function App(props: AppProps) {
       { key: "tab", cmd: () => {
         const top = talking() && m.typing() ? slash()[highlighted()] : undefined;
         // With arguments typed, the name is already complete, and completing would drop them.
-        if (top) { if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); } return; }
+        if (top) {
+          const mid = slashWord(line(), cursor());
+          if (mid) { input?.setText(line().slice(0, mid.start) + "/" + top.name + line().slice(mid.end)); if (input) input.cursorOffset = mid.start + 1 + top.name.length; measureInput(); }
+          else if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); }
+          return;
+        }
         m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
       }, desc: "switch screen", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
@@ -1370,6 +1400,7 @@ export function App(props: AppProps) {
                 : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
               onPaste={onPaste}
               onContentChange={onEdit}
+              onCursorChange={() => setCursor(input?.cursorOffset ?? 0)}
               onSizeChange={measureInput}
               onSubmit={send}
             />
