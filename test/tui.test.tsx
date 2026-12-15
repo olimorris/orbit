@@ -4128,3 +4128,30 @@ test("a mid-line /word lists only agent commands, and tab completes just that wo
   expect(sent[2]).toBe("and /restart");
   expect(commands).toEqual([]);
 });
+
+test("a ! shell line's /word isn't completed, and a long paste before a mid-line /word doesn't shift the completion", async () => {
+  const agent = [{ name: "readme", desc: "r" }, { name: "worthwhile-tests", desc: "tests" }];
+  expect(slashMatches("!ls /", agent)).toEqual([]);
+  const model = createModel();
+  model.setCommands(agent);
+  const sent: string[] = [];
+  const ran: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onShell={async (c) => { ran.push(c); return { code: 0, output: "" }; }} />, { width: 100, height: 24 });
+  await t.renderOnce();
+  await t.mockInput.typeText("!ls /");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("/readme");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(ran).toEqual(["ls /"]);
+  expect(sent).toEqual([]);
+
+  const long = Array.from({ length: 12 }, (_, i) => `pasted /wor${i}`).join("\n");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  await t.mockInput.typeText(" use /wor");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual([`${long} use /worthwhile-tests`]);
+});

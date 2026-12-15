@@ -86,7 +86,7 @@ type SlashMatch = SlashCommand & { agent?: boolean };
  * that start with it. With more words, only the agent command it names exactly. Anything else is a message.
  */
 export function slashMatches(text: string, commands: SlashCommand[] = [], cursor = text.length): SlashMatch[] {
-  const mid = slashWord(text, cursor);
+  const mid = text.trimStart().startsWith("!") ? undefined : slashWord(text, cursor);
   if (mid) return commands.filter((c) => c.name.startsWith(mid.word)).map((c) => ({ ...c, agent: true }));
   if (!text.startsWith("/")) return [];
   const agent = commands.map((c) => ({ ...c, agent: true }));
@@ -100,6 +100,7 @@ export function slashMatches(text: string, commands: SlashCommand[] = [], cursor
  * Orbit's commands only run as a whole line, so a word like this only completes the agent's.
  */
 export function slashWord(text: string, cursor = text.length): { start: number; end: number; word: string } | undefined {
+  if (text.trimStart().startsWith("!")) return undefined;
   const at = Math.min(Math.max(0, cursor), text.length);
   let start = at;
   while (start > 0 && !/\s/.test(text[start - 1]!)) start--;
@@ -726,22 +727,22 @@ export function App(props: AppProps) {
     void pasteInto(text);
   };
   const send = () => {
-    const typed = input?.plainText.trim() ?? "";
+    // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
+    // is right. The line then goes as a message. A ! shell line is left alone.
+    let raw = input?.plainText ?? "";
+    const mid = talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
+    const pick = mid ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
+    if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
+    const typed = raw.trim();
     if (!typed) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
     if (talking() && typed !== "!") prompts.add(typed);
     const { text: shown, images } = imagesIn(typed);
-    let text = pastesIn(shown);
+    const text = pastesIn(shown);
     // /mcp is the one command of Orbit's that takes arguments. Its line is never a message.
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
     const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
-    // A /word mid-line completes to the highlighted agent command, and the line goes as a message.
-    const mid = talking() && mcpArgs === undefined && !restartCancel ? slashWord(text, input?.cursorOffset) : undefined;
-    if (mid) {
-      const pick = slashMatches(text, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0];
-      if (pick) text = text.slice(0, mid.start) + "/" + pick.name + text.slice(mid.end);
-    }
     const matches = talking() && mcpArgs === undefined && !restartCancel && !mid ? slashMatches(text, s.commands) : [];
     const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
