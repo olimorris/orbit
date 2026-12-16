@@ -153,7 +153,7 @@ test("a turn that ended while Orbit was down is closed, then the next message go
   sup.event({ kind: "text", text: "On it." });
   sup.end();
   await r.idle();
-  expect(chat(r)).toEqual(["All done.On it."]);
+  expect(chat(r)).toEqual(["All done.\n\nOn it."]);
 });
 
 test("queued messages and news survive a reload and go in order after the rejoined turn", async () => {
