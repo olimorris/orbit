@@ -408,3 +408,53 @@ Not seen live:
 - **What it streams back.** No `agent_message_chunk` text and no tool calls: only `compaction_update` session updates (they land in the log as `update`) and the usage updates. Orbit still holds back any text or tool of a compact turn from the chat.
 - **The probe sees `compact` too.** `probeAgent` reads `availableCommands` from the `session/new` reply, and waits up to 2 seconds for an `available_commands_update` if it's empty. `orbit doctor --all` showed the Compact line passing for Claude.
 - **Not run:** Codex and the other agents. Only Claude was run live.
+
+## Cost per task (16 Dec 2026, T118)
+
+"Before" baseline for the cost work (T114-T117). One small edit, run twice with plain headless Claude Code and twice with Orbit. Repeat it step for step for the "after" run.
+
+**Results**
+
+| Run | Role | Model | Input | Output | Cache write | Cache read | $ | Wall | Correct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a1 plain | all | sonnet | 16 | 2,761 | 50,802 | 396,230 | 0.27 (JSON: 0.2706) | 28s | yes |
+| a2 plain | all | sonnet | 18 | 2,600 | 46,007 | 436,273 | 0.25 (JSON: 0.2538) | 23s | yes |
+| b1 Orbit | orchestrator | opus | 10 | 1,257 | 33,475 | 214,058 | 0.34 | | |
+| | spec | opus (assumed) | 8 | 1,467 | 24,384 | 126,818 | 0.25 | | |
+| | build | sonnet | 8 | 1,168 | 24,293 | 130,577 | 0.12 | | |
+| | review | opus | 6 | 600 | 23,642 | 91,219 | 0.22 | | |
+| | **total** | | 32 | 4,492 | 105,794 | 562,672 | **0.93** | 59s | yes |
+| b2 Orbit | orchestrator | opus | 6 | 768 | 28,430 | 118,820 | 0.27 | | |
+| | spec | opus (assumed) | 8 | 1,397 | 24,198 | 126,790 | 0.25 | | |
+| | build | sonnet | 8 | 1,156 | 24,818 | 131,282 | 0.12 | | |
+| | review | opus | 6 | 807 | 25,135 | 92,622 | 0.24 | | |
+| | **total** | | 28 | 4,128 | 102,581 | 469,514 | **0.87** | 63s | yes |
+
+Orbit cost about 3.4x plain Claude Code, mostly cache writes and reads from four sessions that each start from a large prompt. Every Orbit run had one review (approve, no findings) and no fix rounds.
+
+**Task** (exact wording, used in all four runs):
+
+`In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
+
+**Method**
+
+- Source: CodeCompanion.nvim at `6965838c`. Orbit: `1459f91` (`git archive 1459f91`, then `bun install`), not a worktree. Never touch the user's checkout. Clone it (read only) to a bare repo `<dir>.origin.git`, `git checkout -B main 6965838c`, then clone that to `<dir>`. Four copies, so no remote points outside `$TMPDIR`. `git push` is blocked for workers, so the origin is made by cloning, not pushing. Keep paths short (unix sockets).
+- Correct = `nvim --headless --noplugin -u NONE -l <chk>/rel.lua`, run in the repo root (or Orbit's worktree). The script puts the cwd on the runtimepath, fakes `os.time`, and checks `make_relative` for 30s, 2m, 2h, 3d, 6d (unchanged) and 7d, 20d, 70d (`1w`, `2w`, `10w`). It fails on the untouched repo (7d, 20d, 70d). It needs no `deps/`, so the suite's `MiniTest` run was not used: the checkout's `deps/` is git-ignored and can't be copied from it. Written before the first run and kept outside the copies.
+- (a) plain, from the copy's root: `claude -p "<task>" --output-format json --model sonnet --permission-mode acceptEdits`. No Bash approval was possible, so it could not run tests or `git checkout`. It ran with the user's normal Claude Code setup (settings, skills, a Haiku helper call of 1,246 in / 22 out, about $0.0001, in the JSON `modelUsage`). Tokens and `total_cost_usd` come from the JSON `usage`.
+- (b) Orbit: `orbit serve` from the 1459f91 copy (`$ob/bin/orbit serve`, cwd the CodeCompanion copy), then `orbit say "<task>"` and `orbit wait`. The run ends at `Couldn't open a PR ... gh pr create failed`. No `decide` or `reply` was needed: Orbit never asked. Wall clock is from starting `serve` to the blocked message in `.orbit/state/log.jsonl`.
+- Orbit config in each copy (`.orbit/` listed in `.git/info/exclude`, not committed): this repo's `.orbit/config.json` as is (orchestrator opus, workers max 2, budget task 1e9) and `.orbit/workflow.yaml` with three edits. `done.checks` is the one `nvim ... rel.lua` command with its absolute path. `done.criteria` is removed. `owned.autoWiden` is `[tests/**, README.md]` (was `test/**`). Kept: spec `advance: auto`, build sonnet, one opus reviewer, `maxReviews: 3`, merge policy, `shared: docs/GLOSSARY.md`.
+- Global `~/.config/orbit/config.json` applied: `orchestrator.agentMcpServers: true` and one MCP server (`bear`, `bearcli mcp-server`). The user's `~/.claude/settings.json` sets `model: opus`.
+- Tokens: Orbit's `.orbit/state/orchestrator.json` (orchestrator) and `tasks/T1/task.json` `tokens` (spec, build, review). Dollars from the per-run tokens and the prices below.
+
+**Prices** (claude-api skill, per million tokens): Opus 5.5 `$4` in, `$20` out, `$0.20` cache read. Sonnet 5.5 `$2` in, `$10` out, `$0.10` cache read. Cache write is 2x input (`$8` Opus, `$4` Sonnet), the 1-hour rate. I used it because it reproduces Claude Code's own `total_cost_usd` (0.2705 against 0.2706 for a1, whose cache writes were all 1-hour). Orbit's cache TTL is not logged. At the 5-minute rate (1.25x) the totals would be a1 0.19, a2 0.18, b1 0.65, b2 0.60.
+
+**Not measured, or different between (a) and (b)**
+
+- Plain runs open no PR, run no checks and no review. Orbit ran a check, a review, a rebase, a commit and a push to the local origin.
+- Orbit's agents ran with the user's global setup too: the logs show 120+ slash commands loaded for the orchestrator and spec sessions, so they are not as lean as Orbit intends.
+- The spec agent's model is not logged. I priced it as Opus, the user's Claude Code default.
+- Orchestrator tokens depend on when they are read. b1 was read when `wait` returned, with the orchestrator still handling the "blocked" update. After that turn it was 16 in / 1,707 out / 34,213 write / 315,116 read (about $0.37, so b1 about $0.96). b2 was read the same way, then `serve` was stopped mid-turn. Treat the orchestrator row as +/- $0.05.
+- Wall clock is about 25s for plain and about 60s for Orbit. With two runs each, the spread is not known. Models are not deterministic: the Orbit diffs differed in tests added (b1 two tests, b2 one test), a1/a2 added tests too.
+- Not run: the suite's `MiniTest` tests, `stylua`, a real GitHub PR.
+- Correctness: all four runs pass the check. All four change `make_relative` the same way (an `elseif diff < 604800` days branch, then weeks) and add tests to `tests/utils/test_utils.lua`. b1 also updated the `@return` doc comment.
+- Orbit's `create_task` added a `docs/ROADMAP.md` in each CodeCompanion copy, untracked.
