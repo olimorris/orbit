@@ -2,6 +2,10 @@
 
 The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move. Each stage is a section under its own heading, and each review leads with its verdict. Lines that are new since you last looked carry a yellow bar in the margin.
 
+A thread's header is the task's title, then its ladder of stages. A task that isn't working adds a line saying where it stands (`✓ Done · merged as PR #109`, `◌ Queued after T3`). A working task has none: the ladder shows its stage.
+
+Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
+
 ## Waiting messages
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.

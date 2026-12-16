@@ -378,17 +378,16 @@ export function ladder(task: Task, agent: string | undefined, width: number, lif
   return [{ text, fg: colour.dim }];
 }
 
-/** What a working task is doing, by its stage. */
-const doing: Record<Kind, string> = { plan: "Planning", spec: "Writing the spec", report: "Writing a report", build: "Building", review: "Reviewing", merge: "Merging" };
 const standing: Record<Exclude<Task["status"], "working">, string> = { queued: "Queued", "needs-you": "Needs you", blocked: "Blocked", done: "Done", dropped: "Dropped" };
 
-/** The header's second line: the message waiting on you, or else where the task stands. */
-export function neededLine(task: Task, message: Message | undefined, width: number): { text: string; colour: string } {
+/** The header's third line: the message waiting on you, or else where the task stands. A working task has none: the ladder names its stage. */
+export function neededLine(task: Task, message: Message | undefined, width: number): { text: string; colour: string } | undefined {
   if (message && !message.answer) {
     return { text: clip(`${mark["needs-you"]} Needs you - ${askText(task, message)}`, width), colour: colour.needsYou };
   }
   if (task.halted && task.status === "blocked") return { text: clip(`${mark.queued} Stopped by the halt. It carries on when the halt is lifted.`, width), colour: colour.dim };
-  const state = task.status === "working" ? doing[kindOf(task, task.stage)] : standing[task.status];
+  if (task.status === "working") return undefined;
+  const state = standing[task.status];
   return { text: clip(`${mark[task.status]} ${state}${outcomeOf(task)}`, width), colour: markColour(task) };
 }
 
@@ -425,7 +424,7 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
         <For each={runs()}>{(r) => <span style={{ fg: r.fg }}>{r.text}</span>}</For>
       </text>
       {/* An open ask is in the dock, so the header doesn't say it again. */}
-      <Show when={!(props.message && !props.message.answer)}><text fg={needed().colour} wrapMode="none" flexShrink={0}>{needed().text}</text></Show>
+      <Show when={!(props.message && !props.message.answer) && needed()}>{(n) => <text fg={n().colour} wrapMode="none" flexShrink={0}>{n().text}</text>}</Show>
     </>
   );
 }
@@ -472,6 +471,53 @@ export function ReviewView(props: { items: ThreadItem[]; width: number }) {
         }}
       </Index>
     </scrollbox>
+  );
+}
+
+/** The latest spec version in full, whatever the quiet view folds. */
+export function latestSpec(items: ThreadItem[]): SpecItem | undefined {
+  const it = items.findLast((x): x is SpecItem => x.kind === "spec");
+  return it && { ...it, latest: true, label: specLabel(it.version, it.diff) };
+}
+
+/**
+ * The latest spec in place of the thread, drawn as the full thread draws it. Like the thread, the row above names it
+ * and the lines shown (`Spec v1 · lines 1–19 of 85`), and `↓ N more lines` sits under it. Neither shows when it all fits.
+ */
+export function SpecView(props: { model: Model; taskId: string; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  const spec = () => latestSpecOf(props.model, props.taskId);
+  let box: ScrollBoxRenderable | undefined;
+  const [view, setView] = createSignal<ScrollView | undefined>();
+  const read = () => {
+    const sp = spec();
+    if (!box || box.isDestroyed || !sp) return setView(undefined);
+    const top = Math.round(box.scrollTop), total = Math.round(box.scrollHeight);
+    const height = box.viewport.height + (view() ? 1 : 0);
+    const more = Math.max(0, total - top - height);
+    const next = more ? { section: `Spec v${sp.version}`, from: top + 1, to: Math.min(total, top + height), total, more } : undefined;
+    if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
+  };
+  const timer = setInterval(read, 100);
+  onCleanup(() => clearInterval(timer));
+  return (
+    <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
+      <box height={1} flexShrink={0}>
+        <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none">{clip(stickyLine(v(), props.width), props.width)}</text>}</Show>
+      </box>
+      <scrollbox
+        ref={(el: ScrollBoxRenderable) => {
+          box = el;
+          props.ref?.(el);
+          el.verticalScrollBar.on("change", read);
+          el.viewport.on("resize", read);
+          el.content.on("resize", read);
+        }}
+        flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}
+      >
+        <Show when={spec()}>{(sp) => <SpecBlock item={sp()} width={props.width} />}</Show>
+      </scrollbox>
+      <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
+    </box>
   );
 }
 
@@ -776,6 +822,13 @@ export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
   const s = model.state;
   const task = s.tasks.find((t) => t.id === taskId);
   return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, task?.tokens, s.quiet, task);
+}
+
+/** A task's latest spec, found in the full thread: quiet's filters (an open ask keeps only the last round) can't hide it. */
+export function latestSpecOf(model: Model, taskId: string): SpecItem | undefined {
+  const s = model.state;
+  const task = s.tasks.find((t) => t.id === taskId);
+  return latestSpec(threadItems(s.threads[taskId] ?? [], s.messages, [], s.since[taskId], false, task?.tokens, false, task));
 }
 
 type Voice = "you" | "orchestrator" | "worker";

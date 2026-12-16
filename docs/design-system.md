@@ -127,11 +127,11 @@ The rail's stand-in under 126 columns: one line under the header, on Chat and Ta
 
 ### Thread header
 
-Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes.
+Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes. A working task has two as well: the ladder names its stage, so there's no stage word row (`▸ Building`) and no blank row in its place.
 
 - Line 1: ID and title, both bold in the foreground, with no band: the active tab sits on the band right above it. Then then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
 - Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
-- Line 3 says where the task stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`. A working task's step is the live line's. The history is the thread's sections, so there's no status line.
+- Line 3 says where a task that isn't working stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`, or the halt line. A working task has no line 3: its step is the live line's. The history is the thread's sections, so there's no status line.
 - In a repo with `lifecycles:`, line 2 starts with the task's **lifecycle name**, dim, two spaces before the first glyph: `bugfix  ✓ spec ── ▸ build ── · merge`. It stays for the task's whole life. A repo without `lifecycles:` shows none.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
 - Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─·`), cut the lifecycle name with `…` and drop it once fewer than 3 columns are left for it, cut the current stage's name with `…`. Every glyph stays until the line is too narrow to hold them.
@@ -248,6 +248,10 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk · 3 notes`), a blank line, the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
 
+### Spec view
+
+`v` shows the task's latest spec version in place of the thread, drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `Spec v1 · lines 1–19 of 85`, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
+
 ### Live line
 
 A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`, and in the full view `· editing <file>`. The time ticks each second. The file is the newest edit or write tool call, cut in the middle, and dropped when there's no room. Until the quiet view exists, a thread is always full, so the file always shows.
@@ -312,9 +316,9 @@ Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opene
 
 ## Quiet view
 
-A thread shows **quiet** or **full**. Quiet is the default for everyone. `v` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/orbit/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
+A thread shows **quiet** or **full**. Quiet is the default for everyone. `f` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/orbit/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. Full shows everything, with tool calls folded (`ctrl+t` lists them). `v` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. `v` reads it in full (see Spec view). Full shows everything, with tool calls folded (`ctrl+t` lists them). `f` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

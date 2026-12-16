@@ -26,7 +26,7 @@ import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
-import { AnswerKeys, Breakdown, Dock, ReviewView, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that it's none and the strip stands in. */
@@ -789,6 +789,9 @@ export function App(props: AppProps) {
   // The wrapped count is known only after layout, so measure again once the frame has drawn.
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let threadScroll: ScrollBoxRenderable | undefined;
+  let specScroll: ScrollBoxRenderable | undefined;
+  /** The scrollbox the keys move: the spec when it's open, else the thread. */
+  const scroller = () => (s.specOpen ? specScroll : threadScroll);
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
@@ -1001,6 +1004,7 @@ export function App(props: AppProps) {
   };
   const inRail = railFocused;
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
+  const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
@@ -1043,7 +1047,7 @@ export function App(props: AppProps) {
   /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
   const toggleLead = () => {
     const t = openedTask(), msg = m.current();
-    if (!t || !msg || s.breakdown || s.reviewing || picking()) return false;
+    if (!t || !msg || s.breakdown || s.reviewing || s.specOpen || picking()) return false;
     const d = dockOf(t, msg, s.threads[t.id], lifecycle());
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
@@ -1137,16 +1141,17 @@ export function App(props: AppProps) {
       { key: "k", cmd: () => moveThread(-1), desc: "move between tasks", group: "Tasks" },
       { key: "down", cmd: () => moveThread(1) },
       { key: "up", cmd: () => moveThread(-1) },
-      { key: "ctrl+d", cmd: () => threadScroll?.scrollBy(Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: "ctrl+u", cmd: () => threadScroll?.scrollBy(-Math.max(1, Math.floor(threadScroll.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: "pageup", cmd: () => threadScroll?.scrollBy(-Math.max(1, threadScroll.height)) },
-      { key: "pagedown", cmd: () => threadScroll?.scrollBy(Math.max(1, threadScroll.height)) },
-      { key: "home", cmd: () => threadScroll?.scrollTo(0) },
-      { key: "end", cmd: () => threadScroll?.scrollTo(Infinity) },
-      { key: "super+up", cmd: () => threadScroll?.scrollTo(0) },
-      { key: "super+down", cmd: () => threadScroll?.scrollTo(Infinity) },
+      { key: "ctrl+d", cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: "ctrl+u", cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: "pageup", cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
+      { key: "pagedown", cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
+      { key: "home", cmd: () => scroller()?.scrollTo(0) },
+      { key: "end", cmd: () => scroller()?.scrollTo(Infinity) },
+      { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
+      { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
-      { key: "v", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
+      { key: "f", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
+      { key: "v", cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
       { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
       { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
@@ -1159,7 +1164,7 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1322,17 +1327,18 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
-                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
+                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing && !s.specOpen} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
+                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} ref={(el) => (specScroll = el)} /></Show>
                     </>
                   )}
                 </Show>
               </box>
               <Show when={openedTask()}>
                 {(t) => (
-                  <Show when={!s.breakdown && !s.reviewing}>
+                  <Show when={!s.breakdown && !s.reviewing && !s.specOpen}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} />
                       {/* Quiet leaves out the file being edited. */}
