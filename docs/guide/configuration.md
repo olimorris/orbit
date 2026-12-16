@@ -143,6 +143,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 
 | Key | Values | Default |
 | --- | --- | --- |
+| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small uses its brief as the spec, with no spec agent, when the brief passes the template and `checks`. `false`: every spec is drafted by the spec agent | `true` |
 | `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
@@ -352,7 +353,7 @@ The keys:
 | --- | --- |
 | Every stage | `kind`, and `name`. The name defaults to the kind. It's unique, at most 20 lowercase letters, digits and dashes, starts with a letter and isn't `plan` |
 | Every stage but `merge` | `agent`, `model`, `effort`, `instructions` (`skills`, `rules`, `prompt`), `checks` and `advance` |
-| `spec` | Nothing more. `advance` can also be `delegate`. It defaults to `approve`, and to `auto` on every other kind, at `balanced` [autonomy](#autonomy) |
+| `spec` | `smallTasks` (`true` or `false`, default `true`): whether a small task's brief can be its spec. `advance` can also be `delegate`. It defaults to `approve`, and to `auto` on every other kind, at `balanced` [autonomy](#autonomy) |
 | `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Orbit uses for its own files |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |

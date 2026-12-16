@@ -9,7 +9,8 @@ export type StageKind = (typeof stageKinds)[number];
 /** What every stage but merge takes. */
 type Runs = { name: string; instructions?: string; checks: string[]; advance: Advance };
 export type Stage =
-  | (Runs & AgentRef & { kind: "spec" | "report" })
+  /** smallTasks: only a spec stage takes it (ADR 0030). Unset means on. */
+  | (Runs & AgentRef & { kind: "spec" | "report"; smallTasks?: boolean })
   /** escalate: the agent that runs the fix rounds once checks or a review have failed. */
   | (Runs & AgentRef & { kind: "build"; escalate?: AgentRef })
   | (Runs & { kind: "review"; reviewers: AgentRef[]; fallback?: AgentRef; maxReviews: number })
@@ -21,7 +22,7 @@ const TASK_FILES = ["brief", "spec", "build"];
 const everyStage = ["kind", "name"];
 const runs = [...everyStage, "agent", "model", "effort", "instructions", "checks", "advance"];
 const keysOf: Record<StageKind, string[]> = {
-  spec: runs,
+  spec: [...runs, "smallTasks"],
   report: runs,
   build: [...runs, "escalate"],
   review: [...runs, "reviewers", "fallback", "maxReviews"],
@@ -71,6 +72,7 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
       broke(label, `a report stage can't be named ${name}: Orbit keeps its own ${name}.md for each task.`);
     const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
+    if (kind === "spec" && !unset(s.smallTasks) && typeof s.smallTasks !== "boolean") broke(label, "smallTasks must be true or false.");
     const advances: unknown[] = kind === "spec" ? ["auto", "approve", "delegate"] : ["auto", "approve"];
     if (keysOf[kind].includes("advance") && !unset(s.advance) && !advances.includes(s.advance))
       broke(label, kind === "spec" ? "advance must be auto, approve or delegate." : "advance must be auto or approve.");

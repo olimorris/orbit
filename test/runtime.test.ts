@@ -936,3 +936,17 @@ test("past the limit with no compact command, nothing is sent and the chat says 
   expect(notices(r).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
   expect(notices(r)[0]).toContain("orchestrator.compactAt to 0");
 });
+
+test("the orchestrator's prompt shows the spec template for small tasks, and leaves them out when the spec stage turns them off", async () => {
+  const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
+  const { defaultSettings, defaultWorkflow, defaultSpecTemplate } = await import("../src/config/workflow.ts");
+  const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-rt-"));
+  const on = await fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, defaultSettings);
+  expect(on).toContain("`small`");
+  expect(on).toContain(defaultSpecTemplate.trim());
+  expect(on).not.toContain("{{small-tasks}}");
+  const off = await fillOrchestratorPrompt(prompt, cwd, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, smallTasks: false } }, defaultSettings);
+  expect(off).not.toContain("`small`");
+  expect(off).not.toContain("{{small-tasks}}");
+});
