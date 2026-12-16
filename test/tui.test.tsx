@@ -4303,3 +4303,17 @@ test("a ! shell line's /word isn't completed, and a long paste before a mid-line
   await settle(t);
   expect(sent).toEqual([`${long} use /worthwhile-tests`]);
 });
+
+test("two orchestrator replies from different turns don't run together", async () => {
+  const { model, renderOnce, captureCharFrame } = await setup(130, 20);
+  model.setBusy(true);
+  model.stream("...agentMcpServers: false");
+  model.setBusy(false);
+  model.setBusy(true);
+  model.stream("Night. I'll keep the tasks moving");
+  await renderOnce();
+  await renderOnce();
+  const lines = captureCharFrame().split("\n");
+  expect(lines.join("\n")).not.toContain("falseNight");
+  expect(lines.some((l) => l.includes("Night.") && !l.includes("false"))).toBe(true);
+});

@@ -631,6 +631,8 @@ export async function startRuntime(opts: {
   // What a session started now would get. Only a session the supervisor keeps can fall behind it.
   const current = supervisor && createServer(engine, store, "all", settings.roadmap).respond({ id: 0, method: "tools/list" })
     .then((r) => fingerprint(orchestratorInstructions, (r as { result: { tools: unknown } }).result.tools));
+  // Tool calls already seen, so only a tool's first event breaks the thread's text. A late update must not split the next block.
+  const toolsSeen = new Set<string>();
   const onEvent = (e: ClientEvent) => {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
     const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
@@ -644,7 +646,7 @@ export async function startRuntime(opts: {
       const put = (key: string, apply: (text: string) => void) => (e.seen ? apply(e.text) : chunks.add(key, e.text, apply));
       if (inTurn && to) put("thread:" + to, (text) => model.threadStream(to, text)); else if (!shown) put("chat", (text) => model.stream(text));
     }
-    else if (e.kind === "tool") { chunks.flush(); if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else if (!shown) model.tool(e.id, e.title, e.status); }
+    else if (e.kind === "tool") { chunks.flush(); if (inTurn && routed) { if (!toolsSeen.has(e.id)) { toolsSeen.add(e.id); model.threadBreak(routed); } model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); } else if (!shown) model.tool(e.id, e.title, e.status); }
     else if (e.kind === "tokens") {
       metered = true;
       // A replay of one already counted.

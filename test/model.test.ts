@@ -38,3 +38,39 @@ test("a fresh conversation and an unloaded chat reset the count, but not below a
   d.resetImages();
   expect(d.nextImage()).toBe(8);
 });
+
+test("chunks in one text block join with nothing added", () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.stream("Hel");
+  m.stream("lo");
+  expect(m.state.items.map((x) => x.kind === "orchestrator" && x.text)).toEqual(["Hello"]);
+});
+
+test("a reply from a new turn starts a new paragraph, even with nothing between", () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.stream("agentMcpServers: false");
+  m.setBusy(false);
+  m.setBusy(true);
+  m.stream("Night. ");
+  m.stream("Next.");
+  const x = m.state.items.at(-1)!;
+  expect(m.state.items).toHaveLength(1);
+  expect(x.kind === "orchestrator" && x.text).toBe("agentMcpServers: false\n\nNight. Next.");
+});
+
+test("text after a tool call starts a new paragraph in the chat and in a thread", () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.stream("Before.");
+  m.tool("t1", "ls");
+  m.stream("After.");
+  expect(m.state.items.map((x) => x.kind)).toEqual(["orchestrator", "tool", "orchestrator"]);
+  m.threadStream("T1", "Before.");
+  m.threadBreak("T1");
+  m.threadStream("T1", "After");
+  m.threadStream("T1", ".");
+  const e = m.state.threads["T1"]!.at(-1)!;
+  expect(e.kind === "say" && e.text).toBe("Before.\n\nAfter.");
+});
