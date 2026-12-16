@@ -1678,7 +1678,8 @@ export class Engine {
         const from: string[] = [];
         for (const id of task.after ?? []) {
           const dep = await this.store.load(id);
-          if (dep?.branch && !(await this.mergeStage.landed(dep))) from.push(dep.branch);
+          // A merged one's branch may be deleted already.
+          if (dep?.branch && (await git.branchExists(this.repo, dep.branch)) && !(await this.mergeStage.landed(dep))) from.push(dep.branch);
         }
         const wt = await git.addWorktree(this.repo, task.id, task.title, from);
         await this.store.write(task.id, SETUP, "1");
@@ -2818,7 +2819,8 @@ export class Engine {
         // Queued behind postMerge, and not waited for.
         this.taskDone(task);
         if (await synced) this.on.reload?.();
-        await this.cleanUp(task);
+        // Only a merged task's branch goes, not a dropped or left-open one's.
+        await this.cleanUp(task, false, true);
       },
     };
   }
@@ -2959,19 +2961,30 @@ export class Engine {
   }
 
   /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
-  private async cleanUp(task: Task, quiet = false) {
+  private async cleanUp(task: Task, quiet = false, merged = false) {
     this.finish(task.id);
     this.checkRuns.forget(task.id);
     this.forgetRetries(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);
-    void this.pump();
     if (task.mainFix) void this.mergeStage.release(task);
     try { git.removeTaskTmp(this.repo, task.id); } catch (e) { log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, task.id); }
-    if (!task.worktree) return;
-    if (await git.removeWorktree(this.repo, task.worktree)) return this.moves.update(task, { worktree: undefined });
-    log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
-    if (!quiet) this.on.notice(`Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`);
+    // The next task starts after the branch is gone, so none builds on a branch about to be deleted.
+    try { await this.removeWork(task, quiet, merged); } finally { void this.pump(); }
+  }
+
+  private async removeWork(task: Task, quiet: boolean, merged: boolean) {
+    if (task.worktree) {
+      if (await git.removeWorktree(this.repo, task.worktree)) await this.moves.update(task, { worktree: undefined });
+      else {
+        log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
+        if (!quiet) this.on.notice(`Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`);
+      }
+    }
+    // Only a merged task's local branch goes. Git won't delete one a kept worktree has checked out, which is only logged.
+    if (!merged || !task.branch) return;
+    const r = await git.deleteBranch(this.repo, task.branch);
+    if (!r.ok) log("engine", "branch_kept", { why: r.why, branch: task.branch }, task.id);
   }
 
   /** Waits for one turn. It throws if the turn errored or Orbit is quitting, so the caller never uses a partial reply. */

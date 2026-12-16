@@ -53,6 +53,22 @@ test("a task an unfinished task builds on is not pruned", async () => {
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(true);
 });
 
+test("prune of a merged task whose branch is already gone removes the task and worktree with no branch line", async () => {
+  const { repo, store } = await repoWith([]);
+  const wt = join(repo, ".orbit/state/worktrees/T1");
+  // What a merge leaves: the branch deleted, so the task names one that no longer exists.
+  await $`git worktree add -q --detach ${wt}`.cwd(repo).quiet();
+  await store.save({ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [], branch: "orbit/t1-a", worktree: wt } as Task);
+  age(repo, "T1", OLD);
+  const plan = await prunePlan(repo, 30);
+  expect(plan.branches).toEqual([]);
+  const out = await prune(repo, plan);
+  expect(out.join("\n")).not.toContain("branch");
+  expect(out).toContain("Deleted task T1");
+  expect(existsSync(wt)).toBe(false);
+  expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(false);
+});
+
 test("autoPrune with 0 days removes nothing", async () => {
   const { repo } = await repoWith([{ id: "T1" }]);
   expect(await autoPrune(repo, 0)).toBe(0);

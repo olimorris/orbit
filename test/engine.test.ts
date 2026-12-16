@@ -523,6 +523,57 @@ test("a finished task's dirty worktree is kept and logged, with no notice", asyn
   expect(kept).toMatchObject({ src: "engine", task: "T9", worktree });
 });
 
+type MergeHooks = { merged(t: Task, base: string, sha: string): Promise<void>; done(t: Task): Promise<void> };
+const mergeHooks = (h: ReturnType<typeof harness>) => (h.engine as unknown as { mergeWork(): MergeHooks }).mergeWork();
+
+async function finishedTask(repo: string, h: ReturnType<typeof harness>, n: number, status: Task["status"], dirty = false) {
+  const worktree = join(repo, `.orbit/state/worktrees/T${n}`);
+  await $`git worktree add -b orbit/t${n} ${worktree}`.cwd(repo).quiet();
+  if (dirty) await Bun.write(join(worktree, "left.txt"), "x");
+  const task: Task = { id: `T${n}`, title: "old", stage: "merge", status, owned: [], worktree, branch: `orbit/t${n}` };
+  await h.store.save(task);
+  return task;
+}
+const branches = async (repo: string) => (await $`git branch --list ${"orbit/t*"}`.cwd(repo).text()).trim();
+
+test("a merged task's local branch is deleted once its worktree is gone, and the task stays done", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const task = await finishedTask(repo, h, 9, "done");
+  await mergeHooks(h).merged(task, "main", "abc");
+  expect(existsSync(task.worktree ?? "")).toBe(false);
+  expect(await branches(repo)).toBe("");
+  expect((await h.store.load("T9"))?.status).toBe("done");
+});
+
+test("a merged task whose branch can't be deleted logs branch_kept, sends no notice and stays done", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  // Uncommitted work keeps the worktree, so git won't delete its branch.
+  const task = await finishedTask(repo, h, 9, "done", true);
+  const file = join(repo, "log.jsonl");
+  initLog(repo, {}, file);
+  try { await mergeHooks(h).merged(task, "main", "abc"); } finally { stopLog(); }
+  expect(await branches(repo)).toContain("orbit/t9");
+  expect(h.notices.filter((n) => n.includes("branch"))).toEqual([]);
+  expect((await h.store.load("T9"))?.status).toBe("done");
+  const kept = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "branch_kept");
+  expect(kept).toMatchObject({ src: "engine", task: "T9", branch: "orbit/t9" });
+});
+
+test("a done task left open for the user, and a dropped task, keep their local branch", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  // "Leave open" ends the task through work.done, not work.merged.
+  await mergeHooks(h).done(await finishedTask(repo, h, 8, "done"));
+  const dropped = await finishedTask(repo, h, 7, "dropped");
+  await (h.engine as unknown as { cleanUp(t: Task): Promise<void> }).cleanUp(dropped);
+  expect(existsSync(dropped.worktree ?? "")).toBe(false);
+  const left = await branches(repo);
+  expect(left).toContain("orbit/t8");
+  expect(left).toContain("orbit/t7");
+});
+
 test("a task carried on after a reload is queued again, with no notice", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));

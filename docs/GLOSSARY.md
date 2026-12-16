@@ -77,7 +77,7 @@ _Avoid_: notify, alert
 ## Work
 
 **Prune**:
-Removing old done and dropped **Tasks**, with their worktree and local branch. `orbit prune` does it by hand, and Orbit does it on start by `pruneAfterDays`. It never touches PRs or the remote. A task another unfinished task builds on is kept.
+Removing old done and dropped **Tasks**, with their worktree and local branch, if any is left: a merged task's branch goes at merge. `orbit prune` does it by hand, and Orbit does it on start by `pruneAfterDays`. It never touches PRs or the remote. A task another unfinished task builds on is kept.
 _Avoid_: clean up, archive, gc
 
 **Roadmap**:
@@ -240,7 +240,7 @@ A **Move** that returns a stopped **Task**, at any stage after spec (merge inclu
 _Avoid_: reject (that's the **User**'s answer), retry
 
 **Drop**:
-Ending a **Task** without merging it. Orbit closes its open PR and deletes its remote branch. The local branch stays.
+Ending a **Task** without merging it. Orbit closes its open PR and deletes its remote branch. The local branch stays, so the task can be recreated, until **Prune** removes it.
 _Avoid_: cancel, abandon
 
 **Blocked**:
