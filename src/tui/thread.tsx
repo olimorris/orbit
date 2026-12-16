@@ -484,8 +484,8 @@ export function latestSpec(items: ThreadItem[]): SpecItem | undefined {
  * The latest spec in place of the thread, drawn as the full thread draws it. Like the thread, the row above names it
  * and the lines shown (`Spec v1 · lines 1–19 of 85`), and `↓ N more lines` sits under it. Neither shows when it all fits.
  */
-export function SpecView(props: { items: ThreadItem[]; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
-  const spec = () => latestSpec(props.items);
+export function SpecView(props: { model: Model; taskId: string; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  const spec = () => latestSpecOf(props.model, props.taskId);
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
   const read = () => {
@@ -822,6 +822,13 @@ export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
   const s = model.state;
   const task = s.tasks.find((t) => t.id === taskId);
   return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, task?.tokens, s.quiet, task);
+}
+
+/** A task's latest spec, found in the full thread: quiet's filters (an open ask keeps only the last round) can't hide it. */
+export function latestSpecOf(model: Model, taskId: string): SpecItem | undefined {
+  const s = model.state;
+  const task = s.tasks.find((t) => t.id === taskId);
+  return latestSpec(threadItems(s.threads[taskId] ?? [], s.messages, [], s.since[taskId], false, task?.tokens, false, task));
 }
 
 type Voice = "you" | "orchestrator" | "worker";

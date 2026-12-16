@@ -3011,6 +3011,25 @@ test("v opens only the latest spec from its first line, scrolls, and v or esc cl
   } finally { t.renderer.destroy(); }
 });
 
+test("v opens the spec in quiet with a non-spec ask open", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  // T24 has a spec. A held PR is a non-spec ask, so quiet keeps only the last round.
+  const id = "T24";
+  model.message({ id: "T24-review-x", taskId: id, stage: "merge", from: "Orbit", title: "T24 thing - pr held for you", actions: ["approve", "reject"], summary: "held" });
+  model.openThread(id);
+  expect(model.state.quiet).toBe(true);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  try {
+    await settle(t);
+    t.mockInput.pressKey("v");
+    await settle(t);
+    expect(model.state.specOpen).toBe(true);
+    expect(t.captureCharFrame()).toMatch(/Spec v\d/);
+  } finally { t.renderer.destroy(); }
+});
+
 test("a working task's header has no stage word row", async () => {
   const model = createModel();
   loadHeavyDemo(model);

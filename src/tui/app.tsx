@@ -26,7 +26,7 @@ import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpec, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that it's none and the strip stands in. */
@@ -1004,7 +1004,7 @@ export function App(props: AppProps) {
   };
   const inRail = railFocused;
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
-  const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpec(threadItemsOf(m, id)))) m.toggleSpec(); };
+  const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
@@ -1331,7 +1331,7 @@ export function App(props: AppProps) {
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
-                      <Show when={s.specOpen}><SpecView items={threadItemsOf(m, t().id)} width={chatWidth()} ref={(el) => (specScroll = el)} /></Show>
+                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} ref={(el) => (specScroll = el)} /></Show>
                     </>
                   )}
                 </Show>
