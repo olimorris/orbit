@@ -5,7 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type Ag
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { addMcpServer, checkConfig, loadSettings, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -98,10 +98,18 @@ function lifecycleSection({ lifecycles, defaultLifecycle }: Workflow) {
   return `\n## Lifecycles\n\nEach task runs one of this repo's lifecycles. Pick it with \`create_task\`'s \`lifecycle\`, going by what each is for. Leave it out for the default. The user can name one in the chat.\n\n${lines.join("\n")}\n`;
 }
 
+/** What the orchestrator is told about small tasks, with the repo's spec template. Empty when the default lifecycle's spec stage turns them off. */
+function smallTasksSection(workflow: Workflow, template: string) {
+  if (workflow.spec.smallTasks === false) return "";
+  return `- Mark a task \`small\` on \`create_task\` when it's a small change whose brief can already be the spec. Orbit then uses your brief as the spec and runs no spec agent, so write the brief in the spec template's shape: every heading the template has, in order, and an "Owned paths" list with each path in backticks. If the brief fails those checks or the spec stage's checks, the spec agent drafts the spec from it. The user still approves it as usual. Leave \`small\` out for anything bigger or less clear. This repo's spec template:\n\n\`\`\`markdown\n${template.trim()}\n\`\`\`\n`;
+}
+
 /** The orchestrator's instructions: its prompt, filled in from the repo and its config. */
 export async function fillOrchestratorPrompt(text: string, cwd: string, workflow: Workflow, settings: Settings) {
+  const template = workflow.spec.smallTasks === false ? "" : await loadSpecTemplate(cwd);
   return (await fitRepo(text, cwd, workflow.shared))
     .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
+    .replace("{{small-tasks}}\n", () => smallTasksSection(workflow, template))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
     .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])

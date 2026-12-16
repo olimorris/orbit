@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-10
 
+Partly superseded by [ADR 0030](0030-let-small-tasks-skip-the-spec-agent.md): the spec agent no longer writes every spec. A small task's brief can be its spec.
+
 ## Context
 
 0003 fixed the stages so nobody could turn review off, every run could be checked the same way and the TUI could draw one line. But teams run work differently. One wants a security review of its own, another wants a threat model before anything is built, and fitting those inside the five stages hides them. The user has decided that users define their own lifecycle.

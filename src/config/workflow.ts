@@ -33,7 +33,8 @@ export type Workflow = {
   /** checkRetries: reruns of a check that fails after a worker's build, before Orbit tries it on the base commit. Unset means 1. */
   done: { checks: string[]; criteria: string[]; docs: string[]; checkRetries?: number };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
-  spec: AgentRef & { advance: Advance; instructions?: string; checks: string[] };
+  /** smallTasks: whether a small task's brief can be its spec (ADR 0030). Unset means yes. */
+  spec: AgentRef & { advance: Advance; instructions?: string; checks: string[]; smallTasks?: boolean };
   /** Build steps not set in workflow.yaml are skipped. */
   research?: Step;
   design?: Step;
@@ -168,6 +169,7 @@ function writtenLifecycle(raw: unknown, fallback: Agent, level: Level = autonomy
       fallback: optionalRef(s.fallback, fallback), maxReviews: maxReviewsOf(s.maxReviews),
     }];
     if (kind === "build") return [{ kind, ...runs, ...refOf(s, fallback), escalate: optionalRef(s.escalate, fallback) }];
+    if (kind === "spec") return [{ kind, ...runs, ...refOf(s, fallback), ...(typeof s.smallTasks === "boolean" ? { smallTasks: s.smallTasks } : {}) }];
     return [{ kind, ...runs, ...refOf(s, fallback) }];
   });
 }
@@ -312,6 +314,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
       advance: y.stages?.spec?.advance ?? level.advance.spec,
       instructions: instructionsText(y.stages?.spec?.instructions),
       checks: y.stages?.spec?.checks ?? [],
+      ...(typeof y.stages?.spec?.smallTasks === "boolean" ? { smallTasks: y.stages.spec.smallTasks } : {}),
     },
     research: loadStep(y.stages?.build?.research, fallback),
     design: loadStep(y.stages?.build?.design, fallback),
@@ -526,6 +529,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   const build = y.stages?.build;
   const reviewers = y.stages?.review?.reviewers;
+  const small = y.stages?.spec?.smallTasks;
+  if (small !== undefined && small !== null && typeof small !== "boolean") found.lifecycle.push({ file, message: `${file}: stage "spec": smallTasks must be true or false.` });
   named(file, "spec", y.stages?.spec?.agent);
   named(file, "research", build?.research?.agent);
   named(file, "design", build?.design?.agent);

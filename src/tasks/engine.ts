@@ -12,7 +12,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
-import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList } from "./spec.ts";
+import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERDICTS, type StageReview, type Verdict } from "./review.ts";
@@ -493,7 +493,7 @@ export class Engine {
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string }, mark: Partial<Task> = {}): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string; small?: boolean }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Orbit can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -514,6 +514,15 @@ export class Engine {
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief);
+    if (input.small && this.specStage(task).smallTasks !== false) {
+      this.on.notice(`${task.id} is small: Orbit is checking its brief as the spec.`);
+      void this.specFromBrief(task, input.brief).then((outcome) => {
+        if (outcome !== "fallback") return;
+        this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
+        return this.draftSpec(task);
+      });
+      return task;
+    }
     this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
     void this.draftSpec(task);
     return task;
@@ -1177,23 +1186,7 @@ export class Engine {
         prompt = "The checks on your spec failed. Fix these and submit the whole spec again with submit_spec:\n\n" + problems.join("\n\n");
       }
       this.forgetRetries(task.id);
-      // A switch waits until the draft is posted or the task has left spec.
-      await this.inSpecTurn(task.id, async () => {
-        // The user can also decide while the checks run.
-        if (stoodDown() || (await this.pastSpec(task.id))) return;
-        this.revising.delete(task.id);
-        await this.store.write(task.id, SWITCHED, "");
-        const text = (await this.store.read(task.id, "spec.md")) ?? "";
-        // submit_spec only takes a spec with owned paths, and they define what the worker owns.
-        const parsed = parseOwnedPaths(text);
-        const owned = parsed && this.withDocs(parsed);
-        if (owned) await this.moves.update(task, { owned });
-        // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
-        this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
-        if (spec.advance === "auto") await this.queue(task, `The spec agent drafted ${task.id}'s spec.`);
-        else if (await this.delegable(task)) await this.holdSpec(task, text, revised);
-        else await this.toUser(task, text, revised);
-      });
+      await this.finishSpec(task, spec, revised, stoodDown, `The spec agent drafted ${task.id}'s spec.`);
     } catch (e) {
       if (e instanceof Paused) { this.paused.add(task.id); return void log("engine", "paused_for_reload", { stage: "spec" }, task.id); }
       if (stoodDown()) return void log("engine", "spec_stood_down", {}, task.id);
@@ -1202,6 +1195,67 @@ export class Engine {
       if (reply !== undefined) this.unfinished.set(task.id, { reply, images });
       await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
     } finally { checked?.(true); end(); }
+  }
+
+  /**
+   * A spec that passed its checks goes in the thread, then the spec stage's advance applies. A switch waits until it's
+   * posted or the task has left spec. who: how the spec's source is worded when the task queues.
+   */
+  private async finishSpec(task: Task, spec: ReadStage, revised: boolean, stoodDown: () => boolean, who: string) {
+    await this.inSpecTurn(task.id, async () => {
+      // The user can also decide while the checks run.
+      if (stoodDown() || (await this.pastSpec(task.id))) return;
+      this.revising.delete(task.id);
+      await this.store.write(task.id, SWITCHED, "");
+      const text = (await this.store.read(task.id, "spec.md")) ?? "";
+      // submit_spec only takes a spec with owned paths, and they define what the worker owns.
+      const parsed = parseOwnedPaths(text);
+      const owned = parsed && this.withDocs(parsed);
+      if (owned) await this.moves.update(task, { owned });
+      // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
+      this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
+      if (spec.advance === "auto") await this.queue(task, who);
+      else if (await this.delegable(task)) await this.holdSpec(task, text, revised);
+      else await this.toUser(task, text, revised);
+    });
+  }
+
+  /**
+   * A small task's brief is its spec (ADR 0030), when it passes the template check and the spec stage's checks. Returns
+   * "fallback", with the thread saying why, when it doesn't: the caller then runs the spec agent from the same brief.
+   * "retired" means a lifecycle switch replaced this spec stage, so nothing more runs.
+   */
+  private async specFromBrief(task: Task, brief: string): Promise<"used" | "fallback" | "retired"> {
+    const end = this.reload.begin("flow", task.id);
+    this.specRuns.set(task.id, task);
+    try {
+      const spec = this.specStage(task);
+      const wrong = checkSpec(brief, await loadSpecTemplate(this.repo));
+      if (!wrong.length) {
+        await this.store.write(task.id, "spec.md", brief.trim());
+        wrong.push(...(await this.stageChecks(task, this.repo, spec.checks)));
+      }
+      if (this.moves.retired(task)) return "retired";
+      if (wrong.length) {
+        // A brief that failed isn't a draft: a switch would hand it on as the spec so far.
+        await this.store.remove(task.id, "spec.md");
+        this.threadLine(task, `The brief didn't pass as a spec, so the spec agent will draft it:\n${wrong.join("\n")}`);
+        log("engine", "spec_brief_fallback", { problems: wrong }, task.id);
+        return "fallback";
+      }
+      this.threadLine(task, "This spec is the orchestrator's brief: the task is small, so no spec agent drafted it.");
+      log("engine", "spec_from_brief", {}, task.id);
+      this.forgetRetries(task.id);
+      await this.moves.update(task, { status: "working", note: undefined });
+      await this.finishSpec(task, spec, false, () => this.moves.retired(task), `${task.id}'s brief passed as its spec.`);
+      return "used";
+    } catch (e) {
+      if (this.moves.retired(task)) return "retired";
+      // Whatever went wrong, the spec agent still drafts it.
+      logError("engine", "spec_brief_fallback", e, task.id);
+      this.threadLine(task, `The brief couldn't be used as a spec (${e instanceof Error ? e.message : e}), so the spec agent will draft it.`);
+      return "fallback";
+    } finally { end(); }
   }
 
   /** Whether the user already decided on a draft: the task is dropped or has left spec, so a revision stands down. */

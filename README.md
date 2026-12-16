@@ -28,7 +28,7 @@ That's a factory, and you're its owner. The orchestrator is your floor manager. 
 
 - **You** set the vision. You plan with the orchestrator and answer what's under "Needs you".
 - **The orchestrator** splits the plan into tasks, gets them going and reports back.
-- **A spec agent** writes each task's spec: its acceptance criteria and the paths it owns. By default, you approve it.
+- **A spec agent** writes each task's spec: its acceptance criteria and the paths it owns. By default, you approve it. For a small task the orchestrator writes its brief in the spec template's shape, and Orbit uses it as the spec with no spec agent, if it passes the same checks. If it fails them, the spec agent drafts the spec from it. `stages.spec.smallTasks: false` turns this off.
 - **A worker** builds it in its own git worktree. It can only edit its owned paths.
 - **Reviewers** judge the change side by side. What they find goes back to a worker.
 - **Code** runs your checks. A stage passes only when they do.

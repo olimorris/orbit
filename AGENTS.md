@@ -28,7 +28,7 @@ The core model:
 
 - **Lifecycle:** the ordered stages every task goes through, after planning. Each stage has a kind: `spec`, `report`, `build`, `review` or `merge`. `spec` is first, `merge` is last and there's at least one `build`.
 - **Default lifecycle:** `spec -> research -> design -> build -> review -> merge`, with research and design only when set. A written `lifecycle:` in `workflow.yaml` replaces it (ADR 0022). A repo can instead name several lifecycles under `lifecycles:`, with a `defaultLifecycle`, and each task runs one (ADR 0025). The engine walks each task's saved stage list, and a task's coarse `stage` still reads `build` during research and design.
-- **Roles:** the orchestrator plans with the user. A spec agent writes each task's spec. A worker implements it. Reviewers judge it side by side.
+- **Roles:** the orchestrator plans with the user. A spec agent writes each task's spec, except a small task's: the orchestrator's brief is its spec when it passes the spec checks (ADR 0030). A worker implements it. Reviewers judge it side by side.
 - **Owned paths:** each task's spec lists the paths its worker may edit. Orbit blocks or reverts any other edit.
 - **Merge gate:** Orbit's code merges a PR only when the merge policy allows it: required checks, risk, protected paths and size. Otherwise it waits for the user.
 

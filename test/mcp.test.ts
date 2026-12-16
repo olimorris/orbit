@@ -51,6 +51,18 @@ test("create_task answers at once with the task's ID, and Orbit wakes the orches
   expect(updates).toEqual(["[wake] T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
 });
 
+test("create_task takes small, and its description says the brief is the spec", async () => {
+  const { rpc, specCard } = await setup();
+  const tools = (await rpc("tools/list")).result.tools;
+  const small = tools.find((t: any) => t.name === "create_task").inputSchema.properties.small;
+  expect(small.type).toBe("boolean");
+  expect(small.description).toMatch(/spec template/);
+  expect(small.description).toMatch(/uses that brief as the spec/);
+  const r = await rpc("tools/call", { name: "create_task", arguments: { ...args, brief: specMarkdown(["src/a.ts"], "BRIEF"), small: true } });
+  expect(r.error).toBeUndefined();
+  expect(await specCard("T1")).toContain("T1-spec-");
+});
+
 test("server/discover offers no tasks extension, and tools load up front", async () => {
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();

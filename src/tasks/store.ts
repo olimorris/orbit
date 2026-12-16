@@ -1,4 +1,4 @@
-import { mkdir, readdir, appendFile, readFile, rename, stat } from "node:fs/promises";
+import { mkdir, readdir, appendFile, readFile, rename, rm, stat } from "node:fs/promises";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
@@ -290,6 +290,10 @@ export class TaskStore {
   async write(id: string, name: string, text: string) {
     await mkdir(this.dir(id), { recursive: true });
     await Bun.write(join(this.dir(id), name), text);
+  }
+  /** Deletes one of a task's files. Nothing if it isn't there. */
+  async remove(id: string, name: string) {
+    await rm(join(this.dir(id), name), { force: true });
   }
   async read(id: string, name: string): Promise<string | undefined> {
     const f = Bun.file(join(this.dir(id), name));

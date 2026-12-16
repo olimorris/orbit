@@ -100,6 +100,9 @@ _Avoid_: prompt, ticket
 A **Task**'s acceptance criteria and **Owned paths**, approved before **Build** by the **User**, or by the **Orchestrator** as a **Delegated decision**. A stage with `advance: auto` needs no approval.
 _Avoid_: brief, requirements
 
+**Small task**:
+A **Task** the **Orchestrator** marks `small` in `create_task`: a small change whose **Brief** can already be the **Spec**. The orchestrator writes the brief in the **Spec template**'s shape. If it passes the template check and the **Spec** stage's `checks`, Orbit saves it as `spec.md` and runs no **Spec agent**. If not, the spec agent drafts the spec from it. `smallTasks: false` on the spec stage turns it off.
+
 **Spec template**:
 The shape every **Spec** follows. A project's template wins over the **User**'s personal one.
 

@@ -20,7 +20,7 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
-type Prop = { type: "string" | "array"; description: string; enum?: string[]; items?: { type: "string" } };
+type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: { type: "string" } };
 type Tool = {
   name: string;
   description: string;
@@ -60,7 +60,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
   return [
     {
       name: "create_task",
-      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
+      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. For a small task (small: true), your brief is the spec instead: write it in the spec template's shape. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
       properties: {
         title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
         brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
@@ -71,6 +71,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         lifecycle: { type: "string", description: "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them." },
         type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title." },
         scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
+        small: { type: "boolean", description: "True for a small change whose brief can already be the spec. A small task's brief must follow the spec template, with every heading it has and an 'Owned paths' list in backticks, because Orbit uses that brief as the spec and skips the spec agent. If the brief doesn't pass the template and the spec stage's checks, the spec agent drafts the spec from it. Leave out for anything else." },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -78,7 +79,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined });
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
       },
@@ -339,8 +340,8 @@ function checkArgs(tool: Tool, args: unknown): Args {
   for (const [key, value] of Object.entries(a)) {
     const prop = tool.properties[key];
     if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
-    const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : typeof value === "string";
-    if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : `${key} must be a string`);
+    const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : prop.type === "boolean" ? typeof value === "boolean" : typeof value === "string";
+    if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : prop.type === "boolean" ? `${key} must be true or false` : `${key} must be a string`);
   }
   return a;
 }
