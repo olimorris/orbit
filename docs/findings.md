@@ -458,3 +458,11 @@ Orbit cost about 3.4x plain Claude Code, mostly cache writes and reads from four
 - Not run: the suite's `MiniTest` tests, `stylua`, a real GitHub PR.
 - Correctness: all four runs pass the check. All four change `make_relative` the same way (an `elseif diff < 604800` days branch, then weeks) and add tests to `tests/utils/test_utils.lua`. b1 also updated the `@return` doc comment.
 - Orbit's `create_task` added a `docs/ROADMAP.md` in each CodeCompanion copy, untracked.
+
+## MCP tool-call timeouts (how long `run_checks` may hold)
+
+Found for T116. `run_checks` holds until the checks end, so the ceiling must stay under each agent's MCP tool-call timeout.
+
+- **Claude Code** (claude-agent-acp 0.114.0, claude-agent-sdk 0.3.333, its native `claude` binary): the default is `1e8` ms, about 27.8 hours. Source: the binary's code, not docs. A per-server `timeout` (at least 1000 ms) or `MCP_TOOL_TIMEOUT` overrides it, and the result is clamped to 2147483647 ms. The server's own help text calls it a "hard wall-clock limit per call; progress notifications do not extend it". Not tested live.
+- **Codex** (codex-acp 2.13.0 as pinned, codex-cli 0.177.4 installed): `tool_timeout_sec` per MCP server in Codex's config, default 60 seconds. Source: Codex's documented default, and the key is present in the installed binary. The binary doesn't show the default, so 60 is from the docs and not confirmed live. Orbit passes its servers over ACP, which has no field for it, so a Codex call that holds past 60 seconds fails.
+- So one constant wastes the gain. `RUN_CHECKS_WAIT_MS` (30 minutes, `src/tasks/checks.ts`) is for Claude, and `toolCallWaitMs` in `src/acp/session.ts` caps it per session (24 hours for Claude, 50 seconds for Codex and any other agent). The engine reads it by the worker's agent kind, because the supervisor's proxy session carries no limit.

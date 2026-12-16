@@ -1,3 +1,5 @@
+import { toolCallWaitMs } from "../src/acp/session.ts";
+import { RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
@@ -2736,7 +2738,7 @@ test("a plan question is saved in a file, refused twice, and shows on a fresh en
  * A task whose one done check records each run in a file outside the worktree, and passes unless the worktree has
  * fail.txt. The worker writes src/a.ts, then does what `turn` says before it hands in. Ignores *.log.
  */
-async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void>, o: { check?: string; wait?: number } = {}) {
+async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void>, o: { check?: string; wait?: number; agent?: "codex"; cap?: number } = {}) {
   const repo = await tempRepo();
   await $`echo '*.log' > .gitignore && mkdir src && echo t > src/tracked.ts && git add . && git commit -qm ignore`.cwd(repo);
   const file = await runsFile();
@@ -2759,9 +2761,9 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
     async cancel() {}, close() {},
   });
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { ...defaultWorkflow.done, checks: [check.replaceAll("$GATE", gate).replaceAll("$RUNS", file)], checkRetries: 0 } }), store,
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, implement: { ...defaultWorkflow.implement, ...(o.agent ? { agent: o.agent } : {}) }, done: { ...defaultWorkflow.done, checks: [check.replaceAll("$GATE", gate).replaceAll("$RUNS", file)], checkRetries: 0 } }), store,
     async (s) => (s.instructions?.includes("You are a spec agent") ? fakeAgents({ write: [] })(s) : agents(s)),
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1, runChecksWait: o.wait }, offline);
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1, runChecksWait: o.wait, ...(o.cap ? { toolCallWait: (a) => (a === "codex" ? o.cap! : 1e9) } : {}) }, offline);
   serve(engine, store);
   const log = join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl");
   initLog(repo, {}, log);
@@ -2819,6 +2821,33 @@ test("a failed run_checks is never reused", async () => {
   expect(reused(lines)).toBe(0);
 });
 
+test("run_checks holds a run longer than the old wait and answers in one call", async () => {
+  const said: string[] = [];
+  const h = await ownChecking(async (o) => { said.push((await callTool(o, "run_checks", {})).text); }, { check: "echo run >> $RUNS; sleep 0.6; echo CHECKED", wait: 5000 });
+  await h.built();
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("` passed:\nCHECKED");
+  expect(said[0]).not.toContain("still running");
+  expect(h.runs()).toBe(1);
+});
+
+test("a worker on an agent with a short tool-call limit gets the still-running reply at that limit, not at runChecksWait", async () => {
+  const said: string[] = [];
+  const h = await ownChecking(async (o, { release }) => {
+    said.push((await callTool(o, "run_checks", {})).text);
+    await release();
+    while (!said.at(-1)!.includes("passed")) said.push((await callTool(o, "run_checks", {})).text);
+  }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 60_000, cap: 100, agent: "codex" });
+  await h.built();
+  expect(said[0]).toStartWith("The checks are still running.");
+  expect(h.runs()).toBe(1);
+});
+
+test("toolCallWaitMs keeps Codex under its 60 second limit and Claude's run_checks ceiling under its own", () => {
+  expect(toolCallWaitMs("codex")).toBeLessThan(60_000);
+  expect(toolCallWaitMs("claude")).toBeGreaterThan(RUN_CHECKS_WAIT_MS);
+});
+
 test("run_checks says a slow run is still going, and the next call waits on the same run", async () => {
   const said: string[] = [];
   const h = await ownChecking(async (o, { release }) => {
@@ -2828,7 +2857,7 @@ test("run_checks says a slow run is still going, and the next call waits on the 
     while (!said.at(-1)!.includes("passed")) said.push((await callTool(o, "run_checks", {})).text);
   }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 100 });
   await h.built();
-  expect(said[0]).toBe("The checks are still running. Call run_checks again to wait for them.");
+  expect(said[0]).toBe("The checks are still running. Call run_checks again now: it waits on the same run, for up to 1 minute.");
   expect(said[1]).toBe(said[0]!);
   expect(h.runs()).toBe(1);
 });

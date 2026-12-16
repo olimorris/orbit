@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEvent, AgentKind,AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import { toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
@@ -269,7 +269,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; retryWaits?: number[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -2017,9 +2017,16 @@ export class Engine {
       log("check", "run_checks", { commands, result: "none" }, id);
       return "There are no checks to run: the definition of done lists none.";
     }
-    const ran = await this.checkRuns.run(id, worktree, commands, this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS);
+    // The call holds until the run ends, but never past the worker's agent's own tool-call timeout.
+    // It goes by the worker's agent kind, which survives the supervisor's proxy session (that copies no limit).
+    const agent = this.workers.get(id)?.agent;
+    const wait = Math.min(this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS, agent ? (this.limits.toolCallWait ?? toolCallWaitMs)(agent) : Infinity);
+    const ran = await this.checkRuns.run(id, worktree, commands, wait);
     log("check", "run_checks", { commands, result: !ran ? "running" : ran.every((r) => r.ok) ? "passed" : "failed" }, id);
-    if (!ran) return "The checks are still running. Call run_checks again to wait for them.";
+    if (!ran) {
+      const minutes = Math.max(1, Math.round(wait / 60_000));
+      return `The checks are still running. Call run_checks again now: it waits on the same run, for up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+    }
     return ran.map(checkText).join("\n\n");
   }
 
