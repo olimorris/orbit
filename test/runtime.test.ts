@@ -875,3 +875,64 @@ test("after /resume a full restart resumes that session and shows its chat", asy
   expect(second.starts[0]!.resume).toBe("acp-1");
   expect(texts(b)).toContain("hello one");
 });
+
+/** An orchestrator whose prompts each report the context they leave behind, and that advertises commands. */
+function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAt?: number }) {
+  const prompts: string[] = [];
+  const used = [...opts.used];
+  const start: StartAgent = async (o: SessionOptions) => {
+    if (opts.commands) o.onEvent({ kind: "commands", commands: opts.commands.map((name) => ({ name, desc: "" })) });
+    return {
+      images: true,
+      async prompt(text: string) {
+        prompts.push(text);
+        if (text === "/compact") o.onEvent({ kind: "text", text: "Compacting output" });
+        o.onEvent({ kind: "usage", used: used.shift() ?? 0, size: 1_000_000 });
+      },
+      async cancel() {}, close() {},
+    } as never;
+  };
+  return { prompts, start, ready: Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAt: opts.compactAt ?? 100_000 } })) };
+}
+const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+
+test("a turn that ends above compactAt is followed by one compact turn, shown as one quiet line", async () => {
+  const dir = await repo();
+  const a = compactAgent(dir, { used: [412_000, 20_000, 30_000], commands: ["compact"] });
+  await a.ready;
+  const r = await start(dir, undefined, a.start);
+  await r.say("one");
+  await until(() => notices(r).some((t) => t.includes("Compacted")));
+  expect(a.prompts).toEqual(["one", "/compact"]);
+  expect(notices(r)).toContain("Compacted the orchestrator's context (412k tokens).");
+  expect(JSON.stringify(r.model.state.items)).not.toContain("Compacting output");
+  // The compact turn left the context low, so the next turn queues none.
+  await r.say("two");
+  await Bun.sleep(50);
+  expect(a.prompts).toEqual(["one", "/compact", "two"]);
+});
+
+test("no compact turn at or below the limit, or when compactAt is 0", async () => {
+  for (const [used, compactAt] of [[100_000, 100_000], [900_000, 0]] as [number, number][]) {
+    const dir = await repo();
+    const a = compactAgent(dir, { used: [used], commands: ["compact"], compactAt });
+    await a.ready;
+    const r = await start(dir, undefined, a.start);
+    await r.say("one");
+    await Bun.sleep(50);
+    expect(a.prompts).toEqual(["one"]);
+    expect(notices(r)).toEqual([]);
+  }
+});
+
+test("past the limit with no compact command, nothing is sent and the chat says so once", async () => {
+  const dir = await repo();
+  const a = compactAgent(dir, { used: [500_000, 600_000], commands: ["init"] });
+  await a.ready;
+  const r = await start(dir, undefined, a.start);
+  await r.say("one");
+  await r.say("two");
+  expect(a.prompts).toEqual(["one", "two"]);
+  expect(notices(r).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
+  expect(notices(r)[0]).toContain("orchestrator.compactAt to 0");
+});

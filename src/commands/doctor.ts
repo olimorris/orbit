@@ -110,10 +110,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     const images = new Map<AgentKind, boolean>();
     // Which MCP transports each agent takes, when the probe says.
     const mcp = new Map<AgentKind, { http: boolean; stdio: boolean }>();
+    // The slash commands each agent advertised, when the probe says.
+    const commands = new Map<AgentKind, string[]>();
     if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) {
       const got = await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e))));
       if (got instanceof Error || Array.isArray(got)) found.set(kind, got);
-      else { found.set(kind, got.options); images.set(kind, got.images); if (got.mcp) mcp.set(kind, got.mcp); }
+      else { found.set(kind, got.options); images.set(kind, got.images); if (got.mcp) mcp.set(kind, got.mcp); if (got.commands) commands.set(kind, got.commands); }
     }
     for (const { label, ref, access } of roles) {
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
@@ -134,6 +136,14 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       const ok = !on || keepsAgentMcp(orchestrator.agent);
       add(ok, "Agent MCP", ok ? "the orchestrator can keep its agent's own MCP servers" : "on · the orchestrator can't keep its agent's own MCP servers",
         ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
+    }
+    // Compacting needs the agent's own `compact` command.
+    if (orchestrator && isAgent(orchestrator.agent) && orchestrator.compactAt > 0) {
+      const offered = commands.get(orchestrator.agent);
+      const at = `compacts past ${orchestrator.compactAt} tokens`;
+      if (!offered) add("warn", "Compact", `${at} · not checked`, "Run orbit doctor with the agent installed, to see if it offers a compact command.");
+      else if (offered.includes("compact")) add(true, "Compact", `${at} · ${orchestrator.agent} offers a compact command`);
+      else add("warn", "Compact", `${at} · ${orchestrator.agent} offers no compact command`, `Set orchestrator.compactAt to 0, or switch the orchestrator's agent.`);
     }
     // Orbit's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
     for (const [kind, caps] of mcp) {

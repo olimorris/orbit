@@ -267,3 +267,22 @@ test("no agent is named in doctor, session or the config outside the registry", 
     expect(text.match(/["'](claude|codex|gemini)["']/g) ?? []).toEqual([]);
   }
 });
+
+test("doctor's Compact line passes with a compact command, warns without one, and says when it wasn't checked", async () => {
+  const dir = await tempRepo();
+  const line = async (commands: string[] | undefined, config: object = {}) => {
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
+    const p = async (agent: string) => ({ options: (await probe(agent)) as never[], images: false, commands });
+    return (await doctor(dir, undefined, p as never, undefined, join(dir, "home"))).find((c) => c.label === "Compact");
+  };
+  try {
+    expect(await line(["init", "compact"])).toMatchObject({ ok: true, group: "Agents" });
+    const none = await line(["init"]);
+    expect(none).toMatchObject({ ok: "warn", group: "Agents" });
+    expect(none!.fix).toContain("orchestrator.compactAt to 0");
+    expect(await line(undefined)).toMatchObject({ ok: "warn", detail: expect.stringContaining("not checked") });
+    expect(await line(["init"], { orchestrator: { compactAt: 0 } })).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
