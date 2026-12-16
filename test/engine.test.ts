@@ -484,7 +484,7 @@ test("a repo without a GitHub origin refuses the task, in the chat too", async (
   });
 });
 
-test("dropping a blocked task says so and wakes the orchestrator", async () => {
+test("dropping a blocked task says so and queues news for the orchestrator", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
@@ -492,10 +492,10 @@ test("dropping a blocked task says so and wakes the orchestrator", async () => {
   await until(() => h.cards.length === 2);
   await h.engine.decide(h.cards[1]!.id, "reject");
   expect(h.notices).toContain("Stopped T1.");
-  expect(h.updates.at(-1)).toBe("[wake] The user stopped T1 at review.");
-  // Each stop wakes the orchestrator once, and says which task it was about: first the review stopped, then you did.
-  expect(h.woke.map((w) => w.task)).toEqual(["T1", "T1"]);
-  expect(h.woke.at(-1)!.text).toBe("The user stopped T1 at review.");
+  expect(h.updates.at(-1)).toBe("The user stopped T1 at review.");
+  // Only the review stop woke the orchestrator. Your stop is queued news.
+  expect(h.woke.map((w) => w.task)).toEqual(["T1"]);
+  expect(h.woke.at(-1)!.text).not.toBe("The user stopped T1 at review.");
 });
 
 test("sweep removes worktrees of tasks that finished earlier, and keeps their branches", async () => {
