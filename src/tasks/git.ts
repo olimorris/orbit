@@ -414,12 +414,23 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
 }
 
 /**
- * Removes a finished task's worktree. The branch stays, since it holds the work.
+ * Removes a finished task's worktree. The branch stays, since it holds the work. Only a merged task's goes, through deleteBranch.
  * Without --force, so a worktree with uncommitted changes is left alone rather than lost.
  */
 export async function removeWorktree(repo: string, path: string): Promise<boolean> {
   const r = await logged(repo, `git worktree remove ${path}`, oneAtATime(repo, () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow()));
   return r.exitCode === 0;
+}
+
+/** True while the local branch exists. */
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
+  return (await $`git rev-parse --verify --quiet ${"refs/heads/" + branch}`.cwd(repo).quiet().nothrow()).exitCode === 0;
+}
+
+/** Force-deletes a local branch. False when git refuses, such as while a worktree still has it checked out. */
+export async function deleteBranch(repo: string, branch: string): Promise<{ ok: boolean; why?: string }> {
+  const r = await logged(repo, `git branch -D ${branch}`, oneAtATime(repo, () => $`git branch -D ${branch}`.cwd(repo).quiet().nothrow()));
+  return r.exitCode === 0 ? { ok: true } : { ok: false, why: r.stderr.toString().trim() };
 }
 
 /** Runs in a throwaway checkout of a commit at path, with no branch. The checkout is removed afterwards, whatever happens. */
