@@ -259,6 +259,10 @@ export function createModel(init: Partial<State> = {}) {
   const latest = (taskId: string) => waiting().filter((x) => x.taskId === taskId).at(-1);
   /** The orchestrator's turn now, or its last one. */
   let turn = 0;
+  /** The turn the chat's last streamed text came from. A reply that joins text from another turn starts a new paragraph. */
+  let streamedTurn: number | undefined;
+  /** Threads whose next streamed text follows a tool call, so it starts a new paragraph. */
+  const broken = new Set<string>();
   // Images pasted this session, in the chat and in threads. The N in [Image N].
   let images = 0;
   // The highest image number a restored draft holds. The count never falls below it, so a later paste can't take a number a draft image still has.
@@ -473,9 +477,13 @@ export function createModel(init: Partial<State> = {}) {
     /** Appends streamed orchestrator text to its open reply, or starts a new one. */
     stream(text: string) {
       const i = openReply();
+      const x0 = state.items[i];
+      const from = streamedTurn ?? (x0?.kind === "orchestrator" ? x0.turn : undefined);
+      const apart = i !== -1 && from !== turn && text.length > 0;
+      if (text.length > 0) streamedTurn = turn;
       set(produce((s) => {
         const x = s.items[i];
-        if (x?.kind === "orchestrator") x.text += text;
+        if (x?.kind === "orchestrator") x.text += (apart ? (x.text.endsWith("\n\n") ? "" : x.text.endsWith("\n") ? "\n" : "\n\n") : "") + text;
         else s.items.push({ kind: "orchestrator", text, at: Date.now(), turn });
       }));
       touched(i === -1 ? undefined : i);
@@ -583,18 +591,23 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** Words in a thread that answer no message: yours, or the orchestrator's. */
     threadSay(taskId: string, from: "you" | "orchestrator", text: string) { addThread(taskId, { kind: "say", from, text }); },
+    /** A tool call landed in a task's feed: text after it starts a new paragraph in the thread. */
+    threadBreak(taskId: string) { broken.add(taskId); },
     /** Appends the orchestrator's streamed reply to a thread. It's saved when threadEnd closes it. */
     threadStream(taskId: string, text: string) {
       set(produce((s) => {
         const events = (s.threads[taskId] ??= []);
         const parts = streaming.get(taskId) ?? [];
         const last = events[events.length - 1];
-        if (parts.at(-1) === events.length - 1 && last?.kind === "say") last.text += text;
-        else {
+        if (parts.at(-1) === events.length - 1 && last?.kind === "say") {
+          const t = last.text;
+          last.text += (broken.has(taskId) && t && text ? (t.endsWith("\n\n") ? "" : t.endsWith("\n") ? "\n" : "\n\n") : "") + text;
+        } else {
           // Never earlier than the event it follows, or loading would move it in front of that.
           events.push({ kind: "say", from: "orchestrator", text, at: Math.max(Date.now(), parts.length ? last!.at : 0) });
           streaming.set(taskId, [...parts, events.length - 1]);
         }
+        if (text) broken.delete(taskId);
       }));
     },
     /** The orchestrator's turn ended, so its reply in the thread is saved, every part of it. */

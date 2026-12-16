@@ -644,7 +644,7 @@ export async function startRuntime(opts: {
       const put = (key: string, apply: (text: string) => void) => (e.seen ? apply(e.text) : chunks.add(key, e.text, apply));
       if (inTurn && to) put("thread:" + to, (text) => model.threadStream(to, text)); else if (!shown) put("chat", (text) => model.stream(text));
     }
-    else if (e.kind === "tool") { chunks.flush(); if (inTurn && routed) model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); else if (!shown) model.tool(e.id, e.title, e.status); }
+    else if (e.kind === "tool") { chunks.flush(); if (inTurn && routed) { model.threadBreak(routed); model.feed(routed, { kind: "tool", id: e.id, title: e.title, status: e.status }); } else if (!shown) model.tool(e.id, e.title, e.status); }
     else if (e.kind === "tokens") {
       metered = true;
       // A replay of one already counted.
