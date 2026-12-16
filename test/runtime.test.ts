@@ -951,7 +951,7 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   expect(off).not.toContain("{{small-tasks}}");
 });
 
-test("news of a dropped task wakes nobody, and rides in the next prompt after a wake-up or a message", async () => {
+test("news of a dropped task wakes nobody, and rides in the next prompt after a message", async () => {
   const { r, a } = await replying("balanced");
   await r.engine.decide("T1-blocked-x0", "reject");
   await Bun.sleep(50);
@@ -959,5 +959,18 @@ test("news of a dropped task wakes nobody, and rides in the next prompt after a 
   void r.say("what now?");
   await until(() => a.prompts.length === 1);
   expect(a.prompts[0]).toMatch(/^\[Orbit updates\]\n- .*T1.*\n\nwhat now\?$/s);
+  a.end();
+});
+
+test("a task that needs a decision wakes the orchestrator at once, and the queued drop news rides in that wake-up", async () => {
+  const { dir, r, a } = await replying("balanced");
+  await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
+  await r.engine.decide("T1-blocked-x0", "reject");
+  await Bun.sleep(50);
+  expect(a.prompts).toEqual([]);
+  const t2 = (await new TaskStore(dir).load("T2"))!;
+  await r.engine.moves.block(t2, "needs a call");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toMatch(/^\[Orbit updates\]\n- .*T1.*\n- T2 is blocked at build: needs a call/s);
   a.end();
 });

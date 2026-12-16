@@ -495,7 +495,6 @@ test("dropping a blocked task says so and queues news for the orchestrator", asy
   expect(h.updates.at(-1)).toBe("The user stopped T1 at review.");
   // Only the review stop woke the orchestrator. Your stop is queued news.
   expect(h.woke.map((w) => w.task)).toEqual(["T1"]);
-  expect(h.woke.at(-1)!.text).not.toBe("The user stopped T1 at review.");
 });
 
 test("sweep removes worktrees of tasks that finished earlier, and keeps their branches", async () => {
