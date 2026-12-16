@@ -56,7 +56,7 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
   expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
   expect(y.lifecycle.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "perRun", "cooldown", "required"]) expect(text).toContain(`    # ${key}:`);
+  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required"]) expect(text).toContain(`    # ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const [wf, old] = [await loadWorkflow(dir, home), await loadWorkflow(plain, home)];
@@ -224,7 +224,7 @@ test("init --lifecycles writes two named lifecycles that load and pass checkConf
   expect(y.lifecycles.feature.when).toBeTruthy();
   expect(y.lifecycles.bugfix.when).toBeTruthy();
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["protect", "maxLines", "maxFiles", "perRun", "cooldown", "required"]) expect(text).toContain(`# ${key}:`);
+  for (const key of ["protect", "maxLines", "maxFiles", "cooldown", "required"]) expect(text).toContain(`# ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const wf = await loadWorkflow(dir, home);

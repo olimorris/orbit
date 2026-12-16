@@ -81,9 +81,8 @@ test("a repo with no CI merges on the reviewers' word only when withoutChecks is
   expect(why(ok({ required: [], checks: [{ name: "x", state: "pass" }] }, { withoutChecks: true }))).toEqual(["no-required-checks"]);
 });
 
-test("perRun and the cooldown pace the merges", () => {
-  expect(why(ok({ merges: [1, 2, 3] }, { perRun: 3 }))).toEqual(["quota-reached"]);
-  expect(why(ok({ merges: [1, 2] }, { perRun: 3 }))).toEqual([]);
+test("the cooldown paces the merges, and any number of merges is fine", () => {
+  expect(why(ok({ merges: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }))).toEqual([]);
   expect(why(ok({ merges: [900_000], now: 1_000_000 }, { cooldown: 5 }))).toEqual(["cooldown"]);
   expect(why(ok({ merges: [600_000], now: 1_000_000 }, { cooldown: 5 }))).toEqual([]);
   expect(why(ok({ merges: undefined }))).toEqual(["merges-unreadable"]);
@@ -96,7 +95,7 @@ test("a halt holds everything, and every broken rule is named", () => {
 });
 
 test("a merge: block that doesn't read turns merging off", () => {
-  for (const raw of [{ maxRisk: "hihg" }, { maxRisk: "low", maxLines: 0 }, { perRun: 1.5 }, { cooldown: -1 }, { protect: "src" }, "yes", []]) {
+  for (const raw of [{ maxRisk: "hihg" }, { maxRisk: "low", maxLines: 0 }, { cooldown: -1 }, { protect: "src" }, "yes", []]) {
     const m = parseMerge(raw);
     expect(m.maxRisk).toBe("none");
     expect(m.problem).toBeTruthy();
@@ -107,9 +106,14 @@ test("a merge: block that doesn't read turns merging off", () => {
 test("parseMerge reads every setting and defaults to the user merging", () => {
   expect(parseMerge(undefined)).toEqual(defaultMerge);
   expect(defaultMerge.maxRisk).toBe("none");
-  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
-    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, perRun: 2, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3,
+  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
+    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3,
   });
+});
+
+test("parseMerge ignores a leftover perRun, as it ignores any unknown key", () => {
+  expect(parseMerge({ maxRisk: "low", perRun: 3 })).toEqual(parseMerge({ maxRisk: "low" }));
+  expect(parseMerge({ perRun: 3 })).toEqual(defaultMerge);
 });
 
 test("parseMerge reads checkRetries: missing is 1, a whole number 0 or more is kept, anything else is a problem", () => {

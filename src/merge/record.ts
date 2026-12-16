@@ -20,7 +20,7 @@ export function allMerges(repo: string): MergeRecord[] {
   });
 }
 
-/** The times of the gate's own merges since `since`. A merge you approved never counts toward perRun. Undefined when a line is damaged. */
+/** The times of the gate's own merges since `since`. A merge you approved never counts toward the cooldown. Undefined when a line is damaged. */
 export function runMerges(repo: string, since: number): number[] | undefined {
   try {
     if (!existsSync(mergesFile(repo))) return [];

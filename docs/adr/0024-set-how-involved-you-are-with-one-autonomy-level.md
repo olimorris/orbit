@@ -10,7 +10,7 @@ Changes two points of [0010](0010-give-each-task-a-thread.md): you can message a
 
 Orbit is a factory. You're the owner. The orchestrator is the floor manager who knows every task. Owners differ in how involved they want to be. One wants to see each step and talk to whoever is building. Another wants to give the order and come back to finished work.
 
-Today that choice is spread over many switches in two files: `stages.spec.advance`, `advance` on the other stages, the merge policy with `perRun`, `orchestrator.foundIssues`, `orchestrator.reviewNits` and `owned.autoWiden`. You have to know all of them to turn Orbit up or down. And no switch lets the orchestrator decide for you, or lets you talk to a worker.
+Today that choice is spread over many switches in two files: `stages.spec.advance`, `advance` on the other stages, the merge policy, `orchestrator.foundIssues`, `orchestrator.reviewNits` and `owned.autoWiden`. You have to know all of them to turn Orbit up or down. And no switch lets the orchestrator decide for you, or lets you talk to a worker.
 
 ## Decision
 
@@ -24,6 +24,8 @@ A value that isn't one of the three stops Orbit launching, and `orbit doctor` sa
 
 ### What each level sets
 
+The `merge.perRun` row was removed by [ADR 0029](0029-remove-the-merge-cap-per-run.md).
+
 | Switch | `hands-on` | `balanced` (default) | `hands-off` |
 | --- | --- | --- | --- |
 | `advance` on `spec` | `approve` | `approve` | `delegate` |
@@ -33,7 +35,6 @@ A value that isn't one of the three stops Orbit launching, and `orbit doctor` sa
 | `merge.protect` | None | None | `[".github/**", ".orbit/**"]` |
 | `merge.maxLines` | No limit | No limit | `400` |
 | `merge.maxFiles` | No limit | No limit | `15` |
-| `merge.perRun` | `3` | `3` | `10` |
 | `merge.cooldown` | `0` | `0` | `0` |
 | `merge.required` | GitHub's required checks | GitHub's required checks | GitHub's required checks |
 | `merge.withoutChecks` | `false` | `false` | `false` |

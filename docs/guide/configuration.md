@@ -105,7 +105,6 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 | `merge.protect` | None | None | `[".github/**", ".orbit/**"]` |
 | `merge.maxLines` | No limit | No limit | `400` |
 | `merge.maxFiles` | No limit | No limit | `15` |
-| `merge.perRun` | `3` | `3` | `10` |
 | `orchestrator.foundIssues` | `ask` | `roadmap` | `task` |
 | `orchestrator.reviewNits` | `roadmap` | `roadmap` | `roadmap` |
 | `owned.alsoEditable` | None | None | `["test/**", "README.md"]` |
@@ -354,7 +353,7 @@ The keys:
 | `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Orbit uses for its own files |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
-| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `perRun`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
+| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries` and `withoutChecks` |
 
 `checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, or `delegate` on `spec` only, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
 
@@ -468,7 +467,6 @@ stages:
 merge:
   maxRisk: low
   maxLines: 400
-  perRun: 3
   required: [check]
   protect:
     - ".github/**"

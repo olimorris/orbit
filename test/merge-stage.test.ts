@@ -335,8 +335,8 @@ test("failed checks are rerun as often as the task's lifecycle says", async () =
   expect(h.calls.reruns).toBe(2);
 });
 
-test("perRun counts the gate's merges from every lifecycle together", async () => {
-  const h = await setup({ lifecycles: { bugfix: { perRun: 1 }, feature: { perRun: 1 } }, lifecycleName: "bugfix" });
+test("the cooldown counts the gate's merges from every lifecycle together", async () => {
+  const h = await setup({ lifecycles: { bugfix: { cooldown: 60 }, feature: { cooldown: 60 } }, lifecycleName: "bugfix" });
   await h.stage.run(h.task);
   expect(h.calls.merged).toEqual([PR]);
 
@@ -345,7 +345,7 @@ test("perRun counts the gate's merges from every lifecycle together", async () =
   await h.store.write("T2", "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
   await h.stage.run(other);
   expect(h.calls.merged).toEqual([PR]);
-  expect((await h.load("T2")).gate?.reasons).toEqual([{ why: "quota-reached", merged: 1, max: 1 }]);
+  expect((await h.load("T2")).gate?.reasons).toMatchObject([{ why: "cooldown", minutes: 60 }]);
 });
 
 /** Puts a PNG with a sidecar in the task's shots folder, as the engine does at a build's hand-in. */
