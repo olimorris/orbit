@@ -151,11 +151,10 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // Quiet leaves out tool calls and progress lines. Full has them.
       if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/ctrl\+t|Edit src\/tui\/deeply|track width was read/);
-      // T24 is working: its live line names the file being edited in full, and not in quiet.
-      if (name === "quiet storm") expect(t.captureCharFrame()).not.toMatch(/editing /);
-      if (name === "full storm") expect(t.captureCharFrame()).toMatch(/editing /);
-      // The fold line is counts by verb and the hint. Where the line is short, the counts are cut and the hint stays.
-      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/edit 12 · run 1 · ctrl\+t/);
+      // The live line never names the file being edited.
+      expect(t.captureCharFrame()).not.toMatch(/editing /);
+      // The fold line is the latest call, its status, then the hint. The hint stays.
+      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/lines · ✓ · ctrl\+t/);
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
@@ -283,7 +282,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "working") {
         const f = t.captureCharFrame();
         // The live line: stage, step, round, time on the step and the file, in the full view. No dock.
-        expect(f).toMatch(/▸ build · round 2 · \d+m\d\ds · editing (test\/|…)\S+/);
+        expect(f).toMatch(/▸ build · round 2 · \d+m\d\ds(?! ·)/);
         expect(f).not.toContain("┃");
       }
       if (name === "plan") {
@@ -308,19 +307,19 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
       // The rule shows tokens past a million as 1.2M, never 1235k.
-      if (name === "folded") expect(t.captureCharFrame()).toMatch(/edit 12 · run 1 · ctrl\+t/);
+      if (name === "folded") expect(t.captureCharFrame()).toMatch(/ · ✓ · ctrl\+t/);
       if (name === "expanded") {
         const f = t.captureCharFrame();
         expect(f).not.toContain("ctrl+t");
         // 13 calls: the last 12, under "↑ 1 earlier". A heredoc is its first line and a count, with time and result whole.
         expect(f).toContain("↑ 1 earlier");
-        expect(f).toMatch(/\d\d:\d\d Run cat <<EOF > notes\.md ⏎ \+3 lines +✓/);
-        expect(f).toMatch(/\d\d:\d\d Edit src\/tui\/\S*…\S*file\d+\.ts +(✓|· running)/);
+        expect(f).toMatch(/\d\d:\d\d ✓ cat <<EOF > notes\.md ⏎ \+3 lines/);
+        expect(f).toMatch(/\d\d:\d\d [✓⠀-⣿] Edit src\/tui\/\S*…\S*file\d+\.ts/);
       }
       if (name === "chat") {
         expect(t.captureCharFrame()).not.toContain("1235k");
         // The turn's 16 calls fold to counts by verb, the failure marked.
-        expect(t.captureCharFrame()).toMatch(/read 14 · run 1 · edit 1 · 1 failed · ctrl\+t/);
+        expect(t.captureCharFrame()).toMatch(/ · 1 failed · ctrl\+t/);
         // The reply's code blocks never wrap. The log block shows 6 lines of 12 behind its gutter, then the rest counted.
         const f = t.captureCharFrame();
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
@@ -332,9 +331,9 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(f).not.toContain("ctrl+t");
         // 16 calls: the last 12 are listed, under "↑ 4 earlier". Each is one line with its time and result whole.
         expect(f).toContain("↑ 4 earlier");
-        expect(f).toMatch(/\d\d:\d\d Read src\/\S*…\/file\d+\.ts +✓/);
-        expect(f).toMatch(/\d\d:\d\d Run bun test test\/queue\.test\.ts .*… +✓/);
-        expect(f).toMatch(/\d\d:\d\d Edit src\/engine\/queue\.ts +✗ failed/);
+        expect(f).toMatch(/\d\d:\d\d ✓ Read src\/\S*…\/file\d+\.ts/);
+        expect(f).toMatch(/\d\d:\d\d ✓ bun test/);
+        expect(f).toMatch(/\d\d:\d\d ✗ Edit src\/engine\/queue\.ts/);
       }
       // Quiet shows the ask once, in the dock: its 47 errors as 3 and a count. The thread holds no card for it.
       if (name === "block") {
@@ -346,13 +345,13 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       // T24's storm: 142 calls folded to counts by verb with the failures in red, then listed 12 at a time, one line each.
       // 68 columns of counts: whole where the chat has the room, else cut with … and the hint stays.
-      if (name === "working") expect(t.captureCharFrame()).toMatch(/run \d+ · edit \d+ ·[^\n]*(…|4 failed) · ctrl\+t/);
+      if (name === "working") expect(t.captureCharFrame()).toMatch(/ · 4 failed · ctrl\+t/);
       if (name === "full storm") {
         const f = t.captureCharFrame();
         expect(f).toContain("↑ 130 earlier");
-        expect(f).toMatch(/\d\d:\d\d Run bun test test\/queue-0\.test\.ts .*… +(✓|✗ failed)/);
-        expect(f).toMatch(/\d\d:\d\d Run cat > \/tmp\/probe\.ts <<'EOF' ⏎ \+4 lines +✓/);
-        expect(f).toMatch(/\d\d:\d\d Edit src\/tui\/\S*message-renderer\.tsx +✓/);
+        expect(f).toMatch(/\d\d:\d\d [✓✗] bun test/);
+        expect(f).toMatch(/\d\d:\d\d ✓ cat > \/tmp\/probe\.ts <<'EOF' ⏎ \+4 lines/);
+        expect(f).toMatch(/\d\d:\d\d ✓ Edit src\/tui\/\S*message-renderer\.tsx/);
       }
     });
   }

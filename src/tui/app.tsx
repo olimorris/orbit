@@ -443,15 +443,18 @@ export function Tab(props: { label: string; active: boolean; count?: number; onC
   );
 }
 
-/** One tool call, one line: time, verb, target, then the result at the right end. */
-function ToolLine(props: { item: ToolRef; width: number }) {
-  const l = () => toolLine(props.item, props.width);
+/** One tool call, one line: time, status (a spinner while it runs), then the tool. */
+function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
+  const l = () => toolLine(props.item, props.width, { task: props.task });
+  const [i, setI] = createSignal(0);
+  const timer = setInterval(() => { if (l().state === "run") setI((n) => (n + 1) % spinnerFrames.length); }, 80);
+  onCleanup(() => clearInterval(timer));
+  const mark = () => (l().state === "ok" ? "✓" : l().state === "fail" ? "✗" : spinnerFrames[i()]!);
   return (
     <text fg={colour.dim} wrapMode="none">
       {l().time}
-      <span style={{ fg: colour.text }}>{l().verb}</span>
-      {l().target + l().gap}
-      <span style={{ fg: l().failed ? colour.blocked : colour.dim }}>{l().result}</span>
+      <span style={{ fg: l().state === "ok" ? answerColour("yes") : l().state === "fail" ? colour.blocked : colour.dim }}>{mark()}</span>
+      {" " + l().text}
     </text>
   );
 }
@@ -467,7 +470,7 @@ export function mergedNotice(ids: string[], text: string, width: number): string
 }
 
 /** One background step. With a width, it stays on one line and is cut with …, like a list row. */
-export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number }) {
+export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number; task?: string }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const wrap = () => (props.width ? "none" : "word");
@@ -482,12 +485,12 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
         )}
       </Match>
       <Match when={props.item.kind === "tool" && props.item}>
-        {(it) => <ToolLine item={it()} width={props.width ?? 80} />}
+        {(it) => <ToolLine item={it()} width={props.width ?? 80} task={props.task} />}
       </Match>
       <Match when={props.item.kind === "fold" && props.item}>
         {(it) => (
           <text fg={colour.dim} wrapMode="none">
-            <For each={foldSpans((it() as { tools: ToolRef[] }).tools, props.width ?? 80)}>{(s) => <span style={{ fg: s.fail ? colour.blocked : colour.dim }}>{s.text}</span>}</For>
+            <For each={foldSpans((it() as { tools: ToolRef[] }).tools, props.width ?? 80, { task: props.task })}>{(s) => <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>{s.text}</span>}</For>
           </text>
         )}
       </Match>
@@ -1343,7 +1346,7 @@ export function App(props: AppProps) {
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} />
                       {/* Quiet leaves out the file being edited. */}
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
-                        <LiveLine task={t()} feed={s.feeds[t().id]} width={chatWidth()} full={!s.quiet} />
+                        <LiveLine task={t()} width={chatWidth()} />
                       </Show>
                     </Show>
                   </Show>

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { midCut } from "./dock.ts";
 
 /** Shortens s to n columns with an ellipsis. */
@@ -34,18 +35,15 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
  * heredoc keeps its first line, and `more` counts the lines after it.
  */
 export function shellTarget(command: string): { text: string; more: number } {
-  const bare = command.replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|[^\s&;|]+)\s*&&\s*/, "").replace(/\s+$/, "");
+  const bare = command.replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|[^\s&;|]+)\s*(?:&&|;)\s*/, "").replace(/\s+$/, "");
   const lines = bare.split("\n");
   if (lines.length > 1 && /<<-?\s*['"]?\w/.test(lines[0]!)) return { text: oneLine(lines[0]!), more: lines.length - 1 };
   return { text: oneLine(bare), more: 0 };
 }
 
-/** A call's result is its status: done, failed or running. */
-export function toolResult(status?: string): { text: string; failed: boolean } {
-  if (status === "completed") return { text: "✓", failed: false };
-  if (status === "failed") return { text: "✗ failed", failed: true };
-  return { text: "· running", failed: false };
-}
+/** How a call went: done, failed or running. */
+export type ToolState = "ok" | "fail" | "run";
+export const toolState = (status?: string): ToolState => (status === "completed" ? "ok" : status === "failed" ? "fail" : "run");
 
 /**
  * A path cut in the middle to fit n columns: as many of its leading folders as fit, then `…`, then the file. At the
@@ -64,69 +62,95 @@ export function pathCut(path: string, n: number): string {
   return midCut(path, n);
 }
 
-/** A target that is one path, so it's cut in the middle. */
+/** A word that is one path, so it's cut in the middle. */
 const isPath = (t: string) => /^\S+$/.test(t) && t.includes("/") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(t);
 
-export type ToolLine = { time: string; verb: string; target: string; gap: string; result: string; failed: boolean };
+/** Where a tool's paths are shortened: `task` is the task whose worktree they're relative to, `home` the home folder. */
+export type ToolOpts = { task?: string; home?: string };
 
-/**
- * One tool call as one line of `width` columns: time, verb, target, then the result at the right end. The target is
- * cut to fit, at the end, or in the middle for a path. The time, verb and result are never cut.
- */
-export function toolLine(item: ToolRef, width: number): ToolLine {
-  const { verb: word, target: raw } = splitTool(item.title);
-  const verb = word;
-  const time = item.at === undefined ? "" : clock(item.at) + " ";
-  const { text: result, failed } = toolResult(item.status);
-  // A space after the verb and one before the result, at least.
-  const room = width - time.length - verb.length - 1 - result.length - 1;
-  let target = "";
-  if (raw && room > 0) {
-    if (word === "Run") {
-      const { text, more } = shellTarget(raw);
-      const tail = more ? ` ⏎ +${more} line${more === 1 ? "" : "s"}` : "";
-      target = Bun.stringWidth(tail) < room ? clip(text, room - Bun.stringWidth(tail)) + tail : clip(text + tail, room);
-    } else target = isPath(raw) ? pathCut(raw, room) : clip(oneLine(raw), room);
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Paths as shown: inside the task's worktree relative to it (the worktree itself is `.`), else under home with `~`. */
+export function shortenPaths(text: string, opts: ToolOpts = {}): string {
+  let out = text;
+  if (opts.task) {
+    const tree = `[^\\s"'=]*/\\.orbit/state/worktrees/${escape(opts.task)}`;
+    out = out.replace(new RegExp(`${tree}/`, "g"), "").replace(new RegExp(`${tree}(?![\\w.-])`, "g"), ".");
   }
-  const used = time.length + verb.length + (target ? 1 + Bun.stringWidth(target) : 0) + result.length;
-  return { time, verb, target: target ? " " + target : "", gap: " ".repeat(Math.max(1, width - used)), result, failed };
-}
-
-/** A fold's counts by verb, in the order each verb first appears, and how many calls failed. */
-export function foldCounts(tools: ToolRef[]): { verbs: [string, number][]; failed: number } {
-  const verbs = new Map<string, number>();
-  let failed = 0;
-  for (const t of tools) {
-    const v = splitTool(t.title).verb.toLowerCase();
-    verbs.set(v, (verbs.get(v) ?? 0) + 1);
-    if (t.status === "failed") failed++;
-  }
-  return { verbs: [...verbs], failed };
-}
-
-export type Span = { text: string; fail?: boolean };
-
-/** Cuts spans to n columns, ending in `…` where one is cut. */
-function cutSpans(spans: Span[], n: number): Span[] {
-  const out: Span[] = [];
-  let left = n;
-  for (const s of spans) {
-    const w = Bun.stringWidth(s.text);
-    if (w <= left) { out.push(s); left -= w; continue; }
-    if (left > 0) out.push({ ...s, text: clip(s.text, left) });
-    break;
-  }
+  const home = (opts.home ?? homedir()).replace(/\/+$/, "");
+  if (home) out = out.replace(new RegExp(`(^|[\\s"'=:(])${escape(home)}(?=/|\\s|["']|$)`, "g"), "$1~");
   return out;
 }
 
-/** The fold line: `read 14 · edit 3 · run 5 · 1 failed · ctrl+t`, failures marked. It never wraps. The hint stays whole while the counts are cut. */
-export function foldSpans(tools: ToolRef[], width: number): Span[] {
-  const { verbs, failed } = foldCounts(tools);
-  const counts: Span[] = [{ text: verbs.map(([v, n]) => `${v} ${n}`).join(" · ") }];
-  if (failed) counts.push({ text: " · " }, { text: `${failed} failed`, fail: true });
-  const hint = " · ctrl+t";
-  const room = width - hint.length;
-  return room >= 4 ? [...cutSpans(counts, room), { text: hint }] : cutSpans([...counts, { text: hint }], width);
+/** A tool call as text: its verb and target, with paths shortened. A shell call is only its command. */
+export function toolText(title: string, opts: ToolOpts = {}): string {
+  const { verb, target } = splitTool(title);
+  if (verb === "Run" && target) {
+    const { text, more } = shellTarget(target);
+    return shortenPaths(text, opts) + (more ? ` ⏎ +${more} line${more === 1 ? "" : "s"}` : "");
+  }
+  return shortenPaths(oneLine(title), opts);
+}
+
+/** Text cut in the middle to n columns, with one `…`. The end is kept the longer. */
+export function textCut(s: string, n: number): string {
+  if (Bun.stringWidth(s) <= n) return s;
+  if (n <= 1) return n === 1 ? "…" : "";
+  const seg = [...graphemes.segment(s)].map((x) => x.segment);
+  const tail = Math.ceil((n - 1) / 2), head = n - 1 - tail;
+  let left = "", w = 0;
+  for (const g of seg) { const gw = Bun.stringWidth(g); if (w + gw > head) break; left += g; w += gw; }
+  let right = "", rw = 0;
+  for (let i = seg.length - 1; i >= 0; i--) { const gw = Bun.stringWidth(seg[i]!); if (rw + gw > tail) break; right = seg[i] + right; rw += gw; }
+  return left + "…" + right;
+}
+
+/**
+ * Text cut to n columns. The paths in it are cut first, the longest first, each in the middle. If it's still too long,
+ * the text is cut in the middle. The end of a command is never cut.
+ */
+export function fitText(text: string, n: number): string {
+  if (Bun.stringWidth(text) <= n) return text;
+  const words = text.split(/(\s+)/);
+  // A path that can't be cut to `first/…/file` is left to the text's cut.
+  const spent = new Set<number>();
+  for (;;) {
+    const excess = Bun.stringWidth(words.join("")) - n;
+    if (excess <= 0) return words.join("");
+    let at = -1, most = 0;
+    words.forEach((w, i) => { const x = Bun.stringWidth(w); if (!spent.has(i) && isPath(w) && x > most) { most = x; at = i; } });
+    if (at < 0) break;
+    const cut = pathCut(words[at]!, Math.max(1, most - excess));
+    if (!cut.includes("/…/") || Bun.stringWidth(cut) >= most) { spent.add(at); continue; }
+    words[at] = cut;
+    spent.add(at);
+  }
+  return textCut(words.join(""), n);
+}
+
+export type ToolLine = { time: string; state: ToolState; text: string };
+
+/** One tool call as one line of `width` columns: time, status mark, then the tool. Only the tool is cut. */
+export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): ToolLine {
+  const time = item.at === undefined ? "" : clock(item.at) + " ";
+  return { time, state: toolState(item.status), text: fitText(toolText(item.title, opts), width - time.length - 2) };
+}
+
+export type Span = { text: string; tone?: "ok" | "fail" };
+
+/** The fold line: `bun test x.ts · running · 1 failed · ctrl+t`. The latest call's tool is cut first. It never wraps. */
+export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts = {}): Span[] {
+  const last = tools[tools.length - 1];
+  const failed = tools.filter((t) => t.status === "failed").length;
+  const hint: Span = { text: " · ctrl+t" };
+  if (!last) return [hint];
+  const state = toolState(last.status);
+  const status: Span = { text: " · " + (state === "ok" ? "✓" : state === "fail" ? "✗" : "running"), ...(state === "run" ? {} : { tone: state }) };
+  const fails: Span[] = failed ? [{ text: " · " + failed + " failed", tone: "fail" }] : [];
+  const rest = [status, ...fails, hint];
+  const room = width - rest.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
+  if (room < 4) return [{ text: clip(toolText(last.title, opts) + rest.map((s) => s.text).join(""), width) }];
+  return [{ text: fitText(toolText(last.title, opts), room) }, ...rest];
 }
 
 /** The line above a turn's listed calls when older ones are left out. */

@@ -1,4 +1,3 @@
-import type { FeedItem } from "../tasks/engine.ts";
 import { MAX_ROUNDS } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { reasonText } from "../merge/gate.ts";
@@ -209,15 +208,6 @@ export function onStep(ms: number): string {
   return s < 60 ? s + "s" : s < 3600 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`;
 }
 
-/** The file the agent is editing: the first location of the newest tool call of kind edit that has one (ACP fields, not titles). */
-export function editedFile(feed: FeedItem[] = []): string | undefined {
-  for (let i = feed.length - 1; i >= 0; i--) {
-    const f = feed[i]!;
-    if (f.kind === "tool" && f.toolKind === "edit" && f.locations?.length) return f.locations[0]!.path;
-  }
-  return undefined;
-}
-
 /** A path cut in the middle, keeping the first folder and the file: `src/tui/…/render.tsx`. */
 export function midCut(path: string, n: number): string {
   if (Bun.stringWidth(path) <= n) return path;
@@ -231,8 +221,8 @@ export function midCut(path: string, n: number): string {
   return n <= 1 ? "…" : "…" + path.slice(-(n - 1));
 }
 
-/** The live line's parts: stage, step, round, time on the step, then the file. The file is dropped first when the line is short. */
-export function liveParts(task: Task, now: number, file?: string): string[] {
+/** The live line's parts: stage, step, round and time on the step. */
+export function liveParts(task: Task, now: number): string[] {
   const step = task.step && task.step !== task.stage ? task.step : undefined;
-  return [task.stage, ...(step ? [step] : []), `round ${(task.rounds ?? 0) + 1}`, ...(task.stepAt ? [onStep(now - task.stepAt)] : []), ...(file ? [file] : [])];
+  return [task.stage, ...(step ? [step] : []), `round ${(task.rounds ?? 0) + 1}`, ...(task.stepAt ? [onStep(now - task.stepAt)] : [])];
 }
