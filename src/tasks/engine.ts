@@ -516,8 +516,8 @@ export class Engine {
     this.on.brief?.(task.id, input.brief);
     if (input.small && this.specStage(task).smallTasks !== false) {
       this.on.notice(`${task.id} is small: Orbit is checking its brief as the spec.`);
-      void this.specFromBrief(task, input.brief).then((used) => {
-        if (used) return;
+      void this.specFromBrief(task, input.brief).then((outcome) => {
+        if (outcome !== "fallback") return;
         this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
         return this.draftSpec(task);
       });
@@ -1222,10 +1222,12 @@ export class Engine {
 
   /**
    * A small task's brief is its spec (ADR 0030), when it passes the template check and the spec stage's checks. Returns
-   * false, with the thread saying why, when it doesn't: the caller then runs the spec agent from the same brief.
+   * "fallback", with the thread saying why, when it doesn't: the caller then runs the spec agent from the same brief.
+   * "retired" means a lifecycle switch replaced this spec stage, so nothing more runs.
    */
-  private async specFromBrief(task: Task, brief: string): Promise<boolean> {
+  private async specFromBrief(task: Task, brief: string): Promise<"used" | "fallback" | "retired"> {
     const end = this.reload.begin("flow", task.id);
+    this.specRuns.set(task.id, task);
     try {
       const spec = this.specStage(task);
       const wrong = checkSpec(brief, await loadSpecTemplate(this.repo));
@@ -1233,22 +1235,26 @@ export class Engine {
         await this.store.write(task.id, "spec.md", brief.trim());
         wrong.push(...(await this.stageChecks(task, this.repo, spec.checks)));
       }
+      if (this.moves.retired(task)) return "retired";
       if (wrong.length) {
+        // A brief that failed isn't a draft: a switch would hand it on as the spec so far.
+        await this.store.remove(task.id, "spec.md");
         this.threadLine(task, `The brief didn't pass as a spec, so the spec agent will draft it:\n${wrong.join("\n")}`);
         log("engine", "spec_brief_fallback", { problems: wrong }, task.id);
-        return false;
+        return "fallback";
       }
       this.threadLine(task, "This spec is the orchestrator's brief: the task is small, so no spec agent drafted it.");
       log("engine", "spec_from_brief", {}, task.id);
       this.forgetRetries(task.id);
       await this.moves.update(task, { status: "working", note: undefined });
       await this.finishSpec(task, spec, false, () => this.moves.retired(task), `${task.id}'s brief passed as its spec.`);
-      return true;
+      return "used";
     } catch (e) {
+      if (this.moves.retired(task)) return "retired";
       // Whatever went wrong, the spec agent still drafts it.
       logError("engine", "spec_brief_fallback", e, task.id);
       this.threadLine(task, `The brief couldn't be used as a spec (${e instanceof Error ? e.message : e}), so the spec agent will draft it.`);
-      return false;
+      return "fallback";
     } finally { end(); }
   }
 
