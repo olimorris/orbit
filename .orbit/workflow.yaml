@@ -51,11 +51,3 @@ merge:
   protect:
     - ".github/**"
     - ".orbit/**"
-    - "package.json"
-    - "bun.lock"
-    - "AGENTS.md"
-    - "prompts/**"
-    - "src/guard/**"
-    - "src/merge/**"
-    - "src/acp/**"
-    - "docs/adr/**"
