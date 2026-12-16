@@ -254,7 +254,7 @@ For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk 
 
 ### Live line
 
-A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`, and in the full view `· editing <file>`. The time ticks each second. The file is the newest edit or write tool call, cut in the middle, and dropped when there's no room. Until the quiet view exists, a thread is always full, so the file always shows.
+A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`. The time ticks each second. It names no file.
 
 ### Key list
 
@@ -299,11 +299,11 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 | --- | --- |
 | Prose | Wraps. Bullets and numbered criteria keep a hanging indent |
 | Code blocks in prose | Never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`. Dim, behind a `│` gutter |
-| A tool call | One line: time (`HH:MM`, when the TUI first saw it), verb (the title's first word), target, then the result at the right end: `✓`, `✗ failed` (red) or `· running`. The target is cut at the end, a path in the middle. The time, verb and result are never cut |
-| A shell command | Newlines and runs of spaces become one space. The `cd <worktree> &&` prefix goes. A heredoc shows its first line and `⏎ +N lines`. Cut at the end |
-| A path | Cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. Used for a tool call's target |
-| Reads in a row | Planned: one line, `read 14 files`, the names that fit, `+N`. Until then the fold line's counts cover reads |
-| A turn's tool calls | Folded: one line of counts by verb, lower-case, in the order first seen, failures in red: `read 14 · edit 3 · run 5 · 1 failed · ctrl+t`. Cut at the end, the `ctrl+t` hint stays. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
+| A tool call | One line: time (`HH:MM`, when the TUI first saw it), a status, then the tool: `15:42 ✓ Read src/tui/tools.ts`. The status is a green `✓`, a red `✗`, or a one-column spinner while it runs. No column is right-aligned. The tool is the title's verb and target, and a shell (`Run`) call is only its command. Only the tool is cut: its paths first, longest first, in the middle, then the middle of the text. The end of a command is never cut |
+| A shell command | Newlines and runs of spaces become one space. A leading `cd <dir> &&` or `cd <dir>;` goes, so only the command after it shows. A heredoc shows its first line and `⏎ +N lines`. Cut in the middle, never at the end |
+| A path | In a task's thread, a path inside its worktree (`<repo>/.orbit/state/worktrees/<id>`) shows relative to it (`src/x.ts`), and the worktree itself shows as `.`. Any other absolute path under `$HOME` starts with `~`. A path too long for its row is cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. The chat has no worktree, so it only gets `~` |
+| Reads in a row | Planned: one line, `read 14 files`, the names that fit, `+N`. Until then each read has its own row |
+| A turn's tool calls | Folded: one line, the latest call's tool, ` · `, its status (`✓` green, `✗` red or `running` dim), then ` · ctrl+t`: `bun test test/prune.test.ts · running · ctrl+t`. When any call in the fold failed, `· N failed` in red comes before the hint. The tool is cut as a row's is, the status and hint never, and the line never wraps. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
 | Numbers | `950`, `45k`, `1.2M`, `1.2B`, `1T` |
 
 Set `wrapMode="none"` on every one-line element.

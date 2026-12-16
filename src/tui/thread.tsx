@@ -16,7 +16,7 @@ import { shotLabel } from "../tasks/shots.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, editedFile, liveParts, midCut, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -917,7 +917,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
             {(width) => (
               <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} onOpenUrl={props.onOpenUrl} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
-                  <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} />}</Index>
+                  <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} task={props.taskId} />}</Index>
                 </box>
               </Show>}>
                 {(v) => <Conversation voice={v()} items={items()} at={g().items} model={props.model} width={width} first={g().items[0] === 0} continued={g().continued} />}
@@ -1168,20 +1168,12 @@ export function LifecyclePicker(props: { view: LifecycleView; width: number }) {
   );
 }
 
-/** The live line: where a working task is, in one line. It ticks each second. The full view adds the file being edited. */
-export function LiveLine(props: { task: Task; feed?: Feed[]; width: number; full?: boolean }) {
+/** The live line: where a working task is, in one line. It ticks each second. */
+export function LiveLine(props: { task: Task; width: number }) {
   const [now, setNow] = createSignal(Date.now());
   const timer = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(timer));
-  const text = () => {
-    const file = props.full ? editedFile(props.feed) : undefined;
-    const base = liveParts(props.task, now()).join(" · ");
-    const room = props.width - 2;
-    if (!file) return clip(base, room);
-    // The file gets what the rest leaves, cut in the middle.
-    const left = room - Bun.stringWidth(base + " · editing ");
-    return left >= 8 ? base + " · editing " + midCut(file, left) : clip(base, room);
-  };
+  const text = () => clip(liveParts(props.task, now()).join(" · "), props.width - 2);
   return (
     <text fg={colour.dim} wrapMode="none" flexShrink={0} marginTop={1}>
       <span style={{ fg: markColour(props.task) }}>{mark.working + " "}</span>
