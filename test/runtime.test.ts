@@ -950,3 +950,14 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   expect(off).not.toContain("`small`");
   expect(off).not.toContain("{{small-tasks}}");
 });
+
+test("news of a dropped task wakes nobody, and rides in the next prompt after a wake-up or a message", async () => {
+  const { r, a } = await replying("balanced");
+  await r.engine.decide("T1-blocked-x0", "reject");
+  await Bun.sleep(50);
+  expect(a.prompts).toEqual([]);
+  void r.say("what now?");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toMatch(/^\[Orbit updates\]\n- .*T1.*\n\nwhat now\?$/s);
+  a.end();
+});
