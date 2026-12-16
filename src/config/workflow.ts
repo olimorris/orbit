@@ -72,7 +72,7 @@ export type ReviewNits = "ignore" | "roadmap" | "task";
 export const reviewNitsOf = (v: unknown): ReviewNits => (v === "ignore" || v === "task" ? v : "roadmap");
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
+  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   workers: { max: number };
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
@@ -101,7 +101,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -409,6 +409,9 @@ function writeMine(home: string, mine: object) {
   writeFileSync(personalConfig(home), JSON.stringify(mine, null, 2) + "\n");
 }
 
+/** A whole number of 0 or more. Anything else is the default. */
+const validCompactAt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
 export async function loadSettings(repo: string, home = homedir()): Promise<Settings> {
   const team = teamSettings(repo);
   const mine = mySettings(home);
@@ -421,7 +424,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
@@ -594,6 +597,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(shown, "orchestrator", c.orchestrator?.agent);
     const own = c.orchestrator?.agentMcpServers;
     if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
+    const at = c.orchestrator?.compactAt;
+    if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAt is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAt} applies.`);
     const list = c.orchestrator?.mcpServers;
     if (list === undefined || list === null) continue;
     if (!Array.isArray(list)) { skip(shown, "orchestrator.mcpServers isn't a list, so it's skipped."); continue; }

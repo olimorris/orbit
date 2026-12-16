@@ -222,7 +222,7 @@ test("the loader reads agent and effort for every role, config.json's orchestrat
   expect(w.design).toMatchObject({ agent: "codex", effort: "low" });
   expect(w.implement).toMatchObject({ agent: "codex", model: "gpt-x", effort: "medium" });
   expect(w.reviewers).toEqual([{ agent: "codex", model: undefined, effort: "max" }]);
-  expect((await loadSettings(repo, home)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", foundIssues: "roadmap", reviewNits: "roadmap" });
+  expect((await loadSettings(repo, home)).orchestrator).toEqual({ agent: "codex", model: "gpt-x", effort: "high", compactAt: 120000, foundIssues: "roadmap", reviewNits: "roadmap" });
 });
 
 test("config.json's orchestrator instructions read like a stage's", async () => {

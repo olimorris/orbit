@@ -391,6 +391,23 @@ export async function startRuntime(opts: {
   const note = (text: string, tone?: Parameters<typeof model.notice>[1]) => { chunks.flush(); model.notice(text, tone); };
   // Whether the turn in hand reported its tokens.
   let metered = false;
+  // The context the agent last reported, and whether it advertised a compact command. Compacting holds the chat's text and tools back.
+  let lastUsed = 0, canCompact = false, compacting = false, toldNoCompact = false;
+  /** After a turn: past orchestrator.compactAt, sends the agent's own compact command as a turn of its own. It runs in the turn's slot, so it goes before anything queued. */
+  const maybeCompact = async () => {
+    const limit = settings.orchestrator.compactAt;
+    if (!limit || !orchestrator || opts.demo || lastUsed <= limit || stopped || reloading) return;
+    if (!canCompact) {
+      if (!toldNoCompact) { toldNoCompact = true; note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAt to 0 to turn this off.`); }
+      return;
+    }
+    const before = lastUsed;
+    compacting = true;
+    setBusy(true);
+    log("tui", "orchestrator_compact", { used: before, compactAt: limit });
+    try { await orchestrator.prompt("/compact", undefined, { command: true }); } catch (e) { warnLimit(e); } finally { compacting = false; chunks.flush(); setBusy(false); }
+    note(`Compacted the orchestrator's context (${Math.round(before / 1000)}k tokens).`);
+  };
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
   const endTurn = () => {
     inTurn = false;
@@ -479,7 +496,9 @@ export async function startRuntime(opts: {
         if (supervisor && stopped && reloading) return "";
         // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
         await handBack(news, ended);
-        return endTurn();
+        const said = endTurn();
+        if (!command) await maybeCompact();
+        return said;
       } finally { pending--; end(); checkIdle(); }
     }));
   };
@@ -608,6 +627,7 @@ export async function startRuntime(opts: {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
     const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
+    if (compacting && !e.seen && (e.kind === "text" || e.kind === "tool")) return;
     if (e.kind === "text") {
       orchestratorTurn += e.text;
       const to = routed;
@@ -621,13 +641,14 @@ export async function startRuntime(opts: {
       metered = true;
       // A replay of one already counted.
       if (opts.demo || e.seen) return;
-      if (!(inTurn && routed)) model.replyTokens(counted({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }));
+      if (!compacting && !(inTurn && routed)) model.replyTokens(counted({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }));
       try { store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); } catch (err) { logError("engine", "orchestrator_tokens", err); }
     }
     else if (e.kind === "usage") {
       if (opts.demo) return;
       // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and orbit summary.
       model.setTokens(e.used);
+      lastUsed = e.used;
       if (!(e.size > 0)) return;
       sized = true;
       model.setContext(Math.round((e.used / e.size) * 100));
@@ -638,7 +659,7 @@ export async function startRuntime(opts: {
       // Fails closed: no size, no context part on the rule, and the chat says why.
       if (!opts.demo && !e.seen && !sized && !toldUnsized) { toldUnsized = true; note(`${settings.orchestrator.agent} doesn't report its context size, so Orbit can't show how full it is.`); }
     }
-    else if (e.kind === "commands") model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Orbit's
+    else if (e.kind === "commands") { canCompact = e.commands.some((c) => c.name === "compact"); model.setCommands(e.commands.filter((c) => c.name !== "mcp")); } // /mcp is Orbit's
     else if (e.kind === "error") { chunks.flush(); if (!shown) note("Orchestrator error: " + e.message, "bad"); setBusy(false); }
     // The client acks what it delivers, so what arrives after the last save is saved at once.
     if (stopped && reloading) saveChat();

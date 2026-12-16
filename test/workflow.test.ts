@@ -619,3 +619,18 @@ test("a personal budget layers over the team's", async () => {
   const { repo, home } = await setup({ team: { budget: { task: 1, run: 2 } }, mine: { budget: { task: 3 } } });
   expect((await loadSettings(repo, home)).budget).toEqual({ task: 3, run: 2 });
 });
+
+test("orchestrator.compactAt loads from either file with the personal one winning, 0 is off, and a bad value is skipped", async () => {
+  const at = async (files: { team?: object; mine?: object }) => {
+    const { repo, home } = await setup(files);
+    return { value: (await loadSettings(repo, home)).orchestrator.compactAt, skipped: (await checkConfig(repo, home)).skipped };
+  };
+  expect(await at({})).toEqual({ value: 120000, skipped: [] });
+  expect((await at({ team: { orchestrator: { compactAt: 50000 } } })).value).toBe(50000);
+  expect((await at({ team: { orchestrator: { compactAt: 50000 } }, mine: { orchestrator: { compactAt: 0 } } })).value).toBe(0);
+  for (const bad of [-1, 1.5, "20k"]) {
+    const got = await at({ mine: { orchestrator: { compactAt: bad } } });
+    expect(got.value).toBe(120000);
+    expect(got.skipped.map((p) => p.message)).toEqual([`~/.config/orbit/config.json: orchestrator.compactAt is ${JSON.stringify(bad)}. It must be a whole number of 0 or more, so the default 120000 applies.`]);
+  }
+});

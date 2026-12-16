@@ -401,3 +401,10 @@ Not seen live:
 - **Checked live:** only that Ghostty is installed here. Its default keybind list (`ghostty +list-keybinds --default`) binds `super+home` and `super+end` (scroll to top and bottom) and nothing on `super+up` or `super+down`, so those reach the app. Rex was not driven by hand: not checked.
 - **Only read about (not run):** Terminal.app has no kitty protocol and keeps cmd+arrows for its own scrollback, so Orbit never sees them. iTerm2 (3.5+) and kitty support the protocol, but their own key mappings (iTerm profiles, kitty's macOS `cmd+up`/`cmd+down` scroll defaults) win over the app unless you remove them. WezTerm ships with the protocol off (`enable_kitty_keyboard = true` turns it on). Treat all of these as unverified.
 - **So the fallback keys matter.** `Home`, `End`, `PgUp` and `PgDn` work in every terminal, and the `? keys` list shows both.
+
+## `/compact` over ACP (T114)
+
+- **It works as a normal command turn.** A live headless run (`orbit serve` in a `bun run scaffold --new` repo, Claude via `claude-agent-acp`, `orchestrator.compactAt` 20000, two `orbit say`) logged `used: 40950` at the end of the second turn, then a prompt `/compact`, `compaction_update` updates, and the next `usage_update` at `used: 12024`. So the next usage event does drop, and the turn ends with an ordinary idle and `end_turn`.
+- **What it streams back.** No `agent_message_chunk` text and no tool calls: only `compaction_update` session updates (they land in the log as `update`) and the usage updates. Orbit still holds back any text or tool of a compact turn from the chat.
+- **The probe sees `compact` too.** `probeAgent` reads `availableCommands` from the `session/new` reply, and waits up to 2 seconds for an `available_commands_update` if it's empty. `orbit doctor --all` showed the Compact line passing for Claude.
+- **Not run:** Codex and the other agents. Only Claude was run live.

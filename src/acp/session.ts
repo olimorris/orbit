@@ -600,7 +600,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
 export type OfferedOption = { id: string; category?: string; current?: string; values: string[]; choices?: { value: string; name?: string; description?: string }[] };
 
 /** What probeAgent reads: the config options an agent offers, whether it takes images in a prompt, and which MCP transports it takes. */
-export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean } };
+export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean }; /** The names of the slash commands the agent advertised, when it said. */ commands?: string[] };
 
 /**
  * The v1 handshake: `initialize` at protocolVersion 1 (the reply has agentInfo and agentCapabilities, with MCP under
@@ -640,8 +640,18 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
         const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
+        // Commands come in the session/new reply, or in an update just after it.
+        const names = (list: unknown) => (Array.isArray(list) ? list : []).map((c) => String(c.name));
+        let commands = names(session.newSessionResponse.availableCommands);
+        const until = Date.now() + 2000;
+        while (!commands.length && Date.now() < until) {
+          const m = await Promise.race([session.nextUpdate().catch(() => null), Bun.sleep(Math.max(0, until - Date.now())).then(() => null)]);
+          if (!m) break;
+          const u = m.update as { sessionUpdate?: string; availableCommands?: unknown };
+          if (u?.sessionUpdate === "available_commands_update") commands = names(u.availableCommands);
+        }
         session.dispose();
-        return { options, images: !!init.capabilities?.session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null } };
+        return { options, images: !!init.capabilities?.session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null }, commands };
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`it didn't answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs); }),
     ]);
