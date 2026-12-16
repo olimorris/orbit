@@ -32,6 +32,13 @@ export type { AgentKind };
 /** Whether this agent can keep its own MCP servers in a session Orbit starts. */
 export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
+/**
+ * The longest one MCP tool call may hold on this agent, in ms, with room to spare (docs/findings.md, "MCP tool-call
+ * timeouts"). Claude Code waits about 27.8 hours by default, so its limit is 24 hours. Codex stops a call at 60 seconds,
+ * so its limit is 50. Any other agent gets Codex's short limit.
+ */
+export const toolCallWaitMs = (kind: AgentKind) => (({ claude: 24 * 3_600_000, codex: 50_000 }) as Record<string, number | undefined>)[kind] ?? 50_000;
+
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
 export type McpServer =
   | { name: string; url: string; headers?: Record<string, string>; command?: undefined }
@@ -120,6 +127,8 @@ export type AgentSession = {
   resumeFailed?: string;
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
+  /** The longest a tool call may hold on this agent. See toolCallWaitMs. */
+  toolWaitMs?: number;
   /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
   options?: OfferedOption[];
   /**
@@ -533,6 +542,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let liveOptions = readOptions();
   const api: AgentSession = {
     images,
+    toolWaitMs: toolCallWaitMs(kind),
     get options() { return liveOptions; },
     async setOption(what, value) {
       if (closed) throw new Error("The session is closed.");

@@ -2017,9 +2017,14 @@ export class Engine {
       log("check", "run_checks", { commands, result: "none" }, id);
       return "There are no checks to run: the definition of done lists none.";
     }
-    const ran = await this.checkRuns.run(id, worktree, commands, this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS);
+    // The call holds until the run ends, but never past the worker's agent's own tool-call timeout.
+    const wait = Math.min(this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS, this.workers.get(id)?.session.toolWaitMs ?? Infinity);
+    const ran = await this.checkRuns.run(id, worktree, commands, wait);
     log("check", "run_checks", { commands, result: !ran ? "running" : ran.every((r) => r.ok) ? "passed" : "failed" }, id);
-    if (!ran) return "The checks are still running. Call run_checks again to wait for them.";
+    if (!ran) {
+      const minutes = Math.max(1, Math.round(wait / 60_000));
+      return `The checks are still running. Call run_checks again now: it waits on the same run, for up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+    }
     return ran.map(checkText).join("\n\n");
   }
 

@@ -2819,6 +2819,16 @@ test("a failed run_checks is never reused", async () => {
   expect(reused(lines)).toBe(0);
 });
 
+test("run_checks holds a run longer than the old wait and answers in one call", async () => {
+  const said: string[] = [];
+  const h = await ownChecking(async (o) => { said.push((await callTool(o, "run_checks", {})).text); }, { check: "echo run >> $RUNS; sleep 0.6; echo CHECKED", wait: 5000 });
+  await h.built();
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("` passed:\nCHECKED");
+  expect(said[0]).not.toContain("still running");
+  expect(h.runs()).toBe(1);
+});
+
 test("run_checks says a slow run is still going, and the next call waits on the same run", async () => {
   const said: string[] = [];
   const h = await ownChecking(async (o, { release }) => {
@@ -2828,7 +2838,7 @@ test("run_checks says a slow run is still going, and the next call waits on the 
     while (!said.at(-1)!.includes("passed")) said.push((await callTool(o, "run_checks", {})).text);
   }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 100 });
   await h.built();
-  expect(said[0]).toBe("The checks are still running. Call run_checks again to wait for them.");
+  expect(said[0]).toBe("The checks are still running. Call run_checks again now: it waits on the same run, for up to 1 minute.");
   expect(said[1]).toBe(said[0]!);
   expect(h.runs()).toBe(1);
 });

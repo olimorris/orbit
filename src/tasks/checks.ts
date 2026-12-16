@@ -2,8 +2,12 @@
 
 import * as git from "./git.ts";
 
-/** How long one run_checks call waits before it says the checks are still running. Under agents' tool-call timeouts. */
-export const RUN_CHECKS_WAIT_MS = 45_000;
+/**
+ * How long one run_checks call holds before it says the checks are still running. Claude Code's MCP tool-call timeout
+ * is about 27.8 hours (1e8 ms), so 30 minutes is far under it. Codex stops a call at 60 seconds, so its sessions use
+ * a shorter limit (toolCallWaitMs in src/acp/session.ts). See docs/findings.md, "MCP tool-call timeouts".
+ */
+export const RUN_CHECKS_WAIT_MS = 30 * 60_000;
 
 export type CheckResult = { cmd: string; ok: boolean; output: string };
 

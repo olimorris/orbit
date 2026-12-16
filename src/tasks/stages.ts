@@ -80,7 +80,7 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     required: ["text"],
   },
   run_checks: {
-    description: "Run Orbit's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. If it says the checks are still running, call it again. It isn't a hand-in, so carry on after it.",
+    description: "Run Orbit's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. It holds until the checks finish, so call it once per change. If it says they're still running, call it again straight away: it waits on the same run. It isn't a hand-in, so carry on after it.",
     properties: {},
     required: [],
   },
