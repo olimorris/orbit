@@ -870,12 +870,13 @@ test("the header's second line names the waiting message, or else the task's sta
   const task: Task = { id: "T2", title: "Add login", stage: "merge", status: "needs-you", owned: [] };
   const message = { id: "T2-review-a", taskId: "T2", stage: "merge" as const, from: "Orbit", title: "T2 Add login - pr held for you", summary: "", at: 0 };
   expect(neededLine(task, message, 80)).toEqual({ text: "◆ Needs you - pr held for you", colour: colour.needsYou });
-  expect(neededLine(task, message, 20).text).toBe("◆ Needs you - pr he…");
-  const states = (["plan", "spec", "build", "review", "merge"] as const).map((stage) => neededLine({ ...task, stage, status: "working" }, undefined, 80).text);
-  expect(states).toEqual(["▸ Planning", "▸ Writing the spec", "▸ Building", "▸ Reviewing", "▸ Merging"]);
+  expect(neededLine(task, message, 20)!.text).toBe("◆ Needs you - pr he…");
+  // A working task has no row: the ladder names its stage.
+  const states = (["plan", "spec", "build", "review", "merge"] as const).map((stage) => neededLine({ ...task, stage, status: "working" }, undefined, 80));
+  expect(states).toEqual([undefined, undefined, undefined, undefined, undefined]);
   const others = (["queued", "blocked", "done", "dropped"] as const).map((status) => neededLine({ ...task, status }, undefined, 80));
-  expect(others.map((x) => x.text)).toEqual(["◌ Queued", "■ Blocked", "✓ Done", "✗ Dropped"]);
-  expect(others.map((x) => x.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
+  expect(others.map((x) => x!.text)).toEqual(["◌ Queued", "■ Blocked", "✓ Done", "✗ Dropped"]);
+  expect(others.map((x) => x!.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
 });
 
 test("the header's first line has no band, the ID and title bold in the foreground, and the tokens dim", async () => {
@@ -1360,12 +1361,12 @@ test("v switches threads between quiet and full, and ctrl+t still folds tool cal
   try {
     await t.renderOnce();
     expect(t.captureCharFrame()).not.toMatch(/ctrl\+t|Read src\/tui\/panel\.tsx|track width was read/);
-    t.mockInput.pressKey("v");
+    t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
     expect(model.state.quiet).toBe(false);
     expect(t.captureCharFrame()).toMatch(/run \d+ · edit \d+ · write \d+ · fetch \d+ · read \d+ · 4 failed · ctrl\+t/);
     expect(t.captureCharFrame()).toMatch(/track width was read/);
-    t.mockInput.pressKey("v");
+    t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
     expect(model.state.quiet).toBe(true);
   } finally { t.renderer.destroy(); }
@@ -2152,18 +2153,17 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   expect(f).toContain("read 1 · ctrl+t");
 });
 
-test("the header's third line stays under the ladder in the cost view and as the thread scrolls", async () => {
+test("the header's title and ladder stay put in the cost view and as the thread scrolls", async () => {
   const t = await setup(130, 24);
-  // With an ask open the dock says where the task stands, so answer it to see the third line.
   t.model.answer("yes", "approved", t.model.waiting().find((x) => x.taskId === "T3")!.id);
   for (let i = 0; i < 30; i++) t.model.addThread("T3", { kind: "say", from: "you", text: "line " + i });
   await toTasks(t);
   t.model.openThread("T3");
   await settle(t);
-  const top = () => t.captureCharFrame().split("\n").slice(1, 4);
+  const top = () => t.captureCharFrame().split("\n").slice(1, 3);
   const before = top();
   expect(before[0]).toContain("T3 ACP session wrapper");
-  expect(before[2]).toMatch(/^ [◆▸] \S/);
+  expect(before[1]).toMatch(/spec .*build/);
   t.mockInput.pressKey("u", { ctrl: true });
   await settle(t);
   expect(top()).toEqual(before);
@@ -2955,7 +2955,7 @@ test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing
   expect(t.captureCharFrame().split("\n")[1]).toMatch(/^ ◆T6 ◆T2 ◆T7 ■T8/);
   const { neededLine } = await import("../src/tui/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
-  expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80).text).toBe("◆ Needs you - approve the spec");
+  expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80)!.text).toBe("◆ Needs you - approve the spec");
 });
 
 test("a run of the same notice for different tasks is one line, and a different one starts a new line", async () => {
@@ -2969,6 +2969,59 @@ test("a run of the same notice for different tasks is one line, and a different 
   const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("spec agent drafted"));
   expect(rows).toHaveLength(2);
   expect(rows[1]).toMatch(/· T2 T3 .* \+\d+ · The spec agent drafted its spec\. It's queued/);
+});
+
+test("v opens only the latest spec from its first line, scrolls, and v or esc closes it; v with no spec does nothing", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  model.openThread("T24");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 16 });
+  try {
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("v to read");
+    t.mockInput.pressKey("v");
+    await settle(t);
+    expect(model.state.specOpen).toBe(true);
+    const rows = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+    const sticky = () => rows().find((l) => /^ ?Spec v\d+ · lines \d+–\d+ of \d+$/.test(l));
+    expect(sticky()).toMatch(/^ ?Spec v1 · lines 1–\d+ of \d+$/);
+    expect(t.captureCharFrame()).toContain("Acceptance criteria");
+    expect(rows().some((l) => /↓ \d+ more lines?$/.test(l))).toBe(true);
+    t.mockInput.pressKey("d", { ctrl: true });
+    await settle(t);
+    expect(sticky()).not.toMatch(/lines 1–/);
+    t.mockInput.pressKey("v");
+    await settle(t);
+    expect(model.state.specOpen).toBe(false);
+    t.mockInput.pressKey("v");
+    await settle(t);
+    t.mockInput.pressEscape();
+    await Bun.sleep(50);
+    await settle(t);
+    expect(model.state.specOpen).toBe(false);
+    expect(model.state.screen).toBe("tasks");
+    // A task with no spec: v changes nothing.
+    const bare = model.state.tasks.find((x) => !model.state.threads[x.id]?.some((e) => e.kind === "result" && e.role === "spec"))!;
+    model.openThread(bare.id);
+    await settle(t);
+    t.mockInput.pressKey("v");
+    await settle(t);
+    expect(model.state.specOpen).toBe(false);
+  } finally { t.renderer.destroy(); }
+});
+
+test("a working task's header has no stage word row", async () => {
+  const model = createModel();
+  loadHeavyDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  model.openThread("T24");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  try {
+    await settle(t);
+    expect(model.state.tasks.find((x) => x.id === "T24")?.status).toBe("working");
+    expect(t.captureCharFrame()).not.toMatch(/▸ (Building|Writing the spec|Reviewing|Merging|Planning)/);
+  } finally { t.renderer.destroy(); }
 });
 
 test("quiet folds an approved spec to one line, the full view shows it, and its headings are bold in the plan colour", async () => {

@@ -186,7 +186,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
       // With an ask open, the dock says it: the header doesn't.
       if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Needs you - /);
-      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).toMatch(/^ ▸ Writing the spec/);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Writing the spec/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name.startsWith("orbit")) {
         const f = t.captureCharFrame();
