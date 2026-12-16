@@ -127,8 +127,6 @@ export type AgentSession = {
   resumeFailed?: string;
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
   images?: boolean;
-  /** The longest a tool call may hold on this agent. See toolCallWaitMs. */
-  toolWaitMs?: number;
   /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
   options?: OfferedOption[];
   /**
@@ -542,7 +540,6 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let liveOptions = readOptions();
   const api: AgentSession = {
     images,
-    toolWaitMs: toolCallWaitMs(kind),
     get options() { return liveOptions; },
     async setOption(what, value) {
       if (closed) throw new Error("The session is closed.");
