@@ -364,7 +364,7 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
     open.push(t);
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
-    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( · 100% context)? ─/);
+    expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( \(100%\))? ─/);
   });
 }
 
