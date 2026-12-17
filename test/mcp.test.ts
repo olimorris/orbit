@@ -41,14 +41,14 @@ async function setup() {
 }
 const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" };
 
-test("create_task answers at once with the task's ID, and Orbit wakes the orchestrator once when the task stops", async () => {
+test("create_task answers at once with the task's ID, and Orbit queues the news without waking it when the task stops", async () => {
   const { engine, rpc, updates, specCard } = await setup();
   const r = await rpc("tools/call", { name: "create_task", arguments: args });
   expect(r.result.resultType).toBeUndefined();
   expect(r.result.content[0].text).toBe(`Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Orbit tells you when it stops.`);
   expect(updates).toEqual([]);
   await engine.decide(await specCard("T1"), "reject");
-  expect(updates).toEqual(["[wake] T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
+  expect(updates).toEqual(["T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
 });
 
 test("create_task takes small, and its description says the brief is the spec", async () => {

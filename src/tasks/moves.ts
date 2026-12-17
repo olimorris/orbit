@@ -29,7 +29,7 @@ export function parseCardId(id: string): { taskId: string; kind: CardKind } | un
 /** The kind a card's ID names. */
 export const cardKind = (id: string): CardKind | undefined => parseCardId(id)?.kind;
 
-/** What a move tells you and the orchestrator. news wakes the orchestrator. answered marks what waited on you as dealt with. */
+/** What a move tells you and the orchestrator. news is queued for the orchestrator, without a wake-up. answered marks what waited on you as dealt with. */
 export type Said = { notice: string; tone?: "good" | "bad"; news?: string; answered?: string };
 
 /** The task file there while a stage with advance: approve waits for you. */
@@ -342,7 +342,8 @@ export class Moves {
   private tell(task: Task, said: Said) {
     if (said.answered) this.d.on.answered?.(task.id, said.answered);
     this.d.on.notice(said.notice, said.tone);
-    if (said.news) this.d.on.update?.(said.news, true, task.id);
+    // News of a task that ended is queued for the orchestrator's next prompt. No move is left, so it doesn't wake it.
+    if (said.news) this.d.on.update?.(said.news, false, task.id);
   }
 
   private card(kind: CardKind, task: Task, c: Omit<Card, "id" | "taskId">) {

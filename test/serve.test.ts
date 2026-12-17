@@ -91,12 +91,14 @@ test("status, wait, decide and stop work over the socket", async () => {
   expect(await remote(dir, "status", [])).toEqual({ out: "No orbit serve running in this repo. Start one with: orbit serve", code: 1 });
 });
 
-test("a wake-up about a task is answered in the chat, not the task's thread", async () => {
+test("news of a dropped task rides in the next chat prompt, answered in the chat, not the task's thread", async () => {
   const { dir, s } = await start();
   await task(s);
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
   await remote(dir, "decide", [idOf(waited.out), "reject"]);
   await remote(dir, "wait", ["--timeout", "20"]);
+  expect((await remote(dir, "chat", [])).out).not.toContain("echo:[Orbit updates]");
+  await remote(dir, "say", ["what now?"]);
   expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Orbit updates]\n- The user rejected T1's spec");
   expect((await remote(dir, "thread", ["T1"])).out).not.toContain("orchestrator: echo:[Orbit updates]");
   // Chat messages answer in the chat too.
@@ -171,7 +173,7 @@ test("a reply outside the spec stage waits for the orchestrator's answer", async
   await s.runtime.engine.decide(idOf((await remote(dir, "status", [])).out), "reject");
   s.runtime.model.upsertTask({ ...s.runtime.model.state.tasks[0]!, stage: "build", status: "blocked" });
   const r = await remote(dir, "reply", ["T1", "why?"]);
-  expect(r.out).toContain("echo:[The user replied in T1's thread]");
+  expect(r.out).toContain("[The user replied in T1's thread]");
   expect((await remote(dir, "thread", ["T1"])).out).toContain("orchestrator: echo:");
 });
 

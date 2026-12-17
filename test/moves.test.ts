@@ -151,13 +151,22 @@ test("a task that's done or dropped is marked in the roadmap", async () => {
   expect(roadmap).toContain("- **T2 - Add b.** Dropped: You dropped it.");
 });
 
+test("done and drop queue their news without a wake-up, and tell the user as before", async () => {
+  const h = await setup();
+  await h.moves.done(task({ branch: "orbit/t1" }), "Merged.", { notice: "T1 merged.", news: "T1 merged.", answered: "merged" });
+  await h.moves.drop(task({ id: "T2" }), "You dropped it.", { notice: "Dropped T2.", news: "The user dropped T2." });
+  expect(h.news).toEqual(["T1: T1 merged.", "T2: The user dropped T2."]);
+  expect(h.notices).toEqual(["T1 merged.", "Dropped T2."]);
+  expect(h.answered).toEqual(["T1 merged"]);
+});
+
 test("a drop saves the task as dropped, says what it was told to, frees the task and closes its PR", async () => {
   const h = await setup();
   const t = task({ stage: "review", status: "needs-you", pr: "http://pr/1", branch: "orbit/t1" });
   await h.moves.drop(t, "You stopped it at review.", { notice: "Stopped T1.", news: "The user stopped T1 at review.", answered: "dropped: why" });
   expect(await h.store.load("T1")).toMatchObject({ status: "dropped", note: "You stopped it at review." });
   expect(h.notices).toEqual(["Stopped T1."]);
-  expect(h.news).toEqual(["[wake] T1: The user stopped T1 at review."]);
+  expect(h.news).toEqual(["T1: The user stopped T1 at review."]);
   expect(h.answered).toEqual(["T1 dropped: why"]);
   expect(h.cleaned).toEqual(["T1"]);
   expect(h.closed).toEqual(["http://pr/1 orbit/t1"]);
