@@ -288,12 +288,13 @@ function Welcome(props: { width: number }) {
 export { shortTokens };
 
 /**
- * What sits on the input's rule: the orchestrator's adapter and model, the tokens in its context now, and how full that
- * context is. When the rule is short, the adapter and model go first, then the context. Tokens stay.
+ * What sits on the input's rule: the orchestrator's adapter and model, the tokens in its context now, with how full that
+ * context is in brackets: `claude (opus) · 45k tokens (38%)`. When the rule is short, the adapter and model go first,
+ * then the percentage. Tokens stay.
  */
 export function ruleStatus(room: number, tokens: number, agent = "", context?: number): string {
   const parts = (withAgent: boolean, withContext: boolean) =>
-    [withAgent ? agent : "", shortTokens(tokens) + " tokens", withContext && context !== undefined ? context + "% context" : ""].filter(Boolean).join(" · ");
+    [withAgent ? agent : "", shortTokens(tokens) + " tokens" + (withContext && context !== undefined ? ` (${context}%)` : "")].filter(Boolean).join(" · ");
   const fits = [parts(true, true), parts(false, true), parts(false, false)].find((p) => p.length + 2 <= room);
   return fits ?? parts(false, false);
 }
