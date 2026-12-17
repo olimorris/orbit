@@ -49,7 +49,7 @@ test("tab cycles Chat, Tasks, Orbit and back, and a click on the Orbit tab opens
   expect(model.state.screen).toBe("chat");
 });
 
-test("the Orbit tab fills the window: no rail, no strip, the header and the input stay, and the centre is only ◉", async () => {
+test("the Orbit tab fills the window: no rail, the header and the input stay, and the centre is only ◉", async () => {
   const { model, press, frame } = await start(loadDemo, 130, 36);
   model.toggleScreen();
   await press("l");

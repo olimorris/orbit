@@ -50,7 +50,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◆` | Needs you |
 | `■` | Blocked |
 | `▸` | Working, still, in the stage's colour |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, and the orchestrator thinking. One shared timer. The track cell and the strip keep `▸` |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, and the orchestrator thinking. One shared timer. The track cell keeps `▸` |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
@@ -80,7 +80,7 @@ Every glyph is one cell wide. No emoji.
 | Width | Rail |
 | --- | --- |
 | 126 columns and up | 36 columns, up to three lines for each task. The chat keeps at least 90 columns beside it |
-| Under 126 | Gone. The strip replaces it, and the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
+| Under 126 | Gone, with nothing in its place. The Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
 
 ## Parts
@@ -89,7 +89,7 @@ Every glyph is one cell wide. No emoji.
 
 One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: the run state, the run's tokens against its budget, `? keys`.
 
-- Run state: no running or queued count. The rail and the strip show what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
+- Run state: no running or queued count. The rail shows what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
 - A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
 - It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
 
@@ -109,10 +109,10 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 
 ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third tab. The build brief is `docs/research/orbit.md`.
 
-- Tabs: Chat, Tasks, Orbit. `tab` cycles them, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail, no strip. The input stays at the bottom and talks to the orchestrator, as on Chat.
+- Tabs: Chat, Tasks, Orbit. `tab` cycles them, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail. The input stays at the bottom and talks to the orchestrator, as on Chat.
 - Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `tab` leaves Orbit too. `l` does not: on Orbit it moves right.
 - One ring for each stage of the repo's lifecycle, from the centre out, first stage to merge, whether or not a task is on it. Two stages of one kind (research and design) get two rings. A ring is drawn in braille, in its kind's colour, dim. Its stage's name sits at 12 o'clock in that colour. A ring with no waiting or running task is dimmer still, for both dots and name. A task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring.
-- The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the rail and the strip already show them.
+- The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the rail already shows them.
 - A task is its mark and ID on its kind's ring: a spinner frame (`⠋ T4`, the shared braille frames) in the stage's colour for a running task, `◆ T3` yellow, `■ T6` red. The spinner turns at its own rate while positions move once a second. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
 - Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
 - Done tasks leave past the outer ring on a short spiral for about 5 seconds, then disappear.
@@ -120,10 +120,6 @@ ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third
 - One line under the card counts what's there with its glyphs: `◆ 1 needs you · ■ 1 blocked`. Running and queued counts aren't here. With none of these the line is empty. Words go first, then the line is cut.
 - The rings are ovals stretched sideways to use the width. `CELL_ASPECT` (cell height over width) is 2.2 and gives the round shape. One horizontal stretch, the same for every ring, widens them until a right reserve is left. The reserve is the widest label's clearance alone, plus six columns while a done task drifts out. Nothing else is reserved, queued tasks included. The centre and vertical radius don't change, and no ring is narrower than the round one. Checked by screenshot at 130x36 and 170x45.
 - Below the size its rings need, it shows "Make the terminal larger to see the orbit", centred.
-
-### Strip
-
-The rail's stand-in under 126 columns: one line under the header, on Chat and Tasks. The Orbit tab has none. Every task as its mark and ID (`◆T3 ▸T4`), grouped by `│`: Needs you, Running, Queued, Done. Cut from the right, ending in `+N`. From 126 columns there is none.
 
 ### Thread header
 
@@ -161,7 +157,7 @@ The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colo
 
 **The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `WORKER` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `YOU`, as in the chat. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
 
-**The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the whole question with its lettered options and recommendation. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `answer the plan question`. Your next message answers it, and shows under it as your message. The rail turns faint and the `◆` goes. The Tasks tab, the strip and `Tasks ◆ N` leave it out.
+**The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the whole question with its lettered options and recommendation. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `answer the plan question`. Your next message answers it, and shows under it as your message. The rail turns faint and the `◆` goes. The Tasks tab and `Tasks ◆ N` leave it out.
 
 ### Spec
 

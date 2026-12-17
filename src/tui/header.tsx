@@ -30,7 +30,7 @@ export const headerWidth = (parts: HeaderPart[]) => parts.reduce((w, p) => w + B
 
 /**
  * The header's run state, for `room` columns: the state that stops work, if any, then the run's tokens against its budget.
- * Counts of running and queued tasks live on the rail and the strip. When room runs out it drops the tokens first, then the
+ * Counts of running and queued tasks live on the rail. When room runs out it drops the tokens first, then the
  * stopping state goes short, then it shows nothing.
  */
 export function headerRun(room: number, s: HeaderState): HeaderPart[] {
