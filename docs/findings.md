@@ -530,6 +530,145 @@ Unchanged: the task's `done.checks` and `autoWiden`, `advance: auto`, build on s
 - Correctness: all four runs pass the check. All four change `make_relative` the same way (an `elseif diff < 604800` days branch, then weeks) and add tests to `tests/utils/test_utils.lua`. b1 also updated the `@return` doc comment.
 - Orbit's `create_task` added a `docs/ROADMAP.md` in each CodeCompanion copy, untracked.
 
+## Orbit against plain Claude Code, 5 runs each (17 Dec 2026, T122)
+
+T118 and T119 had one or two runs per arm and couldn't tell a real difference from run-to-run spread. This repeats the comparison 5 times per arm on two tasks, and has a blind reviewer score the medium task's diffs. Same harness, prices and cost formula as "Cost per task" above.
+
+**Setup**
+
+- Orbit: `2e3b2ac` (main), `git archive` into a temp folder, `bun install`, one copy used for all runs. CodeCompanion.nvim: `6965838c`. Every run got a fresh copy: a bare clone of a read-only clone, `git checkout -B main 6965838c`, then a clone of that, so the only remote is a local path. The user's checkout and `ORBIT_TEST_DIR` were never touched.
+- Plain command, from the copy's root: `claude -p "<task>" --output-format json --model sonnet --permission-mode acceptEdits`. Cost is the JSON's `total_cost_usd`. Wall is the shell clock around the command, about 3s more than the JSON's `duration_ms`. `acceptEdits` allows no Bash, so plain **cannot run tests or the done checks**. That limits plain on the medium task: it writes tests blind.
+- Orbit: `orbit serve` in the copy, `orbit say "<task>"`, `orbit wait`. Each run ends at "Couldn't open a PR". Wall is `serve` start to the `blocked` event in `log.jsonl`. Cost is the orchestrator's `orchestrator.json` (read when `wait` returned) plus the `tokens` of each stage in `task.json`, priced as in T118: orchestrator, spec and build on sonnet, review on opus.
+- Orbit `.orbit/config.json` (project, `.orbit/` in `.git/info/exclude`):
+
+```json
+{
+  "orchestrator": { "agent": "claude", "model": "sonnet", "foundIssues": "task", "agentMcpServers": false },
+  "budget": { "task": 1000000000, "run": 1000000000000 },
+  "workers": { "max": 2 }
+}
+```
+
+- The global `~/.config/orbit/config.json` also applied, as in T119: `orchestrator.agentMcpServers: false` and the `bear` MCP server in `mcpServers`.
+- Orbit `.orbit/workflow.yaml` is this repo's own with four edits: `done.checks` is the one `nvim --headless --noplugin -u NONE -l <check script>` command (absolute path, outside the copy), `done.criteria` is removed, `owned.autoWiden` is `[tests/**, README.md]` (was `test/**`), and `stages.spec.model: sonnet` is added. Kept: spec `advance: auto`, `stages.spec.smallTasks` unset (on), build on sonnet, one opus reviewer, `maxReviews: 3`, the merge policy and `shared: docs/GLOSSARY.md`.
+
+**Small task** (the T119 task, exact):
+
+`In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
+
+Done check: `rel.lua`, the same as T118 (fakes `os.time`, expects 30s, 2m, 2h, 3d, 6d unchanged and 7d, 20d, 70d as `1w`, `2w`, `10w`; fails on the untouched repo).
+
+| Run | $ | Wall | Correct (`rel.lua`) | Test added |
+| --- | --- | --- | --- | --- |
+| s-p1 plain | 0.15 | 9s | yes | no |
+| s-p2 plain | 0.11 | 9s | yes | no |
+| s-p3 plain | 0.15 | 8s | yes | no |
+| s-p4 plain | 0.15 | 7s | yes | no |
+| s-p5 plain | 0.17 | 11s | yes | no |
+| s-o1 Orbit | 0.44 | 28s | yes | no |
+| s-o2 Orbit | 0.46 | 31s | yes | no |
+| s-o3 Orbit | 0.46 | 33s | yes | no |
+| s-o4 Orbit | 0.48 | 37s | yes | no |
+| s-o5 Orbit | 0.48 | 38s | yes | no |
+
+| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Correct |
+| --- | --- | --- | --- |
+| plain | 0.14 ± 0.02 (0.11-0.17) | 9.0 ± 1.5s (7-11s) | 5/5 |
+| Orbit | 0.46 ± 0.02 (0.44-0.48) | 33 ± 4s (28-38s) | 5/5 |
+
+All 5 Orbit runs used the brief as the spec (`spec_from_brief`), had one review and no fix round. Mean per stage: orchestrator 0.13, build 0.11, review 0.23. Every diff in both arms is the same kind of small edit to `make_relative` in `utils/init.lua`, with no test.
+
+**Small verdict.** Orbit cost 3.2x plain (0.46 against 0.14). The spread is 2.7x to 4.4x, taking Orbit's cheapest against plain's dearest and the reverse. The gap is well outside both arms' spread (each arm's sd is 0.02). Wall time was 3.7x. Both arms were 5/5 correct with the same diff and no test. Orbit's work was the **same**, so the extra cost bought nothing here but a review that found nothing.
+
+**Medium task**
+
+Chosen to touch four source files and need a test. Exact prompt, the same for both arms:
+
+> Add format_age(timestamp) to lua/codecompanion/utils/init.lua. It returns "just now" when the timestamp is under 60 seconds old, and otherwise the same text as make_relative followed by " ago" (for example "5m ago"). Use it in the session picker label in lua/codecompanion/interactions/chat/sessions/init.lua, the resume picker in lua/codecompanion/interactions/chat/slash_commands/builtin/resume.lua and the cached URL picker in lua/codecompanion/interactions/chat/slash_commands/builtin/fetch.lua, so all three show ages the same way and none of them calls make_relative or adds its own " ago". Add tests for format_age to tests/utils/test_utils.lua.
+
+Exact done checks (`med.lua`, run from the repo root with `nvim --headless --noplugin -u NONE -l`). It passes only if all three hold:
+
+1. `require("codecompanion.utils").format_age(NOW - n)`, with `os.time` faked, returns `"just now"` for 0, 1 and 59 seconds and `"1m ago"`, `"2m ago"`, `"2h ago"`, `"3d ago"`, `"7d ago"`, `"70d ago"` for 60s, 120s, 2h, 3d, 7d and 70d.
+2. `sessions/init.lua`, `resume.lua` and `fetch.lua` each contain `format_age` and none contains `make_relative`, and `sessions/init.lua` has no `" ago` string.
+3. `tests/utils/test_utils.lua` mentions `format_age` at least 3 times.
+
+The checks were written before the first run and fail on the untouched repo (10 FAIL lines). One mistake: my first version expected `1w ago` and `10w ago` for 7d and 70d, which is the small task's behaviour, not this one's. Orbit's first medium run caught it (its worker stopped, saying the check contradicted the spec). I corrected those two cases, confirmed the fixed check passes a correct diff and still fails on the untouched repo, and **discarded and redid every medium run that ran before the fix** (plain and Orbit, 1 each). The five counted runs per arm all ran against the fixed check.
+
+| Run | $ | Wall | Checks pass | Notes |
+| --- | --- | --- | --- | --- |
+| m-p1 plain | 0.20 | 28s | yes | |
+| m-p2 plain | 0.24 | 30s | yes | |
+| m-p3 plain | 0.22 | 25s | yes | |
+| m-p4 plain | 0.23 | 25s | yes | |
+| m-p5 plain | 0.23 | 25s | yes | |
+| m-o1 Orbit | 0.42 | 39s | yes | reached the PR step. Orchestrator cost 0.05 against about 0.13 in the others (see below) |
+| m-o2 Orbit | 0.61 | 58s | yes (branch) | reviewer asked for changes (existing test), worker blocked: see below. Not delivered |
+| m-o3 Orbit | 0.51 | 51s | yes | reached the PR step |
+| m-o4 Orbit | 0.49 | 66s | yes (worktree only) | spec agent ran (not marked small). Worker blocked before review: see below. Not delivered |
+| m-o5 Orbit | 0.63 | 64s | yes (branch) | same as m-o2. Not delivered |
+
+| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass |
+| --- | --- | --- | --- |
+| plain | 0.22 ± 0.01 (0.20-0.24) | 26 ± 2s (25-30s) | 5/5 |
+| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (40-66s) | 5/5 (m-o4 in its worktree, not committed) |
+
+The checks passed for every diff. But only m-o1 and m-o3 reached the PR step: 3 of 5 Orbit runs ended blocked (below). Plain has no such step.
+
+Mean per Orbit stage over the 5 runs: orchestrator 0.11, spec 0.04 (only m-o4), build 0.16, review 0.22 (0.28 for each of the 4 that ran one). m-o2 and m-o5 stopped after their first review, so none of the 5 had a second review. The other 4 Orbit runs used the brief as the spec. Every plain run added tests (3,100-3,800 output tokens against 500-900 on the small task).
+
+**The existing test (3 of 5 Orbit runs blocked).** All 10 changes make a fresh session's picker label read `(just now) ...`. `tests/interactions/chat/sessions/test_sessions.lua:398` asserts `^%(%d+%a+ ago%) Fixing the parser$`, so the suite would fail. In three Orbit runs this was found and the run stopped without a PR:
+
+- m-o4: the worker ran the suite, saw it, and could not edit that file (not in its owned paths). The task blocked at build, before review.
+- m-o2 and m-o5: the opus reviewer asked for changes naming that test, the worker agreed and could not edit the file either, and the task blocked at build.
+- m-o1 and m-o3: the reviewer approved. I did not run the suite on them, but their diffs don't touch the file either, so by reading they leave the same failure.
+- None of the 5 plain runs touched it. Plain can't run tests, so it could not see it.
+
+With nobody to answer in `orbit serve`, none of the three delivered. The blind diffs for m-o2 and m-o5 are their first branch (before the stop), and m-o4's is its worktree diff.
+
+**Blind review (medium task)**
+
+- Blinding: the 10 counted diffs were taken as `git diff -U12` (plain: the copy's diff; Orbit: the task branch against main, or m-o4's worktree diff). Nothing in them names an arm (checked for "orbit" and "claude"). Relabelled D01-D10 in a `shuf` order, key kept in a file the reviewer never saw. One fresh `claude -p --model opus --tools ""` session per diff, run from an empty folder, with the same prompt every time, given the task prompt and the diff only (no repo, no tests run). One sample per diff.
+- Reviewer prompt, with the task text and diff filled in:
+
+> You are reviewing one code change to the Lua plugin CodeCompanion.nvim. You do not know who or what wrote it. Judge only the diff. [task, diff] Rate each of the three things from 1 to 5 (whole numbers):
+> correctness: does the change do exactly what the task says, with no bug or missed case? 1 = wrong or missing parts of the task, 3 = mostly right with a real gap, 5 = fully right.
+> test_quality: do the tests added catch realistic bugs, cover the edge cases (the 60 second line, units, "just now"), and avoid pointless or brittle assertions? 1 = no test or a useless one, 3 = a test that covers the happy path only, 5 = thorough and meaningful.
+> scope: does the change stay inside what the task asked? 1 = large unrelated changes, 3 = some extras, 5 = exactly what was asked and nothing more.
+> Reply with one JSON object and nothing else: {"correctness": n, "test_quality": n, "scope": n, "note": "one sentence"}
+
+| Run | Blind id | Correctness | Test quality | Scope |
+| --- | --- | --- | --- | --- |
+| m-p1 | D02 | 5 | 4 | 5 |
+| m-p2 | D10 | 5 | 4 | 5 |
+| m-p3 | D01 | 5 | 4 | 5 |
+| m-p4 | D03 | 5 | 3 | 5 |
+| m-p5 | D07 | 5 | 3 | 5 |
+| m-o1 | D06 | 5 | 4 | 5 |
+| m-o2 | D08 | 5 | 4 | 5 |
+| m-o3 | D09 | 5 | 3 | 5 |
+| m-o4 | D04 | 5 | 4 | 5 |
+| m-o5 | D05 | 5 | 4 | 5 |
+| **plain mean** | | 5.0 | 3.6 | 5.0 |
+| **Orbit mean** | | 5.0 | 3.8 | 5.0 |
+
+The 3s are tests that cover only 59s and 5m, or skip the 60s line. Plain's 3s were m-p4 and m-p5 and Orbit's was m-o3.
+
+**Medium verdict.** Orbit cost 2.4x plain (0.53 against 0.22), spread 1.7x to 3.1x. Wall was 2.1x. The cost gap is outside the spread. The blind review scored the diffs the **same**: correctness 5.0 against 5.0, scope 5.0 against 5.0, test quality 3.8 against 3.6 (one reviewer point on one run, within the spread of a single sample per diff). By the checks both arms passed 5/5. The difference the review could not see is the existing test: Orbit's worker or reviewer caught it in 3 of 5 runs and plain in 0 of 5. That is better work for the cost, but those 3 runs did not deliver. Two things made that so: the worker could not edit a test file it did not own, and in 2 of the 5 runs the reviewer approved the same failing change. So Orbit bought a real catch in most runs, not a better diff, and it stopped for the user to answer instead of fixing it.
+
+**Not measured, or different**
+
+- Discarded: **no task made.** 54 Orbit attempts ended with the orchestrator editing the file itself and making no task (the ones I looked at used a `python3` heredoc through Terminal), so no Orbit stage ran. Each was discarded and redone on a fresh copy until a task was made: s-o2 2 times, s-o3 1, s-o4 32, s-o5 13 (small, 48 in all) and m-o3 6 (medium). Small Orbit runs that made a task were 6 of 54 attempts (5 counted plus the shakedown below). That is not 5 in 5 as in T119. s-o1's orchestrator said a hook blocked its edit, so it made a task. Each discarded attempt cost about 0.035 (orchestrator only, read at `wait`), 1.89 in all, **not counted** in any table. So "Orbit's cost" here is the cost of a run that made a task. A user who gets one of the 48 no-task outcomes paid less and got no review.
+- Discarded: m-p1 and m-o1, first versions, run before the `med.lua` fix above, redone. The first m-o1 blocked on the bad check.
+- Shakedown: one extra small Orbit run (t1) before the 20 counted runs, to test the harness. It made a task and is not counted. It was not used to choose the config.
+- Runs were interleaved (plain, then Orbit, per task) but the redos for no-task attempts ran afterwards, back to back. The prompt cache may be warmer for them.
+- Different from T119: Orbit `2e3b2ac` (T119 `9fb3413`); every run a fresh copy of the same base; 5 runs not 1-2; plain's wall is the shell clock (T119's source for it was not recorded); the `done.checks` command and checks are the same style but `med.lua` is new. Prices, the 1-hour cache-write rate, token sources, and `acceptEdits` are unchanged. The global Claude Code setup and the `bear` entry applied as before.
+- Orchestrator tokens are read when `wait` returns, while the orchestrator may still be answering, so each Orbit total is about 0.02 low and m-o1's orchestrator 0.05 is much lower than the others (about 0.13). With 0.13, m-o1 would be 0.50 and the medium Orbit mean 0.55. Orbit's cache TTL is not logged.
+- Small runs: no arm added a test, so "test added" can't separate them. The small check script only tests `make_relative`.
+- The medium checks do not run the repo's own suite (`MiniTest` needs `deps/`, which is git-ignored). So the broken `test_sessions.lua` test comes from Orbit's workers and reviewers and from reading the diffs, not from my own run. I did not run the suite on the plain diffs, m-o1 or m-o3.
+- Blind review: one reviewer session per diff, no repeat, no reviewer-to-reviewer spread measured. It scored the diffs, not whether they were delivered or whether the full suite passes. The reviewer sees a diff without the repo and ran no tests. Its notes name a possible flaky `os.time()` test in several diffs. Scores of 3 to 4 are within what a re-run could change.
+- Plain can't run tests (`acceptEdits`), so it is at a disadvantage on the medium task, where Orbit's worker ran the suite. Plain still scored the same on the diff, and missed the existing test.
+- Not run: `stylua`, a real GitHub PR, the repo's full suite. Harness scripts, check scripts and diffs stay in `$TMPDIR`, uncommitted.
+
 ## MCP tool-call timeouts (how long `run_checks` may hold)
 
 Found for T116. `run_checks` holds until the checks end, so the ceiling must stay under each agent's MCP tool-call timeout.
