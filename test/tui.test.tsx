@@ -757,12 +757,12 @@ test("the rule ends with how full the context is, and drops it after the agent",
   const { ruleStatus } = await import("../src/tui/app.tsx");
   const a = "claude (opus)";
   const status = (room: number, context?: number) => ruleStatus(room, 45_000, a, context);
-  expect(status(80, 38)).toBe("claude (opus) · 45k tokens · 38% context");
+  expect(status(80, 38)).toBe("claude (opus) · 45k tokens (38%)");
   expect(status(80)).toBe("claude (opus) · 45k tokens");
-  expect(status(80, 0)).toEndWith("· 0% context");
-  expect(status(45, 38)).toBe("claude (opus) · 45k tokens · 38% context");
-  expect(status(30, 38)).toBe("45k tokens · 38% context");
-  expect(status(20, 38)).toBe("45k tokens");
+  expect(status(80, 0)).toEndWith("45k tokens (0%)");
+  expect(status(45, 38)).toBe("claude (opus) · 45k tokens (38%)");
+  expect(status(30, 38)).toBe("45k tokens (38%)");
+  expect(status(17, 38)).toBe("45k tokens");
   expect(status(5, 38)).toBe("45k tokens");
 });
 
@@ -2346,15 +2346,15 @@ test("the rule's tokens are the latest context reading, not the run's total", as
     const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
     const rule = async () => { await t.renderOnce(); return ruleOf(t.captureCharFrame()); };
     expect(await rule()).toContain("0 tokens");
-    expect(await rule()).not.toContain("context");
+    expect(await rule()).not.toContain("%");
     emit({ kind: "usage", used: 45_000, size: 1_000_000 });
-    expect(await rule()).toContain("45k tokens · 5% context");
+    expect(await rule()).toContain("45k tokens (5%)");
     emit({ kind: "tokens", input: 100, output: 50, cacheRead: 0, cacheWrite: 0 });
     r.model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "working", owned: [] });
-    expect(await rule()).toContain("45k tokens · 5% context");
+    expect(await rule()).toContain("45k tokens (5%)");
     expect((await new TaskStore(dir).orchestratorTokens()).input).toBe(900_100);
     emit({ kind: "usage", used: 12_000, size: 0 });
-    expect(await rule()).toContain("12k tokens · 5% context");
+    expect(await rule()).toContain("12k tokens (5%)");
   } finally { r.stop(); }
 });
 
