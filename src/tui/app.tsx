@@ -14,7 +14,7 @@ import { applyColours, colour, rainbow, stageColour, type ColourStore, type Term
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
-import { Rail, Strip, askOf, fitIds, railWidth } from "./panel.tsx";
+import { Rail, askOf, fitIds, railWidth } from "./panel.tsx";
 import { SWITCH_KEY, dockOf, foldLead, shortTokens } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -29,7 +29,7 @@ import type { Pick } from "./picker.ts";
 import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
-/** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that it's none and the strip stands in. */
+/** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that there is none. */
 export { RAIL_WIDTH, CHAT_MIN_COLUMNS, railWidth } from "./panel.tsx";
 
 export type AppProps = {
@@ -904,7 +904,7 @@ export function App(props: AppProps) {
     return n ? [shortTokens(n) + " tokens"] : [];
   };
   const rail = () => railWidth(dims().width);
-  /** When the rail is hidden the strip replaces the rail, and Tasks opens on a full-width list. */
+  /** When the rail is hidden, Tasks opens on a full-width list. */
   const narrow = () => rail() === 0;
   /** The input talks to the orchestrator: on Chat and on Orbit. On Tasks it replies in a thread. */
   const talking = () => s.screen !== "tasks";
@@ -1312,7 +1312,6 @@ export function App(props: AppProps) {
         <Show when={runState().length}><text>{"  "}</text></Show>
         <Keys keys={[["?", "keys"]]} />
       </box>
-      <Show when={narrow() && s.screen !== "orbit"}><Strip groups={groups()} width={dims().width - 2} /></Show>
 
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>

@@ -201,7 +201,7 @@ export function loadHeavyDemo(m: Model) {
   setFallbackLifecycle(writtenLifecycle);
   const long = heavyTitle;
   m.setTokens(1_234_567);
-  // A run budget, so the header shows tokens against it. The 32 tasks fill the strip and overflow it.
+  // A run budget, so the header shows tokens against it. The 32 tasks overflow the rail.
   m.setRun(1_234_567, 5_000_000);
   m.setLifecycles(heavyLifecycles);
   m.setTasks(heavyTasks.map(began));

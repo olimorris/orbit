@@ -132,8 +132,6 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
       open.push(t);
       await t.renderOnce();
-      // Under 126 columns the strip is one more line under the header.
-      const strip = width < 126 ? 1 : 0;
       if (v.press) t.mockInput.pressKey(v.press);
       await Bun.sleep(10);
       await t.renderOnce();
@@ -163,11 +161,11 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       // Line 1 has no stage or agent. Line 2 is the ladder, cut with … where the agent doesn't fit, and never wrapped.
       if (name === "thread") {
         const lines = t.captureCharFrame().split("\n");
-        expect(lines[1 + strip]).not.toMatch(/review|claude/);
-        expect(lines[2 + strip]).toMatch(/^ ✓ spec/);
-        expect(lines[2 + strip]).toMatch(/[▸◆] review/);
+        expect(lines[1]).not.toMatch(/review|claude/);
+        expect(lines[2]).toMatch(/^ ✓ spec/);
+        expect(lines[2]).toMatch(/[▸◆] review/);
         // The rail, from 126 columns, takes the right end of the frame.
-        const main = lines[2 + strip]!.split("│")[0]!.trimEnd();
+        const main = lines[2]!.split("│")[0]!.trimEnd();
         expect(main).toMatch(/· merge/);
         // The agent is whole where it fits, and cut with … where it doesn't.
         if (width !== 60) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
@@ -184,12 +182,12 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       // The line under the ladder is the waiting message without its "ID title - " prefix, or the task's state.
       // With an ask open, the dock says it: the header doesn't.
-      if (name === "thread") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Needs you - /);
-      if (name === "finished") expect(t.captureCharFrame().split("\n")[3 + strip]).not.toMatch(/Writing the spec/);
+      if (name === "thread") expect(t.captureCharFrame().split("\n")[3]).not.toMatch(/Needs you - /);
+      if (name === "finished") expect(t.captureCharFrame().split("\n")[3]).not.toMatch(/Writing the spec/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
       if (name.startsWith("orbit")) {
         const f = t.captureCharFrame();
-        // The header and the input stay. No rail, no strip, and the input is the chat's.
+        // The header and the input stay. No rail, and the input is the chat's.
         expect(f).toMatch(/Chat +Tasks.* +Orbit/);
         expect(f).toContain("Message the orchestrator");
         expect(f).not.toMatch(/── reply to T\d+/);
@@ -208,7 +206,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         // Where the two reviewers don't fit, the models are cut with … and nothing else is.
         if (width < 89) expect(f).toMatch(/claude\/claude-opus-5-5, \S*…/);
       }
-      // From 126 columns the rail is 36 wide, so the chat keeps 90. Under that there is none, and the strip stands in. Both screens show it.
+      // From 126 columns the rail is 36 wide, so the chat keeps 90. Under that there is none.
       if (name === "chat" || name === "tasks") {
         const f = t.captureCharFrame();
         const lines = f.split("\n");
@@ -293,7 +291,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       if (name === "written") {
         const f = t.captureCharFrame();
-        const ladder = f.split("\n")[2 + strip]!.split("│")[0]!;
+        const ladder = f.split("\n")[2]!.split("│")[0]!;
         expect(ladder.match(/[✓◆·]/g)!.length).toBeGreaterThanOrEqual(8);
         expect(ladder).toContain("◆ security");
         expect(f).toMatch(/ACCESSIBILITY-NOTES  \d\d:\d\d/);
@@ -400,10 +398,10 @@ for (const width of [126, 130, 170]) {
   });
 }
 
-// Narrow terminals: the strip and the full-width list at the two widths either side of the cut-over, on both tabs.
+// Narrow terminals: no task list under the header, and the full-width list at the two widths either side of the cut-over, on both tabs.
 for (const width of [60, 89, 110, 125]) {
   for (const tab of ["chat", "tasks"] as const) {
-    test(`the strip and the narrow list at ${width} columns on the ${tab} tab`, async () => {
+    test(`the narrow list and no task row at ${width} columns on the ${tab} tab`, async () => {
       const model = heavy();
       if (tab === "tasks") model.toggleScreen(true);
       const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
@@ -413,11 +411,8 @@ for (const width of [60, 89, 110, 125]) {
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       const lines = t.captureCharFrame().split("\n");
-      // The strip: one line, Needs you first, groups split by │, ending in +N, within the width.
-      const strip = lines[1]!;
-      expect(strip).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
-      expect(strip.indexOf("◆T7")).toBeLessThan(strip.indexOf("│"));
-      expect(Bun.stringWidth(strip.trimEnd())).toBeLessThanOrEqual(width);
+      // No row under the header lists tasks as mark and ID.
+      expect(lines.slice(1).some((l) => /[◆▸■✓·]T\d+ [◆▸■✓·]T\d+/.test(l))).toBe(false);
       // The header: tabs and ? keys, on the one line.
       expect(lines[0]).toMatch(/^ {2}Chat {2}Tasks ◆ 8 .*\? keys $/);
       if (tab === "tasks") {

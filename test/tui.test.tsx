@@ -88,15 +88,14 @@ test("the logo blends across the lifecycle", async () => {
   expect(blend(["#000000", "#ff0000", "#ffffff"], 1)).toBe("#ffffff");
 });
 
-test("the rail is 36 columns from 126, where the chat keeps 90, and gone below with the strip in its place", async () => {
+test("the rail is 36 columns from 126, where the chat keeps 90, and gone below", async () => {
   const edge = async (width: number) => (await setup(width)).captureCharFrame().split("\n")[1]!.indexOf("│");
   expect(130 - await edge(130)).toBe(36);
   expect(126 - await edge(126)).toBe(36);
   for (const width of [125, 110, 90]) {
     const f = (await setup(width)).captureCharFrame();
     expect(f).not.toContain("Needs you  ");
-    // The strip is the line under the header: marks and IDs.
-    expect(f.split("\n")[1]).toMatch(/[◆▸■]T\d+/);
+    expect(f.split("\n")[1]).not.toMatch(/[◆▸■]T\d+ [◆▸■]T\d+/);
   }
 });
 
@@ -2426,7 +2425,7 @@ test("a folded open task has no position, never 0", async () => {
   expect(t.captureCharFrame()).toContain("1/2");
 });
 
-// Narrow terminals: the header's run state, the strip, the full-width list and the minimum size.
+// Narrow terminals: the header's run state, the full-width list and the minimum size.
 
 const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
 const headerOf = (f: string) => f.split("\n")[0]!;
@@ -2511,22 +2510,18 @@ test("the header drops tokens first, with nothing else but a stop state, and kee
   expect(head).not.toContain("running");
 });
 
-test("under 126 columns a strip under the header lists every task, Needs you first, grouped by │, ending in +N", async () => {
+test("under 126 columns no line lists tasks as mark and ID, and the line under the header is the chat", async () => {
   const model = createModel();
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 110, height: 30 });
-  await t.renderOnce();
-  const strip = () => t.captureCharFrame().split("\n")[1]!;
-  expect(strip()).toMatch(/^ ◆T6 .* │ .* \+\d+ *$/);
-  expect(strip().indexOf("◆T7")).toBeLessThan(strip().indexOf("│"));
-  t.mockInput.pressTab();
-  await settle(t);
-  expect(strip()).toMatch(/^ ◆T6 .* \+\d+ *$/);
-  // From 126 columns the rail takes over and there is no strip.
-  const wide = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 126, height: 30 });
-  await wide.renderOnce();
-  expect(wide.captureCharFrame().split("\n")[1]).not.toMatch(/◆T6/);
+  for (const width of [110, 125]) {
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 30 });
+    await t.renderOnce();
+    for (const tab of [0, 1]) {
+      if (tab) { t.mockInput.pressTab(); await settle(t); }
+      expect(t.captureCharFrame().split("\n").some((l) => /◆T6 ◆T2/.test(l))).toBe(false);
+    }
+  }
 });
 
 test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes back to the list, then the chat", async () => {
@@ -2965,14 +2960,12 @@ test("the input grows to 6 lines then scrolls, and the rule shows the line count
   expect(f).not.toMatch(/^ one +/m);
 });
 
-test("a task waiting on you shows ◆ in the rail and strip, whatever it's doing, and the header's ask drops an old title", async () => {
+test("a task waiting on you shows ◆ in the rail, whatever it's doing, and the header's ask drops an old title", async () => {
   const model = createModel();
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
   await t.renderOnce();
-  // T6 is working with a review ask open.
-  expect(t.captureCharFrame().split("\n")[1]).toMatch(/^ ◆T6 ◆T2 ◆T7 ■T8/);
   const { neededLine } = await import("../src/tui/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
   expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80)!.text).toBe("◆ Needs you - approve the spec");
@@ -3493,7 +3486,7 @@ async function withPlan(width = 130) {
   return { model, sent, ...t };
 }
 
-test("a plan question shows whole in the chat, waiting on you, and not in the Tasks tab, the strip or its count", async () => {
+test("a plan question shows whole in the chat, waiting on you, and not in the Tasks tab or its count", async () => {
   const wide = await withPlan();
   const frame = wide.captureCharFrame();
   expect(frame).toContain("◆ Plan question");
@@ -3510,9 +3503,6 @@ test("a plan question shows whole in the chat, waiting on you, and not in the Ta
   expect(wide.captureCharFrame()).not.toContain("answer the plan question");
 
   const narrow = await withPlan(70);
-  const strip = narrow.captureCharFrame().split("\n")[1]!;
-  expect(strip).toContain("◆T1");
-  expect(strip).not.toContain("Plan");
   expect(narrow.captureCharFrame()).toContain("Tasks ◆ 1");
   expect(narrow.captureCharFrame()).toContain("b) two features");
 });
