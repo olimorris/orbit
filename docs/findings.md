@@ -432,6 +432,77 @@ Not seen live:
 
 Orbit cost about 3.4x plain Claude Code, mostly cache writes and reads from four sessions that each start from a large prompt. Every Orbit run had one review (approve, no findings) and no fix rounds.
 
+**Results after (17 Dec 2026, T119)**
+
+Same task wording, same CodeCompanion commit (`6965838c`), same check script and same prices as above. Orbit commit `9fb3413` (main with T114-T117 and the small-task skip, ADR 0030), run headless the same way (`git archive`, `bun install`, `orbit serve`, `say`, `wait`). Each Orbit run ended at the same "Couldn't open a PR" block.
+
+| Run | Role | Model | Input | Output | Cache write | Cache read | $ | Wall | Correct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a3 plain | all | sonnet | 6 | 558 | 33,488 | 101,545 | 0.15 (JSON: 0.1498) | 10s | yes |
+| c1 Orbit, small | orchestrator | sonnet | 8 | 1,196 | 50,769 | 148,513 | 0.23 | | |
+| | spec | none (brief used) | | | | | 0 | | |
+| | build | sonnet | 8 | 594 | 38,128 | 112,484 | 0.17 | | |
+| | review | opus | 8 | 790 | 38,501 | 113,060 | 0.35 | | |
+| | **total** | | 24 | 2,580 | 127,398 | 374,057 | **0.75** | 35s | yes |
+| c2 Orbit, small | orchestrator | sonnet | 8 | 1,247 | 29,076 | 170,143 | 0.15 | | |
+| | spec | none (brief used) | | | | | 0 | | |
+| | build | sonnet | 8 | 603 | 22,730 | 127,623 | 0.11 | | |
+| | review | opus | 8 | 794 | 25,174 | 131,146 | 0.24 | | |
+| | **total** | | 24 | 2,644 | 76,980 | 428,912 | **0.50** | 38s | yes |
+| c3 Orbit, not small | orchestrator | sonnet | 8 | 1,182 | 33,680 | 165,146 | 0.16 | | |
+| | spec | sonnet | 6 | 532 | 37,134 | 72,921 | 0.16 | | |
+| | build | sonnet | 8 | 649 | 22,681 | 127,906 | 0.11 | | |
+| | review | opus | 6 | 499 | 22,787 | 89,368 | 0.21 | | |
+| | **total** | | 28 | 2,862 | 116,282 | 455,341 | **0.64** | 43s | yes |
+
+**What differed from the before runs**
+
+| | Before (b1, b2) | After (c1-c3) |
+| --- | --- | --- |
+| Orbit | `1459f91` | `9fb3413` |
+| `orchestrator.model` | opus (this repo's config) | sonnet |
+| `stages.spec.model` | not set (priced as opus, assumed) | sonnet |
+| `orchestrator.agentMcpServers` | on (global config) | off (project config) |
+| Compaction (`orchestrator.compactAt`) | did not exist | default 120,000. Never fired: the orchestrator's context stayed near 50k |
+| Small | no such option | c1, c2 marked small by the orchestrator (log: `spec_from_brief`). c3 had `stages.spec.smallTasks: false`, so `small` was ignored and the spec agent ran |
+
+Unchanged: the task's `done.checks` and `autoWiden`, `advance: auto`, build on sonnet, one opus reviewer, `maxReviews: 3`, workers max 2, the global `bear` entry still listed under `mcpServers`, and the user's global Claude Code setup.
+
+**Change per stage** (dollars; before is the mean of b1 and b2, after small is the mean of c1 and c2)
+
+| Stage | Before | After, small | After, not small (c3) |
+| --- | --- | --- | --- |
+| orchestrator | 0.31 | 0.19 | 0.16 |
+| spec | 0.25 | 0 | 0.16 |
+| build | 0.12 | 0.14 | 0.11 |
+| review | 0.23 | 0.30 | 0.21 |
+| **total** | **0.90** | **0.62** | **0.64** |
+| plain Claude Code | 0.26 (a1, a2) | 0.15 (a3) | 0.15 (a3) |
+| Orbit / plain | 3.4x | 4.2x (2.4x against a1/a2's 0.26) | 4.3x (2.5x against 0.26) |
+
+- Orbit's cost fell about 31% (0.90 to 0.62). The orchestrator on sonnet saved 0.12. Skipping the spec stage saved 0.25. A sonnet spec agent (c3) costs 0.16 where the assumed-opus one cost 0.25.
+- Review went up (0.23 to 0.30 for small runs). The opus reviewer's sessions start from a bigger cache write (23-39k tokens against 24-25k before), and c1's was cold.
+- Against T118's plain Claude Code (0.26), Orbit went from 3.4x to 2.4x. Against the plain rerun (0.15), Orbit is 4.2x. The plain arm got cheaper (see drift below), so the ratio against the same-time plain run is worse than before.
+
+**What skipping spec saved**
+
+- Small runs 0.75 and 0.50 (mean 0.62) against the not-small run 0.64: about 0.02, or 3%. That is not a result. c1 and c2 differ by 0.25, more than the whole spec stage (0.16 in c3), and c1 is above c3.
+- The spec agent's own session cost 0.16 in c3. The small runs don't pay it, and they give back almost nothing in the orchestrator's longer brief (output tokens 1,196 and 1,247 against 1,182). Wall clock saved was 5-8s (35s and 38s against 43s).
+- c1 ran first and its cache writes are about 1.5x c2's in every role (50.8k against 29.1k for the orchestrator). That looks like a cold prompt cache that later runs reused. One run per arm at this spread can't separate the saving from that.
+
+**Did plain Claude Code drift?**
+
+- Yes, down: 0.15 (a3) against 0.27 and 0.25 (a1, a2), and 10s against 28s and 23s. Prices are the same, so it is the run: a3 made 3 added and 1 removed lines and no test (558 output tokens), where a1 and a2 added tests (2,761 and 2,600 output tokens). On this task, plain's cost follows whether it writes tests. One run per side.
+- The Orbit after runs also added no test (each diff is the same 3 added, 1 removed lines in `lua/codecompanion/utils/init.lua`), where b1 and b2 added one or two. Part of the "after" saving is that behaviour change, not only T114-T117.
+
+**Not measured, or different (after runs)**
+
+- Orchestrator tokens were read when `wait` returned, as in T118. Settled, with the orchestrator idle, they are about 0.02 higher (c1 0.25, c2 0.16, c3 0.18).
+- c2's first attempt was discarded: the orchestrator edited the file itself and made no task, so no Orbit stages ran. I reset the copy and ran again. Its cost is not counted. So the orchestrator doesn't always hand a task over.
+- c3 forces "not small" through config. Whether the orchestrator would have marked it small was not tested.
+- The log shows `sonnet` for the spec, orchestrator and build sessions and `opus` for review. Cache TTL is still not logged, and the 1-hour write rate is used as before.
+- Two small runs and one of everything else. The spread between c1 and c2 is 0.25.
+
 **Task** (exact wording, used in all four runs):
 
 `In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
