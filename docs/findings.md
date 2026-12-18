@@ -754,6 +754,105 @@ The arm did follow the steps: `make test` in all 5 (twice in 4, once in m-s3), a
 - Blind review: one sample per diff, no repeat. 4 against 5 on test quality is one reviewer point. It sees a diff, not the repo, and ran no tests.
 - Not run: `stylua` check by me, a PR, the Orbit arms. Harness scripts, `med.lua` and diffs stay in `$TMPDIR`, uncommitted.
 
+## Session start-up tokens by source (18 Dec 2026, T127)
+
+T122 showed Orbit costs 2-3x plain Claude Code on small tasks, with each session paying a 25-50k start-up. This splits that start-up by source, to see how much Orbit adds on top of Claude Code's own baseline. Research only: no code, prompt or config changed.
+
+**Setup**
+
+- Orbit `e11bdc0` (main). Claude Code `2.1.351`, `@agentclientprotocol/claude-agent-acp` `0.114.0`. Model `sonnet` (`claude-sonnet-5-5`) in every role, including the reviewer. Dollars use T118's prices and formula, with the reviewer priced as opus.
+- Test repo: `bun run scaffold --new $TMPDIR/t<n>` (the "full" fixture, one `README.md`, **no `CLAUDE.md` or `AGENTS.md`**), a fresh one per run. `orbit serve` there, driven with `orbit say` and `orbit wait`. The user's checkout and `ORBIT_TEST_DIR` were not touched.
+- `.orbit/config.json`: `{"orchestrator":{"agent":"claude","model":"sonnet","agentMcpServers":false},"budget":{"task":1000000000,"run":1000000000000},"workers":{"max":1}}`. `.orbit/workflow.yaml`: spec (sonnet, `advance: auto`, `smallTasks: false` so the spec agent runs), one build step (sonnet), one reviewer (sonnet), merge with `withoutChecks: true`. The global `~/.config/orbit/config.json` also applied, as in T119/T122: it adds the `bear` MCP server to the orchestrator.
+- Task: `Add a file hello.txt containing the single line 'hello world'. Make it a task with a full spec.` Each run went through orchestrator, spec, worker (`implement`) and reviewer, and ended at "Couldn't open a PR". **4 full runs**, so 4 sessions per role.
+- **Start-up** = the first model call of the session: `input + cache read + cache write`. The `tokens` events in `log.jsonl` sum a whole turn, so a turn with tool calls counts the prefix again as cache reads. I read the first call from Claude's own session transcript instead (`~/.claude/projects/<cwd>/<sessionId>.jsonl`, the first assistant message's `usage`). Cold or warm cache doesn't change the sum: it only moves tokens between "write" and "read".
+- Plain baseline: `claude -p "Reply with the word ok." --model sonnet --output-format json --strict-mcp-config --mcp-config '{"mcpServers":{}}' --settings <enabledPlugins false for every plugin the user has on>`, in a scaffolded repo. That is Orbit's `lean` session (`strictMcpConfig`, plugins off). **3 runs.** The user's global Claude Code setup applied (user skills, user settings), as in Orbit's sessions.
+- Split by source: one thing added at a time to the plain command and the difference taken, as the task asked. Orbit's MCP tools came from the real server code (`createServer(...).respond(tools/list)`, with the `alwaysLoad` flag it sets) replayed through a small stdio MCP server. Role prompts are `prompts/*.md` as the engine fills them, passed with `--append-system-prompt-file`. The first message is the one in `log.jsonl`. **3 runs of each combination**, all identical to the token.
+
+**Start-up tokens per role** (first call, tokens)
+
+| | Plain baseline | Claude Code base | `AGENTS.md` + `CLAUDE.md` | Orbit MCP tools | Orbit role prompt | First message | `bear` MCP | Residual | **Orbit, measured (4 runs)** |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Orchestrator | 26,936 | 26,936 | 0 (+2,678) | 5,178 | 3,158 | 23 | 1,782 | -1,117 | **35,955-35,963** |
+| Spec | | 26,936 | 0 (+2,678) | 1,128 | 603 | 250 | 0 | -1,095 | **27,879-27,905** |
+| Worker | | 26,936 | 0 (+2,678) | 1,353 | 921 | 295 | 0 | -875 | **28,623-28,662** |
+| Reviewer | | 26,936 | 0 (+2,678) | 1,215 | 592 | 330 | 0 | -863 | **28,197-28,244** |
+
+- **Measured:** every figure in the table. The plain baseline was 26,936 in all 3 runs (spread 0). Orbit's 4 runs vary by 8-39 tokens per role. The replicas had no spread across 3 runs.
+- **Plain baseline** is the first row of the table and the "Claude Code base" column is the same number for every role.
+- **`AGENTS.md` + `CLAUDE.md`:** the scaffolded repo has neither, so the runs paid 0. The figure in brackets is this repo's own `AGENTS.md` (6.9k characters) plus `CLAUDE.md` (`@AGENTS.md`) added to the plain run: +2,678 (3 runs). A live Orbit orchestrator in a scaffold copy with both files added measured 38,630 against 35,956 in the first run, +2,674, so the adapter loads them like the CLI. Every session in the repo pays it, workers and reviewers in their worktrees too.
+- **Orbit MCP tools:** `all` (the orchestrator's 13 task tools and 3 knowledge tools, 14.6k characters of JSON), and each stage's own submit, `report_blocked`, `report_progress` (and `run_checks` for workers) plus the 3 knowledge tools. Each is flagged `anthropic/alwaysLoad`, so Claude Code does not defer them behind tool search. Without the flag, the 16 orchestrator tools cost +218 tokens (names only). The character estimate (14.6k / 4 = 3.6k) undershoots the measured 5,178.
+- **Orbit role prompt:** the appended system prompt (`orchestrator.md` 9.4k characters, `worker.md` 2.6k, `spec.md` 2.0k, `reviewer.md` 1.8k). Measured with the message held fixed. The sum of the separate parts matches the combined run within 72 tokens.
+- **First message:** what Orbit sends first: the orchestrator's is the user's words (23 tokens), the stage ones are the task text with the brief or spec (250-330).
+- **`bear` MCP:** the user's global `~/.config/orbit/config.json` entry, passed by Orbit to the orchestrator only. Measured with the real `bearcli` in the plain command. Not Orbit's own cost, so not counted below.
+- **Residual:** the Orbit run minus the sum of every column. It is -0.9 to -1.1k in every role. That means the adapter's session is about 1k *leaner* than `claude -p` with the same inputs, so Orbit injects nothing else that I could find. I did not find which part of the CLI's prompt the adapter drops. It is the same size in every role, so it is not Orbit's.
+- Every sum above uses the CLI's 26,936 baseline, which has a one-line prompt of about 12 tokens inside it.
+
+**Where the plain baseline goes** (26,936 tokens, all measured by taking one thing away)
+
+| Part | Tokens | How |
+| --- | --- | --- |
+| API floor (custom one-line system prompt, no tools) | 610 | `--system-prompt "Reply briefly." --tools ""` |
+| Claude Code system prompt | 3,550 | default prompt, `--tools ""` (4,159), minus the floor |
+| Claude Code built-in tools | 19,216 | custom prompt (19,826) minus the floor |
+| User's skills list | 3,374 | `--disable-slash-commands` (23,562) |
+| User settings and the rest | 186 | remainder |
+
+- 26,936 is the whole cost of "a session of Claude Code in this user's setup", so **75-97% of every Orbit session's start-up is not Orbit's**: 75% of the orchestrator's, 94-97% of the stage agents'. Of that, 71% is Claude Code's built-in tools.
+- One oddity: `--setting-sources project` gave 20,292 on its own and 23,377 with `--disable-slash-commands` added. Dropping a thing raised the count. I did not chase it. The table above uses only runs that add up.
+
+**Has it moved since "Session start cost" (6 Dec)?**
+
+- Yes, up. That section measured 17.3k for a lean session and 23.8k with the full setup. A lean session is now 26.9k, **+9.6k** (a different Claude Code version, and the user's skills list is 3.4k of it). I have no older split, so I can't say how much is Claude Code's own growth and how much is the user's setup.
+- The 6 Dec figure said Orbit passes `strictMcpConfig` and turns off plugins. That still holds here: no plugin tokens in any run. User-level skills are not turned off by `lean`, and they cost 3.4k per session.
+
+**Orbit-owned contributors, ranked**
+
+Tokens are the table's; dollars are for one **small task** (T122's shape: orchestrator, worker and one opus reviewer, spec skipped). A saving per 1k tokens in a session is the cache write (`$4`/M sonnet, `$8`/M opus, T118's 1-hour rate) plus one cache read per later call, with the calls per session counted from the 4 runs: orchestrator 4, worker 3.25, reviewer 3.25, spec 2. That gives about **$0.0043** per 1k for the orchestrator, **$0.0042** for the worker and **$0.0085** for the reviewer. Orbit's own tokens are always written, because they differ from role to role and the cache can't share them. Estimated, not measured end to end.
+
+| # | Contributor | Tokens | Trim | Saves, tokens | Saves per small task |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Orchestrator MCP tool definitions | 5,178 | halve the descriptions and schemas (they can't be deferred: the orchestrator always needs them) | ~2,600 | ~$0.011 |
+| 2 | Orchestrator prompt | 3,158 | cut a third | ~1,050 | ~$0.0045 |
+| 3 | Stage MCP tool definitions (worker 1,353, reviewer 1,215, spec 1,128). 655 of each is the 3 knowledge tools | 3,696 with spec | halve (spec adds ~$0.002 when it runs) | ~1,300 (no spec) | ~$0.008 |
+| 4 | Worker prompt | 921 | halve | ~460 | ~$0.002 |
+| 5 | Reviewer prompt | 592 | halve | ~300 | ~$0.0025 |
+| 6 | Spec prompt | 603 | halve | ~300 | $0 on a small task, ~$0.001 otherwise |
+
+- Everything Orbit owns is about 12.4k tokens a small task, plus 0.6k of first messages, about **$0.06**. That is 13-14% of the 93k start-up tokens, and about 19% of the 0.32 gap between T122's Orbit (0.46) and plain (0.14). It is 23% of the orchestrator's start-up and 7-9% of a stage agent's.
+- Trimming all six rows as above saves about **$0.03** a small task, about 6% of T122's $0.46. The orchestrator's rows (1 and 2) are paid once per orchestrator session, not per task, so on a run of several tasks they're spread out, while rows 3-6 are paid by every stage session of every task. A restart or `/compact` pays the orchestrator's again.
+- The first message is the task's text and is not worth trimming.
+
+**Not Orbit's own, but Orbit decides whether a session pays it**
+
+| Source | Tokens | Where it comes from | Saves per small task if dropped |
+| --- | --- | --- | --- |
+| Claude Code's built-in tools, cut to the ones the role needs | ~17,600 (measured with `--tools "Read,Grep,Glob,Bash,Edit,Write"`: 27,186 down to 9,562, and 8,978 with no `Edit` or `Write`) | Claude Code | **$0.08 to $0.30** (upper bound if all 3 sessions write it, lower bound the orchestrator only: the worker and reviewer read about 14k of the shared prefix from cache) |
+| User's skills list | 3,374 | the user's `~/.claude/skills` | up to ~$0.06 |
+| `AGENTS.md` + `CLAUDE.md` of this repo | 2,678 | the repo | up to ~$0.045 |
+| `bear` MCP | 1,782 | the user's global Orbit config | ~$0.008 (orchestrator only) |
+
+- The tool cut was measured with the plain CLI only, not through the adapter. It drops the `Agent`, `Skill` and tool-search tools and every deferred tool. A role that needs more than that, or the `bear` tools (deferred, so they need tool search), would need those back. Whether the adapter takes a tool list I did not check.
+- The "lower bound" of $0.08 is the orchestrator's write alone (17.6k x $0.0043). Cache sharing between sessions is real (workers and reviewers read 13-15k from cache in their first call, spec in 2 of 4 runs) so the real saving is between the two figures.
+
+**Recommendations: what to trim first**
+
+1. **Cut the built-in tool set per role.** It is 19.2k of every session's 27k, the biggest single number here by 3x, and it isn't Orbit's. Orbit already knows each role's access: the reviewer, the spec agent and the orchestrator don't edit, workers don't need the sub-agent or the notebook tools. First check whether the adapter takes a tool list, then repeat this task and read the first call. Worth up to $0.30 a small task, and at least $0.08.
+2. **Turn off user-level skills in `lean`**, as plugins already are. 3.4k a session, none of it used by a stage agent that has the `submit_*` tool and a task. It needs a way to do that through the adapter's settings, which I haven't tried.
+3. **Shorten the orchestrator's tool descriptions** (row 1). Biggest Orbit-owned item, about $0.011, and it needs no new capability. It is the cheapest first change of Orbit's own.
+4. **Leave the stage prompts and stage tools alone for now.** Together they're under $0.01 a small task, and they hold the hand-in rules (ADR 0013). Look again after 1-3.
+5. **Say in the docs that a repo's `AGENTS.md`, user skills and global MCP servers are paid by every session.** This repo's `AGENTS.md` costs 2.7k tokens in each of them, about $0.045 a small task, more than all of Orbit's own prompt and tool text outside the orchestrator.
+- Together, 1 and 2 would take roughly 20k off each session: from 28k down to about 10k for a stage agent. That, not the prompts, closes most of the cost gap to plain Claude Code, which pays the 27k once.
+
+**Not measured, or different**
+
+- Orbit's numbers are from its real sessions (4 runs). The split is from plain `claude -p` replicas, not from the adapter, so each column is a CLI difference. The residual of about -1k says they agree to within 4%.
+- The tool-set trim (the biggest saving) was measured on the CLI alone, and the dollar ranges are estimates from T118's prices and the 4 runs' call counts, not a rerun with the change.
+- One task, one model (sonnet), one user's setup. The skills list, the `bear` server and the plugins list are the user's own, so another machine's baseline differs. `ENABLE_CLAUDEAI_MCP_SERVERS` was unset, with `agentMcpServers: false`, so no claude.ai connectors loaded.
+- The spec agent's runs are here, but T122's small tasks skip it.
+- No Codex or other agent was run.
+- Run 5 ran by mistake in this task's own worktree for one turn (the `cd` failed). Its `.orbit/state` was deleted, nothing was committed, and its figure is not used.
+- Harness scripts and logs stay in `$TMPDIR`, uncommitted.
+
 ## MCP tool-call timeouts (how long `run_checks` may hold)
 
 Found for T116. `run_checks` holds until the checks end, so the ceiling must stay under each agent's MCP tool-call timeout.
