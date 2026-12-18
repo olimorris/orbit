@@ -46,6 +46,17 @@ test("the orchestrator reads the repo and changes nothing", () => {
     expect(boss(c), c).toBeTruthy();
 });
 
+test("the orchestrator can't run inline interpreter code, a worker can", () => {
+  const t122 = "python3 - <<'EOF'\nfrom pathlib import Path\nPath('src/a.ts').write_text('x')\nEOF";
+  expect(boss(t122)).toContain("Hand the change to a task");
+  for (const c of ["python3 <<EOF\nprint(1)\nEOF", "python3 -c \"open('a','w')\"", 'node -e "1"', 'perl -e "1"', 'perl -pe "s/a/b/" a', 'ruby -e "1"', 'php -r "1;"', "python3.12 -c 1", "echo 'print(1)' | python3", "python3 < x.py", 'bash -c "python3 -c 1"', "sudo env X=1 python3 - <<EOF\nEOF", "node --eval 1"])
+    expect(boss(c), c).toContain("inline interpreter");
+  for (const c of ["python3 --version", "node --version", "ruby -v", "python3 tool.py", "python3 -m json.tool a.json", "node script.js < in.txt"])
+    expect(boss(c), c).toBeUndefined();
+  expect(forbiddenCommand(t122, "agent", "/repo")).toBeUndefined();
+  expect(forbiddenCommand('python3 -c "1"', "agent", "/repo")).toBeUndefined();
+});
+
 test("the scan reads quotes, separators and substitutions", () => {
   expect(calls("a b; c 'd e' && f \"g h\" | i")).toEqual([["a", "b"], ["c", "d e"], ["f", "g h"], ["i"]]);
   expect(calls("echo x > out.txt")).toEqual([["echo", "x", ">", "out.txt"]]);
