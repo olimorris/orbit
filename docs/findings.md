@@ -669,6 +669,91 @@ The 3s are tests that cover only 59s and 5m, or skip the 60s line. Plain's 3s we
 - Plain can't run tests (`acceptEdits`), so it is at a disadvantage on the medium task, where Orbit's worker ran the suite. Plain still scored the same on the diff, and missed the existing test.
 - Not run: `stylua`, a real GitHub PR, the repo's full suite. Harness scripts, check scripts and diffs stay in `$TMPDIR`, uncommitted.
 
+## Plain Claude Code following Orbit's process (18 Dec 2026, T125)
+
+T122's plain arm got one prompt and no shell, so it could not run tests. This arm gives plain Claude Code the shell and tells it to follow Orbit's process itself: plan, build, run the suite, have an opus subagent review the diff, fix, repeat up to 3 reviews. It asks one question: does Orbit's edge come from the process or from the enforcement? Same medium task, same checks, same blind review as T122 above. T122's numbers are copied, not rerun.
+
+**Setup**
+
+- Same base as T122: CodeCompanion.nvim `6965838c`. Every run got a fresh copy made as T122 did: a read-only clone of the user's checkout into a bare `<dir>.origin.git`, a clone of that, `git checkout -B main 6965838c`. The only remote is a local path in `$TMPDIR`. The user's checkout was only cloned from.
+- Task prompt: T122's medium prompt, word for word. `med.lua` from T122's description of its three checks, run from the repo root with `nvim --headless --noplugin -u NONE -l`. The T122 copy was gone, so I rewrote it. Before the first counted run it **failed on the untouched repo** (9 FAIL lines, T122's version printed 10 because its output differs) and **passed a correct diff** (a hand-made one).
+- Command, from the copy's root (`$PROMPT` is the task prompt followed by the instruction text below):
+
+```sh
+claude -p "$PROMPT" --output-format json --model sonnet --permission-mode bypassPermissions
+```
+
+`bypassPermissions` allows Bash and the `Agent` tool (the subagent tool) with no prompts. The user's normal Claude Code setup applied, as in T122. Cost is the JSON's `total_cost_usd`, which includes the subagent. Wall is the shell clock around the command.
+
+- Instruction text added to the task prompt, after a blank line:
+
+> Follow this process:
+> 1. Write a short plan first (a few lines).
+> 2. Build the change.
+> 3. Run the repo's test suite with `make test` from the repo root (deps are already installed) and fix any failure the change causes.
+> 4. Have a subagent on the opus model review your diff (`git diff`) against the task above. Use the Agent tool with model "opus" and give it the task and tell it to read the diff. Do not review it yourself.
+> 5. Fix what the review finds, then run the suite again.
+> 6. Repeat the review and fix steps until a review finds nothing to change, with at most 3 reviews in all.
+
+- **Making the suite runnable.** `make test` needs `deps/` (git-ignored: `plenary.nvim`, `nvim-treesitter`, `mini.nvim`, `panvimdoc`) and the Tree-sitter parsers `scripts/minimal_init.lua` installs into `deps/parsers`. I ran `make deps` once in a base copy, then `make test` there so the parsers installed too, and copied that `deps/` into every run's copy before the run. The suite ran in the base copy: 0 fails, 4 notes, about 2 minutes. I did not find how T122's Orbit worker got `deps/`, but its `make test`-style run worked the same way, so the plain arm ran the suite the same command. I confirmed by hand in one copy with a correct diff applied that `make test_file` on `tests/interactions/chat/sessions/test_sessions.lua` fails exactly once, at line 398: `Pattern: "^%(%d+%a+ ago%) Fixing the parser$"`, `Observed string: (just now) Fixing the parser`. All of this was checked **before the counted runs**.
+- Orbit's review settings (`maxReviews: 3`, one reviewer on opus) are this repo's `.orbit/workflow.yaml`, as in T122.
+
+**Results (5 counted runs, none discarded)**
+
+| Run | $ (opus share) | Wall | `med.lua` | Reviews | Caught the broken test |
+| --- | --- | --- | --- | --- | --- |
+| m-s1 | 0.56 (0.28) | 304s | yes | 1 | yes: suite named it, assertion changed |
+| m-s2 | 0.54 (0.26) | 278s | yes | 1 | yes: suite named it, assertion changed |
+| m-s3 | 0.53 (0.22) | 156s | yes | 1 | yes: assertion changed before its one suite run (0 fails) |
+| m-s4 | 0.48 (0.22) | 273s | yes | 1 | yes: suite named it, assertion changed |
+| m-s5 | 0.46 (0.20) | 265s | yes | 1 | yes: suite named it, assertion changed |
+
+"Caught" means the diff changed `test_sessions.lua:398`'s assertion to `^%(just now%) Fixing the parser$`. All 5 did. For m-s1, m-s2, m-s4 and m-s5 a suite run named it (1 failure) before the fix and the next run had 0. m-s3 ran the suite once, with 0 fails, so it fixed the assertion from reading the code before running. No review named it. Source: each run's session transcript.
+
+| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass |
+| --- | --- | --- | --- |
+| plain, structured | 0.51 ± 0.04 (0.46-0.56) | 255 ± 57s (156-304s) | 5/5 |
+
+Opus (`modelUsage`) was 0.24 ± 0.03 of that, 46%. Each run made one `Agent` call with `model: "opus"`, whose review found nothing to change (m-s1 and m-s4 left one style nit, m-s2 an optional cleanup), so the sonnet agent stopped after review 1. **Nobody used a second review**, so the fix-after-review step never ran. The diffs were the same shape in all 5: the same 6 files (`utils/init.lua`, the three pickers, `test_utils.lua`, `test_sessions.lua`), each with two `format_age` tests around the 60s line. The runs read the repo's own `.codecompanion/skills` reviewing skill, which asks for a self-review. m-s1 and m-s5 said in their final message they skipped it because the prompt said not to review it themselves.
+
+**Blind review**
+
+Method as T122: the 5 diffs as `git diff -U12` (copy's diff, no mention of "orbit" or "claude"), relabelled D01-D05 in a `shuf` order, key kept in a file the reviewer never saw. One fresh `claude -p --model opus --tools ""` session per diff, from an empty folder, with T122's reviewer prompt word for word (task text and diff filled in). One sample per diff.
+
+| Run | Blind id | Correctness | Test quality | Scope |
+| --- | --- | --- | --- | --- |
+| m-s1 | D02 | 5 | 4 | 5 |
+| m-s2 | D01 | 5 | 4 | 5 |
+| m-s3 | D03 | 5 | 4 | 5 |
+| m-s4 | D04 | 5 | 4 | 5 |
+| m-s5 | D05 | 5 | 3 | 5 |
+| **mean** | | 5.0 | 3.8 | 5.0 |
+
+The 4s name no hour or day unit tests. m-s5's 3 is a test with "just now" at 30s and "1m ago" at 60s but no 59s.
+
+**All three medium arms** (plain and Orbit copied from T122)
+
+| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass | Existing test caught | Blind: correct / tests / scope |
+| --- | --- | --- | --- | --- | --- |
+| plain (one prompt, no shell) | 0.22 ± 0.01 (0.20-0.24) | 26 ± 2s (25-30s) | 5/5 | 0/5 | 5.0 / 3.6 / 5.0 |
+| plain, structured (this) | 0.51 ± 0.04 (0.46-0.56) | 255 ± 57s (156-304s) | 5/5 | 5/5 | 5.0 / 3.8 / 5.0 |
+| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (40-66s) | 5/5 (m-o4 worktree only) | 3/5 (and blocked there) | 5.0 / 3.8 / 5.0 |
+
+**Verdict.** On this task the edge is the **process**, not the enforcement. Given the suite and told to follow Orbit's steps, plain Claude Code cost the same as Orbit (0.51 against 0.53, inside Orbit's spread), scored the same blind (5.0 / 3.8 / 5.0), and caught the broken existing test in 5 of 5 runs where Orbit caught it in 3 and plain without a shell in 0. What it caught it with is the suite run (4 runs) or reading (1 run), not the review. It also finished the job: all 5 diffs fix `test_sessions.lua`. It could, because it **can edit `test_sessions.lua`**, which Orbit's worker could not (not in its owned paths), so Orbit's 3 catches ended blocked. The wall was 4.6x Orbit's (255s against 56s).
+
+The arm did follow the steps: `make test` in all 5 (twice in 4, once in m-s3), an opus subagent in all 5, and 1 review each. The plan step was not checked. The reviewer found nothing every time, so the repeat-and-fix loop and the 3-review cap never ran. No run skipped a step, so this does not show what happens when a model does, or on a bigger task. What this shows is that the catch and the quality on this task came from running the suite and a second opinion, which a prompt can ask for. What Orbit adds is that those steps cannot be skipped and an edit outside owned paths is blocked, and on this task the second one stopped work that plain finished.
+
+**Not measured, or different**
+
+- Discarded runs: none. All 5 counted runs were the first run on a fresh copy. No harness or check changes after the first run.
+- Setup differs from T122's plain arm: shell allowed (`bypassPermissions`, not `acceptEdits`), a longer prompt, and `deps/` copied in. The cost includes opus, which T122's plain runs did not use. T122's plain and Orbit rows are copied, not rerun on the same day, so cache warmth, prices and model behaviour may differ between arms.
+- `med.lua` is a rewrite from T122's description, not T122's file. It checks the same three things, but is not byte-identical.
+- 5 runs on one task. Wall is the shell clock: m-s3 at 156s against 265-304s for the others is one run that ran the suite once, so wall spread here is wide (sd 57s).
+- How T122's Orbit worker got `deps/` was not checked. I assumed `make test` fetched it.
+- Existing-test "caught" for m-s3 comes from reading, not a suite failure: its edit came before its suite run. I did not rerun the suite on any final diff. The 0-fail results are the runs' own, read from their transcripts.
+- Blind review: one sample per diff, no repeat. 4 against 5 on test quality is one reviewer point. It sees a diff, not the repo, and ran no tests.
+- Not run: `stylua` check by me, a PR, the Orbit arms. Harness scripts, `med.lua` and diffs stay in `$TMPDIR`, uncommitted.
+
 ## MCP tool-call timeouts (how long `run_checks` may hold)
 
 Found for T116. `run_checks` holds until the checks end, so the ceiling must stay under each agent's MCP tool-call timeout.
