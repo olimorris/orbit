@@ -7,7 +7,7 @@ import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
-import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
+import { autonomyLevels, autonomyOf, autonomyTable, testGlobs, isAutonomy, type Advance, type Level } from "./autonomy.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
 
@@ -96,7 +96,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   maxReviews: 3,
   merge: defaultMerge,
   shared: ["GLOSSARY.md"],
-  owned: { alsoEditable: [] },
+  owned: { alsoEditable: testGlobs },
   hooks: {},
   commits: conventional,
   workflows: {},

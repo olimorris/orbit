@@ -15,6 +15,12 @@ export type Level = {
   alsoEditable: string[];
 };
 
+/** Test files in common layouts (ADR 0031). No commas or braces: the edit hook gets the list joined with commas. */
+export const testGlobs = [
+  "test/**", "tests/**", "spec/**", "specs/**", "**/__tests__/**",
+  "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/*_spec.*", "**/test_*.*",
+];
+
 /** ADR 0024's table. balanced is the defaults, every one. */
 export const autonomyTable: Record<Autonomy, Level> = {
   "hands-on": {
@@ -22,21 +28,21 @@ export const autonomyTable: Record<Autonomy, Level> = {
     merge: defaultMerge,
     foundIssues: "ask",
     reviewNits: "roadmap",
-    alsoEditable: [],
+    alsoEditable: testGlobs,
   },
   balanced: {
     advance: { spec: "approve", report: "auto", build: "auto", review: "auto" },
     merge: defaultMerge,
     foundIssues: "roadmap",
     reviewNits: "roadmap",
-    alsoEditable: [],
+    alsoEditable: testGlobs,
   },
   "hands-off": {
     advance: { spec: "delegate", report: "auto", build: "auto", review: "auto" },
     merge: { ...defaultMerge, maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15 },
     foundIssues: "task",
     reviewNits: "roadmap",
-    alsoEditable: ["test/**", "README.md"],
+    alsoEditable: [...testGlobs, "README.md"],
   },
 };
 

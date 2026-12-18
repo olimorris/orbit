@@ -83,6 +83,7 @@ const codex = (extra: object = {}) => ({ agent: "codex" as const, ...extra });
 test("every role starts on its own agent: Codex read-only or workspace-write, Claude with the hook, effort passed on", async () => {
   const repo = await tempRepo();
   const h = build(repo, {
+    owned: { alsoEditable: [] },
     spec: { ...codex({ model: "gpt-x" }), advance: "auto", checks: [] },
     research: { ...codex({ effort: "high" }), checks: [] },
     design: { agent: "claude", model: "opus", effort: "low", checks: [] },
