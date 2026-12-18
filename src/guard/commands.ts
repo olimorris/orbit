@@ -82,7 +82,7 @@ const READ_GH = new Set(["pr view", "pr list", "pr diff", "pr checks", "pr statu
 const WRITERS = new Set(["rm", "rmdir", "mv", "cp", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "ln", "install", "dd", "unlink", "rsync", "patch"]);
 
 const INTERPRETER = /^(python[\d.]*|node(js)?|perl[\d.]*|ruby[\d.]*|php[\d.]*)$/;
-const INFO_FLAG = /^(--version|--help|-V|-v|-h|-\?)$/;
+const INFO_FLAG = /^(--version|--help|-V|-h|-\?)$/;
 const NO_INLINE = "The orchestrator only reads the repo, so it can't run inline interpreter code, which can write any file. Hand the change to a task.";
 
 /** Whether a call runs an interpreter on inline code: -c, -e, -r or --eval, a "-" argument, or no script (stdin is the code). */
@@ -94,8 +94,10 @@ function inlineCode(words: string[]): boolean {
   if (args.includes("-") || flags.some((a) => /^--(eval|print|exec)/.test(a))) return true;
   const code = name.startsWith("python") ? /^-[a-zA-Z]*c/ : name.startsWith("php") ? /^-[a-zA-Z]*r/i : name.startsWith("node") ? /^-[a-zA-Z]*[ep]$/ : /^-[a-zA-Z]*[eE]/;
   if (flags.some((a) => !a.startsWith("--") && code.test(a))) return true;
-  if (flags.some((a) => INFO_FLAG.test(a) || a === "-m")) return false;
-  return !args.some((a) => !a.startsWith("-"));
+  if (flags.some((a) => INFO_FLAG.test(a) || a === "-m" || a === "-v" && !name.startsWith("python"))) return false;
+  const valued = name.startsWith("python") ? /^-[WX]$/ : name.startsWith("node") ? /^(-r|--require|--import|--loader|--experimental-loader)$/ : /^$/;
+  const script = args.filter((a, i) => !valued.test(args[i - 1] ?? "") && !a.startsWith("-") && !/^\/dev\/(stdin|fd\/0)$/.test(a));
+  return !script.length;
 }
 
 const GIT_ENV = /^(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_CONFIG[A-Z0-9_]*)=/;
