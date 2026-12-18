@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testGlobs } from "../src/config/autonomy.ts";
 import { configReport, formatConfig, type Group } from "../src/commands/config.ts";
 
 /** A repo and a home folder, with the files written. */
@@ -75,7 +76,7 @@ test("config sources autonomy switches from the level, and a written one from it
   expect(at("Autonomy", "spec advance")).toBe("delegate | autonomy hands-off");
   expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | autonomy hands-off");
   expect(at("Autonomy", "orchestrator.reviewNits")).toBe("ignore | .orbit/config.json");
-  expect(at("Autonomy", "owned.alsoEditable")).toBe("test/**, README.md | autonomy hands-off");
+  expect(at("Autonomy", "owned.alsoEditable")).toBe([...testGlobs, "README.md"].join(", ") + " | autonomy hands-off");
   expect(at("Merge policy", "maxRisk")).toBe("none | .orbit/workflow.yaml");
   expect(at("Merge policy", "maxLines")).toBe("400 | autonomy hands-off");
 });

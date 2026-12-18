@@ -3,6 +3,7 @@ import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads, neverClash } from "../src/config/workflow.ts";
+import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
 
@@ -183,12 +184,12 @@ test("tui.threads is read from the personal config only: unset or anything but f
   expect(await tuiThreads((await setup({ team: { tui: { threads: "full" } } })).home)).toBe("quiet");
 });
 
-test("owned.alsoEditable loads as a list of strings, defaults to empty, and a bad shape is skipped with a warning", async () => {
-  expect(defaultWorkflow.owned.alsoEditable).toEqual([]);
+test("owned.alsoEditable loads as a list of strings, defaults to the test globs, and a bad shape is skipped with a warning", async () => {
+  expect(defaultWorkflow.owned.alsoEditable).toEqual(testGlobs);
   const good = await setup({ workflow: "owned:\n  alsoEditable: [test/**, README.md]\n" });
   expect((await loadWorkflow(good.repo, good.home)).owned.alsoEditable).toEqual(["test/**", "README.md"]);
   const none = await setup({ workflow: "done:\n  checks: []\n" });
-  expect((await loadWorkflow(none.repo, none.home)).owned.alsoEditable).toEqual([]);
+  expect((await loadWorkflow(none.repo, none.home)).owned.alsoEditable).toEqual(testGlobs);
   const notList = await setup({ workflow: "owned:\n  alsoEditable: test\n" });
   expect((await loadWorkflow(notList.repo, notList.home)).owned.alsoEditable).toEqual([]);
   const mixed = await setup({ workflow: "owned:\n  alsoEditable: [test/**, 3]\n" });
@@ -591,9 +592,9 @@ test("an unknown agent or a bad maxReviews anywhere in a named lifecycle is repo
   expect(found.skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: lifecycles.bugfix.review.maxReviews isn't a whole number above 0, so it's 3."]);
 });
 
-test("a workflow that writes only the old owned key loads with owned.alsoEditable empty", async () => {
+test("a workflow that writes only the old owned key ignores it and keeps the default owned.alsoEditable", async () => {
   const old = await setup({ workflow: "owned:\n  auto" + "Widen: [test/**]\n" });
-  expect((await loadWorkflow(old.repo, old.home)).owned.alsoEditable).toEqual([]);
+  expect((await loadWorkflow(old.repo, old.home)).owned.alsoEditable).toEqual(testGlobs);
 });
 
 test("a budget that isn't a number of 0 or more stops launch, naming the file and key", async () => {

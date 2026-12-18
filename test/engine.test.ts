@@ -414,6 +414,27 @@ test("owned.alsoEditable keeps a matching file the worker changes while resolvin
   expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
 });
 
+test("at default settings a worker may change an existing test outside its owned paths", async () => {
+  const repo = await tempRepo();
+  const thread: string[] = [];
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "tests/interactions/test_a.lua"] }), 3, undefined, {}, offline, thread);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src", "tests/interactions/test_a.lua"]);
+  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Orbit added tests/interactions/test_a.lua to the task's owned paths: they match owned.alsoEditable."]);
+});
+
+test("with owned.alsoEditable empty a test outside the owned paths is put back", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, [], { owned: { alsoEditable: [] } });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.status).toBe("blocked");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src"]);
+});
+
 test("owned.alsoEditable leaves a file that matches nothing to be put back", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { alsoEditable: ["test/**"] } });
@@ -1033,7 +1054,7 @@ test("widened owned paths reach a new worker session, the old one closes, and an
       close() { w.closed = true; },
     };
   };
-  const h = harness(repo, agents);
+  const h = harness(repo, agents, 3, undefined, {}, offline, [], { owned: { alsoEditable: [] } });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["src/a.ts"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await h.reach("T1", "blocked");

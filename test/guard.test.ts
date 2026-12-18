@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
+import { testGlobs } from "../src/config/autonomy.ts";
 import { decidePermission } from "../src/acp/session.ts";
 
 const agent = (c: string) => forbiddenCommand(c, "agent", "/repo/wt");
@@ -102,6 +103,32 @@ test("an edit outside the owned paths is allowed when it matches owned.alsoEdita
   const edit = (file_path: string) => preToolUse({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path } }, owned);
   expect(edit("/repo/wt/test/a.test.ts")).toBe("");
   expect(JSON.parse(edit("/repo/wt/docs/a.md")).hookSpecificOutput.permissionDecision).toBe("deny");
+});
+
+test("the default test globs reach the hook intact and let a worker edit a test file, and nothing else", async () => {
+  const owned = ["src/a.ts", ...testGlobs, "README.md"];
+  const command = (guardSettings(owned).hooks.PreToolUse[0]!.hooks[0]!.command);
+  // Run the hook as Claude does: the command, with the edit on stdin.
+  const run = async (file_path: string) => {
+    const p = Bun.spawn(["sh", "-c", command], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    p.stdin.write(JSON.stringify({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path } }));
+    p.stdin.end();
+    return new Response(p.stdout).text();
+  };
+  for (const f of ["test/a.ts", "tests/interactions/chat/sessions/test_sessions.lua", "spec/a_spec.rb", "src/__tests__/a.ts", "src/a.test.ts", "src/a.spec.ts", "pkg/a_test.go", "lib/a_spec.lua", "app/tests/test_a.py"]) {
+    expect(await run(`/repo/wt/${f}`)).toBe("");
+  }
+  for (const f of ["src/b.ts", "src/testing.ts", "docs/a.md"]) {
+    expect(JSON.parse(await run(`/repo/wt/${f}`)).hookSpecificOutput.permissionDecision).toBe("deny");
+  }
+  // With owned.alsoEditable: [], a test file is denied.
+  expect(preToolUse({ cwd: "/repo/wt", tool_name: "Edit", tool_input: { file_path: "/repo/wt/test/a.ts" } }, ["src/a.ts"])).toContain("deny");
+});
+
+test("the default globs match common test layouts and no source files", () => {
+  const m = (p: string) => testGlobs.some((g) => new Bun.Glob(g).match(p));
+  for (const p of ["test/a.ts", "tests/interactions/chat/sessions/test_sessions.lua", "spec/a_spec.rb", "src/__tests__/a.ts", "src/a.test.ts", "src/a.spec.ts", "pkg/a_test.go", "lib/a_spec.lua", "app/tests/test_a.py"]) expect(m(p)).toBe(true);
+  for (const p of ["src/a.ts", "src/testing.ts"]) expect(m(p)).toBe(false);
 });
 
 // A scratch repo for a live test: in the worker's task temp folder, with a local bare origin beside it.

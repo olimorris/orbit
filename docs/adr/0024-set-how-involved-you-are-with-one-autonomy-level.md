@@ -24,7 +24,7 @@ A value that isn't one of the three stops Orbit launching, and `orbit doctor` sa
 
 ### What each level sets
 
-The `merge.perRun` row was removed by [ADR 0029](0029-remove-the-merge-cap-per-run.md).
+The `merge.perRun` row was removed by [ADR 0029](0029-remove-the-merge-cap-per-run.md). The `owned.alsoEditable` row (here `owned.autoWiden`) was replaced by [ADR 0031](0031-let-workers-edit-the-existing-tests-their-change-breaks.md): every level holds the test globs.
 
 | Switch | `hands-on` | `balanced` (default) | `hands-off` |
 | --- | --- | --- | --- |

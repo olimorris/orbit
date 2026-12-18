@@ -110,9 +110,9 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 | `merge.maxFiles` | No limit | No limit | `15` |
 | `orchestrator.foundIssues` | `ask` | `roadmap` | `task` |
 | `orchestrator.reviewNits` | `roadmap` | `roadmap` | `roadmap` |
-| `owned.alsoEditable` | None | None | `["test/**", "README.md"]` |
+| `owned.alsoEditable` | The test globs | The test globs | The test globs and `README.md` |
 
-The other merge keys are the same at every level.
+The other merge keys are the same at every level. The test globs are `test/**`, `tests/**`, `spec/**`, `specs/**`, `**/__tests__/**`, `**/*.test.*`, `**/*.spec.*`, `**/*_test.*`, `**/*_spec.*` and `**/test_*.*`.
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
@@ -132,7 +132,7 @@ The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of the
 | `done.criteria` | Sentences the reviewers judge | None |
 | `done.docs` | Paths | None |
 | `shared` | Docs any number of tasks may own at once | `[GLOSSARY.md]` |
-| `owned.alsoEditable` | Paths or globs | None |
+| `owned.alsoEditable` | Paths or globs | The test globs (see [Autonomy](#autonomy)) |
 | `hooks.worktreeSetup`, `hooks.postMerge`, `hooks.taskDone`, `hooks.taskBlocked` | A command or a list. See [Hooks](#hooks) | Unset. `postMerge` has a built-in default |
 | `stages` | The default lifecycle's stages, below | |
 | `lifecycle` | [Your own lifecycle](#your-own-lifecycle), instead of `stages` | Unset |
@@ -231,7 +231,7 @@ The orchestrator sets `type` and `scope` when it creates or recreates a task. Or
 
 Orbit won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `orbit doctor` names the problem, and with a valid `commits` it prints a sample message.
 
-`owned.alsoEditable` in `workflow.yaml` lists paths or globs, empty by default, such as `[test/**, README.md]`. A worker may edit a file that matches one even when it's outside the task's owned paths. Orbit lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
+`owned.alsoEditable` in `workflow.yaml` lists paths or globs. It holds the test globs at every autonomy level (`README.md` too at `hands-off`), so a worker can fix an old test its change breaks. Write your own list to replace them, or `[]` to turn this off: the edit is then denied and put back. A worker may edit a file that matches one even when it's outside the task's owned paths. Orbit lets the edit through, adds that exact file (never the glob) to the task's owned paths and says so in the task's thread. That saves a block, a widening and a new worker turn. Reviewers still check that no test was weakened. `shared` is different: it lets many tasks own a file at once.
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 

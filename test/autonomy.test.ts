@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { autonomyLevels, autonomyOf } from "../src/config/autonomy.ts";
+import { autonomyLevels, autonomyOf, testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { checkConfig, defaultSettings, defaultWorkflow, loadSettings, loadWorkflow } from "../src/config/workflow.ts";
 import { doctor } from "../src/commands/doctor.ts";
@@ -50,7 +50,7 @@ test("hands-off fills every unset switch, in the default and a written lifecycle
     expect(r.workflow.spec.advance).toBe("delegate");
     expect(r.workflow.merge).toEqual({ ...handsOff, protect: [...handsOff.protect] });
     expect(r.workflow.lifecycle.at(-1)).toMatchObject({ policy: r.workflow.merge });
-    expect(r.workflow.owned.alsoEditable).toEqual(["test/**", "README.md"]);
+    expect(r.workflow.owned.alsoEditable).toEqual([...testGlobs, "README.md"]);
     expect(r.orchestrator).toMatchObject({ foundIssues: "task", reviewNits: "roadmap" });
   }
 });
@@ -60,7 +60,7 @@ test("hands-on waits on spec, report and build, and keeps balanced's merge polic
     const r = await load({ workflow, mine: { autonomy: "hands-on" } });
     expect(r.advances).toEqual(all("approve", "approve"));
     expect(r.workflow.merge).toEqual(defaultMerge);
-    expect(r.workflow.owned.alsoEditable).toEqual([]);
+    expect(r.workflow.owned.alsoEditable).toEqual(testGlobs);
     expect(r.orchestrator).toMatchObject({ foundIssues: "ask", reviewNits: "roadmap" });
   }
 });
