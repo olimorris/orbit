@@ -15,7 +15,11 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * env), or earlier in the command line by export or a call that is only assignments. A name that is just an argument
  * (`rg 'GIT_DIR='`) doesn't count.
  *
- * It still can't see: aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
+ * For the orchestrator it also refuses an interpreter (python, node, perl, ruby, php) running inline code: a heredoc,
+ * `-c`, `-e` or the like, or code piped or redirected into it, also behind bash -c, env and sudo. Code run that way
+ * can write any file with no write target in the command line. A script file or module is allowed.
+ *
+ * It still can't see: a script file such as `python3 tool.py` or `bun run x` that writes, aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
  */
 export type Role = "orchestrator" | "agent";
@@ -76,6 +80,25 @@ const NEVER_GIT = new Set(["push", "pull", "commit", "merge", "rebase", "cherry-
 const NEVER_PR = new Set(["merge", "review", "ready", "close", "reopen", "create", "edit", "update-branch", "revert", "checkout", "comment"]);
 const READ_GH = new Set(["pr view", "pr list", "pr diff", "pr checks", "pr status", "issue view", "issue list", "issue status", "repo view", "run list", "run view", "auth status", "--version", "help"]);
 const WRITERS = new Set(["rm", "rmdir", "mv", "cp", "mkdir", "touch", "tee", "truncate", "chmod", "chown", "ln", "install", "dd", "unlink", "rsync", "patch"]);
+
+const INTERPRETER = /^(python[\d.]*|node(js)?|perl[\d.]*|ruby[\d.]*|php[\d.]*)$/;
+const INFO_FLAG = /^(--version|--help|-V|-h|-\?)$/;
+const NO_INLINE = "The orchestrator only reads the repo, so it can't run inline interpreter code, which can write any file. Hand the change to a task.";
+
+/** Whether a call runs an interpreter on inline code: -c, -e, -r or --eval, a "-" argument, or no script (stdin is the code). */
+function inlineCode(words: string[]): boolean {
+  const name = basename(words[0] ?? "");
+  if (!INTERPRETER.test(name)) return false;
+  const args = words.slice(1).filter((w, i, a) => w !== "<" && w !== ">" && a[i - 1] !== "<" && a[i - 1] !== ">");
+  const flags = args.filter((a) => a.startsWith("-") && a !== "-");
+  if (args.includes("-") || flags.some((a) => /^--(eval|print|exec)/.test(a))) return true;
+  const code = name.startsWith("python") ? /^-[a-zA-Z]*c/ : name.startsWith("php") ? /^-[a-zA-Z]*r/i : name.startsWith("node") ? /^-[a-zA-Z]*[ep]$/ : /^-[a-zA-Z]*[eE]/;
+  if (flags.some((a) => !a.startsWith("--") && code.test(a))) return true;
+  if (flags.some((a) => INFO_FLAG.test(a) || a === "-m" || a === "-v" && !name.startsWith("python"))) return false;
+  const valued = name.startsWith("python") ? /^-[WX]$/ : name.startsWith("node") ? /^(-r|--require|--import|--loader|--experimental-loader)$/ : /^$/;
+  const script = args.filter((a, i) => !valued.test(args[i - 1] ?? "") && !a.startsWith("-") && !/^\/dev\/(stdin|fd\/0)$/.test(a));
+  return !script.length;
+}
 
 const GIT_ENV = /^(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_CONFIG[A-Z0-9_]*)=/;
 const OWN_TREE = "Run git inside your own worktree, not on another directory with -C, --git-dir or --work-tree.";
@@ -225,6 +248,7 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
       if (name === "git" && (envSet || leads)) return OWN_TREE;
       const why = name === "git" ? git(words.slice(1), role, cwd, tmp) : name === "gh" ? gh(words.slice(1), role) : undefined;
       if (why) return why;
+      if (role === "orchestrator" && inlineCode(words)) return NO_INLINE;
       const bad = writeTargets(words).filter((t) => (role === "orchestrator" ? !safe(t) : !inside(cwd, t)));
       if (bad.length) return role === "orchestrator"
         ? `The orchestrator only reads the repo, so it can't write ${bad[0]}. Hand the change to a task.`
