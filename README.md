@@ -42,11 +42,11 @@ No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Or
 
 ## What it costs
 
-Orbit adds little to each session. It adds a lot of sessions.
+Orbit adds little to each session. Your lifecycle sets how many sessions a task runs.
 
 - **Per session:** Orbit's own tools and prompts add about 1.5-2k tokens to a worker's, reviewer's or spec agent's session, and about 8k to the orchestrator's. On a small task that's 13% of the start-up tokens, about $0.06.
 - **Most of the start-up isn't Orbit's.** About 27k tokens of every session is Claude Code's own setup: its system prompt, built-in tools and your skills. Your repo's `AGENTS.md` or `CLAUDE.md` is paid by every session too. This repo's costs 2.7k.
-- **Several sessions per task.** A task runs an orchestrator, a worker and a reviewer, so a small task costs about 2-3x a single plain Claude Code run.
+- **Each stage runs its own session.** A spec agent, a worker and each reviewer get one each, so a task's cost grows with the stages you choose. Orbit's own fixed cost is the orchestrator's session. With the default small-task lifecycle (orchestrator, worker, one reviewer), a small task costs about 2-3x a single plain Claude Code run.
 - **The process is what costs.** Plain Claude Code told to follow the same steps cost about the same as Orbit: $0.51 against $0.53 on a medium task. What Orbit adds is that the steps can't be skipped.
 
 The details are in [docs/findings.md](docs/findings.md): "Session start-up tokens by source", "Orbit against plain Claude Code, 5 runs each" and "Plain Claude Code following Orbit's process".
