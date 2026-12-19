@@ -40,6 +40,17 @@ On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegat
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict.
 
+## What it costs
+
+Orbit adds little to each session. It adds a lot of sessions.
+
+- **Per session:** Orbit's own tools and prompts add about 1.5-2k tokens to a worker's, reviewer's or spec agent's session, and about 8k to the orchestrator's. On a small task that's 13% of the start-up tokens, about $0.06.
+- **Most of the start-up isn't Orbit's.** About 27k tokens of every session is Claude Code's own setup: its system prompt, built-in tools and your skills. Your repo's `AGENTS.md` or `CLAUDE.md` is paid by every session too. This repo's costs 2.7k.
+- **Several sessions per task.** A task runs an orchestrator, a worker and a reviewer, so a small task costs about 2-3x a single plain Claude Code run.
+- **The process is what costs.** Plain Claude Code told to follow the same steps cost about the same as Orbit: $0.51 against $0.53 on a medium task. What Orbit adds is that the steps can't be skipped.
+
+The details are in [docs/findings.md](docs/findings.md): "Session start-up tokens by source", "Orbit against plain Claude Code, 5 runs each" and "Plain Claude Code following Orbit's process".
+
 ## Red-green proof
 
 A worker's tests can pass without testing anything. Red-green proof makes code check that they do. After a build's checks pass, Orbit takes each test file the task added or changed and runs it 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol. It then runs the file 3 times on the task's branch, and each run must pass. A test that passes on the base, a mixed result on either side (a flake), or a "red" that is really a syntax error, a file that collected no test or a timeout fails the proof. Output Orbit can't read counts as broken, so it fails closed. A failed proof gets the worker a fix round with the reason, like a failed check, and the proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, and the result is saved in the task's folder as `proof.json`.
