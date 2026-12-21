@@ -61,3 +61,8 @@ test("a failed edit does not reset the counts", () => {
   w.feed(call("Edit a.ts", undefined, { toolKind: "edit", status: "failed" }));
   expect(w.feed(call("bun test"))?.act).toBe("nudge");
 });
+
+test("a repeat stop is never read as an outside error, whatever the call's title says", async () => {
+  const { outsideError } = await import("../src/tasks/outside");
+  expect(outsideError(`The worker ran "curl: Could not resolve host" 8 times with the same input, so Orbit stopped the build stage.`)).toBeUndefined();
+});
