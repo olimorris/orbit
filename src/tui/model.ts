@@ -290,10 +290,15 @@ export function createModel(init: Partial<State> = {}) {
   const postPlan = () => {
     const q = state.plan;
     if (!q || state.items.some((x) => x.kind === "question" && x.id === q.id)) return;
-    set("items", (xs) => [...xs, { kind: "question", id: q.id, text: q.text, at: q.at }]);
+    push({ kind: "question", id: q.id, text: q.text, at: q.at });
     touched();
   };
-  const record = (answer: Answer["kind"], text: string) => { set("items", (xs) => [...xs, { kind: "record", answer, text, at: Date.now() }]); touched(); };
+  /**
+   * Adds an item to the chat. It sets the next index and leaves the array in place: a new array would tell every line
+   * of the chat its item changed, and the whole chat redraws on each new line (T155).
+   */
+  const push = (item: ChatItem) => set("items", state.items.length, item);
+  const record = (answer: Answer["kind"], text: string) => { push({ kind: "record", answer, text, at: Date.now() }); touched(); };
 
   const openOrbit = () => {
     if (state.screen === "orbit") return;
@@ -443,7 +448,7 @@ export function createModel(init: Partial<State> = {}) {
       const next = group.efforts[(Math.max(at, 0) + by + group.efforts.length) % group.efforts.length]!;
       set("modelPicker", "efforts", p.agent, next.value);
     },
-    say(text: string) { set("items", (xs) => [...xs, { kind: "you", text, at: Date.now() }]); touched(); },
+    say(text: string) { push({ kind: "you", text, at: Date.now() }); touched(); },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.
       const last = state.items[state.items.length - 1];
@@ -452,9 +457,9 @@ export function createModel(init: Partial<State> = {}) {
         const all = [...new Set([...(last.ids ?? taskIds(last.text)), ...ids])];
         if (all.length > 1) { set("items", state.items.length - 1, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}), ...(last.at ? { at: last.at } : {}) }); touched(); return; }
       }
-      set("items", (xs) => [...xs, { kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() }]); touched();
+      push({ kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() }); touched();
     },
-    warn(text: string) { set("items", (xs) => [...xs, { kind: "warning", text, at: Date.now() }]); touched(); },
+    warn(text: string) { push({ kind: "warning", text, at: Date.now() }); touched(); },
     /** Adds to the tokens the orchestrator's turn in hand counted. */
     replyTokens(n: number) { if (n > 0) set("replies", turn, (t) => (t ?? 0) + n); },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
@@ -464,7 +469,7 @@ export function createModel(init: Partial<State> = {}) {
       const lines = output.replace(/\n+$/, "").split("\n");
       const kept = lines.slice(-100).join("\n");
       ran.push({ command, output: kept });
-      set("items", (xs) => [...xs, { kind: "shell", command, output: kept, code, at: Date.now() }]);
+      push({ kind: "shell", command, output: kept, code, at: Date.now() });
       touched();
     },
     /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
