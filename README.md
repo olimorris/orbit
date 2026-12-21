@@ -266,3 +266,5 @@ To look around first, with sample tasks and nothing running, use `orbit --demo`.
 - [Headless](docs/guide/headless.md) and `orbit serve`
 - [Commands](docs/guide/commands.md)
 - [Adding an agent](docs/guide/adding-an-agent.md)
+
+The orchestrator can read these docs itself, so ask it how to configure Orbit.

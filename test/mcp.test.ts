@@ -67,7 +67,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -287,6 +287,7 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   const knowledge = ["knowledge_search", "knowledge_read", "knowledge_add"];
   expect(await list("/knowledge")).toEqual(knowledge);
   expect(await list("/mcp")).toContain("create_task");
+  expect(await list("/mcp")).toEqual(expect.arrayContaining(["docs_search", "docs_read"]));
   expect(await list("/anything")).toContain("create_task");
 
   engine.stages.base = "http://unused";
@@ -294,6 +295,8 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   const staged = await list(`/stage/${grant.token}`);
   expect(staged).toContain("submit_build");
   expect(staged).not.toContain("create_task");
+  expect(staged).not.toContain("docs_search");
+  expect(staged).not.toContain("docs_read");
 
   engine.stages.revoke(grant.token);
   expect(await router.handle(`/stage/${grant.token}`, { id: 7, method: "ping" })).toEqual({
