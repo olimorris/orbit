@@ -126,3 +126,42 @@ test("a written lifecycle's spec stage takes smallTasks, and rejects a non-boole
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("'no'"));
   expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec": smallTasks must be true or false/);
 });
+
+test("a lifecycle switch while a small task brief checks run: the new spec agent gets the brief, the old run adds no line or card", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "go");
+  const stage = (over: object) => ({ ...defaultWorkflow.lifecycle[0]!, ...over }) as Workflow["lifecycle"][number];
+  const rest = defaultWorkflow.lifecycle.slice(1);
+  const feature = [stage({ checks: [`while [ ! -f ${gate} ]; do sleep 0.05; done`], advance: "approve" }), ...rest];
+  const bugfix = [stage({ smallTasks: false, advance: "approve" }), ...rest];
+  const workflow: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles: { feature: { when: "New.", stages: feature }, bugfix: { when: "Fix.", stages: bugfix } } };
+  const store = new TaskStore(repo);
+  const thread: string[] = [], cards: Card[] = [], prompts: string[] = [];
+  const agents: StartAgent = async (o) => ({
+    async prompt(text: string) {
+      prompts.push(text);
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "DRAFTED") });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  const listener = { task: () => {}, thread: (_id: string, text: string) => thread.push(text), card: (c: Card) => cards.push(c), feed: () => {}, notice: () => {}, report: () => {} };
+  const engine = new Engine(repo, workflow, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  servers.push(serveMcp(engine, store));
+  const brief = specMarkdown(["src/b.ts"], "FROM BRIEF");
+  await engine.createTask({ title: "Tiny", brief, owned: ["src"], small: true });
+  // The brief is on disk and its check is held.
+  await until(() => !!(Bun.file(join(repo, ".orbit/state/tasks/T1/spec.md")).size));
+  await engine.switchLifecycle("T1", "bugfix");
+  // The new spec agent drafts while the old checks are still held, then the old run finishes.
+  await until(() => prompts.length === 1 && cards.length === 1);
+  await Bun.write(gate, "");
+  await Bun.sleep(500);
+  expect(prompts[0]).toContain(`## Spec so far\n${brief.trim()}`);
+  expect(thread.some((l) => l.includes("the task is small"))).toBe(false);
+  expect(cards.length).toBe(1);
+  expect(cards[0]!.summary).toContain("DRAFTED");
+  // The retired run leaves spec.md alone, so it still holds the new agent draft.
+  expect(await store.read("T1", "spec.md")).toContain("DRAFTED");
+});

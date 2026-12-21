@@ -558,6 +558,20 @@ async function finishedTask(repo: string, h: ReturnType<typeof harness>, n: numb
 }
 const branches = async (repo: string) => (await $`git branch --list ${"orbit/t*"}`.cwd(repo).text()).trim();
 
+test("sweep removes the worktrees of a dropped task and of one that merged in an earlier run, and keeps both branches", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const dropped = await finishedTask(repo, h, 8, "dropped");
+  const merged = await finishedTask(repo, h, 9, "done");
+  await h.store.save({ ...merged, pr: "https://example.test/pull/9" });
+  await h.engine.sweep();
+  expect(existsSync(dropped.worktree ?? "")).toBe(false);
+  expect(existsSync(merged.worktree ?? "")).toBe(false);
+  const left = await branches(repo);
+  expect(left).toContain("orbit/t8");
+  expect(left).toContain("orbit/t9");
+});
+
 test("a merged task's local branch is deleted once its worktree is gone, and the task stays done", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
