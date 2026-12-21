@@ -317,3 +317,24 @@ test("settleChange writes the change for a typed yes in any case, and declines a
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 });
+
+test("settleChange writes through a symlinked config file and keeps the link", async () => {
+  const { settleChange, savePendingChange, YES } = await import("../src/config/change.ts");
+  const { mkdirSync, writeFileSync, symlinkSync, lstatSync, readlinkSync, readFileSync, readdirSync } = await import("node:fs");
+  const dir = await setup();
+  try {
+    const real = join(dir, "dotfiles");
+    mkdirSync(real, { recursive: true });
+    const target = join(real, "config.json");
+    writeFileSync(target, "{}\n");
+    mkdirSync(join(dir, ".orbit"), { recursive: true });
+    const link = join(dir, ".orbit/config.json");
+    symlinkSync(target, link);
+    savePendingChange(dir, { file: ".orbit/config.json", content: '{"x":1}\n', question: "q1" });
+    expect(settleChange(dir, "q1", YES, join(dir, "home"))).toContain("Orbit wrote");
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(link)).toBe(target);
+    expect(readFileSync(target, "utf8")).toBe('{"x":1}\n');
+    expect(readdirSync(real)).toEqual(["config.json"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

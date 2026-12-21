@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
@@ -156,9 +156,12 @@ export function settleChange(repo: string, question: string, answer: string, hom
   try {
     const before = read(path);
     mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
+    // A symlinked config: write the file it points to, so the link stays.
+    let target = path;
+    try { target = realpathSync(path); } catch { /* missing, or a dangling link: write the path itself */ }
+    const tmp = `${target}.${process.pid}.tmp`;
     writeFileSync(tmp, pending.content);
-    renameSync(tmp, path);
+    renameSync(tmp, target);
     return `Orbit wrote ${pending.file}. ${takesEffect(pending.file, before, pending.content)}`;
   } catch (e) {
     return `Orbit couldn't write ${pending.file}: ${e instanceof Error ? e.message : String(e)}. It's unchanged.`;
