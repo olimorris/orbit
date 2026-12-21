@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<p align="center">Your software factory: agents build and review, code decides what merges.</p>
+<p align="center">Your software factory: each project shapes its own harness, agents build and review, code decides what merges.</p>
 
 - :robot: Any agent in any role - build with Claude, review with Codex, test with Gemini
 - :factory: Drives every task from spec to merge
@@ -13,8 +13,92 @@
 - :lock: Keeps each worker to the paths it owns
 - :mag: Reviews each task with agents side by side
 - :raising_hand: Brings you the decisions that need you
-- :jigsaw: Runs the lifecycle you define
+- :jigsaw: Shapes the harness to each project: lifecycle, reviewers, agents, MCP servers, skills, merge rules
 - :page_facing_up: Keeps all state in plain files you can read
+
+## Your project shapes the harness
+
+Every project works its own way. A solo library and a team service need different stages, reviewers and merge rules. Orbit lets each repo set its own, in files you commit:
+
+- **Lifecycle and stages:** which stages a task runs, in what order. See [your own lifecycle](docs/guide/configuration.md#your-own-lifecycle) and [several lifecycles](docs/guide/configuration.md#several-lifecycles).
+- **Reviewers and review rounds:** who reviews, and how many rounds.
+- **Agent and model per role:** the agent, model and effort of each stage and reviewer.
+- **MCP servers per role:** which servers each role gets. See [settings](docs/guide/configuration.md#settings).
+- **Skills per role:** which skills each role starts with.
+- **Merge policy:** when a PR merges by itself. See [merging](docs/guide/merging.md).
+- **Autonomy:** how often the orchestrator comes to you. See [autonomy](docs/guide/configuration.md#autonomy).
+
+Two projects, side by side:
+
+<table>
+<tr>
+<th>A solo library</th>
+<th>A team service</th>
+</tr>
+<tr>
+<td>
+
+`.orbit/workflow.yaml`
+
+```yaml
+lifecycle:
+  - kind: spec
+  - kind: build
+    model: sonnet
+  - kind: review
+    maxReviews: 1
+    reviewers:
+      - { agent: claude, model: sonnet }
+  - kind: merge
+    maxRisk: low
+```
+
+`.orbit/config.json`
+
+```json
+{ "autonomy": "hands-off" }
+```
+
+</td>
+<td>
+
+`.orbit/workflow.yaml`
+
+```yaml
+lifecycle:
+  - kind: spec
+  - { kind: report, name: design, model: opus }
+  - kind: build
+    model: opus
+    effort: high
+  - kind: review
+    maxReviews: 3
+    reviewers:
+      - { agent: claude, model: opus }
+      - { agent: claude, model: sonnet }
+  - kind: merge
+    maxRisk: none
+    protect: ["db/migrations/**"]
+    required: [ci]
+```
+
+`.orbit/config.json`
+
+```json
+{
+  "autonomy": "hands-on",
+  "mcpServers": [
+    { "name": "linear", "url": "https://mcp.linear.app/mcp", "roles": ["spec"] }
+  ],
+  "skills": [{ "name": "security-review", "roles": ["worker"] }]
+}
+```
+
+</td>
+</tr>
+</table>
+
+The library has no design stage and one reviewer for one round. It merges low-risk PRs itself. The service adds a design stage, two reviewers and up to three rounds. It gives its spec agent a Linear server and its workers a skill. It holds every PR for you. The [configuration guide](docs/guide/configuration.md) has every key.
 
 ## Why
 
