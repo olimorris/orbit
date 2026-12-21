@@ -217,6 +217,8 @@ A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts
 
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
 
+A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage session's identical tool calls (same title, same input), once per call ID when it completes or fails. A completed edit, delete or move clears the counts. At the 4th identical call Orbit cancels the turn and the session's next prompt is a nudge, in place of the reminder and without using it up. At the 8th the stage stops and the task blocks, retryable, naming the call. Both log `repeat_nudge` and `repeat_stop`. The counts are in memory, so a reload starts them at zero. The orchestrator's session isn't watched.
+
 ### Outside errors and restarts
 
 Every block goes through `Engine.blocked`, the merge stage's included. `src/tasks/outside.ts` reads the error's text and says whether it came from the network, the agent or GitHub. If so, the engine runs the stage again after a wait instead of blocking. What the failed turn was asked, such as a send-back's note or a fix round's findings, goes out again. The count and the timer are in memory.

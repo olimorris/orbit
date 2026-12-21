@@ -10,7 +10,7 @@ import pkg from "../../package.json";
 
 export type AgentEvent =
   | { kind: "text"; text: string }
-  | { kind: "tool"; id: string; title: string; status?: string; detail?: string; /** The ACP tool kind, such as "edit". */ toolKind?: string; locations?: { path: string; line?: number | null }[] }
+  | { kind: "tool"; id: string; title: string; status?: string; detail?: string; /** The ACP tool kind, such as "edit". */ toolKind?: string; /** What the agent sent as the call's input (ACP rawInput), when it sends one. */ input?: unknown; locations?: { path: string; line?: number | null }[] }
   /** The tokens in the context now, and the context window's size. size is 0 when the agent gives none. */
   | { kind: "usage"; used: number; size: number }
   /** Tokens one turn used, from the agent's reply to a prompt. Cache reads are kept apart: they don't count against budgets. */
@@ -532,7 +532,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (u.title) titles.set(u.toolCallId, u.title);
         const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
         note(first ? "tool_call" : "tool_update", { id: u.toolCallId, name: u.title, status: u.status, ...(detail ? { detail } : {}) });
-        opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}) });
+        opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}) });
       }
       else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); opts.onEvent({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
       else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
