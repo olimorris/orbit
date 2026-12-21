@@ -985,3 +985,104 @@ test("the orchestrator gets all skills unless a skills entry names it", async ()
   await grab(named);
   expect(seen).toEqual(["all", ["grilling"]]);
 });
+
+// update_config: the orchestrator proposes a config file, and only the user's yes writes it (ADR 0034).
+const WORKFLOW = ".orbit/workflow.yaml";
+const CONFIG = ".orbit/config.json";
+const GOOD_JSON = '{\n  "autonomy": "hands-off"\n}\n';
+async function proposer(dir: string, r: Runtime) {
+  const server = createServer(r.engine, new TaskStore(dir), "all", undefined, dir);
+  let id = 0;
+  return async (args: object) => (await server.respond({ id: ++id, method: "tools/call", params: { name: "update_config", arguments: args } }) as any).result;
+}
+const configAt = (dir: string, rel: string) => join(dir, rel);
+
+test("update_config refuses a file outside the three, and a change that can't load, and asks nothing", async () => {
+  const dir = await repo();
+  const r = await start(dir, undefined, async () => agent().session);
+  const propose = await proposer(dir, r);
+  const other = await propose({ file: "src/x.ts", content: "x" });
+  expect(other.isError).toBe(true);
+  expect(existsSync(join(dir, "src/x.ts"))).toBe(false);
+
+  const yaml = await propose({ file: WORKFLOW, content: "stages:\n  spec:\n    agent: nope\n" });
+  expect(yaml.isError).toBe(true);
+  expect(yaml.content[0].text).toContain("nope");
+  const broken = await propose({ file: WORKFLOW, content: "stages: [unclosed" });
+  expect(broken.isError).toBe(true);
+  expect(broken.content[0].text).toContain("doesn't parse");
+
+  const json = await propose({ file: CONFIG, content: '{ "autonomy": "reckless" }' });
+  expect(json.isError).toBe(true);
+  expect(json.content[0].text).toContain("autonomy");
+  const budget = await propose({ file: CONFIG, content: '{ "budget": { "task": -1 } }' });
+  expect(budget.isError).toBe(true);
+  const bad = await propose({ file: CONFIG, content: "{ nope" });
+  expect(bad.isError).toBe(true);
+
+  expect(r.model.state.plan).toBeUndefined();
+  expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+  expect(existsSync(configAt(dir, CONFIG))).toBe(false);
+  expect(existsSync(configAt(dir, WORKFLOW))).toBe(false);
+});
+
+test("update_config opens a plan question with the diff, and writes nothing until yes", async () => {
+  const dir = await repo();
+  mkdirSync(join(dir, ".orbit"), { recursive: true });
+  writeFileSync(configAt(dir, CONFIG), '{\n  "autonomy": "balanced"\n}\n');
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const propose = await proposer(dir, r);
+  const res = await propose({ file: CONFIG, content: GOOD_JSON });
+  expect(res.isError).toBeUndefined();
+  const text = r.model.state.plan!.text;
+  expect(text).toContain('-  "autonomy": "balanced"');
+  expect(text).toContain('+  "autonomy": "hands-off"');
+  expect(text).toContain(`a) ${"Yes, write it"}`);
+  expect(text).toContain("b) No, leave it");
+  expect(readFileSync(configAt(dir, CONFIG), "utf8")).toBe('{\n  "autonomy": "balanced"\n}\n');
+  // One plan question at a time.
+  expect((await propose({ file: CONFIG, content: '{ "autonomy": "hands-on" }' })).isError).toBe(true);
+
+  void r.say("a");
+  await until(() => a.prompts.length === 1);
+  expect(readFileSync(configAt(dir, CONFIG), "utf8")).toBe(GOOD_JSON);
+  expect(a.prompts[0]).toContain("[Orbit] Orbit wrote .orbit/config.json. It takes effect now");
+  expect(r.model.state.items.some((i) => i.kind === "notice" && i.text.includes("takes effect now"))).toBe(true);
+  expect(existsSync(join(dir, ".orbit/state/config-change.json"))).toBe(false);
+  a.end();
+});
+
+test("update_config leaves the file alone on no, or on a written reply", async () => {
+  for (const answer of ["b", "yes please, but also change the budget"]) {
+    const dir = await repo();
+    mkdirSync(join(dir, ".orbit"), { recursive: true });
+    writeFileSync(configAt(dir, CONFIG), '{"autonomy":"balanced"}');
+    const a = agent();
+    const r = await start(dir, undefined, async () => a.session);
+    await (await proposer(dir, r))({ file: CONFIG, content: GOOD_JSON });
+    void r.say(answer);
+    await until(() => a.prompts.length === 1);
+    expect(readFileSync(configAt(dir, CONFIG), "utf8")).toBe('{"autonomy":"balanced"}');
+    expect(a.prompts[0]).toContain("[Orbit] Orbit left .orbit/config.json as it was.");
+    expect(existsSync(join(dir, ".orbit/state/config-change.json"))).toBe(false);
+    a.end();
+    r.stop();
+  }
+});
+
+test("a pending config change survives a reload, and a yes writes it with the reload wording", async () => {
+  const dir = await repo();
+  const first = await start(dir, supervisor([orchestratorSession]));
+  await (await proposer(dir, first))({ file: WORKFLOW, content: "done:\n  checkRetries: 3\n" });
+  await first.reload();
+  first.stop();
+
+  const next = supervisor([orchestratorSession]);
+  const r = await start(dir, next);
+  await until(() => r.model.state.plan);
+  void r.say("a");
+  await until(() => next.prompts.length === 1);
+  expect(readFileSync(configAt(dir, WORKFLOW), "utf8")).toBe("done:\n  checkRetries: 3\n");
+  expect(next.prompts[0]).toContain("It takes effect after /reload or a restart.");
+});

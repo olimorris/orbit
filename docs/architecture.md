@@ -132,9 +132,11 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
+
+`update_config` is the orchestrator's one write (ADR 0034). `proposeChange` (`src/config/change.ts`) checks the proposed file with the loaders' parsers and `checkConfig`, and refuses one that can't launch. A good one opens a plan question through `engine.askPlan`, with a diff and yes/no options, and the tool returns at once. The change (file, content, question id) is saved in `.orbit/state/config-change.json`, so a reload or restart keeps it. When the user answers, `answerPlan` in `src/runtime.ts` calls `settleChange`: a yes writes the file, anything else writes nothing, and the pending change is cleared. The chat and the orchestrator's turn get one line saying what Orbit did and when it takes effect.
 
 Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
 

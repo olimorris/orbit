@@ -67,6 +67,9 @@ _Avoid_: direct message, nudge
 A **Spec** or **Task question** the **Orchestrator** may decide for the **User**: inside what was asked and possible to undo before merge.
 _Avoid_: trivial, safe
 
+**Config change**:
+A change to one of the three config files that the **Orchestrator** proposes with `update_config`. It's a plan question with a diff, and Orbit's code writes the file only when the **User** picks yes.
+
 **Task question**:
 Anything that stops a **Task** past its spec and needs a decision, such as a block or reviewers who still want changes. A plan question isn't one.
 

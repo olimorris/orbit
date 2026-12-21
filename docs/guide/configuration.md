@@ -7,7 +7,9 @@
 | `~/.config/orbit/config.json` | Your personal settings, which win over the team's |
 | `.orbit/spec.md` | The template every spec follows. Optional. Else `~/.config/orbit/spec.md`, else a built-in one |
 
-Commit the three `.orbit/` files, so your team shares one setup. Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads budgets again as it runs.
+Commit the three `.orbit/` files, so your team shares one setup. Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads `autonomy` and budgets again as it runs.
+
+You can ask the orchestrator to change these files in the chat, such as "remove the merge checks". It sends Orbit the whole new file. Orbit refuses one that doesn't parse or that it couldn't launch with, and says why. Otherwise the chat shows a diff with yes and no. Only yes writes the file, and Orbit then says whether the change takes effect now (`autonomy` and budgets) or after `/reload` or a restart (everything else). The orchestrator can change only these three files: `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json`.
 
 ## Settings
 

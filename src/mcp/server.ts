@@ -4,6 +4,8 @@ import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.
 import { listDocs, readDoc, searchDocs } from "../docs.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
+import { homedir } from "node:os";
+import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
 import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
@@ -41,7 +43,7 @@ const text = (t: string, isError = false) => ({ content: [{ type: "text", text: 
 
 const added = (id: string, path: string, section?: string) => `Added ${id} to ${path}${section ? ` under "${section}"` : ""}.`;
 
-function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
+function tools(engine: Engine, store: TaskStore, roadmap: string, home: string): Tool[] {
   /**
    * Rewrites the roadmap for a task that now exists. It reads and writes synchronously, so two calls in one turn
    * can't lose each other's line. A failure says the task was created, so the orchestrator doesn't create it again.
@@ -184,6 +186,24 @@ function tools(engine: Engine, store: TaskStore, roadmap: string): Tool[] {
         }
         const t = await engine.askUser(args.id as string, args.question as string, options);
         return `Asked the user in ${t.id}'s thread. In the chat, say only that ${t.id} needs an answer there.`;
+      },
+    },
+    {
+      name: "update_config",
+      description: `Change one of Orbit's config files after the user says yes. Send the whole new file. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. One plan question is open at a time.`,
+      properties: {
+        file: { type: "string", enum: [...CONFIG_FILES], description: "The file to change" },
+        content: { type: "string", description: "The whole new content of the file" },
+      },
+      required: ["file", "content"],
+      async run(args) {
+        const open = store.planQuestion();
+        if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer.`);
+        const change = await proposeChange(store.repo, args.file, args.content, home);
+        engine.askPlan(change.text, change.options);
+        const q = store.planQuestion();
+        savePendingChange(store.repo, { file: change.file, content: change.content, question: q!.id });
+        return `Asked the user to confirm the change to ${change.file}. The diff and the yes/no options show in the chat, so don't repeat them. Nothing is written unless they pick yes. Orbit tells you what it did in their answer.`;
       },
     },
     {
@@ -377,9 +397,9 @@ function checkArgs(tool: Tool, args: unknown): Args {
  * Grant gives its own submit tool, report_blocked, report_progress, a worker's run_checks and the knowledge tools, and
  * ties every call to its task and role.
  */
-export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap) {
+export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap, home = homedir()) {
   const grant = typeof scope === "object" ? scope : undefined;
-  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
+  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap, home), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
   return rpcServer(list, grant);
 }
 
@@ -459,8 +479,8 @@ function closedLink(message: any) {
  * that grant's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
  * tool. No body means the message takes no answer, which is a 202.
  */
-export function createRouter(engine: Engine, store: TaskStore, roadmap?: string) {
-  const server = createServer(engine, store, "all", roadmap);
+export function createRouter(engine: Engine, store: TaskStore, roadmap?: string, home?: string) {
+  const server = createServer(engine, store, "all", roadmap, home);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
   async function handle(path: string, message: any): Promise<{ status: number; body?: object }> {
@@ -503,8 +523,8 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
-export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string): { url: string; agentUrl: string; stop(): void } {
-  const { base, stop } = listen(createRouter(engine, store, roadmap).handle);
+export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string, home?: string): { url: string; agentUrl: string; stop(): void } {
+  const { base, stop } = listen(createRouter(engine, store, roadmap, home).handle);
   engine.stages.base = base;
   return { url: `${base}/mcp`, agentUrl: `${base}/knowledge`, stop };
 }
