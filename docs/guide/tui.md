@@ -64,6 +64,12 @@ The header's right end shows the run's tokens against the run budget (`1.2M / 5M
 
 Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
+### Notifications
+
+Each time something new starts waiting on you, the TUI sends one terminal notification, such as `T3 needs you: approve the spec`. That covers a spec or stage to approve, a blocked task, a held PR, a reviewer finding you must decide, a question in a thread and a plan question (`Orbit needs you: a plan question`). A card that stays open sends nothing more. A new card after a task is sent back sends another. What is already waiting when Orbit starts or reloads sends nothing, and a task that finishes or merges sends nothing. Headless `orbit serve` never notifies.
+
+It uses OSC 9 and OSC 777, which iTerm2, Ghostty, kitty and WezTerm show, plus a bell for terminals that support neither. Turn it off with `tui.notify` (see the configuration guide).
+
 The rail shows only when the chat would keep at least 90 columns beside it, from 126 columns. Below that there's no rail. A one-line strip under the header lists every task as its mark and ID, grouped by `│`: Needs you, Running, Queued, Done. What doesn't fit is cut from the right and ends in `+N`. The Tasks tab opens on the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
 
 Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Orbit keeps running, and the view comes back as it was when the terminal grows.
