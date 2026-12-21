@@ -12,7 +12,8 @@ import { autonomyOf } from "../config/autonomy.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { UnknownAgentError, loadWorkflow, tuiThreads } from "../config/workflow.ts";
+import { createNotifier } from "../notify.ts";
+import { UnknownAgentError, loadWorkflow, tuiNotify, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
 import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
@@ -65,6 +66,11 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   createRoot(() => createEffect(() => report(programStatus({
     busy: model.state.busy, working: model.state.tasks.filter((t) => t.status === "working").length, waiting: model.waiting().filter((m) => !m.waits).length, waits: model.waiting().filter((m) => m.waits).length, plan: !!model.state.plan,
   }))));
+  // One terminal notification for each new stop. Only the TUI writes them. Raw bytes go straight to stdout, in one small write.
+  if (!opts.demo && tuiNotify()) {
+    const notify = createNotifier((b) => { try { process.stdout.write(b); } catch {} });
+    createRoot(() => createEffect(() => notify({ waiting: model.waiting(), tasks: model.state.tasks, plan: model.state.plan })));
+  }
   let quitting = false;
   let reloading = false;
   const quit = async (code = 0) => {

@@ -37,6 +37,7 @@ These go in either `config.json`. Your personal file wins.
 | `checks.concurrency` | A whole number above 0 | `1` |
 | `keepAwake` | `true` or `false` | `true` |
 | `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
+| `tui.notify` | `false` turns terminal notifications off. Personal file only | on |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
 
 A `budget` that isn't an object, or a `budget.task` or `budget.run` that isn't a number of 0 or more, stops Orbit launching, and `orbit doctor` names the file and key.
@@ -62,6 +63,8 @@ A personal file that changes `orchestrator.agent` and names no model drops the t
 Claude and Codex are the only agents. If any role or `defaultAgent` names another, Orbit won't launch, and says which file, role and name.
 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
+
+`tui.notify` in your personal `config.json` set to `false` stops the TUI sending a terminal notification when a task needs you. Any other value, a missing setting or a file that doesn't parse leaves it on. The team file is never read for it.
 
 `pruneAfterDays` in your personal `config.json` sets how old a done or dropped task must be before Orbit removes it on start, with its worktree and local branch. `0` turns it off. A value that isn't a whole number of 0 or more counts as unset. `orbit prune` does the same by hand and uses this value as its default age (30 when it is 0). A task that an unfinished task lists in `after` is never pruned.
 

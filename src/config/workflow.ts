@@ -436,6 +436,11 @@ export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
   return mySettings(home).tui?.threads === "full" ? "full" : "quiet";
 }
 
+/** tui.notify from the personal config only: false turns terminal notifications off. Anything else leaves them on. */
+export function tuiNotify(home = homedir()): boolean {
+  try { return mySettings(home).tui?.notify !== false; } catch { return true; }
+}
+
 /** pruneAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
 export function pruneAfterDays(home = homedir()): number {
   const v = mySettings(home).pruneAfterDays;

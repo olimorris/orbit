@@ -181,7 +181,7 @@ At every level, merging stays with code. The orchestrator never merges a held PR
 
 ### What interrupts you
 
-When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `orbit wait` return. At `hands-on` and `balanced` every card does that.
+When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `orbit wait` return. The TUI also sends your terminal a notification each time something new needs you (turn it off with `tui.notify`). At `hands-on` and `balanced` every card does that.
 
 At `hands-off` two things change:
 

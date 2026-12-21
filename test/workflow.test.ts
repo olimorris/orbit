@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, neverClash } from "../src/config/workflow.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
@@ -182,6 +182,17 @@ test("tui.threads is read from the personal config only: unset or anything but f
   expect(await tuiThreads((await setup({ mine: { tui: { threads: "loud" } } })).home)).toBe("quiet");
   // The team file is never read for it.
   expect(await tuiThreads((await setup({ team: { tui: { threads: "full" } } })).home)).toBe("quiet");
+});
+
+test("tui.notify is on unless the personal config says false, and the team file is never read", async () => {
+  expect(tuiNotify((await setup()).home)).toBe(true);
+  expect(tuiNotify((await setup({ mine: { tui: { notify: false } } })).home)).toBe(false);
+  expect(tuiNotify((await setup({ mine: { tui: { notify: true } } })).home)).toBe(true);
+  expect(tuiNotify((await setup({ mine: { tui: { notify: "no" } } })).home)).toBe(true);
+  expect(tuiNotify((await setup({ team: { tui: { notify: false } } })).home)).toBe(true);
+  const bad = await setup();
+  await Bun.write(join(bad.home, ".config/orbit/config.json"), "{ nope");
+  expect(tuiNotify(bad.home)).toBe(true);
 });
 
 test("owned.alsoEditable loads as a list of strings, defaults to the test globs, and a bad shape is skipped with a warning", async () => {
