@@ -318,10 +318,11 @@ test("i on the Chat rail goes back to typing without typing an i, and types an i
   await settle(t);
   expect(model.state.focus).toBe("input");
   expect(model.state.screen).toBe("chat");
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("");
   mockInput.pressKey("i");
   await settle(t);
   expect(model.state.focus).toBe("input");
-  expect(t.captureCharFrame()).toContain("i");
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("i");
 });
 
 test("i in a thread still replies, and on the Orbit tab it types to the orchestrator", async () => {
