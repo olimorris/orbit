@@ -6,7 +6,7 @@ import { isKind, type Stage } from "../config/lifecycle.ts";
 import { checkConfig, isAgent, loadSettings, loadWorkflow, type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
-import { rolesOf, type Role } from "./doctor.ts";
+import { rolesOf, withoutReviewBlocks, type Role } from "./doctor.ts";
 
 /** One line of `orbit config`: a value and where it came from. A row with no value is a heading for the indented rows after it. */
 export type Row = { label: string; value?: string; source?: string; indent?: boolean };
@@ -40,7 +40,10 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
   const review = stages.find((s) => s.kind === "review");
   if (review?.kind === "review") out.push(`${review.reviewers.length} ${review.reviewers.length === 1 ? "reviewer judges" : "reviewers judge"} each task, in at most ${review.maxReviews} review ${review.maxReviews === 1 ? "round" : "rounds"}.`);
   if (merge.problem) out.push("Merging is off, so you merge every PR.");
-  else if (merge.maxRisk === "none") out.push("You merge every PR.");
+  else if (merge.maxRisk === "none") {
+    out.push("You merge every PR.");
+    if (merge.withoutReview) out.push(`merge.withoutReview has no effect${review ? ", because the lifecycle has a review stage and" : ", because"} maxRisk is none.`);
+  }
   else {
     const limits = [`its risk is ${merge.maxRisk} or lower`];
     if (merge.maxLines !== undefined) limits.push(`it changes at most ${merge.maxLines} lines`);
@@ -49,6 +52,7 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
     const checks = !req ? "GitHub's required checks passing" : !req.length ? "no checks required" : req.length <= 3 ? `${req.join(", ")} passing` : `${req.length} required checks passing`;
     out.push(`A PR merges by itself when ${limits.join(" and ")}, with ${checks}. Any other PR waits for you.`);
     if (merge.withoutReview && !review) out.push("With no review stage, a PR counts as medium risk and can merge with no reviewer.");
+    if (withoutReviewBlocks(stages, merge)?.review) out.push("merge.withoutReview has no effect, because the lifecycle has a review stage.");
     if (merge.protect.length) out.push(`PRs that touch ${merge.protect.length} protected ${merge.protect.length === 1 ? "path" : "paths"} wait for you.`);
   }
   out.push(proof

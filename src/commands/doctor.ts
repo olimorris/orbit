@@ -210,9 +210,27 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       const single = !w.lifecycles && w.merge.withoutReview;
       if (on?.length || single) add("warn", "Merge without review", `merge.withoutReview is on${on?.length ? ` (${on.join(", ")})` : ""}`,
         "PRs with no review stage merge when the other merge rules pass. Set it to false to hold them for you.");
+      const lifes: { name?: string; stages: { kind: string }[]; merge: any }[] = w.lifecycles
+        ? Object.entries(w.lifecycles).map(([name, l]) => ({ name, stages: l.stages, merge: (l.stages.find((s) => s.kind === "merge") as any)?.policy ?? {} }))
+        : [{ stages: w.lifecycle, merge: w.merge }];
+      const blocked = lifes.map((l) => ({ l, b: withoutReviewBlocks(l.stages, l.merge) })).filter((x) => x.b);
+      if (blocked.length) {
+        const names = blocked.filter((x) => x.l.name).map((x) => x.l.name);
+        const review = blocked.some((x) => x.b!.review), risk = blocked.some((x) => x.b!.risk);
+        const why = [review && "the lifecycle has a review stage", risk && "maxRisk is none, so every PR waits for you"].filter(Boolean).join(" and ");
+        const fixes = [review && "Write a `lifecycle:` with no review stage.", risk && "Set `maxRisk: medium` or higher."].filter(Boolean).join(" ");
+        add("warn", "Merge without review", `merge.withoutReview has no effect${names.length ? ` in ${names.join(", ")}` : ""} because ${why}`, fixes);
+      }
     }
   }
   return checks;
+}
+
+/** Why merge.withoutReview can't take effect for this lifecycle, if it's on: a review stage, or maxRisk none. */
+export function withoutReviewBlocks(stages: { kind: string }[], merge: { withoutReview?: boolean; maxRisk?: string }): { review: boolean; risk: boolean } | undefined {
+  if (!merge.withoutReview) return undefined;
+  const review = stages.some((s) => s.kind === "review"), risk = merge.maxRisk === "none";
+  return review || risk ? { review, risk } : undefined;
 }
 
 /** Breaks text at spaces into lines of at most `max` visible characters (colour codes don't count). A word longer than that stays whole. */
