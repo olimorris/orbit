@@ -218,7 +218,7 @@ orbit doctor
 
 `orbit --version` prints Orbit's version and the short commit it runs from, such as `orbit 0.0.0 (225955c)`.
 
-Doctor prints one line when all is well, such as `✓ 14 checks passed`. Otherwise it prints only the warnings and failures, each with its fix. `orbit doctor --all` lists every check.
+Doctor also warns when the repo's GitHub settings turn squash merging off (`main` then gets no conventional commit per task) and when the repo's path is too long for `orbit serve`'s socket. Doctor prints one line when all is well, such as `✓ 14 checks passed`. Otherwise it prints only the warnings and failures, each with its fix. `orbit doctor --all` lists every check.
 
 MCP servers for your agents are set in `config.json`: `mcpServers` for any role (see [configuration](docs/guide/configuration.md)), `orchestrator.mcpServers` for the orchestrator only. Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Orbit's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
 

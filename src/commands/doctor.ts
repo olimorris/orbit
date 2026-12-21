@@ -3,6 +3,7 @@ import { canKeepAwake } from "../awake.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { MAX_SOCKET, serveFiles } from "../reload.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
 import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
@@ -65,7 +66,7 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
 }
 
 /** Checks what Orbit needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required" | "squashAllowed"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
@@ -185,6 +186,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
       "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
     else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
   }
+  if (!origin && !scratch && forge.squashAllowed && (await forge.squashAllowed(repo)) === false)
+    add("warn", "Squash merges", "the repo doesn't allow squash merges", "main won't get one conventional commit per task. Turn on \"Allow squash merging\" in the repo's settings.");
+  const socket = serveFiles(repo).socket;
+  if (socket.length > MAX_SOCKET) add("warn", "Serve socket", `the socket path is ${socket.length} characters, and a unix socket takes at most ${MAX_SOCKET}`, "Move the repo to a shorter path to use `orbit serve`. The TUI still runs.");
   const labelOf = (file: string) => (file.endsWith(".yaml") ? "Workflow" : "Settings");
   if (!(await wf.exists())) add("warn", "workflow", "No .orbit/workflow.yaml, so Orbit uses its defaults. Run `orbit init` to write one.");
   else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
@@ -214,12 +219,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
         ? Object.entries(w.lifecycles).map(([name, l]) => ({ name, stages: l.stages, merge: (l.stages.find((s) => s.kind === "merge") as any)?.policy ?? {} }))
         : [{ stages: w.lifecycle, merge: w.merge }];
       const blocked = lifes.map((l) => ({ l, b: withoutReviewBlocks(l.stages, l.merge) })).filter((x) => x.b);
-      if (blocked.length) {
-        const names = blocked.filter((x) => x.l.name).map((x) => x.l.name);
-        const review = blocked.some((x) => x.b!.review), risk = blocked.some((x) => x.b!.risk);
-        const why = [review && "the lifecycle has a review stage", risk && "maxRisk is none, so every PR waits for you"].filter(Boolean).join(" and ");
-        const fixes = [review && "Write a `lifecycle:` with no review stage.", risk && "Set `maxRisk: medium` or higher."].filter(Boolean).join(" ");
-        add("warn", "Merge without review", `merge.withoutReview has no effect${names.length ? ` in ${names.join(", ")}` : ""} because ${why}`, fixes);
+      for (const { l, b } of blocked) {
+        const why = [b!.review && "the lifecycle has a review stage", b!.risk && "maxRisk is none, so every PR waits for you"].filter(Boolean).join(" and ");
+        const fixes = [b!.review && "Write a `lifecycle:` with no review stage.", b!.risk && "Set `maxRisk: medium` or higher."].filter(Boolean).join(" ");
+        add("warn", "Merge without review", `merge.withoutReview has no effect${l.name ? ` in ${l.name}` : ""} because ${why}`, fixes);
       }
     }
   }

@@ -25,6 +25,8 @@ export type Forge = {
   body?(cwd: string, pr: string): Promise<string | undefined>;
   /** The checks GitHub requires on a branch. Undefined when they can't be read. */
   required(cwd: string, base: string): Promise<string[] | undefined>;
+  /** Whether the repo allows squash merges. Undefined when it can't be read. A forge without it can't be asked. */
+  squashAllowed?(cwd: string): Promise<boolean | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
   merge(cwd: string, pr: string, sha: string): Promise<string | undefined>;
   /**
@@ -163,6 +165,10 @@ export const ghForge: Forge = {
     return v && { number: v.number, url: v.url, title: v.title, sha: v.headRefOid, base: v.baseRefName, fork: v.isCrossRepository !== false };
   },
   required: requiredChecks,
+  async squashAllowed(cwd) {
+    const a = await ghJson(cwd, ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]);
+    return typeof a?.squashMergeAllowed === "boolean" ? a.squashMergeAllowed : undefined;
+  },
   async comment(cwd, pr, body) {
     // On stdin, so no body is read as a flag or is too long for a command line.
     const r = await gh(cwd, ["pr", "comment", pr, "--body-file", "-"], body);

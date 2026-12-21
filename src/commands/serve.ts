@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startRuntime, type Runtime } from "../runtime.ts";
-import { runningServe, serveFiles } from "../reload.ts";
+import { MAX_SOCKET, runningServe, serveFiles } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
@@ -9,7 +9,6 @@ import { choiceOrder, isQuestion, type Choice } from "../tasks/thread.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 
 /** A unix socket path can't be longer than this on macOS (104 with the terminator). */
-const MAX_SOCKET = 100;
 export { runningServe, serveFiles };
 /** Most seconds a call waits for a turn before it answers "not yet". */
 export const MAX_WAIT = 8;

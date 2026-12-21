@@ -41,6 +41,9 @@ export function claimRepo(repo: string) {
   return release;
 }
 
+/** The longest socket path a unix socket takes. `orbit serve` refuses a longer one. */
+export const MAX_SOCKET = 100;
+
 /** Where a running orbit serve in this repo says how to reach it. */
 export const serveFiles = (repo: string) => ({ socket: join(repo, ".orbit/state/orbit.sock"), info: join(repo, ".orbit/state/serve.json") });
 
