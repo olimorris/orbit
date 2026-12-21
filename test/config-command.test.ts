@@ -240,6 +240,9 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   expect(await text()).toContain("You merge every PR.");
   const free = await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n" });
   expect(free).toContain("can merge with no reviewer");
+  expect(free).not.toContain("has no effect");
+  expect(await text({ workflow: "merge:\n  maxRisk: medium\n  withoutReview: true\n" })).toContain("withoutReview has no effect, because the lifecycle has a review stage.");
+  expect(await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    withoutReview: true\n" })).toContain("withoutReview has no effect, because maxRisk is none.");
   expect(await text({ workflow: "merge: 5\n" })).toContain("Merging is off, so you merge every PR.");
 });
 

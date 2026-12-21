@@ -122,7 +122,7 @@ Each task runs through a lifecycle, `spec -> build -> review -> merge` by defaul
 
 On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). If its turn ends with neither call, Orbit approves the spec for you, so it sends a spec that isn't routine back. Without `delegate`, or once you write in the task's thread, the spec comes to you to approve.
 
-No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage.
+No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage. `orbit doctor` warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`.
 
 ## Skills per role
 

@@ -373,3 +373,55 @@ test("doctor fails a Codex stage whose instructions.skills names a skill", async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+async function noEffect(yaml: string) {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), yaml);
+  try {
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    return checks.filter((c) => c.label === "Merge without review" && c.detail.includes("no effect"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("doctor warns when withoutReview has no effect because of a review stage", async () => {
+  const [w] = await noEffect("merge:\n  maxRisk: medium\n  withoutReview: true\n");
+  expect(w?.ok).toBe("warn");
+  expect(w?.detail).toContain("review stage");
+  expect(w?.detail).not.toContain("maxRisk");
+  expect(w?.fix).toContain("lifecycle:");
+});
+
+test("doctor warns when withoutReview has no effect because maxRisk is none", async () => {
+  const [w] = await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    withoutReview: true\n");
+  expect(w?.detail).toContain("maxRisk is none, so every PR waits for you");
+  expect(w?.detail).not.toContain("review stage");
+  expect(w?.fix).toContain("maxRisk: medium");
+});
+
+test("doctor names only the lifecycles where withoutReview has no effect", async () => {
+  const ws = await noEffect(`defaultLifecycle: quick
+lifecycles:
+  quick:
+    when: A tiny change.
+    stages:
+      - kind: spec
+      - kind: build
+      - { kind: merge, maxRisk: medium, withoutReview: true }
+  slow:
+    when: A big change.
+    stages:
+      - kind: spec
+      - kind: build
+      - kind: review
+      - { kind: merge, maxRisk: medium, withoutReview: true }
+`);
+  expect(ws).toHaveLength(1);
+  expect(ws[0]!.detail).toContain("in slow");
+  expect(ws[0]!.detail).not.toContain("quick");
+});
+
+test("doctor gives no no-effect warning when withoutReview applies", async () => {
+  expect(await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n")).toHaveLength(0);
+});
