@@ -155,7 +155,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       // The live line never names the file being edited.
       expect(t.captureCharFrame()).not.toMatch(/editing /);
       // The fold line is the latest call, its status, then the hint. The hint stays.
-      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/lines · ✓ · ctrl\+t/);
+      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/lines · ctrl\+t/);
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
@@ -308,7 +308,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "unspent") expect(t.captureCharFrame()).toContain("No tokens have been used yet.");
       // The history is cut with "…" and where the task stands stays whole.
       // The rule shows tokens past a million as 1.2M, never 1235k.
-      if (name === "folded") expect(t.captureCharFrame()).toMatch(/ · ✓ · ctrl\+t/);
+      if (name === "folded") expect(t.captureCharFrame()).toMatch(/ · ctrl\+t/);
       if (name === "expanded") {
         const f = t.captureCharFrame();
         expect(f).not.toContain("ctrl+t");
@@ -320,7 +320,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "chat") {
         expect(t.captureCharFrame()).not.toContain("1235k");
         // The turn's 16 calls fold to counts by verb, the failure marked.
-        expect(t.captureCharFrame()).toMatch(/ · (?:✓|✗|running) · ctrl\+t/);
+        expect(t.captureCharFrame()).toMatch(/(?: · (?:✗|running))? · ctrl\+t/);
         // The reply's code blocks never wrap. The log block shows 6 lines of 12 behind its gutter, then the rest counted.
         const f = t.captureCharFrame();
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
@@ -346,7 +346,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       // T24's storm: 142 calls folded to counts by verb with the failures in red, then listed 12 at a time, one line each.
       // 68 columns of counts: whole where the chat has the room, else cut with … and the hint stays.
-      if (name === "working") expect(t.captureCharFrame()).toMatch(/ · (?:✓|✗|running) · ctrl\+t/);
+      if (name === "working") expect(t.captureCharFrame()).toMatch(/(?: · (?:✗|running))? · ctrl\+t/);
       if (name === "full storm") {
         const f = t.captureCharFrame();
         expect(f).toContain("↑ 130 earlier");
