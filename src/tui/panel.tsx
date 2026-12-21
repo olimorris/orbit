@@ -31,6 +31,16 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
   return { shown: ids.slice(0, n), more: ids.length - n };
 }
 
+/**
+ * A working task's stage line: `stage · step`. After reviewers ask for changes the task is back in
+ * `build` with the review stage's name still as its step: that reads `build · review fixes`.
+ */
+export function stageLine(t: Task): string {
+  if (!t.step || t.step === t.stage) return t.stage;
+  const fixing = t.stage === "build" && stagesOf(t).some((s) => s.name === t.step && s.kind === "review");
+  return t.stage + " · " + (fixing ? "review fixes" : t.step);
+}
+
 /** A worker is on it now. Spec work is the orchestrator's, so it doesn't count. */
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
 
@@ -136,7 +146,7 @@ export function Rail(props: {
     if (t.halted && t.status === "blocked") return "stopped by the halt";
     if (t.status === "queued") { const ids = waitsOn(t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
     const asked = askedIds().has(t.id);
-    if (!asked && t.status === "working") return t.step && t.step !== t.stage ? t.stage + " · " + t.step : t.stage;
+    if (!asked && t.status === "working") return stageLine(t);
     return asked ? props.asks[t.id] : undefined;
   };
   // The panel's height, so the groups fill it and only what doesn't fit folds. Unmeasured, every row shows.
