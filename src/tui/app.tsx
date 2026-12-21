@@ -551,7 +551,7 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
   );
 }
 
-export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Orbit" | "Rail";
+export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Orbit";
 /** A key binding. One with a desc shows in the key list, under its group. */
 export type Bind = { key: string; cmd: () => void | false; desc?: string; group?: KeyGroupTitle };
 /** A keymap layer: its bindings work while enabled says so. */
@@ -563,7 +563,7 @@ type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
  * group and a desc share a row, like j/k. Only the groups in `titles` show, in that order, and a key and label that
  * an earlier group already shows is left out of a later one.
  */
-export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit", "Rail"]): HelpGroup[] {
+export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit"]): HelpGroup[] {
   const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
   const seen = new Set<string>();
   return titles.map((title) => {
@@ -1057,8 +1057,7 @@ export function App(props: AppProps) {
     }));
     return { rows, more: all.length - shown.length };
   };
-  const railFocused = () => s.screen === "chat" && s.focus === "rail" && showPanel();
-  /** The task with the selection while the rail has focus. It starts on the first task in the list. */
+  /** The task with the selection. It starts on the first task in the list. */
   const current = () => { const order = m.taskOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
   /** What each task that needs you wants: its oldest open message, short. */
   const asks = () => {
@@ -1066,8 +1065,8 @@ export function App(props: AppProps) {
     for (const x of m.waiting()) { const t = s.tasks.find((t) => t.id === x.taskId); if (t && !(t.id in out)) out[t.id] = askOf(t, x); }
     return out;
   };
-  /** The rail's selection: the open thread's task in Tasks, the one you moved to on the chat while the rail has focus. */
-  const railSelected = () => (s.screen === "tasks" ? s.thread : railFocused() ? current() : undefined);
+  /** The rail's selection: the open thread's task in Tasks. */
+  const railSelected = () => (s.screen === "tasks" ? s.thread : undefined);
   /** A click on a task opens it. */
   const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
   const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
@@ -1163,7 +1162,6 @@ export function App(props: AppProps) {
     log("tui", "switch_lifecycle", { to: to.name }, id);
     props.onLifecycle?.(id, to.name);
   };
-  const inRail = railFocused;
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
   const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
@@ -1269,8 +1267,11 @@ export function App(props: AppProps) {
     const next = order[Math.max(0, Math.min(order.length - 1, at + dir))];
     if (next) m.selectTask(next.id);
   };
-  /** A click anywhere in the rail takes you into it. Esc takes you back to typing. */
-  const enterRail = () => { if (s.screen === "chat") m.setFocus("rail"); };
+  /** On Chat the cursor stays in the input: OpenTUI blurs it on a click elsewhere, so a mouse down gives it back. */
+  const keepInput = () => {
+    if (s.screen !== "chat" || s.focus !== "input") return;
+    setTimeout(() => { if (s.screen === "chat" && s.focus === "input" && input && !input.focused) input.focus(); }, 0);
+  };
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
       // While / lists commands, tab completes the highlighted one instead of switching screens.
@@ -1321,22 +1322,6 @@ export function App(props: AppProps) {
     ] },
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
-    ] },
-    { enabled: inRail, bindings: [
-      { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Rail" },
-      { key: "down", cmd: () => moveTask(1), desc: "move between tasks", group: "Rail" },
-      { key: "k", cmd: () => moveTask(-1) },
-      { key: "j", cmd: () => moveTask(1) },
-      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Rail" },
-      { key: "space", cmd: openCurrent },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Rail" },
-      { key: "l", cmd: openOrbit, desc: "orbit", group: "Rail" },
-      { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Rail" },
-      { key: "q", cmd: () => quit(), desc: "quit", group: "Rail" },
-    ] },
-    // On the Chat tab with the input not focused, i goes back to typing, as on the Orbit tab.
-    { enabled: () => s.screen === "chat" && !m.typing(), bindings: [
-      { key: "i", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
     ] },
     { enabled: reading, bindings: [
       { key: "j", cmd: () => moveThread(1), desc: "move between tasks", group: "Tasks" },
@@ -1410,12 +1395,11 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
   ];
-  // Each screen's own keys, then Anywhere, then the rail's while it shows.
+  // Each screen's own keys, then Anywhere, then Anywhere.
   const helpGroups = () => keyList(layers, {
     Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home", "scroll to top"], ["End", "scroll to latest"]],
     Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
-    Rail: [["click", "go in, or open a task"]],
-  }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere", ...(showPanel() ? ["Rail" as const] : [])]);
+  }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere"]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
@@ -1508,7 +1492,7 @@ export function App(props: AppProps) {
 
   return (
     <MarkdownStyle.Provider value={mdStyle}>
-    <box flexDirection="column" width="100%" height="100%">
+    <box flexDirection="column" width="100%" height="100%" onMouseDown={keepInput}>
       <Show when={tooSmall()}>
         <box flexGrow={1} alignItems="center" justifyContent="center">
           <text fg={colour.dim} wrapMode="none">{clip(`Make the terminal at least ${MIN_COLUMNS} × ${MIN_ROWS}`, dims().width)}</text>
@@ -1633,7 +1617,7 @@ export function App(props: AppProps) {
         </box>
 
         <Show when={showPanel()}>
-          <box width={rail()} flexDirection="column" onMouseDown={enterRail} border={["left"]} borderColor={railFocused() ? colour.needsYou : colour.faint} paddingLeft={1} paddingRight={1}>
+          <box width={rail()} flexDirection="column" border={["left"]} borderColor={colour.faint} paddingLeft={1} paddingRight={1}>
             <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
           </box>
         </Show>
