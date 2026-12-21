@@ -2909,6 +2909,65 @@ test("copying a code block leaves out the gutter and keeps indentation and blank
   expect(copied.pop()).toBe("Done.");
 });
 
+const block = (tag: string, n: number) => "```\n" + Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n") + "\n```";
+
+test("only the newest folded code block in the chat names ctrl+o, and ctrl+o opens it whole and c copies it", async () => {
+  const model = createModel({ quiet: false });
+  const copied: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCopy={(x) => copied.push(x)} />, { width: 100, height: 60 });
+  model.stream("First:\n\n" + block("old", 10));
+  model.say("next");
+  model.stream("Second:\n\n" + block("new", 12));
+  await settle(t);
+  let f = t.captureCharFrame();
+  expect(f).toMatch(/… 4 more lines *\n/);
+  expect(f).toContain("… 6 more lines · ctrl+o open");
+  expect(f.match(/ctrl\+o open/g)).toHaveLength(1);
+  // Typing in the input stays as it was.
+  t.mockInput.pressKey("o", { ctrl: true });
+  await settle(t);
+  f = t.captureCharFrame();
+  expect(f).toContain("c copy · esc close");
+  for (let i = 0; i < 12; i++) expect(f).toContain("new" + i);
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(copied).toEqual([Array.from({ length: 12 }, (_, i) => "new" + i).join("\n")]);
+  expect(t.captureCharFrame()).toContain("copied");
+  t.mockInput.pressKey("x");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("c copy · esc close");
+  t.mockInput.pressEscape();
+  await renderUntil(t, (fr) => !fr.includes("c copy · esc close"));
+});
+
+test("ctrl+o does nothing with no folded code block, and leaves typed text alone; unfocused it opens too", async () => {
+  const model = createModel({ quiet: false });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 40 });
+  model.stream("Short:\n\n" + block("s", 5));
+  await settle(t);
+  await t.mockInput.typeText("hello");
+  t.mockInput.pressKey("o", { ctrl: true });
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).not.toContain("c copy");
+  expect(f).toContain("hello");
+  expect(f).not.toContain("ctrl+o open");
+  model.stream("\n\n" + block("big", 9));
+  await settle(t);
+  model.setFocus("rail");
+  await settle(t);
+  t.mockInput.pressKey("o", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("c copy · esc close");
+});
+
+test("the Chat's key list shows ctrl+o", async () => {
+  const t = await setup(130, 40);
+  t.mockInput.pressKey("?");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("ctrl+o");
+});
+
 test("pasting over 10 lines puts [Pasted Text #N] in the input, and sending hands the whole text over", async () => {
   const t = await pasting([]);
   const long = Array.from({ length: 12 }, (_, i) => "pasted line " + i).join("\n");

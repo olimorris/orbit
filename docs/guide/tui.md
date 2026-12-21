@@ -29,6 +29,7 @@ One screen shows the whole run, in your terminal's colours.
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `q` | Quit, from the Tasks or Orbit tab or the rail |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
+| `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
 | `enter` | Send, in an input |
