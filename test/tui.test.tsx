@@ -39,12 +39,6 @@ async function setup(width: number, height = 30, kitty = false) {
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce" | "captureCharFrame">) => { t.mockInput.pressTab(); await settle(t); };
-/** The rail takes focus from a click. This clicks its empty space near the bottom, which opens nothing. */
-const intoRail = async (t: Setup) => {
-  // The Needs you heading, the first line of the rail: the rail's lower rows are task rows, which open a thread.
-  await t.mockMouse.click(t.renderer.width - 4, 1);
-  await settle(t);
-};
 /** A frame with the spinners stilled: they turn on a timer, so two captures of the same screen can differ only there. */
 const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
 /**
@@ -309,22 +303,6 @@ test("a newer message about a task replaces the one waiting", async () => {
   expect(model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
 });
 
-test("i on the Chat rail goes back to typing without typing an i, and types an i in the input", async () => {
-  const t = await setup(130, 70);
-  const { model, mockInput } = t;
-  await intoRail(t);
-  expect(model.state.focus).toBe("rail");
-  mockInput.pressKey("i");
-  await settle(t);
-  expect(model.state.focus).toBe("input");
-  expect(model.state.screen).toBe("chat");
-  expect(t.renderer.currentFocusedEditor!.plainText).toBe("");
-  mockInput.pressKey("i");
-  await settle(t);
-  expect(model.state.focus).toBe("input");
-  expect(t.renderer.currentFocusedEditor!.plainText).toBe("i");
-});
-
 test("i in a thread still replies, and on the Orbit tab it types to the orchestrator", async () => {
   const t = await setup(130, 70);
   t.model.openThread("T3");
@@ -341,25 +319,6 @@ test("i in a thread still replies, and on the Orbit tab it types to the orchestr
   await settle(t);
   expect(t.model.state.screen).toBe("orbit");
   expect(t.model.state.focus).toBe("input");
-});
-
-test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
-  // Tall enough for the dock and T3's two spec versions, so the brief at the top of its thread still shows.
-  const t = await setup(130, 70);
-  const { model, mockInput, renderOnce, captureCharFrame } = t;
-  await intoRail(t);
-  expect(model.state.focus).toBe("rail");
-  mockInput.pressEnter();
-  await settle(t);
-  const f = captureCharFrame();
-  expect(model.state.screen).toBe("tasks");
-  expect(model.state.thread).toBe("T3");
-  expect(f).toContain("T3 ACP session wrapper");
-  expect(f).toContain("Wrap one ACP session");
-  mockInput.pressEscape();
-  await renderUntil(t, () => model.state.screen === "chat");
-  expect(model.state.screen).toBe("chat");
-  expect(model.typing()).toBe(true);
 });
 
 test("the chat follows new messages", async () => {
@@ -503,8 +462,8 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
     // Ring dots and task marks can show through the box's blank cells, so read them as spaces.
     const plain = f.replace(/[\u2800-\u28ff◆■▸◉]/g, " ");
     for (const [name, mark] of Object.entries(KEY_MARKS)) expect(plain.includes(mark)).toBe(name === screen);
-    // The rail's keys show only while the rail does.
-    expect(f.includes("go in, or")).toBe(width >= 100 && screen !== "orbit");
+    // The rail has no keys.
+    expect(f).not.toContain("go in, or");
     // No key and label pair twice.
     for (const row of [/\bq +quit/g, /\bd +show or fold done/g, /\bl +orbit/g, /move between tasks/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
   });
@@ -1080,19 +1039,6 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   expect(rail).not.toContain("T1 ");
 });
 
-test("d shows the Done rows in the rail, with a track that ends in ✓", async () => {
-  const t = await setup(130, 40);
-  await intoRail(t);
-  t.mockInput.pressKey("d");
-  await settle(t);
-  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
-  expect(rail).toContain("Done  1 · d to hide");
-  expect(rail).toMatch(/✓ T1 +━━━✓ *\n  Parse workflow.yaml/);
-  t.mockInput.pressKey("d");
-  await settle(t);
-  expect(t.captureCharFrame()).not.toContain("Parse workflow.yaml");
-});
-
 test("Queued tasks say what they wait on, and a tall rail shows every row", async () => {
   const t = await setup(130, 60);
   const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
@@ -1266,54 +1212,16 @@ test("the tab you're on sits on a band in the header, and a click switches", asy
   expect(span("Tasks").bg.toInts()).toEqual(band);
 });
 
-test("the selected task sits on a band, and a blocked task's ID is red", async () => {
+test("the chat rail has no band, and a blocked task's ID is red", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const t = await setup(130);
-  await intoRail(t);
   const spans = t.captureSpans();
   const at = (id: string) => spans.lines.flatMap((l) => l.spans).find((s) => s.text.includes(id));
-  // The first task in the list is selected: T3, which has waited longest.
-  expect(at("T3")!.bg.toInts()).toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
+  // The chat's rail has no selection: no row sits on the band.
+  expect(at("T3")!.bg.toInts()).not.toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
   expect(at("T6")!.fg.toInts()).toEqual(RGBA.fromHex(colour.blocked).toInts());
   expect(at("T6")!.bg.toInts()).not.toEqual(RGBA.fromHex(colour.band ?? colour.faint).toInts());
-});
-
-test("on the chat, j and k, and the arrows, move down the list in order; enter opens; esc goes back to typing; v does nothing", async () => {
-  const t = await setup(130);
-  await intoRail(t);
-  expect(t.model.state.focus).toBe("rail");
-  const walk = async (key: string, n: number) => {
-    const seen: string[] = [];
-    for (let i = 0; i < n; i++) { t.mockInput.pressKey(key); await settle(t); seen.push(t.model.state.selectedTask!); }
-    return seen;
-  };
-  // Needs you (T3, T6), then Running (T2, T4, T5, T7), then Queued (T8).
-  expect(await walk("j", 3)).toEqual(["T6", "T2", "T4"]);
-  expect(await walk("k", 2)).toEqual(["T2", "T6"]);
-  expect(await walk(KeyCodes.ARROW_DOWN, 6)).toEqual(["T2", "T4", "T5", "T7", "T8", "T8"]);
-  expect(await walk(KeyCodes.ARROW_UP, 2)).toEqual(["T7", "T5"]);
-  // Left and right no longer move.
-  expect(await walk(KeyCodes.ARROW_RIGHT, 1)).toEqual(["T5"]);
-  t.mockInput.pressKey("v");
-  await settle(t);
-  expect(t.model.state.focus).toBe("rail");
-  expect(t.model.state.selectedTask).toBe("T5");
-  t.mockInput.pressEnter();
-  await settle(t);
-  expect(t.model.state.screen).toBe("tasks");
-  expect(t.model.state.thread).toBe("T5");
-  // Back on the chat, esc leaves the rail for the input.
-  t.mockInput.pressTab();
-  await settle(t);
-  t.mockInput.pressTab();
-  await settle(t);
-  await intoRail(t);
-  t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await settle(t);
-  expect(t.model.state.focus).toBe("input");
-  expect(t.model.typing()).toBe(true);
 });
 
 test("on Tasks, the open thread's row sits on the band, and j moves it", async () => {
@@ -2131,10 +2039,6 @@ test("ctrl+t shows and folds tool calls from the chat's input and the rail, with
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent).toEqual(["hit"]);
-  await intoRail(t);
-  t.mockInput.pressKey("t");
-  await settle(t);
-  expect(t.model.state.showTools).toBe(false);
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.model.state.showTools).toBe(true);
@@ -2168,7 +2072,6 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   t.model.feed("T3", { kind: "tool", id: "f1", title: "Read thread.ts", status: "completed" });
   await settle(t);
   // Shown from the chat's panel, so threads list them too.
-  await intoRail(t);
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
   expect(t.captureCharFrame()).toMatch(/\d\d:\d\d ✓ Read chat\.ts/);
@@ -4490,4 +4393,21 @@ test("the rail's PR suffix is '· 🔗 #N' with only #N underlined, and it shows
   expect(num.text).not.toContain("🔗");
   for (const s of spans.filter((x) => x.text.includes("🔗"))) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
   t.renderer.destroy();
+});
+
+test("a click on the rail or the chat history leaves the input focused, and typing lands in it", async () => {
+  const t = await setup(130, 40);
+  expect(t.model.state.focus).toBe("input");
+  const editor = () => t.renderer.currentFocusedEditor;
+  // The Needs you heading in the rail, then a row in the chat history.
+  await t.mockMouse.click(t.renderer.width - 4, 1);
+  await settle(t);
+  await t.mockMouse.click(20, 4);
+  await settle(t);
+  expect(t.model.state.focus).toBe("input");
+  expect(t.model.state.screen).toBe("chat");
+  t.mockInput.pressKey("h");
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(editor()!.plainText).toBe("hi");
 });

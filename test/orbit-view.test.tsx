@@ -73,16 +73,9 @@ test("the Orbit tab fills the window: no rail, the header and the input stay, an
   expect(f).toMatch(/◆ 1 needs you · ■ 1 blocked/);
 });
 
-test("l opens Orbit from Chat's rail and Tasks and stays there; tab and esc leave", async () => {
+test("l types on Chat, opens Orbit from Tasks and stays there; tab and esc leave", async () => {
   const { model, press } = await start(loadDemo, 130, 36);
   await press("l");
-  expect(model.state.screen).toBe("chat");
-  model.setFocus("rail");
-  await press("l");
-  expect(model.state.screen).toBe("orbit");
-  await press("l");
-  expect(model.state.screen).toBe("orbit");
-  await press("tab");
   expect(model.state.screen).toBe("chat");
   model.toggleScreen();
   await press("l");
@@ -188,7 +181,8 @@ test("below the minimum size it shows only the notice, centred", async () => {
 });
 
 test("l is in the key list", async () => {
-  const { press, frame } = await start(loadDemo, 130, 36);
+  const { model, press, frame } = await start(loadDemo, 130, 36);
+  model.toggleScreen();
   await press("?");
   expect(frame()).toMatch(/\bl\s+orbit/);
 });

@@ -15,8 +15,8 @@ One screen shows the whole run, in your terminal's colours.
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
 | `esc` | Stop a reply, close the cost view or the review, go back to the chat from Tasks or Orbit, or back to the orbit keys from its input |
-| `j/k` or `up` / `down` | Move between tasks, in Tasks and the rail |
-| `enter` / `space` | Open a task from the rail or the narrow task list |
+| `j/k` or `up` / `down` | Move between tasks, in Tasks |
+| `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. In the chat's input only while it's empty |
 | `PgDn` / `PgUp` | Scroll the chat or the thread a full page. In the chat, even with text in the input |
@@ -24,10 +24,10 @@ One screen shows the whole run, in your terminal's colours.
 | `Home` / `End` | The same, for terminals that keep cmd+arrows. In the chat only while the input is empty, otherwise they move the cursor. New messages follow again at the bottom |
 | `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `c` | Show the open task's cost by stage |
-| `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks and from the rail. On Orbit it goes back to the tab you came from |
+| `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
-| `q` | Quit, from the Tasks or Orbit tab or the rail |
+| `q` | Quit, from the Tasks or Orbit tab |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
@@ -44,7 +44,7 @@ One screen shows the whole run, in your terminal's colours.
 
 ## The orbit
 
-The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks or the Chat rail, and goes back to the tab you came from. A click on the tab opens it too.
+The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
 
 - The centre is `◉`. Queued tasks aren't drawn: the Tasks panel and the header show them.
 - A task is its mark and ID on its kind's ring: a spinner frame (`⠋`) in the stage's colour for a running task, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
@@ -55,7 +55,7 @@ The third tab, Orbit, shows the whole run in the whole window below the header: 
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
-On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` or `i` goes back to typing. `i` does the same whenever the input isn't focused on Chat. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
+On the chat, the cursor stays in the input: a click on the rail, the history or a link never takes it away, and keys always type. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
 
