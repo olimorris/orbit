@@ -1397,7 +1397,7 @@ test("v switches threads between quiet and full, and ctrl+t still folds tool cal
     t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
     expect(model.state.quiet).toBe(false);
-    expect(t.captureCharFrame()).toMatch(/ · ✓ · ctrl\+t/);
+    expect(t.captureCharFrame()).toMatch(/ · ctrl\+t/);
     expect(t.captureCharFrame()).toMatch(/track width was read/);
     t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
@@ -1411,7 +1411,7 @@ test("ctrl+t folds and shows tool calls, a title with newlines is one line, and 
   t.model.feed("T3", { kind: "tool", id: "a", title: "Run cat <<EOF\nbody line\n\n  more", status: "completed" });
   await toTasks(t);
   const f0 = t.captureCharFrame();
-  expect(f0).toContain("cat <<EOF ⏎ +3 lines · ✓ · ctrl+t");
+  expect(f0).toContain("cat <<EOF ⏎ +3 lines · ctrl+t");
   expect(f0).not.toContain("body line");
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
@@ -1421,7 +1421,7 @@ test("ctrl+t folds and shows tool calls, a title with newlines is one line, and 
   expect(f1).not.toContain("ctrl+t");
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
-  expect(t.captureCharFrame()).toContain("cat <<EOF ⏎ +3 lines · ✓ · ctrl+t");
+  expect(t.captureCharFrame()).toContain("cat <<EOF ⏎ +3 lines · ctrl+t");
   expect(t.model.state.thread).toBe("T3");
   t.mockInput.pressKey("j");
   await settle(t);
@@ -2082,7 +2082,7 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   t.model.setBusy(true);
   t.model.tool("a", "Read a.ts", "completed");
   await settle(t);
-  expect(folds(t.captureCharFrame())).toEqual(["Read a.ts · ✓"]);
+  expect(folds(t.captureCharFrame())).toEqual(["Read a.ts"]);
   t.model.notice("T1 started");
   t.model.shell("ls", "shell output", 0);
   // A message sent mid-turn doesn't start a new turn.
@@ -2098,7 +2098,7 @@ test("the chat folds each turn's tool calls into one line, counting live, and ke
   t.model.setBusy(false);
   await settle(t);
   const f = t.captureCharFrame();
-  expect(folds(f)).toEqual(["Read c.ts · ✓", "Read e.ts · ✓"]);
+  expect(folds(f)).toEqual(["Read c.ts", "Read e.ts"]);
   expect(f).not.toContain("Read a.ts");
   expect(f.indexOf("Read c.ts")).toBeLessThan(f.indexOf("T1 started"));
   expect(f.indexOf("T1 started")).toBeLessThan(f.indexOf("shell output"));
@@ -2123,7 +2123,7 @@ test("ctrl+t shows and folds tool calls from the chat's input and the rail, with
   expect(folds(f)).toEqual([]);
   t.mockInput.pressKey("t", { ctrl: true });
   await settle(t);
-  expect(folds(t.captureCharFrame())).toEqual(["Read b.ts · ✓"]);
+  expect(folds(t.captureCharFrame())).toEqual(["Read b.ts"]);
   // Plain t only types.
   t.mockInput.pressKey("t");
   await settle(t);
@@ -2183,7 +2183,7 @@ test("the chat and threads share the tool-call toggle, both ways", async () => {
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).not.toMatch(/\d\d:\d\d ✓ Read chat\.ts/);
-  expect(f).toContain("Read chat.ts · ✓ · ctrl+t");
+  expect(f).toContain("Read chat.ts · ctrl+t");
 });
 
 test("the header's title and ladder stay put in the cost view and as the thread scrolls", async () => {
@@ -2841,17 +2841,20 @@ test("a tool line is time, status, tool, with no right-aligned result", () => {
 test("the fold line is the latest call, its status, then the hint, and keeps its hint when cut", () => {
   const text = (t: ReturnType<typeof foldSpans>) => t.map((s) => s.text).join("");
   const done = [{ title: "Read a.ts", status: "completed" }, { title: "Run bun test test/prune.test.ts", status: "completed" }];
-  expect(text(foldSpans(done, 80))).toBe("bun test test/prune.test.ts · ✓ · ctrl+t");
-  expect(foldSpans(done, 80).find((s) => s.text === " · ✓")?.tone).toBe("ok");
+  expect(text(foldSpans(done, 80))).toBe("bun test test/prune.test.ts · ctrl+t");
+  expect(text(foldSpans(done, 80))).not.toContain("✓");
+  const bad = foldSpans([{ title: "Run bun test", status: "failed" }], 80);
+  expect(text(bad)).toBe("bun test · ✗ · ctrl+t");
+  expect(bad.find((s) => s.text === " · ✗")?.tone).toBe("fail");
   expect(text(foldSpans([...done, { title: "Run bun test", status: "in_progress" }], 80))).toBe("bun test · running · ctrl+t");
   const failed = [{ title: "Run a", status: "failed" }, { title: "Run b", status: "failed" }, { title: "Run c", status: "completed" }];
   const spans = foldSpans(failed, 80);
-  expect(text(spans)).toBe("c · ✓ · ctrl+t");
+  expect(text(spans)).toBe("c · ctrl+t");
   expect(text(spans)).not.toContain("failed");
   const cut = foldSpans([...failed, { title: "Run " + "x".repeat(60), status: "completed" }], 30);
-  expect(text(cut).endsWith(" · ✓ · ctrl+t")).toBe(true);
+  expect(text(cut).endsWith(" · ctrl+t")).toBe(true);
   expect(Bun.stringWidth(text(cut))).toBeLessThanOrEqual(30);
-  expect(text(foldSpans([{ title: `Run cd ${WT} && ls`, status: "completed" }], 60, { task: "T7" }))).toBe("ls · ✓ · ctrl+t");
+  expect(text(foldSpans([{ title: `Run cd ${WT} && ls`, status: "completed" }], 60, { task: "T7" }))).toBe("ls · ctrl+t");
 });
 
 test("markdown splits at fenced code blocks, and a block shows 8 lines, or 6 and the rest counted", () => {
