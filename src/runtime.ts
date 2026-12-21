@@ -696,7 +696,7 @@ export async function startRuntime(opts: {
     headless: true,
     mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...orchestratorServers()] : [],
     agentMcp,
-    // All the user's skills, unless a skills entry names the orchestrator (ADR 0032).
+    // All the user's skills, unless a skills entry names the orchestrator (ADR 0033).
     skills: skillsFor(settings.skills, "orchestrator"),
     onEvent,
   }).then(async (s) => {
