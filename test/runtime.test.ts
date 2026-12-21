@@ -1037,6 +1037,8 @@ test("update_config opens a plan question with the diff, and writes nothing unti
   const res = await propose({ file: CONFIG, content: GOOD_JSON });
   expect(res.isError).toBeUndefined();
   const text = r.model.state.plan!.text;
+  expect(text).toMatch(/\n```diff\n[\s\S]*\n```(\n|$)/);
+  expect(text.match(/```/g)).toHaveLength(2);
   expect(text).toContain('-  "autonomy": "balanced"');
   expect(text).toContain('+  "autonomy": "hands-off"');
   expect(text).toContain(`a) ${"Yes, write it"}`);
@@ -1166,4 +1168,23 @@ test("the no-compact notice isn't shown again after a reload that adopts the sam
   second.end();
   await b.idle();
   expect(told()).toBe(1);
+});
+
+test("update_config's diff fence is longer than any backtick run in the diff, so a fence in the file can't close it", async () => {
+  const dir = await repo();
+  mkdirSync(join(dir, ".orbit"), { recursive: true });
+  // Both versions hold a line that is a bare ``` fence, so it's an unchanged context line of the diff.
+  const wf = (kind: string) => `lifecycle:\n  - kind: spec\n  - kind: build\n    instructions:\n      prompt: |\n        Example:\n        \`\`\`\n        x\n        \`\`\`\n        ${kind}\n  - kind: review\n  - kind: merge\n`;
+  writeFileSync(configAt(dir, WORKFLOW), wf("one"));
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const res = await (await proposer(dir, r))({ file: WORKFLOW, content: wf("two") });
+  expect(res.isError).toBeUndefined();
+  const { mdBlocks } = await import("../src/tui/tools.ts");
+  const blocks = mdBlocks(r.model.state.plan!.text);
+  const code = blocks.filter((b) => b.kind === "code");
+  expect(code).toHaveLength(1);
+  expect(code[0]).toMatchObject({ lang: "diff" });
+  expect((code[0] as { lines: string[] }).lines.some((l) => l.trim() === "```")).toBe(true);
+  expect(r.model.state.plan!.text).toContain("````diff");
 });

@@ -2761,7 +2761,10 @@ test("the fold line is the latest call, its status, then the hint, and keeps its
 });
 
 test("markdown splits at fenced code blocks, and a block shows 8 lines, or 6 and the rest counted", () => {
-  expect(mdBlocks("a\n\n```ts\nx\ny\n```\n\nb")).toEqual([{ kind: "prose", text: "a\n" }, { kind: "code", lines: ["x", "y"] }, { kind: "prose", text: "\nb" }]);
+  expect(mdBlocks("a\n\n```ts\nx\ny\n```\n\nb")).toEqual([{ kind: "prose", text: "a\n" }, { kind: "code", lines: ["x", "y"], lang: "ts" }, { kind: "prose", text: "\nb" }]);
+  // The info string stays as the block's language. A block with none has no `lang`.
+  expect(mdBlocks("```diff\n+a\n```")).toEqual([{ kind: "code", lines: ["+a"], lang: "diff" }]);
+  expect(mdBlocks("```\n+a\n```")).toEqual([{ kind: "code", lines: ["+a"] }]);
   // A fence that never closes, as in a streaming reply, runs to the end.
   expect(mdBlocks("go\n```\nx")).toEqual([{ kind: "prose", text: "go" }, { kind: "code", lines: ["x"] }]);
   expect(mdBlocks("no code here")).toEqual([{ kind: "prose", text: "no code here" }]);
@@ -4533,4 +4536,67 @@ test("a rail row in a fix round reads 'build · review fixes' in build's colour"
     const span = t.captureSpans().lines[at]!.spans.find((s) => s.text.includes("build · review fixes"))!;
     expect(span.fg.toInts()).toEqual(RGBA.fromHex(stageColour.build).toInts());
   } finally { t.renderer.destroy(); }
+});
+
+// ---- Diff blocks: a ```diff fence draws its lines in colour ----
+const DIFF = ["--- a.json", "+++ b.json", "@@ -1,3 +1,3 @@", " {", "-  \"autonomy\": \"balanced\"", "+  \"autonomy\": \"hands-off\"", " }"];
+const diffText = "Change it?\n\n```diff\n" + DIFF.join("\n") + "\n```\n\nDone.";
+
+const fgOf = (t: { captureSpans: () => { lines: { spans: { text: string; fg: { toInts: () => number[] } }[] }[] } }, needle: string) =>
+  t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes(needle))?.fg.toInts();
+
+async function expectDiffColours(t: Awaited<ReturnType<typeof setup>>) {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const is = (hex: string) => RGBA.fromHex(hex).toInts();
+  expect(fgOf(t, "+  \"autonomy\"")).toEqual(is(stageColour.merge));
+  expect(fgOf(t, "-  \"autonomy\"")).toEqual(is(colour.blocked));
+  for (const h of ["@@ -1,3", "--- a.json", "+++ b.json"]) expect(fgOf(t, h)).toEqual(is(colour.dim));
+  expect(fgOf(t, " }")).toEqual(is(colour.dim));
+}
+
+test("a diff block in the chat colours its + and - lines, dims its headers, and leaves context as code", async () => {
+  const t = await setup(80, 40);
+  t.model.stream(diffText);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("│ +  \"autonomy\": \"hands-off\"");
+  await expectDiffColours(t);
+});
+
+test("a diff block in a task thread is coloured too", async () => {
+  const t = await setup(100, 40);
+  t.model.addThread("T3", { kind: "say", from: "orchestrator", text: diffText });
+  t.model.openThread("T3");
+  await settle(t);
+  await settle(t);
+  await expectDiffColours(t);
+});
+
+test("a block with no language or another language stays dim", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  for (const info of ["", "ts"]) {
+    const t = await setup(80, 40);
+    t.model.stream("Look:\n\n```" + info + "\n+ added\n- removed\n```");
+    await settle(t);
+    expect(fgOf(t, "+ added")).toEqual(RGBA.fromHex(colour.dim).toInts());
+    expect(fgOf(t, "- removed")).toEqual(RGBA.fromHex(colour.dim).toInts());
+  }
+});
+
+test("a long diff block folds, ctrl+o opens it coloured, and c copies the plain diff", async () => {
+  const model = createModel({ quiet: false });
+  const copied: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCopy={(x) => copied.push(x)} />, { width: 100, height: 60 });
+  const lines = ["--- a", "+++ b", "@@ -1,9 +1,9 @@", ...Array.from({ length: 5 }, (_, i) => ` ctx${i}`), "-gone", "+came", " tail"];
+  model.stream("Diff:\n\n```diff\n" + lines.join("\n") + "\n```");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("… 5 more lines · ctrl+o open");
+  t.mockInput.pressKey("o", { ctrl: true });
+  await settle(t);
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  expect(t.captureCharFrame()).toContain("c copy · esc close");
+  expect(fgOf(t, "+came")).toEqual(RGBA.fromHex(stageColour.merge).toInts());
+  expect(fgOf(t, "-gone")).toEqual(RGBA.fromHex(colour.blocked).toInts());
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(copied).toEqual([lines.join("\n")]);
 });
