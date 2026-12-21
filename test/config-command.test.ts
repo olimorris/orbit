@@ -304,3 +304,16 @@ test("config shows the proof settings, or that it's off", async () => {
   expect(on.r.reading.join("\n")).toContain("docs skip it");
   expect(off.r.reading.join("\n")).toContain("Red-green proof is off.");
 });
+
+test("settleChange writes the change for a typed yes in any case, and declines anything else", async () => {
+  const { settleChange, savePendingChange, YES } = await import("../src/config/change.ts");
+  for (const [answer, writes] of [["a", true], [YES, true], ["yes", true], ["YES", true], [" Yes ", true], ["no", false], ["yes please", false]] as const) {
+    const dir = await setup();
+    try {
+      savePendingChange(dir, { file: ".orbit/config.json", content: '{"x":1}\n', question: "q1" });
+      const said = settleChange(dir, "q1", answer, join(dir, "home"));
+      expect(said).toContain(writes ? "Orbit wrote" : "left");
+      expect(await Bun.file(join(dir, ".orbit/config.json")).exists()).toBe(writes);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+});

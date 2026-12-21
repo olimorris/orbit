@@ -877,7 +877,7 @@ test("after /resume a full restart resumes that session and shows its chat", asy
 });
 
 /** An orchestrator whose prompts each report the context they leave behind, and that advertises commands. */
-function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAt?: number }) {
+function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAt?: number; failCompact?: boolean }) {
   const prompts: string[] = [];
   const used = [...opts.used];
   const start: StartAgent = async (o: SessionOptions) => {
@@ -887,6 +887,7 @@ function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; 
       async prompt(text: string) {
         prompts.push(text);
         if (text === "/compact") o.onEvent({ kind: "text", text: "Compacting output" });
+        if (text === "/compact" && opts.failCompact) throw new Error("compact failed");
         o.onEvent({ kind: "usage", used: used.shift() ?? 0, size: 1_000_000 });
       },
       async cancel() {}, close() {},
@@ -1085,4 +1086,84 @@ test("a pending config change survives a reload, and a yes writes it with the re
   await until(() => next.prompts.length === 1);
   expect(readFileSync(configAt(dir, WORKFLOW), "utf8")).toBe("done:\n  checkRetries: 3\n");
   expect(next.prompts[0]).toContain("It takes effect after /reload or a restart.");
+});
+
+test("a /compact that rejects posts no Compacted line", async () => {
+  const dir = await repo();
+  const a = compactAgent(dir, { used: [412_000, 20_000], commands: ["compact"], failCompact: true });
+  await a.ready;
+  const r = await start(dir, undefined, a.start);
+  await r.say("one");
+  await until(() => a.prompts.includes("/compact"));
+  await r.idle();
+  expect(notices(r).some((t) => t.includes("Compacted"))).toBe(false);
+  expect(JSON.stringify(r.model.state.items)).not.toContain("Compacting output");
+  expect(r.model.state.busy).toBe(false);
+});
+
+/** A first Orbit over compactAt whose first turn has ended, so its compact turn is in hand. */
+async function compactInHand(dir: string, commands: string[]) {
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAt: 100_000 } }));
+  const first = supervisor();
+  const a = await start(dir, first);
+  first.event({ kind: "commands", commands: commands.map((name) => ({ name, desc: "" })) });
+  void a.say("one");
+  await until(() => first.prompts.length === 1);
+  first.event({ kind: "usage", used: 500_000, size: 1_000_000 });
+  first.end();
+  return { first, a };
+}
+
+test("a reload during /compact keeps its text and tools out of the chat and leaves no stuck state", async () => {
+  const dir = await repo();
+  const { first, a } = await compactInHand(dir, ["compact"]);
+  await until(() => first.prompts.length === 2);
+  expect(first.prompts[1]).toBe("/compact");
+  first.event({ kind: "text", text: "Compacting output" });
+  first.event({ kind: "tool", id: "c", title: "Summarise", status: "in_progress" });
+  expect(chat(a)).toEqual([]);
+  await a.reload();
+  expect(saved(dir).running).toMatchObject({ compact: true });
+  expect(saved(dir).turns).toEqual([]);
+  first.event({ kind: "text", text: " more" });
+  a.stop();
+  running.splice(0);
+  const second = supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], [
+    { kind: "text", text: "Compacting output", seen: true },
+    { kind: "text", text: " later" },
+    { kind: "tool", id: "d", title: "Summarise", status: "completed" },
+  ]);
+  const b = await start(dir, second);
+  expect(b.model.state.busy).toBe(true);
+  second.event({ kind: "text", text: " last" });
+  second.turnEnd("t1");
+  await b.idle();
+  expect(b.model.state.busy).toBe(false);
+  expect(JSON.stringify(b.model.state.items)).not.toMatch(/Compacting|later|last|Summarise/);
+  expect(saved(dir)).toMatchObject({ turns: [] });
+  // The next message runs as usual.
+  void b.say("two");
+  await until(() => second.prompts.length === 1);
+  expect(second.prompts[0]).toBe("two");
+});
+
+test("the no-compact notice isn't shown again after a reload that adopts the same session", async () => {
+  const dir = await repo();
+  const { first, a } = await compactInHand(dir, ["init"]);
+  await a.idle();
+  expect(notices(a).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
+  await a.reload();
+  a.stop();
+  running.splice(0);
+  const second = supervisor([{ ...orchestratorSession, session: "new", commands: [{ name: "init", desc: "" }] }]);
+  const b = await start(dir, second);
+  const told = () => notices(b).filter((t) => t.includes("offers no compact command")).length;
+  // The restored chat has the first one.
+  expect(told()).toBe(1);
+  void b.say("two");
+  await until(() => second.prompts.length === 1);
+  second.event({ kind: "usage", used: 600_000, size: 1_000_000 });
+  second.end();
+  await b.idle();
+  expect(told()).toBe(1);
 });

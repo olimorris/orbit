@@ -49,13 +49,15 @@ type Setup = {
   unconflict?: (task: Task) => Promise<string | undefined>;
   /** The PR's body as the forge reads it, edited since it opened. */
   prBody?: string;
+  /** The named lifecycles lose their review stage, as when the workflow was edited after T1 started. */
+  dropReview?: boolean;
 };
 
 /** The workflow as loaded, built by hand. */
 function workflowFor(o: Setup): Workflow {
   const merge: MergeConfig = { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge };
   if (!o.lifecycles) return { ...defaultWorkflow, merge };
-  const stages = (policy: MergeConfig) => defaultWorkflow.lifecycle.map((s) => (s.kind === "merge" ? { ...s, policy } : s));
+  const stages = (policy: MergeConfig) => defaultWorkflow.lifecycle.filter((s) => !(o.dropReview && s.kind === "review")).map((s) => (s.kind === "merge" ? { ...s, policy } : s));
   const lifecycles = Object.fromEntries(Object.entries(o.lifecycles).map(([name, own]) => [name, { when: name, stages: stages({ ...merge, ...own }) }]));
   // The repo-wide policy lets everything through, so a test fails if the gate reads it.
   return { ...defaultWorkflow, merge, lifecycles, defaultLifecycle: Object.keys(lifecycles)[0] };
@@ -447,4 +449,40 @@ test("a CLOSED PR still blocks the task", async () => {
   expect(h.asked).toContain("block T1");
   expect((await h.load()).note).toContain("Couldn't merge the PR.");
   expect(h.asked.some((a) => a.startsWith("merged"))).toBe(false);
+});
+
+test("withoutReview doesn't merge a task whose saved stages have a review, even after its named lifecycle lost it", async () => {
+  const h = await setup({ lifecycles: { bugfix: { withoutReview: true } }, lifecycleName: "bugfix", dropReview: true });
+  await rm(join(h.store.dir("T1"), "review.json"));
+  const task = { ...h.task, lifecycle: defaultWorkflow.lifecycle };
+  await h.store.save(task);
+  await h.stage.run(task);
+  expect(h.calls.merged).toEqual([]);
+  expect((await h.load()).gate?.reasons).toEqual([{ why: "no-review" }]);
+  // With no review stage saved either, withoutReview applies.
+  const free = await setup({ lifecycles: { bugfix: { withoutReview: true } }, lifecycleName: "bugfix", dropReview: true });
+  await rm(join(free.store.dir("T1"), "review.json"));
+  const bare = { ...free.task, lifecycle: defaultWorkflow.lifecycle.filter((s) => s.kind !== "review") };
+  await free.store.save(bare);
+  await free.stage.run(bare);
+  expect(free.calls.merged).toEqual([PR]);
+});
+
+test("a PR already merged keeps its body: no Screenshots update", async () => {
+  const h = await setup({ view: () => ({ state: "MERGED" }) });
+  await handedShots(h);
+  await h.stage.run(h.task);
+  expect(h.calls.described).toEqual([]);
+  expect(await h.load()).toMatchObject({ status: "done" });
+});
+
+test("two checks of a held PR that was merged on GitHub finish the task once", async () => {
+  const h = await setup({ view: () => ({ state: "MERGED" }) });
+  await h.store.save({ ...h.task, status: "needs-you" });
+  const rebaseHeld = (h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void> }).rebaseHeld.bind(h.stage);
+  const moved = new Map([["main", "abc"]]);
+  await Promise.all([rebaseHeld({ moved }), rebaseHeld({ moved })]);
+  expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
+  expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);
+  expect(await h.load()).toMatchObject({ status: "done" });
 });

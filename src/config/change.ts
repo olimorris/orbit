@@ -151,7 +151,7 @@ export function settleChange(repo: string, question: string, answer: string, hom
   savePendingChange(repo, undefined);
   if (pending.question !== question) return undefined;
   const a = answer.trim().toLowerCase();
-  if (a !== "a" && a !== YES.toLowerCase()) return `Orbit left ${pending.file} as it was.`;
+  if (a !== "a" && a !== "yes" && a !== YES.toLowerCase()) return `Orbit left ${pending.file} as it was.`;
   const path = configPath(repo, pending.file, home);
   try {
     const before = read(path);

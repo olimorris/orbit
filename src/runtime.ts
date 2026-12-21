@@ -127,7 +127,7 @@ const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["
 type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean };
 type News = { text: string; task?: string; hold?: string; stopped?: string };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
-type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string } };
+type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string; /** The turn is a compact: its text and tools stay out of the chat. */ compact?: boolean } };
 
 const queueFile = (repo: string) => join(repo, ".orbit/state/orchestrator-queue.json");
 
@@ -230,6 +230,13 @@ function readFingerprint(repo: string, session: string): string | undefined {
     if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_fingerprint", e);
   }
 }
+
+/** The supervisor session the chat has said "no compact command" for, so a reload doesn't say it again. */
+const toldFile = (repo: string) => join(repo, ".orbit/state/orchestrator-no-compact.json");
+const toldNoCompactFor = (repo: string, session: string | undefined) => {
+  if (!session) return false;
+  try { return JSON.parse(readFileSync(toldFile(repo), "utf8")).session === session; } catch { return false; }
+};
 
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
@@ -402,20 +409,21 @@ export async function startRuntime(opts: {
   let metered = false;
   // The context the agent last reported, and whether it advertised a compact command. Compacting holds the chat's text and tools back.
   let lastUsed = 0, canCompact = false, compacting = false, toldNoCompact = false;
-  /** After a turn: past orchestrator.compactAt, sends the agent's own compact command as a turn of its own. It runs in the turn's slot, so it goes before anything queued. */
-  const maybeCompact = async () => {
+  const COMPACT = "/compact";
+  /** After a turn: past orchestrator.compactAt, queues the agent's own compact command as a turn of its own. */
+  const maybeCompact = () => {
     const limit = settings.orchestrator.compactAt;
     if (!limit || !orchestrator || opts.demo || lastUsed <= limit || stopped || reloading) return;
     if (!canCompact) {
-      if (!toldNoCompact) { toldNoCompact = true; note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAt to 0 to turn this off.`); }
+      if (!toldNoCompact && !toldNoCompactFor(opts.cwd, chatSession)) {
+        toldNoCompact = true;
+        if (supervisor && chatSession) { try { writeState(toldFile(opts.cwd), { session: chatSession }); } catch (e) { logError("engine", "save_no_compact", e); } }
+        note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAt to 0 to turn this off.`);
+      }
       return;
     }
-    const before = lastUsed;
-    compacting = true;
-    setBusy(true);
-    log("tui", "orchestrator_compact", { used: before, compactAt: limit });
-    try { await orchestrator.prompt("/compact", undefined, { command: true }); } catch (e) { warnLimit(e); } finally { compacting = false; chunks.flush(); setBusy(false); }
-    note(`Compacted the orchestrator's context (${Math.round(before / 1000)}k tokens).`);
+    log("tui", "orchestrator_compact", { used: lastUsed, compactAt: limit });
+    void turn(COMPACT, undefined, undefined, true);
   };
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
   const endTurn = () => {
@@ -491,7 +499,11 @@ export async function startRuntime(opts: {
         routed = thread;
         orchestratorTurn = "";
         leave();
-        running = { thread };
+        // A compact is a command turn, so its text and tools stay out of the chat. Saved, so a reload keeps them out.
+        const compact = command && userText === COMPACT;
+        const before = lastUsed;
+        compacting = compact;
+        running = { thread, ...(compact ? { compact } : {}) };
         save();
         const header = news.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
@@ -505,8 +517,10 @@ export async function startRuntime(opts: {
         if (supervisor && stopped && reloading) return "";
         // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
         await handBack(news, ended);
+        compacting = false;
         const said = endTurn();
-        if (!command) await maybeCompact();
+        if (compact && ended) note(`Compacted the orchestrator's context (${Math.round(before / 1000)}k tokens).`);
+        if (!command) maybeCompact();
         return said;
       } finally { pending--; end(); checkIdle(); }
     }));
@@ -517,11 +531,12 @@ export async function startRuntime(opts: {
   const rejoined = Promise.withResolvers<void>();
   if (rejoining) {
     running = saved.running ?? {};
+    compacting = !!running.compact;
     routed = running.thread;
     inTurn = true;
     setBusy(true);
     pending++;
-    queue = rejoined.promise.then(() => { try { return endTurn(); } finally { pending--; checkIdle(); } });
+    queue = rejoined.promise.then(() => { try { compacting = false; return endTurn(); } finally { pending--; checkIdle(); } });
   }
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
   if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
@@ -642,7 +657,7 @@ export async function startRuntime(opts: {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
     const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
-    if (compacting && !e.seen && (e.kind === "text" || e.kind === "tool")) return;
+    if (compacting && (e.kind === "text" || e.kind === "tool")) return;
     if (e.kind === "text") {
       orchestratorTurn += e.text;
       const to = routed;
