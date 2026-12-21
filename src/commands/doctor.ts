@@ -58,7 +58,7 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
     ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const, at: ["stages", "build", "research"], skill: "report" as const, instructions: w.research.instructions }] : []),
     ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const, at: ["stages", "build", "design"], skill: "report" as const, instructions: w.design.instructions }] : []),
     { label: "Implement", ref: w.implement, access: "workspace-write", at: ["stages", "build", "implement"], skill: "worker" as const, instructions: w.implement.instructions },
-    ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const, at: ["stages", "build", "implement", "escalate"], skill: "worker" as const }] : []),
+    ...(w.implement.escalate ? [{ label: "Escalate", ref: w.implement.escalate, access: "workspace-write" as const, at: ["stages", "build", "implement", "escalate"], skill: "worker" as const, instructions: w.implement.instructions }] : []),
     ...w.reviewers.map((ref, i) => ({ label: `Reviewer ${i + 1}`, ref, access: "read-only" as const, at: ["stages", "review", "reviewers", i], skill: "reviewer" as const })),
     ...(w.reviewFallback ? [{ label: "Review fallback", ref: w.reviewFallback, access: "read-only" as const, at: ["stages", "review", "fallback"], skill: "reviewer" as const }] : []),
   ];
