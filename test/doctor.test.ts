@@ -331,3 +331,15 @@ test("doctor says what each agent does with skills, and fails a Codex role that'
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor fails a Codex stage whose instructions.skills names a skill", async () => {
+  const dir = await tempRepo();
+  const home = join(dir, "home");
+  try {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n");
+    const got = (await doctor(dir, undefined, probe, undefined, home)).find((c) => c.label === "Skills (codex)");
+    expect(got).toMatchObject({ ok: false });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

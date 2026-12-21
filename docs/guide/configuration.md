@@ -75,7 +75,7 @@ Claude and Codex are the only agents. If any role or `defaultAgent` names anothe
 
 `orchestrator.compactAt`, in either `config.json`, is the context size in tokens past which Orbit compacts the orchestrator. Unset, it's `120000`. `0` turns it off, and your personal file wins. When an orchestrator turn ends with its context above the number, Orbit sends the agent's own `compact` command as the next turn, and the chat shows one dim line, such as "Compacted the orchestrator's context (412k tokens).". The command's own output stays out of the chat. An agent that offers no `compact` command gets nothing sent: the chat says so once per session, and `orbit doctor` warns on its Compact line. A value that isn't a whole number of 0 or more is skipped with a warning, and the default applies.
 
-`skills` in either `config.json` turns your skills on per role. Stage agents start with none, which saves about 11.4k tokens per Claude session.
+`skills` in either `config.json` turns your skills on per role. Stage agents start with none, which saves about 10k tokens per Claude session (18.5k with every skill, 8.6k with none).
 
 ```json
 "skills": [

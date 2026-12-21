@@ -104,9 +104,10 @@ type ReadStage = Extract<LifecycleStage, { kind: "spec" | "report" }>;
 type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
 type ReviewStage = Extract<LifecycleStage, { kind: "review" }>;
 
-/** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
 /** The skills role each stage role's session counts as: research and design are reports, and a worker also fixes review findings. */
 const SKILL_ROLE: Record<StageRole, SkillRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
+
+/** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
 const ADR_RULES = {
   spec: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, the spec says to write a new ADR in \`${dir}\`: put \`${dir}\` in the owned paths and add an acceptance criterion for the new ADR. You can't edit files, so the worker writes it.`,
   design: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, your design includes the new ADR to write in \`${dir}\`.`,
