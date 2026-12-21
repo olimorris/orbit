@@ -4,7 +4,7 @@ import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
 import { runShell } from "./shell.ts";
-import { log } from "../log.ts";
+import { log, timed } from "../log.ts";
 import type { Image } from "../acp/session.ts";
 import type { Draft } from "./draft.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
@@ -357,8 +357,8 @@ const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHES
 const speakerColour = (who: Speaker) => (who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim);
 
 /** The chat as sections, one per turn: what one speaker said in a row sits under one heading. */
-export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: ChatEntry[] }[] {
-  const out: { who: Speaker; entries: ChatEntry[] }[] = [];
+export function chatSections(entries: ChatEntry[]): ChatSection[] {
+  const out: ChatSection[] = [];
   for (const e of entries) {
     const who = speakerOf(e.kind);
     const last = out[out.length - 1];
@@ -366,6 +366,27 @@ export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: Cha
     else out.push({ who, entries: [e] });
   }
   return out;
+}
+
+export type ChatSection = { who: Speaker; entries: ChatEntry[] };
+
+const sameEntry = (a: ChatEntry, b: ChatEntry) => a.kind === b.kind && a.at === b.at && a.folded === b.folded && a.turn === b.turn && a.earlier === b.earlier;
+
+/**
+ * The new sections, where each one that matches the old at the same place is the old object, and so is each entry. A
+ * list that reads these (an `Index`) then redraws only what changed. Returns `prev` itself when nothing did.
+ */
+export function reuseSections(prev: ChatSection[], next: ChatSection[]): ChatSection[] {
+  let same = prev.length === next.length;
+  const out = next.map((sec, i) => {
+    const old = prev[i];
+    if (!old || old.who !== sec.who) { same = false; return sec; }
+    const entries = sec.entries.map((e, j) => (old.entries[j] && sameEntry(old.entries[j]!, e) ? old.entries[j]! : e));
+    if (entries.length === old.entries.length && entries.every((e, j) => e === old.entries[j])) return old;
+    same = false;
+    return { who: sec.who, entries };
+  });
+  return same ? prev : out;
 }
 
 /** A line of its own in a section, with no gap between it and the one before when that's one too. */
@@ -403,7 +424,7 @@ export function AgentLine(props: { text: string; width: number; marginTop: numbe
 }
 
 /** One thing said in a chat section. */
-function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number; pick?: PickView; hint?: number }) {
+function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; pick?: PickView; hint?: number }) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
   const gap = () => (props.prev && !(lineKind(props.prev.kind) && lineKind(props.entry.kind)) ? 1 : 0);
@@ -411,7 +432,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
     <Switch>
       <Match when={props.entry.folded || props.entry.earlier}>
         <box marginTop={gap()}>
-          <ActivityLine item={props.entry.folded ? { kind: "fold", tools: s.items.flatMap((x) => (x.kind === "tool" && x.turn === props.entry.turn ? [{ title: x.title, status: x.status }] : [])) } : { kind: "earlier", n: props.entry.earlier! }} width={props.width} />
+          <ActivityLine item={props.entry.folded ? { kind: "fold", tools: props.tools(props.entry.turn) } : { kind: "earlier", n: props.entry.earlier! }} width={props.width} />
         </box>
       </Match>
       <Match when={item().kind === "you" && (item() as { text: string })}>
@@ -887,19 +908,30 @@ export function App(props: AppProps) {
   };
   const [copied, setCopied] = createSignal(false);
   /** The newest folded code block in the Chat: the orchestrator's message, the block's place in it and its lines. */
-  const newestFold = createMemo(() => {
+  // Each message's fold is kept by its text, so a streamed chunk parses the open message only, not every one above it (T155).
+  const foldCache = new Map<number, { text: string; fold: { block: number; lines: string[] } | undefined }>();
+  const foldOf = (i: number, text: string) => {
+    const hit = foldCache.get(i);
+    if (hit?.text === text) return hit.fold;
+    const bs = mdBlocks(text);
+    let fold: { block: number; lines: string[] } | undefined;
+    for (let j = bs.length - 1; j >= 0 && !fold; j--) {
+      const b = bs[j]!;
+      const lines = b.kind === "code" ? foldedLines(b.lines) : undefined;
+      if (lines) fold = { block: j, lines };
+    }
+    foldCache.set(i, { text, fold });
+    return fold;
+  };
+  const newestFold = createMemo(() => timed("chat fold", () => {
     for (let i = s.items.length - 1; i >= 0; i--) {
       const it = s.items[i]!;
       if (it.kind !== "orchestrator") continue;
-      const bs = mdBlocks(it.text);
-      for (let j = bs.length - 1; j >= 0; j--) {
-        const b = bs[j]!;
-        const lines = b.kind === "code" ? foldedLines(b.lines) : undefined;
-        if (lines) return { at: i, block: j, lines };
-      }
+      const f = foldOf(i, it.text);
+      if (f) return { at: i, block: f.block, lines: f.lines };
     }
     return undefined;
-  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  }), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   /** The code view's block while it's open. */
   const [code, setCode] = createSignal<string[]>();
   const [codeScroll, setCodeScroll] = createSignal(0);
@@ -960,21 +992,39 @@ export function App(props: AppProps) {
     copyOut(text);
   });
   // Only the kinds and fold counts decide the sections, so streamed text doesn't rebuild them. While the orchestrator
-  // thinks, the last section is its own, so the spinner sits under ORCHESTRATOR.
-  const sections = createMemo(() => {
+  // thinks, the last section is its own, so the spinner sits under ORCHESTRATOR. A section and entry that didn't change
+  // keep their object (reuseSections), so a new item redraws only what it touched, not the whole chat (T155).
+  const sections = createMemo((prev: ChatSection[] | undefined) => timed("chat sections", () => {
     const out = chatSections(chatEntries(s.items, s.showTools));
-    return s.busy && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out;
-  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    return reuseSections(prev ?? [], s.busy && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out);
+  }));
+  /**
+   * Each turn's tool calls, worked out once for every folded line. A line that scanned the chat itself cost the folds
+   * times the items on each change, which froze a long chat (T155).
+   */
+  const toolsByTurn = createMemo(() => timed("chat tools", () => {
+    const out = new Map<number | undefined, ToolRef[]>();
+    for (const x of s.items) if (x.kind === "tool") { const l = out.get(x.turn); const r = { title: x.title, status: x.status }; if (l) l.push(r); else out.set(x.turn, [r]); }
+    return out;
+  }), undefined, { equals: false });
+  const toolsOf = (turn: number | undefined) => toolsByTurn().get(turn) ?? [];
   /** When a section started: its first item's time. */
   const sectionAt = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { at?: number } | undefined)?.at).find(Boolean);
-  /** The orchestrator's turn a section ends on, when no later section carries on with it, so its tokens show once. */
-  const turnOf = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { turn?: number } | undefined)?.turn).findLast((t) => t !== undefined);
-  const sectionParts = (i: number) => {
+  /** The turn each section's tokens show under: the orchestrator's last turn in it, when no later section carries on with it. Worked out once for all sections. */
+  const partsTurn = createMemo(() => {
     const all = sections();
-    if (all[i]!.who !== "orchestrator") return [];
-    const turn = turnOf(all[i]!.entries);
-    if (turn === undefined || all.slice(i + 1).some((x) => turnOf(x.entries) === turn)) return [];
-    const n = s.replies[turn];
+    const later = new Set<number>();
+    const out: (number | undefined)[] = [];
+    for (let i = all.length - 1; i >= 0; i--) {
+      const turn = all[i]!.entries.map((e) => (s.items[e.at] as { turn?: number } | undefined)?.turn).findLast((t) => t !== undefined);
+      out[i] = all[i]!.who === "orchestrator" && turn !== undefined && !later.has(turn) ? turn : undefined;
+      if (turn !== undefined) later.add(turn);
+    }
+    return out;
+  }, undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const sectionParts = (i: number) => {
+    const turn = partsTurn()[i];
+    const n = turn === undefined ? 0 : s.replies[turn];
     return n ? [shortTokens(n) + " tokens"] : [];
   };
   const rail = () => railWidth(dims().width);
@@ -1529,7 +1579,7 @@ export function App(props: AppProps) {
                   <box flexDirection="column" flexShrink={0} marginTop={1}>
                     <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
                     <box paddingLeft={2} flexDirection="column">
-                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} />}</Index>
+                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} />}</Index>
                       <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                     </box>
                   </box>
