@@ -1,0 +1,25 @@
+# Give each role only the skills it is chosen
+
+## Status
+
+Accepted, 2026-12-21. Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md).
+
+## Context
+
+Every Claude session loaded all of the user's skills, about 11.4k tokens at start-up (docs/findings.md, T127 and T131). A stage agent uses few or none of them.
+
+## Decision
+
+- Stage agents (spec, report, worker, reviewer) start with no user skills. The orchestrator keeps all of them.
+- A top-level `skills` list in either `config.json` turns skills on per role: `{ "name", "roles"? }`. Roles are `orchestrator`, `spec`, `report`, `worker` and `reviewer`. No `roles` means every stage role. Lists merge by name and the personal file wins.
+- An entry that names `orchestrator` limits the orchestrator to the entries that name it. Other entries never limit it.
+- A skill in a stage's `instructions.skills` is also on for that stage's session.
+- The engine passes the list to the session as `SessionOptions.skills`. Only `src/acp/session.ts` knows how an agent applies it. Claude gets the adapter's `skills` option, and `Skill` leaves its tool list when the list is empty.
+- An agent that can only keep all skills or none fails closed: a non-empty list stops the session starting. `orbit doctor` says what each agent does.
+
+## Consequences
+
+- Cheaper stage sessions.
+- A stage that needs a skill must be given it.
+- Plugin skills can't reach stage agents, because lean sessions turn plugins off (ADR 0017).
+- `orbit run` sessions are unchanged.

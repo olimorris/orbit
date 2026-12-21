@@ -3338,3 +3338,33 @@ test("each stage session gets Orbit's server plus the user's MCP servers for its
   expect(seen.get("implement")).toEqual(["orbit", "all", "build"]);
   expect(seen.get("review")).toEqual(["orbit", "all", "look"]);
 });
+
+test("each stage session gets the skills its role is given, plus the ones its stage's instructions name", async () => {
+  const repo = await tempRepo();
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const skills = new Map<string, unknown>();
+  const agents: StartAgent = async (o) => { if (!skills.has(o.role ?? "?")) skills.set(o.role ?? "?", o.skills); return inner(o); };
+  const h = harness(repo, agents, 3, undefined, { instructions: "Use these skills: grill." });
+  h.engine.skillRules = () => [{ name: "typescript-magician", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }, { name: "everywhere" }];
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  // The spec agent: the entry with no roles, and the stage's own skill. Never a skill meant for another role.
+  expect(skills.get("spec")).toEqual(["everywhere", "grill"]);
+  expect(skills.get("implement")).toEqual(["typescript-magician", "everywhere"]);
+  expect(skills.get("review")).toEqual(["code-review", "everywhere"]);
+});
+
+test("with no skills entries a stage session gets no skills", async () => {
+  const repo = await tempRepo();
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const seen: unknown[] = [];
+  const agents: StartAgent = async (o) => { seen.push(o.skills); return inner(o); };
+  const h = harness(repo, agents);
+  h.engine.skillRules = () => [];
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  expect(seen.length).toBeGreaterThan(2);
+  for (const s of seen) expect(s).toEqual([]);
+});

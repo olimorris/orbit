@@ -258,7 +258,7 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(ro).toEqual(expect.arrayContaining(["Read", "Grep", "Glob", "Bash"]));
   expect(rw).toEqual(expect.arrayContaining(["Edit", "Write", "MultiEdit", "Bash"]));
   for (const t of ["Agent", "Task", "NotebookEdit"]) expect(rw).not.toContain(t);
-  // Sessions keep the user's skills (ADR 0017).
+  // A session given no skills option keeps them all, as `orbit run` does (ADR 0032).
   expect(ro).toContain("Skill");
   expect(rw).toContain("Skill");
   expect(ro).not.toContain("ToolSearch");
@@ -267,6 +267,33 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] })).not.toContain("ToolSearch");
   expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://d" }] })).toContain("ToolSearch");
   expect(await toolsFor({ access: "workspace-write", mcp: [{ name: "docs", url: "http://d" }] })).toContain("ToolSearch");
+});
+
+test("a Claude session sends the skills its role is given, and drops Skill when there are none", async () => {
+  const seenFor = async (opts: Parameters<typeof start>[0]) => {
+    const { session, text, until } = await start({ access: "read-only", ...opts });
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    return JSON.parse(text()).session._meta.claudeCode.options as { skills?: string[]; tools: string[] };
+  };
+  const none = await seenFor({ skills: [] });
+  expect(none.skills).toEqual([]);
+  expect(none.tools).not.toContain("Skill");
+  const some = await seenFor({ skills: ["code-review"] });
+  expect(some.skills).toEqual(["code-review"]);
+  expect(some.tools).toContain("Skill");
+  // "all" and unset leave the CLI's default, which is every skill.
+  for (const skills of ["all" as const, undefined]) {
+    const all = await seenFor({ skills });
+    expect(all.skills).toBeUndefined();
+    expect(all.tools).toContain("Skill");
+  }
+});
+
+test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {
+  await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow('codex can only keep all its skills or none, so it can\'t be limited to "code-review"');
+  const { session } = await start({ agent: "codex", skills: [], access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
+  expect(session.sessionId).toBeDefined();
 });
 
 test("a session on an agent without _meta sends no tool list", async () => {

@@ -5,7 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type Ag
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { addMcpServer, checkConfig, loadSettings, serversFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -696,6 +696,8 @@ export async function startRuntime(opts: {
     headless: true,
     mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...orchestratorServers()] : [],
     agentMcp,
+    // All the user's skills, unless a skills entry names the orchestrator (ADR 0032).
+    skills: skillsFor(settings.skills, "orchestrator"),
     onEvent,
   }).then(async (s) => {
     if (stopped) return s.close();

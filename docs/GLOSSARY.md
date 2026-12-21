@@ -323,3 +323,6 @@ _Avoid_: status line, divider
 **Headless run**:
 Orbit with no **TUI**: `orbit serve` runs it, and `orbit say`, `status`, `decide`, `wait` and the rest drive it from a shell. It exists so an agent can test Orbit end to end.
 _Avoid_: daemon, server mode
+
+**Skills list**:
+The top-level `skills` in `config.json`: which of your skills each role gets. Stage agents get none unless it names them (ADR 0032).

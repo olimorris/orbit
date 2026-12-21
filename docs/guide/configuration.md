@@ -24,6 +24,7 @@ These go in either `config.json`. Your personal file wins.
 | `mcpServers` | A list of MCP servers for every role, or the roles each names | None |
 | `orchestrator.mcpServers` | A list of MCP servers for the orchestrator only | None |
 | `orchestrator.agentMcpServers` | `true` or `false` | `false` |
+| `skills` | A list of `{ name, roles? }` | None: stage agents get no skills, the orchestrator all |
 | `orchestrator.compactAt` | A whole number of tokens, 0 or more. `0` turns it off | `120000` |
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
@@ -73,6 +74,23 @@ Claude and Codex are the only agents. If any role or `defaultAgent` names anothe
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `orbit` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Orbit denies it unless it's a read.
 
 `orchestrator.compactAt`, in either `config.json`, is the context size in tokens past which Orbit compacts the orchestrator. Unset, it's `120000`. `0` turns it off, and your personal file wins. When an orchestrator turn ends with its context above the number, Orbit sends the agent's own `compact` command as the next turn, and the chat shows one dim line, such as "Compacted the orchestrator's context (412k tokens).". The command's own output stays out of the chat. An agent that offers no `compact` command gets nothing sent: the chat says so once per session, and `orbit doctor` warns on its Compact line. A value that isn't a whole number of 0 or more is skipped with a warning, and the default applies.
+
+`skills` in either `config.json` turns your skills on per role. Stage agents start with none, which saves about 10k tokens per Claude session (18.5k with every skill, 8.6k with none).
+
+```json
+"skills": [
+  { "name": "code-review", "roles": ["reviewer"] },
+  { "name": "typescript-magician", "roles": ["worker"] }
+]
+```
+
+- `roles` are `orchestrator`, `spec`, `report` (research and design), `worker` (build stages and fixes after a review) and `reviewer`. No `roles` means every stage role.
+- The two lists merge by name, and your personal file wins.
+- The orchestrator keeps every skill unless an entry names `orchestrator`. Then it gets only the entries that name it.
+- A skill in a stage's `instructions.skills` in `workflow.yaml` is also on for that stage, so its "Use these skills" line names skills the agent has.
+- Plugin skills aren't available to stage agents: their sessions start with your plugins off. Put the skill in `~/.claude/skills` or the repo's `.claude/skills`.
+- Codex can only keep all skills or none. A skills entry for a role on Codex stops that session starting. `orbit doctor` has a Skills line for each agent.
+- An entry with no name, or `roles` that isn't a list, is skipped with a warning. An unknown role is ignored with one.
 
 `orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `orbit config --verbose` says which it is.
 
@@ -242,7 +260,7 @@ Orbit won't launch when `commits` is any other word, a `format` has a placeholde
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
-Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), a bad `skills` entry, an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 ## Instructions
 

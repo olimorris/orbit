@@ -307,3 +307,39 @@ lifecycles:
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor says what each agent does with skills, and fails a Codex role that's given some", async () => {
+  const dir = await tempRepo();
+  const home = join(dir, "home");
+  const lines = async () => (await doctor(dir, undefined, probe, undefined, home)).filter((c) => c.label.startsWith("Skills"));
+  try {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n");
+    // No skills entries: Claude limits, and Codex can only warn that it keeps everything.
+    let got = await lines();
+    expect(got.find((c) => c.label === "Skills (claude)")).toMatchObject({ ok: true });
+    expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: "warn" });
+    expect(got.find((c) => c.label === "Skills (codex)")!.detail).toContain("keeps all");
+    // A skill for the reviewer, which runs on Codex.
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "code-review", roles: ["reviewer"] }] }));
+    got = await lines();
+    expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: false });
+    expect(got.find((c) => c.label === "Skills (codex)")!.fix).toContain("can only keep all its skills or none");
+    // The same skill for a role on Claude is fine.
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "pdf", roles: ["worker"] }] }));
+    expect((await lines()).find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: "warn" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor fails a Codex stage whose instructions.skills names a skill", async () => {
+  const dir = await tempRepo();
+  const home = join(dir, "home");
+  try {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n");
+    const got = (await doctor(dir, undefined, probe, undefined, home)).find((c) => c.label === "Skills (codex)");
+    expect(got).toMatchObject({ ok: false });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

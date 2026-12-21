@@ -40,12 +40,25 @@ On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegat
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage.
 
+## Skills per role
+
+Stage agents (spec, research and design, workers, reviewers) start with none of your skills. The orchestrator keeps all of them. To turn some on, add a top-level `skills` list to `.orbit/config.json` or `~/.config/orbit/config.json`:
+
+```json
+"skills": [
+  { "name": "code-review", "roles": ["reviewer"] },
+  { "name": "typescript-magician", "roles": ["worker"] }
+]
+```
+
+Roles are `orchestrator`, `spec`, `report` (research and design), `worker` and `reviewer`. An entry with no `roles` reaches every stage role. A skill a stage's `instructions.skills` names is on for that stage too. Codex can't limit skills: a skills entry for a Codex role stops it starting, and `orbit doctor` says so. See docs/guide/configuration.md.
+
 ## What it costs
 
 Orbit adds little to each session. Your lifecycle sets how many sessions a task runs.
 
 - **Per session:** Orbit's own tools and prompts add about 1.5-2k tokens to a worker's, reviewer's or spec agent's session, and about 8k to the orchestrator's. On a small task that's 13% of the start-up tokens, about $0.06.
-- **Most of the start-up isn't Orbit's.** About 27k tokens of a plain Claude Code session is its own setup: its system prompt, built-in tools and your skills. Orbit gives each Claude role a trimmed tool set (read, search, `Bash` and web, plus edit tools for workers), which cuts about 7k from each stage session's start-up. Your skills stay, and their list is the largest part of what remains. Your repo's `AGENTS.md` or `CLAUDE.md` is paid by every session too. This repo's costs 2.7k.
+- **Most of the start-up isn't Orbit's.** About 27k tokens of a plain Claude Code session is its own setup: its system prompt, built-in tools and your skills. Orbit gives each Claude role a trimmed tool set (read, search, `Bash` and web, plus edit tools for workers), which cuts about 7k from each stage session's start-up. Stage agents start with none of your skills, which saves about 10k tokens per Claude session (18.5k with every skill, 8.6k with none, measured by T137). You can give a role some with `skills` in `config.json`. The orchestrator keeps all of them. Your repo's `AGENTS.md` or `CLAUDE.md` is paid by every session too. This repo's costs 2.7k.
 - **Each stage runs its own session.** A spec agent, a worker and each reviewer get one each, so a task's cost grows with the stages you choose. Orbit's own fixed cost is the orchestrator's session. With the default small-task lifecycle (orchestrator, worker, one reviewer), a small task costs about 2-3x a single plain Claude Code run.
 - **The process is what costs.** Plain Claude Code told to follow the same steps cost about the same as Orbit: $0.51 against $0.53 on a medium task. What Orbit adds is that the steps can't be skipped.
 

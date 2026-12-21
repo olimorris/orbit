@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -972,4 +972,16 @@ test("a task that needs a decision wakes the orchestrator at once, and the queue
   await until(() => a.prompts.length === 1);
   expect(a.prompts[0]).toMatch(/^\[Orbit updates\]\n- .*T1.*\n- T2 is blocked at build: needs a call/s);
   a.end();
+});
+
+test("the orchestrator gets all skills unless a skills entry names it", async () => {
+  const seen: unknown[] = [];
+  const grab = (dir: string) => start(dir, undefined, async (o) => { seen.push(o.skills); return agent().session; });
+  const plain = await repo();
+  await grab(plain);
+  const named = await repo();
+  mkdirSync(join(named, ".orbit"), { recursive: true });
+  writeFileSync(join(named, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "grilling", roles: ["orchestrator"] }, { name: "code-review", roles: ["reviewer"] }] }));
+  await grab(named);
+  expect(seen).toEqual(["all", ["grilling"]]);
 });

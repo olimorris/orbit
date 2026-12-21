@@ -184,6 +184,10 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       const inMine = (Array.isArray(mine.mcpServers) ? mine.mcpServers : []).some((m: any) => m?.name === s.name);
       other.push(row(`MCP server ${s.name}`, `${"url" in s && s.url ? "url" : "command"}, ${s.roles ? s.roles.join("/") : "every role"}`, inMine ? MY_CONFIG : REPO_CONFIG));
     }
+    for (const r of settings.skills ?? []) {
+      const inMine = (Array.isArray(mine.skills) ? mine.skills : []).some((m: any) => m?.name === r.name);
+      other.push(row(`skill ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
+    }
     const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
     if (w.proof) other.push(row("proof.test", w.proof.test, proofFrom), row("proof.tests", w.proof.tests, proofFrom), row("proof.exempt", w.proof.exempt.length ? w.proof.exempt : "none", proofFrom));
     else other.push(row("proof", "off", proofFrom));
