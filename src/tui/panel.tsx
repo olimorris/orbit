@@ -189,7 +189,7 @@ export function Rail(props: {
     const openPr = (e: MouseEvent) => {
       const url = p.t.pr;
       const parts = secondParts(second() ?? "");
-      if (e.button !== 0 || !url || !e.target || !parts.link) return;
+      if (e.button !== 0 || !url || !e.target || !parts.number) return;
       const line = "  " + parts.head + parts.link + parts.number;
       const column = e.x - e.target.x;
       const end = Bun.stringWidth(line);

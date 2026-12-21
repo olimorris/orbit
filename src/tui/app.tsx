@@ -21,7 +21,7 @@ import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { clip, earlierText, foldSpans, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
@@ -190,7 +190,7 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
       <Index each={blocks()}>
         {(b, i) => (
           <Show when={b().kind === "code" ? (b() as { lines: string[] }) : undefined} fallback={
-            <markdown content={(b() as { text: string }).text} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
+            <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
           }>
             {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} />}
           </Show>
@@ -477,13 +477,30 @@ export function Tab(props: { label: string; active: boolean; count?: number; onC
   );
 }
 
+// One timer turns every running tool line. It runs only while a row holds it.
+const [toolTick, setToolTick] = createSignal(0);
+let toolHolds = 0;
+let toolTimer: ReturnType<typeof setInterval> | undefined;
+/** Starts the shared tick if it isn't running. Returns what a row calls when it finishes or goes away. */
+export function holdToolTick(): () => void {
+  toolHolds++;
+  toolTimer ??= setInterval(() => setToolTick((n) => (n + 1) % spinnerFrames.length), 80);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (--toolHolds <= 0) { toolHolds = 0; clearInterval(toolTimer); toolTimer = undefined; }
+  };
+}
+/** Whether the shared tool-line tick is running. For tests. */
+export const toolTickRunning = () => toolTimer !== undefined;
+
 /** One tool call, one line: time, status (a spinner while it runs), then the tool. */
 function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
   const l = () => toolLine(props.item, props.width, { task: props.task });
-  const [i, setI] = createSignal(0);
-  const timer = setInterval(() => { if (l().state === "run") setI((n) => (n + 1) % spinnerFrames.length); }, 80);
-  onCleanup(() => clearInterval(timer));
-  const mark = () => (l().state === "ok" ? "✓" : l().state === "fail" ? "✗" : spinnerFrames[i()]!);
+  // A running row reads the shared tick, so it subscribes, and a finished row doesn't.
+  const mark = () => (l().state === "ok" ? "✓" : l().state === "fail" ? "✗" : spinnerFrames[toolTick()]!);
+  createEffect(() => { if (l().state === "run") { const stop = holdToolTick(); onCleanup(stop); } });
   return (
     <text fg={colour.dim} wrapMode="none">
       {l().time}
@@ -659,11 +676,7 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
 }
 
 /** A fenced block that folds: past 8 lines, with the trailing blank lines left off as the fold counts them. */
-const foldedLines = (lines: string[]) => {
-  const all = [...lines];
-  while (all.length && !all[all.length - 1]!.trim()) all.pop();
-  return all.length > 8 ? all : undefined;
-};
+const foldedLines = foldedCode;
 
 /** How the code view fits: the box ends above the last row. Heading and footer stay, and a block taller than the rest scrolls between two dim lines. */
 export function codeFit(total: number, height: number) {
@@ -1036,6 +1049,8 @@ export function App(props: AppProps) {
   const under = () => (s.screen === "orbit" ? s.orbitFrom : s.screen);
   /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
   const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
+  // Every task is done and Done is folded: nothing in the list to pick.
+  const allDone = () => !s.showDone && s.tasks.length > 0 && !groups().waiting.length && !groups().running.length && !groups().queued.length;
   /** The Tasks tab shows the full-width list, not a thread. */
   const listing = () => s.screen === "tasks" && narrow() && s.listed;
   // Grown past narrow, the thread the list was hiding shows again.
@@ -1395,7 +1410,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
   ];
-  // Each screen's own keys, then Anywhere, then Anywhere.
+  // The current screen's own keys, then Anywhere.
   const helpGroups = () => keyList(layers, {
     Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home", "scroll to top"], ["End", "scroll to latest"]],
     Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
@@ -1523,7 +1538,7 @@ export function App(props: AppProps) {
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
-                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? "Pick a task. j/k moves between them." : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
+                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? "Every task is done. d shows the done tasks." : "Pick a task. j/k moves between them.") : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
@@ -1541,7 +1556,6 @@ export function App(props: AppProps) {
                   <Show when={!s.breakdown && !s.reviewing && !s.specOpen}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} pick={pickView()} />
-                      {/* Quiet leaves out the file being edited. */}
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
                         <LiveLine task={t()} width={chatWidth()} />
                       </Show>

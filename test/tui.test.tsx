@@ -2987,6 +2987,8 @@ test("v opens only the latest spec from its first line, scrolls, and v or esc cl
   const model = createModel();
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
+  // A later result that isn't the spec: quiet mode's filter would hide the spec behind it, and v must still show it.
+  model.addThread("T24", { kind: "result", stage: "build", role: "implement", text: "Built the queue." });
   model.openThread("T24");
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 16 });
   try {
@@ -4410,4 +4412,125 @@ test("a click on the rail or the chat history leaves the input focused, and typi
   t.mockInput.pressKey("i");
   await settle(t);
   expect(editor()!.plainText).toBe("hi");
+});
+
+// T157: leftovers.
+import { holdToolTick, toolTickRunning, ActivityLine } from "../src/tui/app.tsx";
+import { markLinks } from "../src/tui/tools.ts";
+import { Rail } from "../src/tui/panel.tsx";
+import { createSignal } from "solid-js";
+
+test("markLinks puts 🔗 before a link's text and leaves code, images and marked links alone", () => {
+  expect(markLinks("see [docs](https://x.y/z) now")).toBe("see [🔗 docs](https://x.y/z) now");
+  expect(markLinks("`[a](b)` and [c](d)")).toBe("`[a](b)` and [🔗 c](d)");
+  expect(markLinks("![img](a.png)")).toBe("![img](a.png)");
+  expect(markLinks("[🔗 done](u)")).toBe("[🔗 done](u)");
+});
+
+test("a Markdown link shows 🔗 in the chat and in a thread, and inline code is unchanged", async () => {
+  const model = createModel({ quiet: false });
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
+  model.addThread("T1", { kind: "say", from: "orchestrator", text: "Thread link [thread docs](https://x.y/t) and `[code](c)`." });
+  model.setBusy(true);
+  model.stream("Chat link [chat docs](https://x.y/c) and `[code](c)`.");
+  model.setBusy(false);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  try {
+    await settle(t);
+    const chat = t.captureCharFrame();
+    expect(chat).toContain("🔗 chat docs");
+    expect(chat).toContain("[code](c)");
+    expect(chat).not.toContain("🔗 code");
+    model.openThread("T1");
+    await settle(t);
+    const thread = t.captureCharFrame();
+    expect(thread).toContain("🔗 thread docs");
+    expect(thread).toContain("[code](c)");
+  } finally { t.renderer.destroy(); }
+});
+
+test("the Tasks tab says d shows the done tasks when every task is done and Done is folded", async () => {
+  const model = createModel();
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }]);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  try {
+    model.openTab("tasks");
+    await settle(t);
+    const f = t.captureCharFrame();
+    expect(f).toContain("d shows the done tasks");
+    expect(f).not.toContain("Pick a task");
+    // With a task still running, the plain line stays.
+    model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }, { id: "T2", title: "Title T2", stage: "build", status: "working", owned: [] }]);
+    await settle(t);
+    expect(t.captureCharFrame()).not.toContain("d shows the done tasks");
+  } finally { t.renderer.destroy(); }
+});
+
+test("foldSpans keeps ' · ctrl+t' whole when the room before it is under 4 columns", () => {
+  const text = (x: ReturnType<typeof foldSpans>) => x.map((s) => s.text).join("");
+  const done = [{ title: "Run bun test test/prune.test.ts", status: "completed" }];
+  const running = [{ title: "Run bun test test/prune.test.ts", status: "in_progress" }];
+  for (const w of [9, 10, 11, 12, 13]) {
+    const out = text(foldSpans(done, w));
+    expect(out.endsWith(" · ctrl+t")).toBe(true);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(w);
+  }
+  // Running, with room for the status but not the tool: the status goes before the hint does.
+  for (const w of [9, 14, 17, 19]) {
+    const out = text(foldSpans(running, w));
+    expect(out.endsWith(" · ctrl+t")).toBe(true);
+    expect(Bun.stringWidth(out)).toBeLessThanOrEqual(w);
+  }
+});
+
+test("a click on the rail's PR number opens the PR where the suffix fills the row", async () => {
+  const model = createModel();
+  const pr = "https://github.com/o/r/pull/147";
+  const task = { id: "T2", title: "Title T2", stage: "review", status: "working", step: "a step", owned: [], pr } as Task;
+  model.setTasks([task]);
+  const opened: string[] = [];
+  const t = await testRender(() => <box width={12}><Rail groups={model.taskGroups()} tasks={[task]} asks={{}} showDone={false} width={12} wide={true} onOpen={() => {}} onOpenUrl={(u) => opened.push(u)} /></box>, { width: 12, height: 10 });
+  try {
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const at = rows.findIndex((l) => l.includes("#147"));
+    expect(at).toBeGreaterThan(-1);
+    await t.mockMouse.click(rows[at]!.indexOf("#147") + 1, at);
+    await settle(t);
+    expect(opened).toEqual([pr]);
+  } finally { t.renderer.destroy(); }
+});
+
+test("no tool-line timer runs for a finished row, and one timer serves every running row", async () => {
+  expect(toolTickRunning()).toBe(false);
+  const [a, setA] = createSignal<{ kind: "tool"; id: string; title: string; status: string; at: number }>({ kind: "tool", id: "a", title: "Run ls", status: "in_progress", at: 1 });
+  const done = { kind: "tool", id: "b", title: "Run pwd", status: "completed", at: 2 } as const;
+  const t = await testRender(() => <box flexDirection="column"><ActivityLine item={a() as never} width={40} /><ActivityLine item={a() as never} width={40} /><ActivityLine item={done as never} width={40} /></box>, { width: 40, height: 5 });
+  try {
+    await settle(t);
+    expect(toolTickRunning()).toBe(true);
+    setA({ ...a(), status: "completed" });
+    await settle(t);
+    expect(toolTickRunning()).toBe(false);
+  } finally { t.renderer.destroy(); }
+  expect(toolTickRunning()).toBe(false);
+  const stop = holdToolTick();
+  expect(toolTickRunning()).toBe(true);
+  stop(); stop();
+  expect(toolTickRunning()).toBe(false);
+});
+
+test("a rail row in a fix round reads 'build · review fixes' in build's colour", async () => {
+  const { stageColour } = await import("../src/tui/theme.ts");
+  const model = createModel();
+  model.setTasks([{ id: "T3", title: "Title T3", stage: "build", status: "working", step: "review", owned: [] }]);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  try {
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const at = rows.findIndex((l) => l.includes("build · review fixes"));
+    expect(at).toBeGreaterThan(-1);
+    const span = t.captureSpans().lines[at]!.spans.find((s) => s.text.includes("build · review fixes"))!;
+    expect(span.fg.toInts()).toEqual(RGBA.fromHex(stageColour.build).toInts());
+  } finally { t.renderer.destroy(); }
 });
