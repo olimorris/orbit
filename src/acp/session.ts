@@ -50,6 +50,12 @@ export function findCommand(command: string, cwd: string, path = process.env.PAT
   return Bun.which(command, { PATH: path ?? "" }) ?? undefined;
 }
 
+/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). Tool search stays only when the agent keeps its own MCP servers, which are deferred. */
+export function claudeTools(access: "read-only" | "workspace-write", agentMcp: boolean): string[] {
+  const edit = access === "workspace-write" ? ["Edit", "Write", "MultiEdit"] : [];
+  return ["Read", "Grep", "Glob", "Bash", ...edit, "WebFetch", "WebSearch", ...(agentMcp ? ["ToolSearch"] : [])];
+}
+
 const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
 
 function acpServer(s: McpServer, cwd: string, path?: string) {
@@ -369,6 +375,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }
       if (Object.keys(settings).length) options.settings = settings;
+      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp);
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
       if (init.capabilities?.session?.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };

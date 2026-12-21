@@ -940,3 +940,34 @@ Found for T116. `run_checks` holds until the checks end, so the ceiling must sta
 ## The orchestrator edited files through `python3` (T122, fixed in T124)
 
 In T122's runs the orchestrator often edited the target file itself with a `python3` heredoc in Terminal. No task was made, so no build or review ran. The guard split the heredoc into plain words and `python3` names no write target, so nothing looked like a write. The guard now refuses an interpreter (python, node, perl, ruby, php) running inline code for the orchestrator: heredoc, `-c`/`-e`, or code piped or redirected in. The reason tells it to hand the change to a task. A script file (`python3 tool.py`) that writes is still not seen.
+
+## Trimmed Claude tool sets per role (21 Dec 2026, T131)
+
+Follows "Session start-up tokens by source" (T127), which found Claude Code's built-in tools cost 19.2k of a ~27k start-up.
+
+**Route.** claude-agent-acp reads `_meta.claudeCode.options.tools` (an array of tool names) from the new-session request and hands it to the Claude Agent SDK as `tools`. It defaults to the `claude_code` preset only when `tools` is absent. `allowedTools` and `disallowedTools` also pass through, but they gate permissions and don't remove a tool from the prompt. `tools` does. Orbit sends it from `claudeTools()` in `src/acp/session.ts`, in the Claude (`meta`) branch, whenever the session has an `access`. A session with no `access` keeps the full preset. Agents without `meta` (Codex, fakes) get the same request as before.
+
+**Tool set per role**
+
+| `access` | Roles | Tools |
+| --- | --- | --- |
+| `read-only` | orchestrator, spec agent, reviewers, research and design reports, `orbit run` reviewers | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch` |
+| `workspace-write` | workers | the above plus `Edit`, `Write`, `MultiEdit` |
+| either, with `agentMcpServers` on | | plus `ToolSearch` (the user's own MCP servers are deferred behind it; Orbit's are `alwaysLoad`) |
+
+- `Bash` stays for every role: the guard allows read-only commands and the prompts use `git` and `ls`. The guard hook's matcher (`Edit|Write|MultiEdit|NotebookEdit|Bash`) only needs the edit tools to exist for workers. `WebFetch` and `WebSearch` stay for research and design reports.
+- Dropped for every role: `Agent` (sub-agents), `NotebookEdit`, `TodoWrite`, plan-mode, worktree, cron, background-shell and the other tools no Orbit prompt mentions. Orbit's MCP tools still load.
+- Cost of the sets alone, measured with `claude -p --tools ...` (first call): read-only 12,009, with edit tools 12,601, with `ToolSearch` 12,373. The full preset is 26.9k.
+
+**Start-up tokens, before and after** (first model call, `input + cache read + cache write`, from `~/.claude/projects/<cwd>/<sessionId>.jsonl`, as T127). Same setup as T127 (sonnet in every role, scaffolded "full" repo, one task with a full spec), 1 live run after. "Before" is T127's range. T127's orchestrator included 1.8k for the user's `bear` MCP server, which this run didn't have, so the orchestrator saving is understated by about that.
+
+| Role | `access` | Before (T127) | After | Saved |
+| --- | --- | --- | --- | --- |
+| Orchestrator | read-only | 35,955-35,963 | 30,715 | ~5.2k (~7k allowing for `bear`) |
+| Spec | read-only | 27,879-27,905 | 10,554-10,797 | ~17.2k |
+| Worker | workspace-write | 28,623-28,662 | 12,211 | ~16.4k |
+| Reviewer | read-only | 28,197-28,244 | 11,084 | ~17.1k |
+
+- Live run, Claude in every role: the orchestrator created the task, the spec agent handed in (`submit_spec`), the worker wrote `hello.txt` and handed in (`submit_build`), the reviewer handed in (`submit_verdict`). It stopped at "Couldn't open a PR" (no GitHub), as expected. The task had no checks configured, so the worker's `run_checks` had nothing to run.
+- Not explained: the orchestrator's 30.7k is well above the sum of the base tools and Orbit's own parts. Not chased.
+- Not covered: a task where a role reaches for a dropped tool. If a prompt starts needing one, add it to `claudeTools()`.
