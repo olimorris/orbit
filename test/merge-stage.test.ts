@@ -13,6 +13,7 @@ import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.t
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { saveShots } from "../src/tasks/shots.ts";
+import { runMerges } from "../src/merge/record.ts";
 
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 setDefaultTimeout(30_000);
@@ -414,4 +415,36 @@ test("a task with no shots has no Screenshots section", async () => {
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
   await h.stage.run((await h.load()));
   expect(h.calls.bodies[0]).not.toContain("Screenshots");
+});
+
+test("a PR already merged on GitHub finishes the task through work.merged, with no merge call or record", async () => {
+  const h = await setup({ view: () => ({ state: "MERGED" }) });
+  await h.stage.run(h.task);
+  expect(await h.load()).toMatchObject({ status: "done", note: "The PR was merged outside Orbit." });
+  expect(h.calls.merged).toEqual([]);
+  expect(h.asked).toContain("merged T1 main abc123");
+  expect(h.asked.some((a) => a.startsWith("block"))).toBe(false);
+  expect(h.notices).toContain(`T1 done: its PR was merged outside Orbit: ${PR}`);
+  expect(runMerges(h.repo, 0)).toEqual([]);
+});
+
+test("a PR already merged finishes a task held for a fix when the fix task releases it", async () => {
+  let broken = true;
+  const h = await setup({ ci: () => (broken ? "fail" : "pass"), main: () => (broken ? "fail" : "pass"), view: () => (broken ? {} : { state: "MERGED" }) });
+  await h.stage.run(h.task);
+  expect((await h.load()).heldBy).toBe("T2");
+  broken = false;
+  const fix = { ...(await h.load("T2")), status: "done" as const };
+  await h.store.save(fix);
+  await h.stage.release(fix);
+  expect(await h.load()).toMatchObject({ status: "done", note: "The PR was merged outside Orbit." });
+  expect(h.asked).toContain("merged T1 main abc123");
+});
+
+test("a CLOSED PR still blocks the task", async () => {
+  const h = await setup({ view: () => ({ state: "CLOSED" }) });
+  await h.stage.run(h.task);
+  expect(h.asked).toContain("block T1");
+  expect((await h.load()).note).toContain("Couldn't merge the PR.");
+  expect(h.asked.some((a) => a.startsWith("merged"))).toBe(false);
 });

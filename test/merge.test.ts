@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -163,9 +164,14 @@ test("approving a held PR merges it without the gate, and records who", async ()
 test("a merge GitHub refuses, a closed PR and an unreadable PR come back as errors", async () => {
   const repo = await tmp();
   expect(await attemptMerge(input(repo, fakeForge({}, { mergeError: "head moved" }).forge))).toEqual({ error: "head moved" });
-  const closed = fakeForge({ state: "MERGED" });
+  const closed = fakeForge({ state: "CLOSED" });
   expect(await attemptMerge(input(repo, closed.forge))).toHaveProperty("error");
   expect(closed.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  // Merged outside Orbit: its own result, with the PR's sha and base. No merge call, no record.
+  const outside = fakeForge({ state: "MERGED" });
+  expect(await attemptMerge(input(repo, outside.forge))).toEqual({ merged: true, outside: true, sha: "abc123", base: "main" });
+  expect(outside.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  expect(existsSync(mergesFile(repo))).toBe(false);
   const unreadable = fakeForge();
   const none: Forge = { ...unreadable.forge, async view() { unreadable.calls.push("view"); return undefined; } };
   expect(await attemptMerge(input(repo, none))).toHaveProperty("error");

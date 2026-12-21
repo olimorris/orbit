@@ -419,7 +419,7 @@ export class MergeStage {
     }
     if ("error" in result && result.waitsFor) return this.holdForFix(task, result.waitsFor);
     if ("error" in result) return this.d.work.block(task, "Couldn't merge the PR. " + result.error);
-    if (result.merged) return this.merged(task, result, reviewed, byUser);
+    if (result.merged) return this.merged(task, result, reviewed, byUser, !!result.outside);
     return this.held(task, result, changed);
   }
 
@@ -461,9 +461,11 @@ export class MergeStage {
     }
   }
 
-  private async merged(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean) {
-    const news = `${await this.outcome(task)} and Orbit merged its PR: ${task.pr}${reviewed}`;
-    await this.d.moves.done(task, byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
+  private async merged(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean, outside = false) {
+    const news = outside
+      ? `${await this.outcome(task)} and its PR was merged outside Orbit: ${task.pr}`
+      : `${await this.outcome(task)} and Orbit merged its PR: ${task.pr}${reviewed}`;
+    await this.d.moves.done(task, outside ? "The PR was merged outside Orbit." : byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: outside ? `${task.id} done: its PR was merged outside Orbit: ${task.pr}` : `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
     // A reload waits for all of this, so it can't stop Orbit part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
       this.tidying++;
@@ -594,6 +596,12 @@ export class MergeStage {
         const view = await this.mergeableView(held.pr!);
         // GitHub didn't answer, so the next check asks again.
         if (!view && !merged) this.bases.set(on, "");
+        if (view?.state === "MERGED") {
+          const t = (await store.load(held.id)) ?? held;
+          if (t.stage !== "merge" || t.status !== "needs-you" || this.claimed.has(t.id)) continue;
+          await this.gate(t, "", false);
+          continue;
+        }
         if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING" || this.d.reload.draining) continue;
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
