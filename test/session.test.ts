@@ -228,6 +228,33 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
   } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
 });
 
+test("a Claude session gets only the built-in tools its access needs", async () => {
+  const toolsFor = async (opts: Parameters<typeof start>[0]) => {
+    const { session, text, until } = await start(opts);
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    return JSON.parse(text()).session._meta.claudeCode.options.tools as string[];
+  };
+  const ro = await toolsFor({ access: "read-only" });
+  const rw = await toolsFor({ access: "workspace-write" });
+  for (const t of ["Edit", "Write", "MultiEdit", "NotebookEdit", "Agent", "Task"]) expect(ro).not.toContain(t);
+  expect(ro).toEqual(expect.arrayContaining(["Read", "Grep", "Glob", "Bash"]));
+  expect(rw).toEqual(expect.arrayContaining(["Edit", "Write", "MultiEdit", "Bash"]));
+  for (const t of ["Agent", "Task", "NotebookEdit"]) expect(rw).not.toContain(t);
+  // Sessions keep the user's skills (ADR 0017).
+  expect(ro).toContain("Skill");
+  expect(rw).toContain("Skill");
+  expect(ro).not.toContain("ToolSearch");
+  expect(await toolsFor({ access: "read-only", agentMcp: true })).toContain("ToolSearch");
+});
+
+test("a session on an agent without _meta sends no tool list", async () => {
+  const { session, text, until } = await start({ agent: "codex", access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
+  await session.prompt("params");
+  await until(() => text().includes("env"));
+  expect(JSON.parse(text()).session._meta).toBeUndefined();
+});
+
 test("agentMcp keeps the agent's own MCP servers and connectors, with plugins still off and Orbit's servers passed", async () => {
   const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
   await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true } }));

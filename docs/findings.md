@@ -940,3 +940,37 @@ Found for T116. `run_checks` holds until the checks end, so the ceiling must sta
 ## The orchestrator edited files through `python3` (T122, fixed in T124)
 
 In T122's runs the orchestrator often edited the target file itself with a `python3` heredoc in Terminal. No task was made, so no build or review ran. The guard split the heredoc into plain words and `python3` names no write target, so nothing looked like a write. The guard now refuses an interpreter (python, node, perl, ruby, php) running inline code for the orchestrator: heredoc, `-c`/`-e`, or code piped or redirected in. The reason tells it to hand the change to a task. A script file (`python3 tool.py`) that writes is still not seen.
+
+## Trimmed Claude tool sets per role (21 Dec 2026, T131)
+
+Follows "Session start-up tokens by source" (T127), which found Claude Code's built-in tools cost 19.2k of a ~27k start-up.
+
+**Route.** claude-agent-acp reads `_meta.claudeCode.options.tools` (an array of tool names) from the new-session request and hands it to the Claude Agent SDK as `tools`. It defaults to the `claude_code` preset only when `tools` is absent. `allowedTools` and `disallowedTools` also pass through, but they gate permissions and don't remove a tool from the prompt. `tools` does. Orbit sends it from `claudeTools()` in `src/acp/session.ts`, in the Claude (`meta`) branch, whenever the session has an `access`. A session with no `access` keeps the full preset. Agents without `meta` (Codex, fakes) get the same request as before.
+
+**Tool set per role**
+
+| `access` | Roles | Tools |
+| --- | --- | --- |
+| `read-only` | orchestrator, spec agent, reviewers, research and design reports, `orbit run` reviewers | `Read`, `Grep`, `Glob`, `Bash`, `Skill`, `WebFetch`, `WebSearch` |
+| `workspace-write` | workers | the above plus `Edit`, `Write`, `MultiEdit` |
+| either, with `agentMcpServers` on | | plus `ToolSearch` (the user's own MCP servers are deferred behind it; Orbit's are `alwaysLoad`) |
+
+- `Bash` stays for every role: the guard allows read-only commands and the prompts use `git` and `ls`. The guard hook's matcher (`Edit|Write|MultiEdit|NotebookEdit|Bash`) only needs the edit tools to exist for workers. `WebFetch` and `WebSearch` stay for research and design reports.
+- `Skill` stays for every role: sessions keep the user's and the repo's skills (ADR 0017), and turning skills off is out of scope. It is the biggest part of the trimmed set: the tool lists every skill, which cost 11.4k tokens on this machine (12,023 without `Skill`, 23,393 with it). That is more than T127's 3.4k skills figure because the user has more skills now. A user with few skills pays far less.
+- Dropped for every role: `Agent` (sub-agents), `NotebookEdit`, `TodoWrite`, plan-mode, worktree, cron, background-shell and the other tools no Orbit prompt mentions. Orbit's MCP tools still load.
+- Cost of the sets alone, measured with `claude -p --tools ...` (first call): read-only without `Skill` 12,023, with `Skill` 23,393, with `Skill` and edit tools 23,967. The full preset, in T127's run, was 26.9k.
+
+**Start-up tokens, before and after** (first model call, `input + cache read + cache write`, from `~/.claude/projects/<cwd>/<sessionId>.jsonl`, as T127). Same setup as T127 (sonnet in every role, scaffolded "full" repo, one task with a full spec). "Before" is T127's range. "After, with `Skill`" is the shipped set, 1 live run. "After, no `Skill`" is a first live run before `Skill` was added back (reviewer feedback: ADR 0017), kept to show where the cost is.
+
+| Role | `access` | Before (T127) | After, with `Skill` | After, no `Skill` |
+| --- | --- | --- | --- | --- |
+| Spec | read-only | 27,879-27,905 | 20,582 | 10,554-10,797 |
+| Worker | workspace-write | 28,623-28,662 | 21,946 | 12,211 |
+| Reviewer | read-only | 28,197-28,244 | 20,952 | 11,084 |
+| Orchestrator | read-only | 35,955-35,963 | 40,225 | 30,715 |
+
+- So the shipped saving is about **7k per stage session** (25%), not 17k. The other ~10k is the skills list, which Orbit keeps by design. The skills list is bigger on this machine than in T127, so part of the gap is the user's setup growing, not only Orbit's change. **The orchestrator costs more than before:** a fresh orchestrator session (new `orbit serve` in a new scaffolded repo, first call from its transcript) started at 40,225, against T127's ~35.96k. T127's figure included 1.8k for the user's `bear` MCP server, which this run didn't have, so the like-for-like gap is about +6k. Keeping `Skill` adds about 9.5k to the orchestrator (30,715 without, 40,225 with), and that outweighs what the trimmed built-in tools save it, because the skills list has grown since T127 (11.4k now against 3.4k then). Dropping the user's skills would take the numbers in the last column, but that's a separate decision.
+
+- Live runs, Claude in every role. First run (no `Skill`): the orchestrator created the task, the spec agent handed in (`submit_spec`), the worker wrote `hello.txt` and handed in (`submit_build`), and the reviewer handed in (`submit_verdict`). Second run (with `Skill`, the shipped set): the spec agent, worker and reviewer did the same for `hello2.txt`. The orchestrator created that task too. A third fresh run measured only the orchestrator's start-up and its task creation. Each stopped at "Couldn't open a PR" (no GitHub), as expected. The task had no checks configured, so the worker's `run_checks` had nothing to run.
+- Not explained: the orchestrator's 30.7k is well above the sum of the base tools and Orbit's own parts. Not chased.
+- Not covered: a task where a role reaches for a dropped tool. If a prompt starts needing one, add it to `claudeTools()`.
