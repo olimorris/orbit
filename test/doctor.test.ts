@@ -3,10 +3,12 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 
-async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-doctor-"));
+async function tempRepo(sub = "") {
+  const dir = join(await mkdtemp(join(tmpdir(), "orbit-doctor-")), sub);
+  await $`mkdir -p ${dir}`.quiet();
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -424,4 +426,93 @@ lifecycles:
 
 test("doctor gives no no-effect warning when withoutReview applies", async () => {
   expect(await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n")).toHaveLength(0);
+});
+
+test("doctor gives each blocked lifecycle its own withoutReview warning", async () => {
+  const ws = await noEffect(`defaultLifecycle: a
+lifecycles:
+  a:
+    when: With review.
+    stages:
+      - kind: spec
+      - kind: build
+      - kind: review
+      - { kind: merge, maxRisk: medium, withoutReview: true }
+  b:
+    when: No risk.
+    stages:
+      - kind: spec
+      - kind: build
+      - { kind: merge, maxRisk: none, withoutReview: true }
+`);
+  expect(ws).toHaveLength(2);
+  const a = ws.find((w) => w.detail.includes(" in a "))!, b = ws.find((w) => w.detail.includes(" in b "))!;
+  expect(a.ok).toBe("warn");
+  expect(a.detail).toContain("review stage");
+  expect(a.detail).not.toContain("maxRisk");
+  expect(a.fix).toContain("lifecycle:");
+  expect(a.fix).not.toContain("maxRisk");
+  expect(b.detail).toContain("maxRisk is none");
+  expect(b.detail).not.toContain("review stage");
+  expect(b.fix).toContain("maxRisk: medium");
+  expect(b.fix).not.toContain("lifecycle:");
+});
+
+test("doctor shows one unnamed warning for a single lifecycle blocked twice", async () => {
+  const ws = await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: review\n  - kind: merge\n    maxRisk: none\n    withoutReview: true\n");
+  expect(ws).toHaveLength(1);
+  expect(ws[0]!.detail).toContain("review stage");
+  expect(ws[0]!.detail).toContain("maxRisk is none");
+  expect(ws[0]!.detail).not.toContain(" in ");
+});
+
+async function squashLine(origin: string, answer: boolean | undefined | "none") {
+  const dir = await tempRepo();
+  await $`git remote add origin ${origin}`.cwd(dir).quiet();
+  let asked = false;
+  const forge = { required: async () => ["ci"], ...(answer === "none" ? {} : { squashAllowed: async () => { asked = true; return answer; } }) };
+  try {
+    const checks = await doctor(dir, forge, probe, undefined, join(dir, "home"));
+    return { line: checks.find((c) => c.label === "Squash merges"), asked };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("doctor warns when the GitHub repo doesn't allow squash merges", async () => {
+  const { line } = await squashLine("https://github.com/o/r.git", false);
+  expect(line?.ok).toBe("warn");
+  expect(line?.group).toBe("Config");
+  expect(line?.fix).toContain("conventional commit");
+  expect(line?.fix).toContain("Allow squash merging");
+});
+
+test("doctor shows no squash line when they're on, unreadable or the forge can't tell", async () => {
+  expect((await squashLine("https://github.com/o/r.git", true)).line).toBeUndefined();
+  expect((await squashLine("https://github.com/o/r.git", undefined)).line).toBeUndefined();
+  expect((await squashLine("https://github.com/o/r.git", "none")).line).toBeUndefined();
+});
+
+test("doctor doesn't ask the forge about squash merges for a non-GitHub origin", async () => {
+  const r = await squashLine("https://example.com/o/r.git", false);
+  expect(r.asked).toBe(false);
+  expect(r.line).toBeUndefined();
+});
+
+test("doctor warns when the socket path is too long, and not when it's short", async () => {
+  const short = await tempRepo();
+  const long = await tempRepo("x".repeat(MAX_SOCKET));
+  try {
+    const find = async (d: string) => (await doctor(d, undefined, probe, undefined, join(d, "home"))).find((c) => c.label === "Serve socket");
+    expect(await find(short)).toBeUndefined();
+    const w = await find(long);
+    expect(w?.ok).toBe("warn");
+    expect(w?.group).toBe("Config");
+    expect(w?.detail).toContain(String(serveFiles(long).socket.length));
+    expect(w?.detail).toContain(String(MAX_SOCKET));
+    expect(w?.fix).toContain("shorter path");
+  } finally {
+    await rm(short, { recursive: true, force: true });
+    await rm(join(long, ".."), { recursive: true, force: true });
+  }
 });
