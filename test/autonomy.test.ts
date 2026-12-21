@@ -24,7 +24,7 @@ async function load(files: { workflow?: string; team?: object; mine?: object } =
 const steps = "stages:\n  build:\n    research: {}\n    design: {}\n";
 const written = "lifecycle:\n  - kind: spec\n  - kind: report\n    name: research\n  - kind: report\n    name: design\n  - kind: build\n  - kind: review\n  - kind: merge\n";
 const all = (spec: string, rest: string) => [["spec", spec], ["report", rest], ["report", rest], ["build", rest], ["review", "auto"]];
-const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, cooldown: 0, checkRetries: 1, withoutChecks: false } as const;
+const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, cooldown: 0, checkRetries: 1, withoutChecks: false, withoutReview: false } as const;
 
 test("the level comes from the two config files, the personal one winning, and a bad value counts as balanced", () => {
   expect(autonomyOf({}, {})).toBe("balanced");

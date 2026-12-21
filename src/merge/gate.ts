@@ -21,11 +21,13 @@ export type MergeConfig = {
   checkRetries: number;
   /** A repo with no required checks and no CI merges on the reviewers' word alone. */
   withoutChecks: boolean;
+  /** A task whose lifecycle has no review stage can merge by itself. Its missing risk counts as medium. Ignored where there is a review stage. */
+  withoutReview: boolean;
   /** Set when the block couldn't be read. Merging is off until it's fixed. */
   problem?: string;
 };
 
-export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], cooldown: 0, withoutChecks: false, checkRetries: 1 };
+export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], cooldown: 0, withoutChecks: false, withoutReview: false, checkRetries: 1 };
 
 /**
  * Reads the `merge:` block. A key left unset is filled from base, the autonomy level's policy. A bad value turns merging
@@ -53,6 +55,7 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     if (v === undefined) return undefined;
     return Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : new Error(`merge.${key} must be a list of text`);
   };
+  if (m.withoutReview !== undefined && typeof m.withoutReview !== "boolean") return bad("merge.withoutReview must be true or false");
   const protect = list("protect"), required = list("required");
   for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
   return {
@@ -64,6 +67,7 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     cooldown,
     ...(required ? { required: required as string[] } : {}),
     withoutChecks: m.withoutChecks === undefined ? base.withoutChecks : m.withoutChecks === true,
+    withoutReview: m.withoutReview === undefined ? base.withoutReview : m.withoutReview === true,
     checkRetries: (checkRetries as number | undefined) ?? base.checkRetries,
   };
 }
@@ -106,6 +110,8 @@ export type GateInput = {
   overruled?: string;
   /** Whether any reviewer gave a verdict on the task. Without one the PR is held, whatever the policy. */
   reviewed: boolean;
+  /** Whether the task's lifecycle has a review stage. With none, merge.withoutReview drops the no-review hold. */
+  hasReviewStage?: boolean;
   /** When orbit halt turned merging off. */
   halted?: string;
   /** Undefined when GitHub's answer couldn't be read. */
@@ -137,13 +143,16 @@ export function mergeGate(i: GateInput): Gate {
   return reasons.length ? { verdict: "hold", reasons } : { verdict: "allow" };
 }
 
-function configReasons({ merge, risk, overruled, reviewed, halted }: GateInput): Reason[] {
+/** Whether the PR is held for want of a reviewer's verdict. merge.withoutReview excuses a lifecycle with no review stage. */
+export const needsReview = (merge: MergeConfig, reviewed: boolean, hasReviewStage = true) => !reviewed && !(merge.withoutReview && !hasReviewStage);
+
+function configReasons({ merge, risk, overruled, reviewed, hasReviewStage, halted }: GateInput): Reason[] {
   return [
     ...(halted ? [{ why: "halted" as const, since: halted }] : []),
     ...(merge.problem ? [{ why: "bad-config" as const, problem: merge.problem }] : []),
     ...(merge.maxRisk === "none" ? [{ why: "user-merges" as const }] : []),
     ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
-    ...(reviewed ? [] : [{ why: "no-review" as const }]),
+    ...(needsReview(merge, reviewed, hasReviewStage) ? [{ why: "no-review" as const }] : []),
     ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk) ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }] : []),
   ];
 }

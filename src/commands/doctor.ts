@@ -191,6 +191,15 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
   if (!invalid && !problems.lifecycle.length) {
     const off = await loadWorkflow(repo, home).then((w) => w.merge.problem).catch(() => undefined);
     if (off) add("warn", "merge", off, "Merging is off until this is fixed.");
+    // withoutReview drops a guarantee, so say so wherever it's on.
+    const w = await loadWorkflow(repo, home).catch(() => undefined);
+    if (w) {
+      const on = w.lifecycles
+        ? Object.entries(w.lifecycles).filter(([, l]) => l.stages.some((s) => s.kind === "merge" && s.policy.withoutReview)).map(([n]) => n)
+        : w.merge.withoutReview ? ["lifecycle"] : [];
+      if (on.length) add("warn", "Merge without review", `merge.withoutReview is on (${on.join(", ")})`,
+        "PRs from lifecycles with no review stage can merge with no reviewer, when the other merge rules allow it. Set merge.withoutReview: false to hold them for you.");
+    }
   }
   return checks;
 }

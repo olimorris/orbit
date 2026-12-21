@@ -238,6 +238,8 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   expect(await text({ workflow: w("delegate") })).toContain("The orchestrator may approve specs for you.");
   expect(await text({ workflow: w("auto") })).toContain("Specs go ahead without approval.");
   expect(await text()).toContain("You merge every PR.");
+  const free = await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n" });
+  expect(free).toContain("can merge with no reviewer");
   expect(await text({ workflow: "merge: 5\n" })).toContain("Merging is off, so you merge every PR.");
 });
 

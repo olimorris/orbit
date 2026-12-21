@@ -16,7 +16,7 @@ Principles:
   - Stage agents hand in only through a tool.
   - Workers edit only their owned paths. Every other stage is read-only.
   - Only Orbit's code commits, pushes and merges, through the merge gate.
-  - Nothing merges by itself without a reviewer's verdict.
+  - Nothing merges by itself without a reviewer's verdict, unless the project sets `merge.withoutReview` for a lifecycle with no `review` stage (ADR 0032).
   - Rounds, budgets and halt stop any stage.
   - Every role runs on any supported agent.
   - All state is in plain files.

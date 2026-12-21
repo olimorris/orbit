@@ -107,7 +107,7 @@ test("parseMerge reads every setting and defaults to the user merging", () => {
   expect(parseMerge(undefined)).toEqual(defaultMerge);
   expect(defaultMerge.maxRisk).toBe("none");
   expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
-    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3,
+    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, withoutReview: false, checkRetries: 3,
   });
 });
 
@@ -238,4 +238,29 @@ test("maxLines and maxFiles are inclusive: at the limit passes, one over holds",
   expect(mergeGate(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 4 }] }, m))).toEqual({ verdict: "allow" });
   expect(why(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 5 }] }, m))).toEqual(["max-lines"]);
   expect(why(ok({ changes: [{ file: "a", lines: 1 }, { file: "b", lines: 1 }, { file: "c", lines: 1 }] }, m))).toEqual(["max-files"]);
+});
+
+test("withoutReview drops only the no-review hold, and only with no review stage", () => {
+  const free = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}) =>
+    ok({ reviewed: false, risk: undefined, hasReviewStage: false, ...over }, { withoutReview: true, ...merge });
+  expect(mergeGate(free())).toEqual({ verdict: "allow" });
+  // Missing risk counts as medium, so low and none still hold.
+  expect(why(free({}, { maxRisk: "low" }))).toEqual(["max-risk"]);
+  expect(why(free({}, { maxRisk: "none" }))).toEqual(["user-merges"]);
+  expect(why(free({ checks: [{ name: "ci", state: "fail" }] }))).toEqual(["failed-checks"]);
+  expect(why(free({ changes: [{ file: "a/x", lines: 1 }] }, { protect: ["a/**"] }))).toEqual(["protect"]);
+  expect(why(free({ changes: [{ file: "a", lines: 99 }] }, { maxLines: 10 }))).toEqual(["max-lines"]);
+  // Off or unset: held as before.
+  expect(why(free({}, { withoutReview: false }))).toEqual(["no-review"]);
+  expect(why(ok({ reviewed: false, hasReviewStage: false }))).toEqual(["no-review"]);
+  // A lifecycle with a review stage ignores it.
+  expect(why(free({ hasReviewStage: true }))).toEqual(["no-review"]);
+});
+
+test("merge.withoutReview must be a boolean", () => {
+  expect(parseMerge({ withoutReview: true }).withoutReview).toBe(true);
+  expect(parseMerge({ maxRisk: "high" }).withoutReview).toBe(false);
+  const m = parseMerge({ maxRisk: "high", withoutReview: "yes" });
+  expect(m.maxRisk).toBe("none");
+  expect(m.problem).toContain("withoutReview");
 });

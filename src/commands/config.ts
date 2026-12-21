@@ -48,6 +48,7 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
     const req = merge.required;
     const checks = !req ? "GitHub's required checks passing" : !req.length ? "no checks required" : req.length <= 3 ? `${req.join(", ")} passing` : `${req.length} required checks passing`;
     out.push(`A PR merges by itself when ${limits.join(" and ")}, with ${checks}. Any other PR waits for you.`);
+    if (merge.withoutReview && !review) out.push("With no review stage, a PR counts as medium risk and can merge with no reviewer.");
     if (merge.protect.length) out.push(`PRs that touch ${merge.protect.length} protected ${merge.protect.length === 1 ? "path" : "paths"} wait for you.`);
   }
   out.push(proof
@@ -152,7 +153,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     else {
       const entry = written ? written.find((s: any) => s.kind === "merge") : y.stages?.merge ?? y.merge;
       const own = obj(entry);
-      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "withoutChecks", "checkRetries"] as const) {
+      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "withoutChecks", "withoutReview", "checkRetries"] as const) {
         const value = key === "required" ? (w.merge.required ?? "GitHub's required checks") : w.merge[key];
         const set = ["maxRisk", "protect", "maxLines", "maxFiles"].includes(key);
         // maxRisk written empty is none, the level's value never.

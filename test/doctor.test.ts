@@ -286,3 +286,24 @@ test("doctor's Compact line passes with a compact command, warns without one, an
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor warns when a lifecycle merges without a review stage", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), `defaultLifecycle: quick
+lifecycles:
+  quick:
+    when: A tiny change.
+    stages:
+      - kind: spec
+      - kind: build
+      - { kind: merge, maxRisk: medium, withoutReview: true }
+`);
+  try {
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const w = checks.find((c) => c.label === "Merge without review");
+    expect(w?.ok).toBe("warn");
+    expect(w?.fix).toContain("no review stage can merge with no reviewer");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

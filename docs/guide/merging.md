@@ -57,6 +57,9 @@ These sit under `stages.merge`.
 | `stages.merge.cooldown` | Orbit's last merge was fewer than this many minutes ago | `0` |
 | `stages.merge.required` | One of these checks hasn't passed | GitHub's required checks for the base branch |
 | `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |
+| `stages.merge.withoutReview` | `true` or `false`. `true` lets a PR from a lifecycle with no `review` stage merge by itself. A lifecycle with a review stage ignores it | `false` |
 | `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
+
+With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on.
 
 A bad value turns merging off until you fix it, and the held PR's message says why.

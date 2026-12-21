@@ -38,6 +38,7 @@ The `merge.perRun` row was removed by [ADR 0029](0029-remove-the-merge-cap-per-r
 | `merge.cooldown` | `0` | `0` | `0` |
 | `merge.required` | GitHub's required checks | GitHub's required checks | GitHub's required checks |
 | `merge.withoutChecks` | `false` | `false` | `false` |
+| `merge.withoutReview` | `false` | `false` | `false` |
 | `merge.checkRetries` | `1` | `1` | `1` |
 | `orchestrator.foundIssues` | `ask` | `roadmap` | `task` |
 | `orchestrator.reviewNits` | `roadmap` | `roadmap` | `roadmap` |
@@ -151,7 +152,7 @@ Every item in 0022's "What no lifecycle can turn off" holds at every level:
 | Stage agents hand in only through a tool | The worker still ends with `submit_build` or `report_blocked`. Its replies to you are never a result. The orchestrator decides through tools too |
 | A worker edits only its owned paths. Every other stage is read-only | Your message widens nothing. The guard checks the worker's turn as always. Auto-widen is the switch it is today |
 | Only Orbit's code commits, pushes and merges, through the merge gate | No new tool does any of them. A level only fills the merge policy's keys |
-| Nothing merges by itself without a reviewer's verdict | The gate's rules don't change. With no `review` stage, every PR is held |
+| ~~Nothing merges by itself without a reviewer's verdict~~ Superseded by [ADR 0032](0032-let-a-project-merge-without-review.md) | The gate's rules don't change. With no `review` stage, every PR is held, unless the project sets `merge.withoutReview` |
 | Rounds, budgets and halt stop any stage | They apply to turns your message starts and to tasks the orchestrator approved |
 | Every role runs on any supported agent | A message is a plain prompt, and the new tools are MCP tools |
 | All state is in plain files | The level, your messages and each delegated decision are files |
