@@ -1363,7 +1363,7 @@ test("v switches threads between quiet and full, and ctrl+t still folds tool cal
     t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
     expect(model.state.quiet).toBe(false);
-    expect(t.captureCharFrame()).toMatch(/ · ✓ · 4 failed · ctrl\+t/);
+    expect(t.captureCharFrame()).toMatch(/ · ✓ · ctrl\+t/);
     expect(t.captureCharFrame()).toMatch(/track width was read/);
     t.mockInput.pressKey("f");
     await Bun.sleep(10); await t.renderOnce();
@@ -2040,7 +2040,7 @@ async function chat() {
   await t.renderOnce();
   return { model, sent, decided: [] as string[], replies: [] as string[], ...t };
 }
-const folds = (f: string) => [...f.matchAll(/^ *│? ?(.+?)(?: · \d+ failed)? · ctrl\+t/gm)].map((x) => x[1]);
+const folds = (f: string) => [...f.matchAll(/^ *│? ?(.+?) · ctrl\+t/gm)].map((x) => x[1]);
 
 test("the chat folds each turn's tool calls into one line, counting live, and keeps the rest of the block", async () => {
   const t = await chat();
@@ -2804,7 +2804,7 @@ test("a tool line is time, status, tool, with no right-aligned result", () => {
   expect(Bun.stringWidth(long.time + "✗ " + long.text)).toBe(40);
 });
 
-test("the fold line is the latest call, its status, failures in red, then the hint, and keeps its hint when cut", () => {
+test("the fold line is the latest call, its status, then the hint, and keeps its hint when cut", () => {
   const text = (t: ReturnType<typeof foldSpans>) => t.map((s) => s.text).join("");
   const done = [{ title: "Read a.ts", status: "completed" }, { title: "Run bun test test/prune.test.ts", status: "completed" }];
   expect(text(foldSpans(done, 80))).toBe("bun test test/prune.test.ts · ✓ · ctrl+t");
@@ -2812,10 +2812,10 @@ test("the fold line is the latest call, its status, failures in red, then the hi
   expect(text(foldSpans([...done, { title: "Run bun test", status: "in_progress" }], 80))).toBe("bun test · running · ctrl+t");
   const failed = [{ title: "Run a", status: "failed" }, { title: "Run b", status: "failed" }, { title: "Run c", status: "completed" }];
   const spans = foldSpans(failed, 80);
-  expect(text(spans)).toBe("c · ✓ · 2 failed · ctrl+t");
-  expect(spans.filter((s) => s.tone === "fail").map((s) => s.text)).toEqual([" · 2 failed"]);
+  expect(text(spans)).toBe("c · ✓ · ctrl+t");
+  expect(text(spans)).not.toContain("failed");
   const cut = foldSpans([...failed, { title: "Run " + "x".repeat(60), status: "completed" }], 30);
-  expect(text(cut).endsWith(" · ✓ · 2 failed · ctrl+t")).toBe(true);
+  expect(text(cut).endsWith(" · ✓ · ctrl+t")).toBe(true);
   expect(Bun.stringWidth(text(cut))).toBeLessThanOrEqual(30);
   expect(text(foldSpans([{ title: `Run cd ${WT} && ls`, status: "completed" }], 60, { task: "T7" }))).toBe("ls · ✓ · ctrl+t");
 });
