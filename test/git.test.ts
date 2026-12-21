@@ -536,3 +536,47 @@ test("commitFiles counts a staged file under a listed folder as the task's, not 
   expect((await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim()).toBe("M\tbench/a.ts");
   expect((await $`git diff --cached --name-only`.cwd(dir).quiet().text()).trim()).toBe("");
 });
+
+test("restoreStash puts back clean files, holds a clashing one, and the notice's command brings it back", async () => {
+  const dir = await repo();
+  await $`echo a > a && echo b > b && git add a b && git commit -qm ab`.cwd(dir).quiet();
+  await $`echo mine >> a && echo mine >> b`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: clash");
+  await $`echo theirs >> b && git commit -qam theirs`.cwd(dir).quiet();
+  const r = await restoreStash(dir, sha!);
+  expect(r).toEqual({ kept: "stash@{0}", files: ["b"] });
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+  expect(await Bun.file(join(dir, "b")).text()).toBe("b\ntheirs\n");
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe(" M a\n");
+  await $`git diff stash@{0}^1 stash@{0} -- b | git apply --3way`.cwd(dir).quiet().nothrow();
+  expect(await Bun.file(join(dir, "b")).text()).toContain("mine");
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+});
+
+test("restoreStash keeps conflict markers in the roadmap only, and drops the stash when it was the only clash", async () => {
+  const dir = await repo();
+  await $`echo a > a && echo r > R.md && git add . && git commit -qm ar`.cwd(dir).quiet();
+  await $`echo mine >> a && echo mine >> R.md && git add a`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: road");
+  await $`echo theirs >> R.md && git commit -qam theirs`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!, "./R.md")).toEqual({ marked: ["R.md"] });
+  const road = await Bun.file(join(dir, "R.md")).text();
+  expect(road).toContain("<<<<<<<");
+  expect(road).toContain("mine");
+  expect(road).toContain("theirs");
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+  // a stays staged.
+  expect(await $`git status --porcelain`.cwd(dir).text()).toContain("M  a\n");
+  expect(await $`git stash list`.cwd(dir).text()).toBe("");
+});
+
+test("restoreStash marks the roadmap and holds another clashing file", async () => {
+  const dir = await repo();
+  await $`echo a > a && echo r > R.md && git add . && git commit -qm ar`.cwd(dir).quiet();
+  await $`echo mine >> a && echo mine >> R.md`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: both");
+  await $`echo theirs >> a && echo theirs >> R.md && git commit -qam theirs`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!, "R.md")).toEqual({ kept: "stash@{0}", files: ["a"], marked: ["R.md"] });
+  expect(await Bun.file(join(dir, "R.md")).text()).toContain("<<<<<<<");
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\ntheirs\n");
+});

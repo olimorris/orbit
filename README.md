@@ -126,6 +126,8 @@ Ask the orchestrator in the chat to change your config, such as "remove the merg
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage. `orbit doctor` warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`.
 
+After Orbit merges a PR it fast-forwards your local main and puts your uncommitted changes back. A file that clashes is left as main has it and stays in a stash. The chat names it, the stash and one `git diff ... | git apply --3way` command that brings it back, and the other files come back as usual. If the roadmap clashes, it keeps conflict markers with both versions and the chat asks you to resolve them.
+
 ## Skills per role
 
 Stage agents (spec, research and design, workers, reviewers) start with none of your skills. The orchestrator keeps all of them. To turn some on, add a top-level `skills` list to `.orbit/config.json` or `~/.config/orbit/config.json`:
