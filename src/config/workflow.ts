@@ -94,7 +94,59 @@ export type Settings = {
   checks: { minutes: number; concurrency: number };
   /** Whether Orbit keeps the machine awake while a task is working. */
   keepAwake: boolean;
+  /** The skills each role gets, from the top-level skills: list (ADR 0032). Unset: stage agents get none and the orchestrator keeps all. */
+  skills?: SkillRule[];
 };
+
+/** The roles a skills entry can name, the same as an MCP server's. report is research and design, worker is build and its fixes. */
+export const SKILL_ROLES = ["orchestrator", "spec", "report", "worker", "reviewer"] as const;
+export type SkillRole = (typeof SKILL_ROLES)[number];
+const isSkillRole = (r: unknown): r is SkillRole => (SKILL_ROLES as readonly unknown[]).includes(r);
+/** One skills entry. No roles: every stage role (not the orchestrator). */
+export type SkillRule = { name: string; roles?: SkillRole[] };
+
+/** The skills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
+function readSkills(layer: any): { rules: SkillRule[]; problems: string[] } {
+  const list = layer?.skills;
+  if (list === undefined || list === null) return { rules: [], problems: [] };
+  if (!Array.isArray(list)) return { rules: [], problems: ["skills isn't a list, so it's skipped."] };
+  const rules: SkillRule[] = [];
+  const problems: string[] = [];
+  list.forEach((e, i) => {
+    if (!filled(e?.name)) return void problems.push(`skills[${i}] is skipped: it has no name.`);
+    if (e.roles === undefined || e.roles === null) return void rules.push({ name: e.name });
+    if (!Array.isArray(e.roles)) return void problems.push(`skills[${i}] (${e.name}) is skipped: roles isn't a list.`);
+    const unknown = e.roles.filter((r: unknown) => !isSkillRole(r));
+    if (unknown.length) problems.push(`skills[${i}] (${e.name}) names ${unknown.map((r: unknown) => JSON.stringify(r)).join(", ")}, which ${unknown.length === 1 ? "isn't a role" : "aren't roles"}, so ${unknown.length === 1 ? "it's" : "they're"} ignored. Roles are ${SKILL_ROLES.join(", ")}.`);
+    rules.push({ name: e.name, roles: e.roles.filter(isSkillRole) });
+  });
+  return { rules, problems };
+}
+
+/** The skills lists of the config files merged by name. A later layer wins. */
+function mergeSkills(...layers: any[]): SkillRule[] {
+  const byName = new Map<string, SkillRule>();
+  for (const l of layers) for (const r of readSkills(l).rules) byName.set(r.name, r);
+  return [...byName.values()];
+}
+
+/**
+ * The skills a role's session gets. A stage role gets the entries that name it or name no role, and the skills its stage's
+ * instructions.skills lists. The orchestrator gets "all" unless an entry names it, and then only those.
+ */
+export function skillsFor(rules: SkillRule[] | undefined, role: SkillRole, extra: string[] = []): string[] | "all" {
+  const list = rules ?? [];
+  if (role === "orchestrator") {
+    const named = list.filter((r) => r.roles?.includes("orchestrator"));
+    return named.length ? named.map((r) => r.name) : "all";
+  }
+  return [...new Set([...list.filter((r) => !r.roles || r.roles.includes(role)).map((r) => r.name), ...extra])];
+}
+
+/** The merged skills entries of both config files, read now. The engine uses it each time it starts a session, so a change applies to the next one. */
+export function loadSkillRules(repo: string, home = homedir()): SkillRule[] {
+  try { return mergeSkills(teamSettings(repo), mySettings(home)); } catch { return []; }
+}
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
@@ -118,11 +170,22 @@ async function readIf(path: string): Promise<string | undefined> {
   return (await f.exists()) ? f.text() : undefined;
 }
 
+const SKILLS_LINE = "Use these skills: ";
+/** The skills a stage's instructions name (its instructions.skills), read back from the text instructionsText wrote. */
+export function instructionSkills(text?: string): string[] {
+  const found: string[] = [];
+  for (const line of (text ?? "").split("\n")) {
+    if (!line.startsWith(SKILLS_LINE) || !line.endsWith(".")) continue;
+    for (const n of line.slice(SKILLS_LINE.length, -1).split(",")) if (n.trim()) found.push(n.trim());
+  }
+  return found;
+}
+
 function instructionsText(raw: any): string | undefined {
   if (!raw) return undefined;
   if (typeof raw === "string") return raw;
   const lines: string[] = [];
-  if (raw.skills?.length) lines.push("Use these skills: " + raw.skills.join(", ") + ".");
+  if (raw.skills?.length) lines.push(SKILLS_LINE + raw.skills.join(", ") + ".");
   for (const [kind, rules] of Object.entries(raw.rules ?? {})) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
   if (raw.prompt) lines.push(raw.prompt);
   return lines.join("\n") || undefined;
@@ -450,6 +513,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const servers = mergeServers(team, mine);
   const topServers = mergeRoleServers([team, mine], false);
   const allServers = mergeRoleServers([team, mine], true);
+  const skills = mergeSkills(team, mine);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
@@ -470,6 +534,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
       concurrency: [mine.checks?.concurrency, team.checks?.concurrency].find((n) => Number.isInteger(n) && n > 0) ?? defaultSettings.checks.concurrency,
     },
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
+    ...(skills.length ? { skills } : {}),
   };
 }
 
@@ -654,7 +719,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-  }
+    for (const why of readSkills(c).problems) skip(shown, why);
+      }
   return found;
 }
 

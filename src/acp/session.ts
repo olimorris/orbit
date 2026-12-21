@@ -33,6 +33,12 @@ export type { AgentKind };
 export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
 /**
+ * Whether the agent can limit a session to a list of skills. An adapter that reads its options from _meta can: Claude's takes the SDK's `skills` option. codex-acp
+ * can't: it turns off only skills it doesn't support, and keeps every other one (docs/findings.md, T137).
+ */
+export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).meta;
+
+/**
  * The longest one MCP tool call may hold on this agent, in ms, with room to spare (docs/findings.md, "MCP tool-call
  * timeouts"). Claude Code waits about 27.8 hours by default, so its limit is 24 hours. Codex stops a call at 60 seconds,
  * so its limit is 50. Any other agent gets Codex's short limit.
@@ -50,10 +56,10 @@ export function findCommand(command: string, cwd: string, path = process.env.PAT
   return Bun.which(command, { PATH: path ?? "" }) ?? undefined;
 }
 
-/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). `Skill` stays: sessions keep the user's skills (ADR 0017). Tool search stays only when the agent keeps its own MCP servers or the session has a user MCP server (any but orbit), whose tools are deferred. */
-export function claudeTools(access: "read-only" | "workspace-write", agentMcp: boolean, userMcp = false): string[] {
+/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). `Skill` is there only when the session has skills to use (ADR 0032). Tool search stays only when the agent keeps its own MCP servers or the session has a user MCP server (any but orbit), whose tools are deferred. */
+export function claudeTools(access: "read-only" | "workspace-write", agentMcp: boolean, userMcp = false, skills = true): string[] {
   const edit = access === "workspace-write" ? ["Edit", "Write", "MultiEdit"] : [];
-  return ["Read", "Grep", "Glob", "Bash", "Skill", ...edit, "WebFetch", "WebSearch", ...(agentMcp || userMcp ? ["ToolSearch"] : [])];
+  return ["Read", "Grep", "Glob", "Bash", ...(skills ? ["Skill"] : []), ...edit, "WebFetch", "WebSearch", ...(agentMcp || userMcp ? ["ToolSearch"] : [])];
 }
 
 const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
@@ -91,7 +97,7 @@ export type SessionOptions = {
   /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
   instructions?: string;
   /**
-   * Start with only the user's rules and skills, and Orbit's own MCP servers (ADR 0017). Claude leaves out the user's
+   * Start with only the user's rules, and Orbit's own MCP servers (ADR 0017). The skills are `skills`. Claude leaves out the user's
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
    */
   lean?: boolean;
@@ -100,6 +106,12 @@ export type SessionOptions = {
    * connectors, and its plugins stay off. Codex keeps its own anyway. An agent that can't (see keepsAgentMcp) never starts.
    */
   agentMcp?: boolean;
+  /**
+   * The skills the session gets: the names of the only ones it may use, an empty list for none, or "all". Unset is "all", as
+   * `orbit run` has it. An agent that can't filter (see filtersSkills) never starts with a non-empty list, and with
+   * none it keeps what it has (ADR 0032).
+   */
+  skills?: string[] | "all";
   /** MCP servers the agent can call. */
   mcp?: McpServer[];
   /** Run without the terminal's identity, so the agent can't act on the tab Orbit runs in. Workers and reviewers are headless. */
@@ -312,6 +324,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Fails closed, before anything is spawned.
   if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
   if (!isAgent(kind)) throw new Error(`Orbit doesn't run the agent "${kind}".`);
+  if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind)) throw new Error(`${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the skills list for this role, or give the role another agent.`);
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
   if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
@@ -375,7 +388,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }
       if (Object.keys(settings).length) options.settings = settings;
-      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"));
+      // A list limits the session to those skills, and [] hides them all. "all" and unset leave the CLI's default, which is every skill.
+      const skills = Array.isArray(opts.skills) ? opts.skills : undefined;
+      if (skills) options.skills = skills;
+      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"), !skills || skills.length > 0);
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
       if (init.capabilities?.session?.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };

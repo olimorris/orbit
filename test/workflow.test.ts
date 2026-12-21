@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, loadSettings, loadWorkflow, tuiThreads, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, neverClash } from "../src/config/workflow.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
@@ -634,4 +634,48 @@ test("orchestrator.compactAt loads from either file with the personal one winnin
     expect(got.value).toBe(120000);
     expect(got.skipped.map((p) => p.message)).toEqual([`~/.config/orbit/config.json: orchestrator.compactAt is ${JSON.stringify(bad)}. It must be a whole number of 0 or more, so the default 120000 applies.`]);
   }
+});
+
+test("skills merge by name across the two config files, the personal one winning, and the orchestrator keeps all by default", async () => {
+  const { repo, home } = await setup({
+    team: { skills: [{ name: "code-review", roles: ["reviewer"] }, { name: "grilling" }, { name: "pdf", roles: ["worker"] }] },
+    mine: { skills: [{ name: "code-review", roles: ["worker", "reviewer"] }, { name: "tdd", roles: ["orchestrator"] }] },
+  });
+  const rules = (await loadSettings(repo, home)).skills!;
+  expect(rules).toEqual([
+    { name: "code-review", roles: ["worker", "reviewer"] },
+    { name: "grilling" },
+    { name: "pdf", roles: ["worker"] },
+    { name: "tdd", roles: ["orchestrator"] },
+  ]);
+  expect(skillsFor(rules, "worker")).toEqual(["code-review", "grilling", "pdf"]);
+  expect(skillsFor(rules, "spec")).toEqual(["grilling"]);
+  expect(skillsFor(rules, "report", ["extra", "grilling"])).toEqual(["grilling", "extra"]);
+  // An entry that names the orchestrator limits it to those. An entry with no roles doesn't.
+  expect(skillsFor(rules, "orchestrator")).toEqual(["tdd"]);
+  expect(skillsFor([{ name: "grilling" }], "orchestrator")).toBe("all");
+  expect(skillsFor(undefined, "orchestrator")).toBe("all");
+  expect(skillsFor(undefined, "worker")).toEqual([]);
+  const bare = await setup();
+  expect((await loadSettings(bare.repo, bare.home)).skills).toBeUndefined();
+});
+
+test("a skills entry with no name or roles that isn't a list is skipped, and an unknown role is reported and ignored", async () => {
+  const { repo, home } = await setup({
+    team: { skills: [{ roles: ["worker"] }, { name: "a", roles: "worker" }, { name: "b", roles: ["worker", "boss"] }, { name: "c" }] },
+    mine: { skills: "grilling" },
+  });
+  expect((await loadSettings(repo, home)).skills).toEqual([{ name: "b", roles: ["worker"] }, { name: "c" }]);
+  const said = (await checkConfig(repo, home)).skipped.map((s) => s.message);
+  expect(said).toHaveLength(4);
+  expect(said[0]).toContain(".orbit/config.json: skills[0] is skipped: it has no name");
+  expect(said[1]).toContain("skills[1] (a) is skipped: roles isn't a list");
+  expect(said[2]).toContain('skills[2] (b) names "boss"');
+  expect(said[3]).toContain("~/.config/orbit/config.json: skills isn't a list");
+});
+
+test("a stage's instructions.skills reads back from its instructions text", async () => {
+  expect(instructionSkills("Use these skills: grill, pdf.\nAlways: be brief")).toEqual(["grill", "pdf"]);
+  expect(instructionSkills("Be brief.")).toEqual([]);
+  expect(instructionSkills(undefined)).toEqual([]);
 });

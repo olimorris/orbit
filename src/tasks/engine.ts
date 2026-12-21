@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { loadSettings, loadSpecTemplate, serversFor, taskLifecycle, type AgentRef, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
+import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, taskLifecycle, type AgentRef, type SkillRole, type SkillRule, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
@@ -105,6 +105,8 @@ type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
 type ReviewStage = Extract<LifecycleStage, { kind: "review" }>;
 
 /** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
+/** The skills role each stage role's session counts as: research and design are reports, and a worker also fixes review findings. */
+const SKILL_ROLE: Record<StageRole, SkillRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
 const ADR_RULES = {
   spec: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, the spec says to write a new ADR in \`${dir}\`: put \`${dir}\` in the owned paths and add an acceptance criterion for the new ADR. You can't edit files, so the worker writes it.`,
   design: (dir: string) => `When the task goes against an ADR or makes a decision that needs one, your design includes the new ADR to write in \`${dir}\`.`,
@@ -266,6 +268,8 @@ export class Engine {
   readonly stages = new Stages();
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
   readonly moves: Moves;
+  /** The top-level skills: entries of the config files, read each time a session starts. Only tests set it. */
+  skillRules: () => SkillRule[] = () => loadSkillRules(this.repo);
   /** The autonomy level now. The runtime reads the config each time. Unset, balanced. */
   autonomy: () => Autonomy = () => "balanced";
 
@@ -3146,7 +3150,9 @@ export class Engine {
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
-      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
+      // A stage agent gets the skills its role is given, and the ones its stage's instructions.skills names (ADR 0032).
+      const skills = opts.skills ?? skillsFor(this.skillRules(), SKILL_ROLE[role], instructionSkills(opts.instructions)) as string[];
+      const options: StageSessionOptions = { ...opts, skills, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);

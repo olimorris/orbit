@@ -974,3 +974,10 @@ Follows "Session start-up tokens by source" (T127), which found Claude Code's bu
 - Live runs, Claude in every role. First run (no `Skill`): the orchestrator created the task, the spec agent handed in (`submit_spec`), the worker wrote `hello.txt` and handed in (`submit_build`), and the reviewer handed in (`submit_verdict`). Second run (with `Skill`, the shipped set): the spec agent, worker and reviewer did the same for `hello2.txt`. The orchestrator created that task too. A third fresh run measured only the orchestrator's start-up and its task creation. Each stopped at "Couldn't open a PR" (no GitHub), as expected. The task had no checks configured, so the worker's `run_checks` had nothing to run.
 - Not explained: the orchestrator's 30.7k is well above the sum of the base tools and Orbit's own parts. Not chased.
 - Not covered: a task where a role reaches for a dropped tool. If a prompt starts needing one, add it to `claudeTools()`.
+
+## Skills per role (21 Dec 2026, T137)
+
+- Claude: the adapter spreads `_meta.claudeCode.options` into the SDK's query options, so `skills?: string[] | 'all'` passes through. A list enables only those skills. Unlisted ones are hidden from the model and rejected by `Skill`. Left out, the CLI keeps every skill. Orbit sends `[]` for none and drops `Skill` from the tool list then.
+- Plugin skills (`plugin:skill`) can't load in a stage session: lean sessions turn the user's plugins off.
+- Codex: codex-acp only turns off skills it can't support (`disableUnsupportedSkills`). It has no option to limit the rest, so Orbit treats it as all or none. A skill list on a Codex role fails the start, and with none it keeps all of them.
+- Not yet measured: the first-call start-up tokens (`input + cache read + cache write`) with skills on and off. T127 and T131 put the user's skill list at about 11.4k tokens. Measure it as T131 did and add the figure here. The live headless test wasn't run for this task, so whether `skills: []` hides every skill on a real session is unchecked.
