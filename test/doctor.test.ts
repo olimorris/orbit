@@ -302,9 +302,39 @@ lifecycles:
     const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
     const w = checks.find((c) => c.label === "Merge without review");
     expect(w?.ok).toBe("warn");
-    expect(w?.fix).toContain("no review stage can merge with no reviewer");
+    expect(w?.detail).toBe("merge.withoutReview is on (quick)");
+    expect(w?.fix).toContain("PRs with no review stage merge");
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor names no lifecycle when the repo has just one", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "merge:\n  withoutReview: true\n");
+  try {
+    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    expect(checks.find((c) => c.label === "Merge without review")?.detail).toBe("merge.withoutReview is on");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("formatChecks wraps a long fix under the arrow's text, ignoring colour codes", () => {
+  const fix = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+  const checks = [{ group: "Config", label: "Thing", ok: "warn", detail: "d", fix }] as Parameters<typeof formatChecks>[0];
+  for (const colour of [false, true]) {
+    const out = formatChecks(checks, { colour, repo: "r", columns: 50 }).split("\n");
+    const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+    const i = out.findIndex((l) => strip(l).includes("→"));
+    const first = strip(out[i]!);
+    const col = first.indexOf("→") + 2;
+    const rest: string[] = [];
+    for (let j = i + 1; out[j] && out[j]!.startsWith(" "); j++) rest.push(strip(out[j]!));
+    expect(rest.length).toBeGreaterThan(0);
+    for (const l of [first, ...rest]) expect(l.length).toBeLessThanOrEqual(50);
+    for (const l of rest) { expect(l.slice(0, col).trim()).toBe(""); expect(l[col]).not.toBe(" "); }
+    expect([first.slice(col), ...rest.map((l) => l.slice(col))].join(" ")).toBe(fix);
   }
 });
 

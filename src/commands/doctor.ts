@@ -206,19 +206,34 @@ export async function doctor(repo: string, forge: Pick<Forge, "required"> = ghFo
     if (w) {
       const on = w.lifecycles
         ? Object.entries(w.lifecycles).filter(([, l]) => l.stages.some((s) => s.kind === "merge" && s.policy.withoutReview)).map(([n]) => n)
-        : w.merge.withoutReview ? ["lifecycle"] : [];
-      if (on.length) add("warn", "Merge without review", `merge.withoutReview is on (${on.join(", ")})`,
-        "PRs from lifecycles with no review stage can merge with no reviewer, when the other merge rules allow it. Set merge.withoutReview: false to hold them for you.");
+        : undefined;
+      const single = !w.lifecycles && w.merge.withoutReview;
+      if (on?.length || single) add("warn", "Merge without review", `merge.withoutReview is on${on?.length ? ` (${on.join(", ")})` : ""}`,
+        "PRs with no review stage merge when the other merge rules pass. Set it to false to hold them for you.");
     }
   }
   return checks;
+}
+
+/** Breaks text at spaces into lines of at most `max` visible characters (colour codes don't count). A word longer than that stays whole. */
+function wrapWords(text: string, max: number): string[] {
+  // eslint-disable-next-line no-control-regex
+  const visible = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
+  const out: string[] = [];
+  let cur = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (cur && visible(cur) + 1 + visible(word) > max) { out.push(cur); cur = word; }
+    else cur = cur ? `${cur} ${word}` : word;
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 
 /**
  * Prints like other CLIs' doctors: coloured marks, a fix under anything wrong, then a summary. Only the warnings and failures
  * are listed, or with `all` every check, grouped. With nothing wrong it's one line.
  */
-export function formatChecks(checks: Check[], opts: { colour: boolean; repo: string; all?: boolean }): string {
+export function formatChecks(checks: Check[], opts: { colour: boolean; repo: string; all?: boolean; columns?: number }): string {
   const c = (code: number, s: string) => (opts.colour ? `\x1b[${code}m${s}\x1b[0m` : s);
   const green = (s: string) => c(32, s), yellow = (s: string) => c(33, s), red = (s: string) => c(31, s), dim = (s: string) => c(2, s), bold = (s: string) => c(1, s);
   const mark = (k: Check) => (k.ok === true ? green("✓") : k.ok === "warn" ? yellow("!") : red("✗"));
@@ -226,6 +241,7 @@ export function formatChecks(checks: Check[], opts: { colour: boolean; repo: str
   const problems = checks.filter((k) => k.ok === false).length;
   const warnings = checks.filter((k) => k.ok === "warn").length;
   if (!problems && !warnings && !opts.all) return green(`✓ ${plural(checks.length, "check")} passed`);
+  const cols = opts.columns ?? (process.stdout.isTTY && process.stdout.columns ? process.stdout.columns : 80);
   const shown = opts.all ? checks : checks.filter((k) => k.ok !== true);
   const width = Math.max(...shown.map((k) => k.label.length)) + 2;
   const lines = [`${bold("Orbit doctor")} ${dim(opts.repo)}`];
@@ -235,7 +251,11 @@ export function formatChecks(checks: Check[], opts: { colour: boolean; repo: str
     lines.push("", bold(group));
     for (const k of inGroup) {
       lines.push(`  ${mark(k)} ${k.label.padEnd(width)}${dim(k.detail)}`);
-      if (k.fix) lines.push(`    ${" ".repeat(width)}${k.ok === "warn" ? yellow("→") : red("→")} ${k.fix}`);
+      if (k.fix) {
+        const indent = 4 + width + 2; // under the text after the arrow
+        const fixLines = wrapWords(k.fix, Math.max(20, cols - indent));
+        fixLines.forEach((l, i) => lines.push(i === 0 ? `    ${" ".repeat(width)}${k.ok === "warn" ? yellow("→") : red("→")} ${l}` : `${" ".repeat(indent)}${l}`));
+      }
     }
   }
   lines.push("", problems ? red(`✗ ${plural(problems, "problem")}${warnings ? ", " + plural(warnings, "warning") : ""}. Fix the problems before running Orbit.`)
