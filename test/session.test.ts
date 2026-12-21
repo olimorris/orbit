@@ -241,6 +241,9 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(ro).toEqual(expect.arrayContaining(["Read", "Grep", "Glob", "Bash"]));
   expect(rw).toEqual(expect.arrayContaining(["Edit", "Write", "MultiEdit", "Bash"]));
   for (const t of ["Agent", "Task", "NotebookEdit"]) expect(rw).not.toContain(t);
+  // Sessions keep the user's skills (ADR 0017).
+  expect(ro).toContain("Skill");
+  expect(rw).toContain("Skill");
   expect(ro).not.toContain("ToolSearch");
   expect(await toolsFor({ access: "read-only", agentMcp: true })).toContain("ToolSearch");
 });

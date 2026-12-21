@@ -50,10 +50,10 @@ export function findCommand(command: string, cwd: string, path = process.env.PAT
   return Bun.which(command, { PATH: path ?? "" }) ?? undefined;
 }
 
-/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). Tool search stays only when the agent keeps its own MCP servers, which are deferred. */
+/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). `Skill` stays: sessions keep the user's skills (ADR 0017). Tool search stays only when the agent keeps its own MCP servers, which are deferred. */
 export function claudeTools(access: "read-only" | "workspace-write", agentMcp: boolean): string[] {
   const edit = access === "workspace-write" ? ["Edit", "Write", "MultiEdit"] : [];
-  return ["Read", "Grep", "Glob", "Bash", ...edit, "WebFetch", "WebSearch", ...(agentMcp ? ["ToolSearch"] : [])];
+  return ["Read", "Grep", "Glob", "Bash", "Skill", ...edit, "WebFetch", "WebSearch", ...(agentMcp ? ["ToolSearch"] : [])];
 }
 
 const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));

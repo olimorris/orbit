@@ -951,23 +951,26 @@ Follows "Session start-up tokens by source" (T127), which found Claude Code's bu
 
 | `access` | Roles | Tools |
 | --- | --- | --- |
-| `read-only` | orchestrator, spec agent, reviewers, research and design reports, `orbit run` reviewers | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch` |
+| `read-only` | orchestrator, spec agent, reviewers, research and design reports, `orbit run` reviewers | `Read`, `Grep`, `Glob`, `Bash`, `Skill`, `WebFetch`, `WebSearch` |
 | `workspace-write` | workers | the above plus `Edit`, `Write`, `MultiEdit` |
 | either, with `agentMcpServers` on | | plus `ToolSearch` (the user's own MCP servers are deferred behind it; Orbit's are `alwaysLoad`) |
 
 - `Bash` stays for every role: the guard allows read-only commands and the prompts use `git` and `ls`. The guard hook's matcher (`Edit|Write|MultiEdit|NotebookEdit|Bash`) only needs the edit tools to exist for workers. `WebFetch` and `WebSearch` stay for research and design reports.
+- `Skill` stays for every role: sessions keep the user's and the repo's skills (ADR 0017), and turning skills off is out of scope. It is the biggest part of the trimmed set: the tool lists every skill, which cost 11.4k tokens on this machine (12,023 without `Skill`, 23,393 with it). That is more than T127's 3.4k skills figure because the user has more skills now. A user with few skills pays far less.
 - Dropped for every role: `Agent` (sub-agents), `NotebookEdit`, `TodoWrite`, plan-mode, worktree, cron, background-shell and the other tools no Orbit prompt mentions. Orbit's MCP tools still load.
-- Cost of the sets alone, measured with `claude -p --tools ...` (first call): read-only 12,009, with edit tools 12,601, with `ToolSearch` 12,373. The full preset is 26.9k.
+- Cost of the sets alone, measured with `claude -p --tools ...` (first call): read-only without `Skill` 12,023, with `Skill` 23,393, with `Skill` and edit tools 23,967. The full preset, in T127's run, was 26.9k.
 
-**Start-up tokens, before and after** (first model call, `input + cache read + cache write`, from `~/.claude/projects/<cwd>/<sessionId>.jsonl`, as T127). Same setup as T127 (sonnet in every role, scaffolded "full" repo, one task with a full spec), 1 live run after. "Before" is T127's range. T127's orchestrator included 1.8k for the user's `bear` MCP server, which this run didn't have, so the orchestrator saving is understated by about that.
+**Start-up tokens, before and after** (first model call, `input + cache read + cache write`, from `~/.claude/projects/<cwd>/<sessionId>.jsonl`, as T127). Same setup as T127 (sonnet in every role, scaffolded "full" repo, one task with a full spec). "Before" is T127's range. "After, with `Skill`" is the shipped set, 1 live run. "After, no `Skill`" is a first live run before `Skill` was added back (reviewer feedback: ADR 0017), kept to show where the cost is.
 
-| Role | `access` | Before (T127) | After | Saved |
+| Role | `access` | Before (T127) | After, with `Skill` | After, no `Skill` |
 | --- | --- | --- | --- | --- |
-| Orchestrator | read-only | 35,955-35,963 | 30,715 | ~5.2k (~7k allowing for `bear`) |
-| Spec | read-only | 27,879-27,905 | 10,554-10,797 | ~17.2k |
-| Worker | workspace-write | 28,623-28,662 | 12,211 | ~16.4k |
-| Reviewer | read-only | 28,197-28,244 | 11,084 | ~17.1k |
+| Spec | read-only | 27,879-27,905 | 20,582 | 10,554-10,797 |
+| Worker | workspace-write | 28,623-28,662 | 21,946 | 12,211 |
+| Reviewer | read-only | 28,197-28,244 | 20,952 | 11,084 |
+| Orchestrator | read-only | 35,955-35,963 | not re-measured (the live orchestrator session was resumed); expect ~42k | 30,715 |
 
-- Live run, Claude in every role: the orchestrator created the task, the spec agent handed in (`submit_spec`), the worker wrote `hello.txt` and handed in (`submit_build`), the reviewer handed in (`submit_verdict`). It stopped at "Couldn't open a PR" (no GitHub), as expected. The task had no checks configured, so the worker's `run_checks` had nothing to run.
+- So the shipped saving is about **7k per stage session** (25%), not 17k. The other ~10k is the skills list, which Orbit keeps by design. The skills list is bigger on this machine than in T127, so part of the gap is the user's setup growing, not only Orbit's change. The orchestrator's before figure included 1.8k for the user's `bear` MCP server, which the after runs didn't have. Its saving can't be stated without a re-measure: with `Skill` it is probably flat or slightly worse than T127's. Dropping the user's skills would take the numbers in the last column, but that's a separate decision.
+
+- Live run, Claude in every role: the orchestrator created the task, (the first run, without `Skill`; the second, with it, completed the same stages) the spec agent handed in (`submit_spec`), the worker wrote `hello.txt` and handed in (`submit_build`), the reviewer handed in (`submit_verdict`). It stopped at "Couldn't open a PR" (no GitHub), as expected. The task had no checks configured, so the worker's `run_checks` had nothing to run.
 - Not explained: the orchestrator's 30.7k is well above the sum of the base tools and Orbit's own parts. Not chased.
 - Not covered: a task where a role reaches for a dropped tool. If a prompt starts needing one, add it to `claudeTools()`.
