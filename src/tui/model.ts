@@ -713,19 +713,30 @@ export function recordDecision(m: Model, id: string, choice: Choice): Message | 
 export const NEVER_ANSWER = ["i", "j", "k", "q", "x"];
 
 /**
+ * A question's options as rows, each letter with its text, read from the `a) ...` lines that end it. Every letter
+ * shows, whether it can answer by itself or not. lines: which lines of the text are the options.
+ */
+export function questionRows(text: string): { rows: [string, string][]; lines: Set<number> } {
+  const lines = text.split("\n");
+  const rows: [string, string][] = [];
+  const at = new Set<number>();
+  // From the last "a) ", so a list in the question itself isn't read as the options.
+  const from = Math.max(0, lines.findLastIndex((l) => l.startsWith("a) ")));
+  lines.forEach((line, i) => {
+    if (i < from) return;
+    const letter = String.fromCharCode(97 + rows.length);
+    if (line.startsWith(letter + ") ")) { rows.push([letter, line.slice(3).trim()]); at.add(i); }
+  });
+  return { rows, lines: at };
+}
+
+/**
  * The letters that answer a question, each with its option's text, read from the `a) ...` lines that end its summary.
  * Empty for any other message, and for no message.
  */
 export function questionOptions(msg: Pick<Message, "id" | "summary" | "answer"> | undefined): [string, string][] {
   if (!msg || msg.answer || !isQuestion(msg)) return [];
-  const lines = msg.summary.split("\n");
-  const options: [string, string][] = [];
-  // From the last "a) ", so a list in the question itself isn't read as the options.
-  for (const line of lines.slice(Math.max(0, lines.findLastIndex((l) => l.startsWith("a) "))))) {
-    const letter = String.fromCharCode(97 + options.length);
-    if (line.startsWith(letter + ") ")) options.push([letter, line.slice(3).trim()]);
-  }
-  return options.filter(([k]) => !NEVER_ANSWER.includes(k));
+  return questionRows(msg.summary).rows.filter(([k]) => !NEVER_ANSWER.includes(k));
 }
 
 /**

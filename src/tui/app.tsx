@@ -26,6 +26,7 @@ import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
+import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./question.tsx";
 import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -371,11 +372,20 @@ export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: Cha
 const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "warning";
 
 /** The orchestrator's question about the plan, on a rail. While it waits on you the rail and the ◆ are the Needs you colour. */
-function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number }) {
+function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView }) {
+  // While it waits, its options are the picker's rows. Answered, it's its whole text.
+  const asked = () => (props.open ? askedOf(props.text) : undefined);
   return (
     <box flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
       <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? "◆ Plan question" : "Plan question"}</text>
-      <Md text={props.text} width={props.width - 2} />
+      <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} />}>
+        {(a) => (
+          <>
+            <Show when={a().body}><Md text={a().body} width={props.width - 2} /></Show>
+            <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />
+          </>
+        )}
+      </Show>
     </box>
   );
 }
@@ -391,7 +401,7 @@ export function AgentLine(props: { text: string; width: number; marginTop: numbe
 }
 
 /** One thing said in a chat section. */
-function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number }) {
+function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; width: number; pick?: PickView }) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
   const gap = () => (props.prev && !(lineKind(props.prev.kind) && lineKind(props.entry.kind)) ? 1 : 0);
@@ -417,7 +427,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; wid
         {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} />}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
-        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} />}
+        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => <text fg={colour.needsYou} marginTop={gap()}>{"⚠ " + it().text}</text>}
@@ -997,6 +1007,29 @@ export function App(props: AppProps) {
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking();
+  // The open question's picker: a task's question in its thread, or the plan question in the chat. at is the highlighted
+  // row, and the last row, after the options, is the one you write on.
+  type Open = { key: string; where: "thread" | "chat"; taskId?: string; asked: Asked };
+  const asked = createMemo((): Open | undefined => {
+    if (s.screen === "tasks") {
+      const msg = m.current();
+      if (!openedTask() || !msg || msg.answer || !isQuestion(msg) || s.replying || picking()) return undefined;
+      const a = askedOf(msg.summary);
+      return a && { key: msg.id, where: "thread", taskId: msg.taskId, asked: a };
+    }
+    const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
+    return a && { key: s.plan!.id, where: "chat", asked: a };
+  }, undefined, { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body });
+  const [pickAt, setPickAt] = createSignal(0);
+  const [own, setOwn] = createSignal("");
+  createEffect(on(() => asked()?.key, () => { const a = asked(); setPickAt(a ? startRow(a.asked) : 0); setOwn(""); }));
+  /** The picker takes keys: not while a view covers the dock, and in the chat only with the input empty and focused. */
+  const pickLive = () => {
+    const a = asked();
+    if (!a || help()) return false;
+    return a.where === "thread" ? !s.breakdown && !s.reviewing && !s.specOpen : s.focus === "input" && !line();
+  };
+  const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
   const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
   const pick = (n: number) => {
     const to = lifecycle()?.others[n];
@@ -1068,6 +1101,39 @@ export function App(props: AppProps) {
     const msg = m.current();
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
+  };
+  /** Sends an answer picked or written in the picker, by the path a typed one takes. */
+  const answerAsked = (text: string) => {
+    const a = asked();
+    if (!a) return;
+    if (a.where === "thread") sendReply(a.taskId!, text);
+    else { log("tui", "send", { text }); props.onSubmit(text); }
+  };
+  /** A key at the picker. True when it was the picker's, so no one else gets it. */
+  const pickerKey = (e: { name: string; sequence?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean; option?: boolean }) => {
+    const a = asked();
+    if (!a || !pickLive() || e.ctrl || e.meta || e.super || e.option) return false;
+    if (a.where === "chat" && input?.plainText) return false;
+    const last = a.asked.rows.length;
+    const at = pickAt();
+    const name = e.name;
+    if (name === "up") { setPickAt(Math.max(0, at - 1)); return true; }
+    if (name === "down") { setPickAt(Math.min(last, at + 1)); return true; }
+    if (at === last) {
+      if (name === "escape") { setOwn(""); setPickAt(last - 1); }
+      else if (name === "return" || name === "enter") { const w = own().trim(); if (w) answerAsked(w); }
+      else if (name === "backspace") setOwn([...own()].slice(0, -1).join(""));
+      else if (name === "space") setOwn(own() + " ");
+      else if (e.sequence && [...e.sequence].length === 1 && e.sequence >= " ") setOwn(own() + e.sequence);
+      else return false;
+      return true;
+    }
+    if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
+    if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
+    if (name === "return" || name === "enter") { answerAsked(a.asked.rows[at]![0]); return true; }
+    if (name === "i" && a.where === "thread") { setPickAt(last); return true; }
+    if (/^[a-z]$/.test(name) && !e.shift && !NEVER_ANSWER.includes(name) && a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
+    return false;
   };
   const openCurrent = () => { const id = current(); if (id) openTask(id); };
   const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
@@ -1215,7 +1281,7 @@ export function App(props: AppProps) {
   // Each screen's own keys, then Anywhere, then the rail's while it shows.
   const helpGroups = () => keyList(layers, {
     Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home", "scroll to top"], ["End", "scroll to latest"]],
-    Tasks: [["a, b, c…", "answer a question"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
+    Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
     Rail: [["click", "go in, or open a task"]],
   }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere", ...(showPanel() ? ["Rail" as const] : [])]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
@@ -1255,6 +1321,8 @@ export function App(props: AppProps) {
       }
       ctx.consume();
     }, { priority: 110 }),
+    // An open question's picker takes its keys before the rest: the arrows, j and k, enter, the option letters, and every key on the row you write on.
+    keymap.intercept("key", (ctx) => { if (pickerKey(ctx.event)) ctx.consume(); }, { priority: 90 }),
     keymap.intercept("key", (ctx) => {
       if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
       const fit = helpFit(helpGroups(), dims().width, dims().height);
@@ -1343,7 +1411,7 @@ export function App(props: AppProps) {
                 {(t) => (
                   <Show when={!s.breakdown && !s.reviewing && !s.specOpen}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
-                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} />
+                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} pick={pickView()} />
                       {/* Quiet leaves out the file being edited. */}
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>
                         <LiveLine task={t()} width={chatWidth()} />
@@ -1355,7 +1423,7 @@ export function App(props: AppProps) {
               <Show when={!picking()} fallback={
                 <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
               }>
-                <AnswerKeys message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} />
+                <AnswerKeys message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
               </Show>
             </Show>
           }>
@@ -1366,7 +1434,7 @@ export function App(props: AppProps) {
                   <box flexDirection="column" flexShrink={0} marginTop={1}>
                     <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
                     <box paddingLeft={2} flexDirection="column">
-                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} width={chatWidth() - 2} />}</Index>
+                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} width={chatWidth() - 2} pick={pickView()} />}</Index>
                       <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                     </box>
                   </box>

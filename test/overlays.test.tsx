@@ -121,7 +121,8 @@ test("the one-column key list scrolls with ↑/↓/j/k, and any other key closes
   const total = below(f);
   expect(total).toBeGreaterThan(0);
   expect(above(f)).toBe(0);
-  expect(f).not.toContain("… ");
+  // Not the chat's own line above the box, which a notice may cut.
+  expect(f.split("\n").slice(3).join("\n")).not.toContain("… ");
   await press(t, "ARROW_DOWN"); f = t.captureCharFrame();
   expect([above(f), below(f)]).toEqual([1, total - 1]);
   await press(t, "j"); f = t.captureCharFrame();
