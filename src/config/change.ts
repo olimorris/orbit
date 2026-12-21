@@ -119,7 +119,7 @@ export async function proposeChange(repo: string, file: unknown, content: unknow
   if (errors.length) throw new Error(`Refused: Orbit couldn't launch with this ${target}. Nothing was asked and nothing changed.\n${errors.map((e) => `- ${e}`).join("\n")}\nFix it and call update_config again.`);
   const diff = unifiedDiff(before, content, before === "" ? "/dev/null" : target, target);
   if (!diff) throw new Error(`Nothing to change: ${target} already holds that content.`);
-  const lines = [`Change ${target}?`, "", diff];
+  const lines = [`Change ${target}?`, "", "```diff", diff.replace(/\n+$/, ""), "```"];
   if (skipped.length) lines.push("", "Orbit would skip these when it reads the file:", ...skipped.map((s) => `- ${s}`));
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }

@@ -191,7 +191,15 @@ export function codeRows(lines: string[], width: number): { rows: string[]; more
   return { rows: shown.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), width)), more: all.length - shown.length };
 }
 
-export type MdBlock = { kind: "prose"; text: string } | { kind: "code"; lines: string[] };
+/** How a diff line is drawn: added, removed, a header, or context. */
+export function diffKind(line: string): "add" | "del" | "head" | "ctx" {
+  if (/^(\+\+\+|---|@@|diff |index )/.test(line)) return "head";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "del";
+  return "ctx";
+}
+
+export type MdBlock = { kind: "prose"; text: string } | { kind: "code"; lines: string[]; lang?: string };
 
 /** Splits Markdown at its fenced code blocks. A fence that never closes runs to the end, as a streaming reply's does. */
 /** A list item's first line: "- ", "* ", "+ " or "1. ". */
@@ -211,15 +219,15 @@ export function mdBlocks(text: string): MdBlock[] {
   const out: MdBlock[] = [];
   let prose: string[] = [];
   let code: string[] | undefined;
-  let fence = "";
+  let fence = "", lang: string | undefined;
   const flush = () => { if (prose.some((l) => l.trim())) out.push({ kind: "prose", text: tightLists(prose).join("\n") }); prose = []; };
   for (const line of text.split("\n")) {
     if (!code) {
-      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-      if (open) { flush(); code = []; fence = open[1]!; } else prose.push(line);
-    } else if (new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(line)) { out.push({ kind: "code", lines: code }); code = undefined; }
+      const open = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(line);
+      if (open) { flush(); code = []; fence = open[1]!; lang = open[2] || undefined; } else prose.push(line);
+    } else if (new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(line)) { out.push({ kind: "code", lines: code, ...(lang ? { lang } : {}) }); code = undefined; }
     else code.push(line);
   }
-  if (code) out.push({ kind: "code", lines: code }); else flush();
+  if (code) out.push({ kind: "code", lines: code, ...(lang ? { lang } : {}) }); else flush();
   return out;
 }

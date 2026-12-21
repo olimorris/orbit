@@ -21,7 +21,7 @@ import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, diffKind, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
@@ -163,7 +163,20 @@ function createMarkdownStyle() {
 }
 
 /** A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6 and counts the rest. */
-function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean }) {
+const diffFg = (line: string) => { const k = diffKind(line); return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
+
+/** A code block's rows, one span per line when it's a diff, so each line has its colour. Other blocks are plain text. */
+function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number }) {
+  return (
+    <Show when={props.diff} fallback={<text fg={colour.dim} wrapMode="none" flexGrow={props.flexGrow}>{props.rows.join("\n")}</text>}>
+      <text fg={colour.dim} wrapMode="none" flexGrow={props.flexGrow}>
+        <For each={props.rows}>{(r, i) => <><span style={{ fg: diffFg(r) }}>{r}</span>{i() < props.rows.length - 1 ? "\n" : ""}</>}</For>
+      </text>
+    </Show>
+  );
+}
+
+function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string }) {
   const rows = createMemo(() => {
     const { rows, more } = codeRows(props.lines, props.width - 2);
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? " · ctrl+o open" : ""), props.width - 2)] : rows;
@@ -174,7 +187,7 @@ function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; 
     <Show when={rows().length}>
       <box flexDirection="row" marginTop={props.marginTop}>
         <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={colour.dim} wrapMode="none" flexShrink={0}>{rows().map(() => "│ ").join("\n")}</text>
-        <text fg={colour.dim} wrapMode="none" flexGrow={1}>{rows().join("\n")}</text>
+        <CodeText rows={rows()} diff={props.lang === "diff"} flexGrow={1} />
       </box>
     </Show>
   );
@@ -189,10 +202,10 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
     <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
       <Index each={blocks()}>
         {(b, i) => (
-          <Show when={b().kind === "code" ? (b() as { lines: string[] }) : undefined} fallback={
+          <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
             <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
           }>
-            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} />}
+            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} />}
           </Show>
         )}
       </Index>
@@ -687,7 +700,7 @@ export function codeFit(total: number, height: number) {
 }
 
 /** The newest folded code block in the Chat, in full. c copies it, esc closes it, and a tall one scrolls. */
-function CodeView(props: { lines: string[]; width: number; height: number; scroll: number }) {
+function CodeView(props: { lines: string[]; lang?: string; width: number; height: number; scroll: number }) {
   const fit = () => codeFit(props.lines.length, props.height);
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
   const below = () => props.lines.length - top() - fit().visible;
@@ -699,7 +712,7 @@ function CodeView(props: { lines: string[]; width: number; height: number; scrol
       border borderColor={colour.faint} backgroundColor={colour.background} title=" code " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
       <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(`${props.lines.length} lines`, inner())}</text>
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${more(top())}` : " "}</text></Show>
-      <text fg={colour.dim} wrapMode="none">{props.lines.slice(top(), top() + fit().visible).map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, "") || " ", inner())).join("\n")}</text>
+      <CodeText rows={props.lines.slice(top(), top() + fit().visible).map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, "") || " ", inner()))} diff={props.lang === "diff"} />
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${more(below())}` : " "}</text></Show>
       <text fg={colour.faint} wrapMode="none">{clip(fit().tall ? "c copy · ↑/↓ scroll · esc close" : "c copy · esc close", inner())}</text>
     </box>
@@ -922,16 +935,16 @@ export function App(props: AppProps) {
   const [copied, setCopied] = createSignal(false);
   /** The newest folded code block in the Chat: the orchestrator's message, the block's place in it and its lines. */
   // Each message's fold is kept by its text, so a streamed chunk parses the open message only, not every one above it (T155).
-  const foldCache = new Map<number, { text: string; fold: { block: number; lines: string[] } | undefined }>();
+  const foldCache = new Map<number, { text: string; fold: { block: number; lines: string[]; lang?: string } | undefined }>();
   const foldOf = (i: number, text: string) => {
     const hit = foldCache.get(i);
     if (hit?.text === text) return hit.fold;
     const bs = mdBlocks(text);
-    let fold: { block: number; lines: string[] } | undefined;
+    let fold: { block: number; lines: string[]; lang?: string } | undefined;
     for (let j = bs.length - 1; j >= 0 && !fold; j--) {
       const b = bs[j]!;
       const lines = b.kind === "code" ? foldedLines(b.lines) : undefined;
-      if (lines) fold = { block: j, lines };
+      if (lines) fold = { block: j, lines, lang: (b as { lang?: string }).lang };
     }
     foldCache.set(i, { text, fold });
     return fold;
@@ -941,18 +954,18 @@ export function App(props: AppProps) {
       const it = s.items[i]!;
       if (it.kind !== "orchestrator") continue;
       const f = foldOf(i, it.text);
-      if (f) return { at: i, block: f.block, lines: f.lines };
+      if (f) return { at: i, block: f.block, lines: f.lines, lang: f.lang };
     }
     return undefined;
   }), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   /** The code view's block while it's open. */
-  const [code, setCode] = createSignal<string[]>();
+  const [code, setCode] = createSignal<{ lines: string[]; lang?: string }>();
   const [codeScroll, setCodeScroll] = createSignal(0);
   const openCode = () => {
     const f = newestFold();
     if (!f) return false;
     setCodeScroll(0);
-    setCode(f.lines);
+    setCode({ lines: f.lines, lang: f.lang });
   };
   const copyOut = (text: string) => {
     if (props.onCopy) props.onCopy(text);
@@ -1454,7 +1467,7 @@ export function App(props: AppProps) {
     }, { priority: 110 }),
     // The code view takes every key: c copies, esc closes, and a tall block scrolls.
     keymap.intercept("key", (ctx) => {
-      const lines = code();
+      const lines = code()?.lines;
       if (!lines || (ctx.event.ctrl && ctx.event.name === "c")) return;
       const e = ctx.event, name = e.name;
       if (name === "escape") setCode(undefined);
@@ -1639,7 +1652,7 @@ export function App(props: AppProps) {
 
       <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
       <Show when={s.resumePicker}>{(p) => <ResumePicker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={code()}>{(c) => <CodeView lines={c()} width={dims().width} height={dims().height} scroll={codeScroll()} />}</Show>
+      <Show when={code()}>{(c) => <CodeView lines={c().lines} lang={c().lang} width={dims().width} height={dims().height} scroll={codeScroll()} />}</Show>
       <Show when={help()}><Help scroll={helpScroll()} groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
       </box>
     </box>

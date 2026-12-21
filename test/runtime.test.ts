@@ -1037,6 +1037,8 @@ test("update_config opens a plan question with the diff, and writes nothing unti
   const res = await propose({ file: CONFIG, content: GOOD_JSON });
   expect(res.isError).toBeUndefined();
   const text = r.model.state.plan!.text;
+  expect(text).toMatch(/\n```diff\n[\s\S]*\n```(\n|$)/);
+  expect(text.match(/```/g)).toHaveLength(2);
   expect(text).toContain('-  "autonomy": "balanced"');
   expect(text).toContain('+  "autonomy": "hands-off"');
   expect(text).toContain(`a) ${"Yes, write it"}`);
