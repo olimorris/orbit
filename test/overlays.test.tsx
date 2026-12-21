@@ -21,7 +21,7 @@ const models = Array.from({ length: 40 }, (_, i) => ({ value: `m${i + 1}`, name:
 const picker: PickerState = { view: "models", agent: "claude", running: { agent: "claude", model: "m1", effort: "medium" }, efforts: {},
   groups: [{ agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models }] };
 
-type Opener = { open: (m: Model) => void; keys?: string; footer: string | RegExp; /** The sizes this variant shows at, when the help list's id depends on the width (rail from 100 columns up). */ sizes?: { width: number; height: number }[] };
+type Opener = { open: (m: Model) => void; keys?: string; ctrl?: boolean; footer: string | RegExp; /** The sizes this variant shows at, when the help list's id depends on the width (rail from 100 columns up). */ sizes?: { width: number; height: number }[] };
 
 const openers: Record<OverlayId, Opener> = {
   "keys-chat": { open: () => {}, keys: "?", footer: "any key closes this", sizes: [{ width: 80, height: 24 }] },
@@ -31,6 +31,7 @@ const openers: Record<OverlayId, Opener> = {
   model: { open: (m) => m.openModelPicker(picker), footer: "↑/↓ navigate" },
   resume: { open: (m) => m.openResumePicker(Array.from({ length: 40 }, (_, i) => ({ acp: `a${i}`, at: Date.UTC(2026, 0, 1) + i * 3600_000, first: `Message number ${i + 1} ` + "long ".repeat(30) }))), footer: "enter resume" },
   slash: { open: (m) => m.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `extra${i}`, desc: "An agent command" }))), keys: "/", footer: "more, type to narrow" },
+  code: { open: (m) => { m.stream("```\n" + Array.from({ length: 80 }, (_, i) => "code line " + i).join("\n") + "\n```"); }, keys: "o", ctrl: true, footer: "esc close" },
   lifecycle: { open: (m) => { m.openThread("T7"); m.openPicker("T7"); }, footer: "cancel" },
 };
 
@@ -70,7 +71,7 @@ for (const size of sizes) {
       open.push(t);
       await drawn(t);
       op.open(model);
-      if (op.keys) { await t.renderOnce(); t.mockInput.pressKey(op.keys); }
+      if (op.keys) { await t.renderOnce(); t.mockInput.pressKey(op.keys, op.ctrl ? { ctrl: true } : undefined); }
       await boxShown(t, o.id, op.footer);
       const box = find(t.renderer.root as unknown as Node, overlayId(o.id));
       expect(box, `${o.id} is not on screen`).toBeDefined();
@@ -187,4 +188,30 @@ test("the resume picker keeps the cursor row in view while it scrolls", async ()
     const box = find(t.renderer.root as unknown as Node, overlayId("resume"))!;
     expect(box.y + box.height).toBeLessThanOrEqual(size.height);
   }
+});
+
+test("the code view scrolls a tall block with ↓/j/↑/k, with its heading and footer in place", async () => {
+  useMode("dark");
+  const model = createModel({ planning: false });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 24 });
+  open.push(t);
+  model.stream("```\n" + Array.from({ length: 80 }, (_, i) => "code line " + i).join("\n") + "\n```");
+  await drawn(t);
+  t.mockInput.pressKey("o", { ctrl: true });
+  await boxShown(t, "code", "esc close");
+  let f = t.captureCharFrame();
+  expect(f).toContain("80 lines");
+  const below = (x: string) => Number(/↓ (\d+) more line/.exec(x)?.[1] ?? 0);
+  const total = below(f);
+  expect(total).toBeGreaterThan(0);
+  await afterChange(t, () => t.mockInput.pressKey("ARROW_DOWN"));
+  await afterChange(t, () => t.mockInput.pressKey("j"));
+  f = t.captureCharFrame();
+  expect(f).toContain("↑ 2 more lines");
+  expect(below(f)).toBe(total - 2);
+  expect(f).toContain("80 lines");
+  expect(f).toContain("esc close");
+  await afterChange(t, () => t.mockInput.pressKey("k"));
+  await afterChange(t, () => t.mockInput.pressKey("ARROW_UP"));
+  expect(t.captureCharFrame()).not.toContain("↑ ");
 });

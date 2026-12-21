@@ -11,6 +11,7 @@ export const OVERLAYS = [
   { id: "model", what: "the /model and /agents picker" },
   { id: "resume", what: "the /resume picker of past conversations" },
   { id: "slash", what: "the / command list over the input" },
+  { id: "code", what: "the newest folded code block of the Chat, opened with ctrl+o" },
   { id: "lifecycle", what: "the lifecycle picker in a task thread" },
 ] as const;
 
