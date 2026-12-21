@@ -317,7 +317,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "chat") {
         expect(t.captureCharFrame()).not.toContain("1235k");
         // The turn's 16 calls fold to counts by verb, the failure marked.
-        expect(t.captureCharFrame()).toMatch(/ · 1 failed · ctrl\+t/);
+        expect(t.captureCharFrame()).toMatch(/ · (?:✓|✗|running) · ctrl\+t/);
         // The reply's code blocks never wrap. The log block shows 6 lines of 12 behind its gutter, then the rest counted.
         const f = t.captureCharFrame();
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
@@ -343,7 +343,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       // T24's storm: 142 calls folded to counts by verb with the failures in red, then listed 12 at a time, one line each.
       // 68 columns of counts: whole where the chat has the room, else cut with … and the hint stays.
-      if (name === "working") expect(t.captureCharFrame()).toMatch(/ · 4 failed · ctrl\+t/);
+      if (name === "working") expect(t.captureCharFrame()).toMatch(/ · (?:✓|✗|running) · ctrl\+t/);
       if (name === "full storm") {
         const f = t.captureCharFrame();
         expect(f).toContain("↑ 130 earlier");

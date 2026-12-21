@@ -138,16 +138,14 @@ export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): Too
 
 export type Span = { text: string; tone?: "ok" | "fail" };
 
-/** The fold line: `bun test x.ts · running · 1 failed · ctrl+t`. The latest call's tool is cut first. It never wraps. */
+/** The fold line: `bun test x.ts · running · ctrl+t`. The latest call's tool is cut first. It never wraps. */
 export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts = {}): Span[] {
   const last = tools[tools.length - 1];
-  const failed = tools.filter((t) => t.status === "failed").length;
   const hint: Span = { text: " · ctrl+t" };
   if (!last) return [hint];
   const state = toolState(last.status);
   const status: Span = { text: " · " + (state === "ok" ? "✓" : state === "fail" ? "✗" : "running"), ...(state === "run" ? {} : { tone: state }) };
-  const fails: Span[] = failed ? [{ text: " · " + failed + " failed", tone: "fail" }] : [];
-  const rest = [status, ...fails, hint];
+  const rest = [status, hint];
   const room = width - rest.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
   if (room < 4) return [{ text: clip(toolText(last.title, opts) + rest.map((s) => s.text).join(""), width) }];
   return [{ text: fitText(toolText(last.title, opts), room) }, ...rest];
