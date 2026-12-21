@@ -122,6 +122,8 @@ Each task runs through a lifecycle, `spec -> build -> review -> merge` by defaul
 
 On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegate`, the orchestrator reads each draft first and may approve a routine spec itself (`approve_spec`) or send it back to the spec agent (`revise_spec`). If its turn ends with neither call, Orbit approves the spec for you, so it sends a spec that isn't routine back. Without `delegate`, or once you write in the task's thread, the spec comes to you to approve.
 
+Ask the orchestrator in the chat to change your config, such as "remove the merge checks" or "add another reviewer". It proposes the whole new file with `update_config`, and the chat shows a diff with yes and no. Orbit's code writes the file only when you pick yes, and says whether it takes effect now or after `/reload` or a restart. It refuses a file that doesn't parse or that Orbit couldn't launch with. It can change only `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json` (ADR 0034).
+
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage. `orbit doctor` warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`.
 
 ## Skills per role

@@ -5,6 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type Ag
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
+import { settleChange } from "./config/change.ts";
 import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
@@ -572,7 +573,7 @@ export async function startRuntime(opts: {
   const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
   const hosted = () => {
-    const router = createRouter(engine, store, settings.roadmap);
+    const router = createRouter(engine, store, settings.roadmap, home);
     const base = host!.welcome.mcp;
     engine.stages.base = base;
     engine.stages.onOpen = (path) => void openPath(path);
@@ -585,7 +586,7 @@ export async function startRuntime(opts: {
     });
     return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
   };
-  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap);
+  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home);
   const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
@@ -803,8 +804,11 @@ export async function startRuntime(opts: {
     const about = model.answerPlan(text)!;
     log("tui", "plan_answer", { message: about.id });
     if (!opts.demo) engine.planAnswered();
+    // A config change the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
+    const changed = opts.demo ? undefined : settleChange(opts.cwd, about.id, text, home);
+    if (changed) note(changed);
     setBusy(true);
-    return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
+    return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
   };
 
   /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
