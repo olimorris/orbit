@@ -8,7 +8,7 @@ import { loadWorkflow } from "../config/workflow.ts";
 import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
-export type Attempt = { merged: true; sha: string; base: string } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
+export type Attempt = { merged: true; sha: string; base: string; /** The PR was already merged on GitHub, not by Orbit. */ outside?: true } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
   /** conflict is there when the PR conflicts with its base, naming that branch. waitsFor names the task the PR waits for. */
   | { error: string; conflict?: { base?: string }; waitsFor?: string };
 
@@ -56,6 +56,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (halted) return hold(o, [{ why: "halted", since: halted }]);
   let view = await o.forge.view(o.repo, o.pr);
   if (!view) return { error: "Couldn't read the PR from GitHub. Check that gh auth status works in this repo." };
+  if (view.state === "MERGED") return { merged: true, outside: true, sha: view.sha ?? "", base: await baseOf(o, view) };
   if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Orbit left it alone.` };
   const serial = o.serial ?? ((f) => f());
   // A halt can land while this PR waits its turn, so it's asked again.

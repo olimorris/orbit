@@ -745,6 +745,24 @@ test("resume runs an interrupted merge again", async () => {
   expect(h.cards).toEqual([]);
 });
 
+test("resume finishes a task at merge whose PR is already merged, and starts the task waiting on it", async () => {
+  const repo = await tempRepo();
+  const pr = "https://example.test/pr/1";
+  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
+  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await githubOrigin(repo, remote);
+  await $`git push -q origin main`.cwd(repo).quiet();
+  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }) };
+  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, forge);
+  const wt = await git.addWorktree(repo, "T1", "a", []);
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], worktree: wt.path, branch: wt.branch, base: wt.base, pr, prBase: "main" });
+  await h.store.save({ id: "T2", title: "next", stage: "build", status: "working", parked: true, owned: [], after: ["T1"] });
+  await h.engine.resume();
+  await h.reach("T1", "done");
+  expect(await h.store.load("T1")).toMatchObject({ status: "done", note: "The PR was merged outside Orbit." });
+  await h.reach("T2", "queued");
+});
+
 /** fakeAgents, where the sessions of one role fail their first `times` prompts with an outside error. */
 function failing(role: "spec" | "implement" | "review", times: number, o: { error?: string; prompts?: string[]; verdicts?: ("approve" | "changes")[]; after?: number } = {}): StartAgent {
   let seen = 0;
