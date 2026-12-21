@@ -265,8 +265,11 @@ export function loadHeavyDemo(m: Model) {
   heavyExtras(m);
   // Last, so it waits behind the others in Needs you.
   m.message({ id: "T16-review-a", taskId: "T16", stage: "security", from: "Reviewers", title: "T16 " + heavyTitle + " - review ready", actions: ["approve and open the PR", "reject"], summary: "The security review wants changes." });
-  // A plan question with a first line and options longer than any row, last so it ends the chat.
-  m.setPlan({ id: "plan-question-demo", at: Date.now(), text: `Should ${long}, or wait until the queue is rebuilt?\nI recommend a: it ships sooner.\na) ${long}\nb) wait for the queue` });
+  // T25 asks a question, with a recommendation and options longer than any row.
+  m.message({ id: "T25-question-a", taskId: "T25", stage: "build", from: "Orchestrator", title: "T25 " + heavyTitle + " - question",
+    summary: `Should ${long}, or keep the old flag?\nI recommend b: nothing breaks for users who still pass it.\na) ${long}\nb) keep the old flag and print a deprecation warning\nc) keep it silently` });
+  // A plan question with an option longer than any row, last so it ends the chat.
+  m.setPlan({ id: "plan-question-demo", at: Date.now(), text: `Should the rework ship now, or wait until the queue is rebuilt?\nI recommend a: it ships sooner.\na) ${long}\nb) wait for the queue` });
 }
 
 function heavyExtras(m: Model) {

@@ -7,8 +7,9 @@ import { mark, markColour } from "./panel.tsx";
 import { overlayId } from "./overlays.ts";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
-import { answerWords, questionOptions, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
+import { answerWords, questionRows, NEVER_ANSWER, type Answer, type ChatItem, type Feed, type ToolSummary, type Message, type Model, type Task, type ThreadEvent } from "./model.ts";
 import { timed } from "../log.ts";
+import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
@@ -1021,28 +1022,38 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
   );
 }
 
-/** The answer keys that fit `room`: with the full labels, then "reply" alone, then the plain a and r. A question's last forms are its letters without their text. */
-export function answerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; lifecycle?: LifecycleView }, room = Infinity): [string, string][] {
+/**
+ * The answer keys that fit `room`: with the full labels, then "reply" alone, then the plain a and r. A question's are
+ * its picker's keys: move, pick, its letters and write your own, then the same shorter. writing: the row you write on has the highlight.
+ */
+export function answerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; lifecycle?: LifecycleView; writing?: boolean }, room = Infinity): [string, string][] {
   const to = props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator";
-  const options = questionOptions(props.message);
+  const options = questionRows(props.message && !props.message.answer && isQuestion(props.message) ? props.message.summary : "").rows;
+  const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+  if (options.length) {
+    if (props.writing) {
+      const typing: [string, string][][] = [[["enter", "send"], ["esc", "back"], ["↑/↓", "move"]], [["enter", "send"], ["esc", "back"]]];
+      return typing.find((ks) => wide(ks) <= room) ?? typing[1]!;
+    }
+    const letters = options.map(([k]) => k).filter((k) => !NEVER_ANSWER.includes(k));
+    const listed = letters.length > 3 ? letters[0] + "-" + letters.at(-1) : letters.join("/");
+    const keys = (move: boolean, own: string): [string, string][] => [...(move ? [["↑/↓", "move"] as [string, string]] : []), ["enter", "pick"], ...(letters.length ? [[listed, "answer"] as [string, string]] : []), ["i", own]];
+    const forms = [keys(true, "write your own"), keys(true, "write"), keys(false, "write")];
+    return forms.find((ks) => wide(ks) <= room) ?? forms.at(-1)!;
+  }
   // A question's letters come first, so the switch key isn't one of its keys.
-  const swap: [string, string][] = props.lifecycle?.others.length && !options.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
+  const swap: [string, string][] = props.lifecycle?.others.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
   const full: [string, string][] = props.message && !isQuestion(props.message)
     ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
       ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to)]]
-    : [...options, ...swap, ["i", keyLabel(to)]];
-  const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+    : [...swap, ["i", keyLabel(to)]];
   const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
   const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
-  if (!options.length) return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
-  const letters = options.map(([k]) => k);
-  const listed: [string, string][] = [[letters.join("/"), "answer"], ["i", "reply"]];
-  const range: [string, string][] = [[letters[0] + "-" + letters.at(-1), "answer"], ["i", "reply"]];
-  return [full, short, listed].find((ks) => wide(ks) <= room) ?? range;
+  return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
-export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView }) {
+export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView; writing?: boolean }) {
   return (
     <Show when={props.task}>
       <box flexShrink={0} marginTop={1}>
@@ -1058,8 +1069,10 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
  * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
  */
-export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean; expanded?: boolean }) {
+export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean; expanded?: boolean; pick?: PickView }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
+  /** An open question's options, drawn as the picker's rows under its text. */
+  const asked = createMemo(() => (props.message && !props.message.answer && isQuestion(props.message) ? askedOf(props.message.summary) : undefined));
   return (
     <Show when={dock()}>
       {(d) => {
@@ -1072,7 +1085,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
               <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
               <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
             </text>
-            <Show when={d().lead}>
+            <Show when={asked() ? asked()!.body : d().lead}>
               {(l) => {
                 const fold = () => foldedLead(l(), props.width - 2, d().foldable !== false);
                 return (
@@ -1086,6 +1099,9 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
                   </Show>
                 );
               }}
+            </Show>
+            <Show when={asked()}>
+              {(a) => <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />}
             </Show>
             <Index each={d().rows}>
               {(r) => (

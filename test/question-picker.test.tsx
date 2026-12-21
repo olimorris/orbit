@@ -1,0 +1,248 @@
+import { afterEach, expect, test } from "bun:test";
+import { testRender } from "@opentui/solid";
+import { App } from "../src/tui/app.tsx";
+import { askedOf, pickLines } from "../src/tui/question.tsx";
+import { createModel, recordReply, type Task } from "../src/tui/model.ts";
+import { renderUntil } from "./poll.ts";
+
+// The question picker: a thread's open question in its dock, and the plan question in the chat.
+
+const open: { renderer: { destroy(): void } }[] = [];
+afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+
+const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): string }) => {
+  await Bun.sleep(10);
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    await t.renderOnce();
+    const f = t.captureCharFrame();
+    if (f === last) return;
+    last = f;
+  }
+};
+
+const task: Task = { id: "T1", title: "Add a", stage: "build", step: "build", status: "needs-you", owned: [] };
+const summary = "The old flag is still read.\nI recommend b: nothing breaks.\na) remove it\nb) keep it with a warning\nc) keep it silently";
+
+/** A thread open on a question, with the replies sent from it. */
+async function thread(text = summary, size = { width: 130, height: 40 }) {
+  const model = createModel();
+  model.upsertTask({ ...task });
+  model.upsertTask({ ...task, id: "T2", title: "Other" });
+  model.message({ id: "T1-question-a", taskId: "T1", stage: "build", from: "Orchestrator", title: "T1 Add a - question", summary: text });
+  model.openThread("T1");
+  const replies: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />, size);
+  open.push(t);
+  await settle(t);
+  return { model, replies, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
+}
+
+const planText = "Ship export as one feature?\nI recommend b.\na) one feature\nb) two features";
+
+/** The chat with a plan question open, and what was sent as its answer. */
+async function chat(size = { width: 130, height: 30 }) {
+  const model = createModel();
+  model.upsertTask({ ...task });
+  model.setPlan({ id: "plan-question-a", text: planText, at: Date.now() });
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, size);
+  open.push(t);
+  await settle(t);
+  return { model, sent, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
+}
+
+const marked = (f: string) => f.split("\n").filter((l) => l.includes("› ")).map((l) => l.replace(/^[\s┃│]*/, "").trim());
+
+test("the recommendation is read from the first line that says recommend", () => {
+  const rec = (text: string) => askedOf(text)?.recommended;
+  expect(rec("Which?\nI recommend a: it ships sooner.\na) one\nb) two")).toBe("a");
+  expect(rec("Which?\nMy RECOMMENDATION is (b).\na) one\nb) two")).toBe("b");
+  expect(rec("Which?\nI recommend b) it is safer.\na) one\nb) two")).toBe("b");
+  expect(rec("Which?\nI recommend b.\nAlso I recommend a.\na) one\nb) two")).toBe("b");
+  expect(rec("Which?\na) one\nb) two")).toBeUndefined();
+  // A word that isn't an option letter is skipped.
+  expect(rec("Which?\nI recommend x or c.\na) one\nb) two\nc) three")).toBe("c");
+  expect(askedOf("Just a question")).toBeUndefined();
+  expect(askedOf("Which?\nI recommend b.\na) one\nb) two")!.body).toBe("Which?\nI recommend b.");
+});
+
+test("a row never runs past the width, and a long option wraps under its letter", () => {
+  const a = askedOf("Which?\nI recommend a.\na) " + "word ".repeat(30) + "\nb) short")!;
+  for (const width of [20, 40, 80]) {
+    const lines = pickLines(a, { at: 0, own: "x".repeat(100), live: true }, width);
+    for (const l of lines) expect(Bun.stringWidth(l.mark + l.text + (l.tail ?? ""))).toBeLessThanOrEqual(width);
+  }
+});
+
+test("a thread's question shows its options and Write your own…, the recommended one highlighted", async () => {
+  const t = await thread();
+  const f = t.captureCharFrame();
+  expect(f).toContain("a) remove it");
+  expect(f).toContain("› b) keep it with a warning  (recommended)");
+  expect(f).toContain("c) keep it silently");
+  expect(f).toContain("Write your own…");
+  expect(marked(f)).toHaveLength(1);
+  // The question's text still shows, once, and its options only as rows.
+  expect(f).toContain("I recommend b: nothing breaks.");
+  expect(f.split("a) remove it").length).toBe(2);
+  expect(f).toContain("↑/↓ move   enter pick   a/b/c answer   i write your own");
+});
+
+test("a thread: up, down, j and k move the highlight and stop at the ends, and the task stays", async () => {
+  const t = await thread();
+  await t.press("j");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› c) keep it silently");
+  await t.press("j");
+  expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
+  await t.press("ARROW_DOWN");
+  expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
+  await t.press("k");
+  await t.press("ARROW_UP");
+  await t.press("ARROW_UP");
+  await t.press("k");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› a) remove it");
+  expect(t.model.state.thread).toBe("T1");
+  expect(t.replies).toEqual([]);
+});
+
+test("a thread: enter on an option sends its letter, and a letter sends it at once", async () => {
+  const byEnter = await thread();
+  await byEnter.press("k");
+  byEnter.mockInput.pressEnter();
+  await settle(byEnter);
+  expect(byEnter.replies).toEqual(["T1: a"]);
+  expect(byEnter.model.waiting()).toEqual([]);
+  // Answered, the question draws without the picker.
+  expect(byEnter.captureCharFrame()).not.toContain("Write your own…");
+  expect(byEnter.captureCharFrame()).not.toContain("(recommended)");
+
+  const byLetter = await thread();
+  await byLetter.press("c");
+  expect(byLetter.replies).toEqual(["T1: c"]);
+});
+
+test("a thread: i highlights Write your own…, where every key types and enter sends the words", async () => {
+  const t = await thread();
+  await t.press("i");
+  expect(t.model.state.replying).toBe(false);
+  expect(marked(t.captureCharFrame())[0]).toContain("▏");
+  expect(t.captureCharFrame()).toContain("enter send   esc back   ↑/↓ move");
+  // Enter on an empty row sends nothing.
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual([]);
+  await t.type("b, but keep the old flag");
+  expect(t.captureCharFrame()).toContain("b, but keep the old flag▏");
+  await t.press("BACKSPACE");
+  await t.type("g");
+  expect(t.replies).toEqual([]);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T1: b, but keep the old flag"]);
+});
+
+test("a thread: j, k, q and space type on the row, up leaves it, and esc leaves it without sending", async () => {
+  const t = await thread();
+  await t.press("i");
+  await t.type("jk q");
+  expect(t.captureCharFrame()).toContain("jk q▏");
+  expect(t.model.state.thread).toBe("T1");
+  await t.press("ARROW_UP");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› c) keep it silently");
+  expect(t.replies).toEqual([]);
+  await t.press("i");
+  t.mockInput.pressEscape();
+  await renderUntil(t, (f) => !f.includes("▏"));
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› c) keep it silently");
+  expect(t.replies).toEqual([]);
+  expect(t.model.waiting().length).toBe(1);
+});
+
+test("a question with more options than letters shows every row and can pick one by enter", async () => {
+  const t = await thread("Which?\n" + "abcdefghijklmnopq".split("").map((x) => `${x}) option ${x}`).join("\n"), { width: 130, height: 50 });
+  const f = t.captureCharFrame();
+  expect(f).toContain("q) option q");
+  await t.press("i");
+  await t.type("x");
+  expect(t.replies).toEqual([]);
+  t.mockInput.pressEscape();
+  await renderUntil(t, (fr) => !fr.includes("▏"));
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T1: q"]);
+});
+
+test("a thread's picker rows fit the dock at 80 columns", async () => {
+  const long = "Rework the authentication middleware so session tokens rotate on every request and expire cleanly";
+  const t = await thread(`Which?\nI recommend a.\na) ${long}\nb) short`, { width: 80, height: 24 });
+  const rows = t.captureCharFrame().split("\n");
+  expect(rows.some((l) => l.includes("(recommended)"))).toBe(true);
+  expect(rows.some((l) => l.includes("Write your own…"))).toBe(true);
+  for (const l of rows) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(80);
+  // The wrapped text keeps its words.
+  expect(rows.join(" ").replace(/[┃\s]+/g, " ")).toContain("session tokens rotate on every request");
+});
+
+test("the plan question shows the same picker, and the first highlight is the recommended option", async () => {
+  const t = await chat();
+  const f = t.captureCharFrame();
+  expect(f).toContain("◆ Plan question");
+  expect(f).toContain("a) one feature");
+  expect(f).toContain("› b) two features  (recommended)");
+  expect(f).toContain("Write your own…");
+  expect(f).toContain("─ answer the plan question ─");
+  await t.press("k");
+  expect(marked(f).length).toBe(1);
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› a) one feature");
+  await t.press("j");
+  await t.press("ARROW_DOWN");
+  expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
+  await t.press("ARROW_DOWN");
+  expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
+  expect(t.sent).toEqual([]);
+});
+
+test("the plan question: enter sends the letter, and a letter sends it at once", async () => {
+  const byEnter = await chat();
+  await byEnter.press("k");
+  byEnter.mockInput.pressEnter();
+  await settle(byEnter);
+  expect(byEnter.sent).toEqual(["a"]);
+  expect(byEnter.model.state.plan).toBeUndefined();
+  const after = byEnter.captureCharFrame();
+  expect(after).toContain("Plan question");
+  expect(after).not.toContain("◆ Plan question");
+  expect(after).not.toContain("Write your own…");
+
+  const byLetter = await chat();
+  await byLetter.press("b");
+  expect(byLetter.sent).toEqual(["b"]);
+});
+
+test("the plan question: you write your own on its last row", async () => {
+  const t = await chat();
+  await t.press("ARROW_DOWN");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([]);
+  await t.type("b, but keep the old flag");
+  expect(t.captureCharFrame()).toContain("b, but keep the old flag▏");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["b, but keep the old flag"]);
+  expect(t.model.state.plan).toBeUndefined();
+});
+
+test("the plan question: / and ! on an option row go to the chat input", async () => {
+  for (const [char, check] of [["/", (f: string) => f.includes("/keys")], ["!", (f: string) => f.includes("run a shell command") || f.includes("! ")]] as const) {
+    const t = await chat();
+    await t.press(char);
+    expect(t.sent).toEqual([]);
+    expect(t.model.state.plan).toBeDefined();
+    expect(check(t.captureCharFrame())).toBe(true);
+    // The input has text, so the picker lets go: a letter types.
+    await t.press("b");
+    expect(t.sent).toEqual([]);
+  }
+});

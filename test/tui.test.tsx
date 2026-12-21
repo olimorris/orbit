@@ -20,7 +20,7 @@ import { App, slashMatches } from "../src/tui/app.tsx";
 import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import type { Task } from "../src/tui/model.ts";
+import type { Message, Task } from "../src/tui/model.ts";
 
 async function setup(width: number, height = 30, kitty = false) {
   // These tests read a thread's whole history, which is the full view. Quiet has tests of its own.
@@ -3238,30 +3238,41 @@ test("a letter past a question's options answers nothing and keeps its job", asy
   t.renderer.destroy();
 });
 
-test("i, j, k and q never answer a question, and i and enter still start a reply", async () => {
+test("i, j, k and q never answer a question: j and k move, i writes, and enter picks the row", async () => {
   const t = await openQuestion("abcdefghijklmnopq".split("").map((x) => "option " + x));
-  for (const key of ["j", "k"]) await t.press(key);
+  for (const key of ["j", "k", "j"]) await t.press(key);
+  expect(t.replies).toEqual([]);
+  expect(t.captureCharFrame()).toMatch(/› b\) option b/);
   await t.press("i");
-  expect(t.model.state.replying).toBe(true);
-  t.model.setReplying(false);
-  await settle(t);
+  expect(t.model.state.replying).toBe(false);
+  expect(t.captureCharFrame()).toMatch(/› .*▏/);
+  for (const key of ["q", "j", "i"]) await t.press(key);
+  expect(t.captureCharFrame()).toContain("qji▏");
+  expect(t.replies).toEqual([]);
+  t.mockInput.pressEscape();
+  await renderUntil(t, (f) => !f.includes("qji▏"));
+  // Esc left the row for the last option, whose letter may not answer by itself. Enter picks it.
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.model.state.replying).toBe(true);
-  expect(t.replies).toEqual([]);
+  expect(t.replies).toEqual(["T1: q"]);
   t.renderer.destroy();
 });
 
-test("a question's key row shows its options, and shortens to fit", async () => {
+test("a question's key row shows the picker's keys, and shortens to fit", async () => {
   const row = async (options: string[], width: number) => {
     const t = await openQuestion(options, width);
-    const line = t.captureCharFrame().split("\n").find((l) => / i reply/.test(l))!.trim();
+    const line = t.captureCharFrame().split("\n").find((l) => /↑\/↓ move/.test(l))!.trim();
     t.renderer.destroy();
     return line;
   };
-  expect(await row(["keep it", "warn", "remove it"], 130)).toStartWith("a keep it   b warn   c remove it   i reply to the orchestrator");
-  expect(await row(["keep it", "warn", "remove it"], 60)).toBe("a keep it   b warn   c remove it   i reply");
-  expect(await row(["keep the old flag for the two scripts", "warn", "remove it"], 60)).toStartWith("a/b/c answer   i reply");
+  expect(await row(["keep it", "warn", "remove it"], 130)).toStartWith("↑/↓ move   enter pick   a/b/c answer   i write your own");
+  expect(await row(["keep it", "warn", "remove it", "rename it", "drop it"], 130)).toStartWith("↑/↓ move   enter pick   a-e answer   i write your own");
+  expect(await row(["keep it", "warn", "remove it"], 60)).toStartWith("↑/↓ move   enter pick   a/b/c answer   i write");
+  // Short of room, the forms drop their words and then the move key.
+  const message = { id: "T1-question-a", taskId: "T1", stage: "build", from: "x", title: "x", summary: "Which?\na) one\nb) two" } as Message;
+  expect(answerKeys({ message }, 44).map(([k]) => k)).toEqual(["↑/↓", "enter", "a/b", "i"]);
+  expect(answerKeys({ message }, 40).map(([k]) => k)).toEqual(["enter", "a/b", "i"]);
+  expect(answerKeys({ message, writing: true }, 80)).toEqual([["enter", "send"], ["esc", "back"], ["↑/↓", "move"]]);
 });
 
 test("a question has no a and r choices, and the dock shows it in full", async () => {
@@ -3275,7 +3286,7 @@ test("a question has no a and r choices, and the dock shows it in full", async (
   await settle(t);
   const frame = t.captureCharFrame();
   for (const line of summary.split("\n")) expect(frame).toContain(line);
-  expect(frame).toContain("i reply to the orchestrator");
+  expect(frame).toContain("i write your own");
   expect(frame).not.toContain("a approve");
   expect(frame).not.toContain("r reject");
   t.mockInput.pressKey("a");
@@ -3508,13 +3519,19 @@ test("a plan question shows whole in the chat, waiting on you, and not in the Ta
 });
 
 test("what you send in the chat answers the plan question, and shows under it", async () => {
-  for (const answer of ["b", "b, but keep the old flag"]) {
+  for (const answer of ["b", "Ship it as two, but keep the old flag"]) {
     const t = await withPlan();
-    await t.mockInput.typeText(answer);
-    await settle(t);
-    // A letter only types. Nothing is sent until enter.
-    expect(t.sent).toEqual([]);
-    t.mockInput.pressEnter();
+    // An option's letter answers at once. Words typed in the input wait for enter.
+    if (answer.length > 1) {
+      await t.mockInput.typeText(answer);
+      await settle(t);
+      expect(t.sent).toEqual([]);
+    } else {
+      t.mockInput.pressKey("b");
+      await settle(t);
+      expect(t.sent).toEqual([answer]);
+    }
+    if (answer.length > 1) t.mockInput.pressEnter();
     await settle(t);
     expect(t.sent).toEqual([answer]);
     expect(t.model.state.plan).toBeUndefined();
@@ -3637,6 +3654,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
 // A reply's recipient (ADR 0024): the rule and key row say the worker at hands-on on a build stage.
 import type { Autonomy } from "../src/config/autonomy.ts";
 import { recipientOf } from "../src/tui/recipient.ts";
+import { answerKeys } from "../src/tui/thread.tsx";
 
 async function openAt(autonomy: Autonomy | undefined, patch: Partial<Task>, width = 130, question = false) {
   const model = createModel({ quiet: false });
@@ -3676,7 +3694,7 @@ for (const [name, autonomy, patch, question, label, keys] of [
   ["balanced", "balanced", {}, false, "reply to T3 ", "i reply to the orchestrator"],
   ["hands-off", "hands-off", {}, false, "reply to T3 ", "i reply to the orchestrator"],
   ["a halted task", "hands-on", { halted: true }, false, "reply to T3 ", "i reply to the orchestrator"],
-  ["an open orchestrator question", "hands-on", {}, true, "reply to T3 ", "i reply to the orchestrator"],
+  ["an open orchestrator question", "hands-on", {}, true, "reply to T3 ", "i write your own"],
 ] as [string, Autonomy, Partial<Task>, boolean, string, string][]) {
   test(`${name} keeps the recipient as it was`, async () => {
     const t = await openAt(autonomy, patch, 130, question);
@@ -3905,11 +3923,11 @@ for (const width of [130, 80]) {
 
 test("a folded dock is one line for a block and a question too, cut with … when narrow", async () => {
   const q = await openQuestion(["keep it", "warn"], 60);
-  q.mockInput.pressKey("i");
+  q.model.setReplying(true);
   await settle(q);
   const lines = q.captureCharFrame().split("\n").filter((l) => l.includes("┃"));
   expect(lines).toHaveLength(1);
-  expect(lines[0]).toMatch(/◆ .*a keep it/);
+  expect(lines[0]).toMatch(/◆ .*enter pick/);
   q.renderer.destroy();
 
   const model = createModel({ quiet: false });
