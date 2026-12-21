@@ -94,7 +94,7 @@ export type Settings = {
   checks: { minutes: number; concurrency: number };
   /** Whether Orbit keeps the machine awake while a task is working. */
   keepAwake: boolean;
-  /** The skills each role gets, from the top-level skills: list (ADR 0032). Unset: stage agents get none and the orchestrator keeps all. */
+  /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
 };
 

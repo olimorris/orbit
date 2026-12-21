@@ -3151,7 +3151,7 @@ export class Engine {
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
-      // A stage agent gets the skills its role is given, and the ones its stage's instructions.skills names (ADR 0032).
+      // A stage agent gets the skills its role is given, and the ones its stage's instructions.skills names (ADR 0033).
       const skills = opts.skills ?? skillsFor(this.skillRules(), SKILL_ROLE[role], instructionSkills(opts.instructions)) as string[];
       const options: StageSessionOptions = { ...opts, skills, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.

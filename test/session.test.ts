@@ -258,7 +258,7 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(ro).toEqual(expect.arrayContaining(["Read", "Grep", "Glob", "Bash"]));
   expect(rw).toEqual(expect.arrayContaining(["Edit", "Write", "MultiEdit", "Bash"]));
   for (const t of ["Agent", "Task", "NotebookEdit"]) expect(rw).not.toContain(t);
-  // A session given no skills option keeps them all, as `orbit run` does (ADR 0032).
+  // A session given no skills option keeps them all, as `orbit run` does (ADR 0033).
   expect(ro).toContain("Skill");
   expect(rw).toContain("Skill");
   expect(ro).not.toContain("ToolSearch");
