@@ -1099,14 +1099,14 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T2 .*\n.*\n  review · #147 *\n/);
-  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · #148 *\n/);
+  expect(rail()).toMatch(/T2 .*\n.*\n  review · 🔗 #147 *\n/);
+  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · 🔗 #148 *\n/);
   // No trailing number, no suffix.
   expect(rail()).toMatch(/T4 .*\n.*\n  review *\n/);
 
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Orbit", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · #148 *\n/);
+  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · 🔗 #148 *\n/);
 });
 
 test("clicking the PR number in the rail opens the PR, and the rest of the row opens the task", async () => {
@@ -1136,7 +1136,7 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
   // The rest of the second line is part of the row.
   model.openTab("chat");
   await settle(t);
-  await click("review · #147");
+  await click("review · 🔗");
   expect(model.state.screen).toBe("tasks");
   expect(urls).toEqual([pr, pr]);
 });
@@ -3629,7 +3629,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
     // 4: the status line is line 3.
     expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
     expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
-    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · #9");
+    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · 🔗 #9");
     t.renderer.destroy();
   }
 });
@@ -4322,4 +4322,58 @@ test("the rail's stage line reads review fixes in a fix round, by the stage's ki
   expect(stageLine({ ...base, lifecycle, step: "implement" })).toBe("build · implement");
   expect(stageLine({ ...base, lifecycle, stage: "review", step: "security" })).toBe("review · security");
   expect(stageLine({ ...base, lifecycle, stage: "review", step: "review" })).toBe("review");
+});
+
+for (const [width, height] of [[80, 24], [130, 36]] as const) {
+  test("a screenshot line is '  🔗 label' with only the label underlined, and a click opens it at " + width + " columns", async () => {
+    const model = createModel();
+    const label = "thread folded · 130x36 " + "very long ".repeat(12);
+    model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
+    model.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
+    model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots: [{ name: "thread folded", size: "130x36", path: "/s/a.png" }, { name: label, path: "/s/b.png" }] });
+    model.openThread("T1");
+    const opened: string[] = [];
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width, height });
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const at = rows.findIndex((l) => l.includes("🔗 thread folded"));
+    expect(rows[at]).toMatch(/^ *🔗 thread folded/);
+    const spans = t.captureSpans().lines[at]!.spans;
+    const link = spans.find((s) => s.text.includes("thread folded"))!;
+    expect(link.attributes & TextAttributes.UNDERLINE).toBeTruthy();
+    expect(link.text).not.toContain("🔗");
+    const mark = spans.filter((s) => s.text.includes("🔗") || /^ +$/.test(s.text));
+    for (const s of mark) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
+    // A click on the 🔗 opens it too.
+    await t.mockMouse.click(rows[at]!.indexOf("🔗"), at);
+    await settle(t);
+    expect(opened).toEqual(["/s/a.png"]);
+    // The long label is cut with … and never wraps.
+    const long = rows.findIndex((l, i) => i > at && l.includes("🔗"));
+    expect(rows[long]).toContain("…");
+    const edge = rows[long]!.indexOf("│");
+    const line = edge < 0 ? rows[long]!.trimEnd() : rows[long]!.slice(0, edge).trimEnd();
+    expect(line.endsWith("…")).toBe(true);
+    expect(Bun.stringWidth(line)).toBeLessThanOrEqual(edge < 0 ? width : Bun.stringWidth(rows[long]!.slice(0, edge)));
+    t.renderer.destroy();
+  });
+}
+
+test("the rail's PR suffix is '· 🔗 #N' with only #N underlined, and it shows whole in a 36-column rail", async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  const pr = "https://github.com/o/r/pull/147";
+  model.setTasks([{ id: "T2", title: "Title T2", stage: "review", status: "working", step: "a step far too long to fit the rail at all", owned: [], pr } as Task]);
+  await settle(t);
+  const rows = t.captureCharFrame().split("\n");
+  const at = rows.findIndex((l) => l.includes("#147"));
+  expect(rows[at]).toMatch(/… · 🔗 #147 *$/);
+  // The rail is 36 columns wide, and the line fits it.
+  expect(Bun.stringWidth(rows[at]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
+  const spans = t.captureSpans().lines[at]!.spans;
+  const num = spans.find((s) => s.text.includes("#147"))!;
+  expect(num.attributes & TextAttributes.UNDERLINE).toBeTruthy();
+  expect(num.text).not.toContain("🔗");
+  for (const s of spans.filter((x) => x.text.includes("🔗"))) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
+  t.renderer.destroy();
 });

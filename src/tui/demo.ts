@@ -14,7 +14,7 @@ const demoLifecycles = [{ name: "feature", when: "New behaviour, or a change tha
 export const demoTasks: Task[] = [
   // T1 merged a moment ago, so it is still drifting out of the orbit.
   { id: "T1", lifecycleName: "feature", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [], stepAt: 500 },
-  { id: "T2", lifecycleName: "bugfix", title: "Owned-paths hook", stage: "review", status: "working", owned: [], stepAt: 360_000 },
+  { id: "T2", lifecycleName: "bugfix", title: "Owned-paths hook", stage: "review", status: "working", owned: [], pr: "https://github.com/o/r/pull/147", stepAt: 360_000 },
   { id: "T3", lifecycleName: "feature", title: "ACP session wrapper", stage: "review", status: "needs-you", owned: ["src/acp/session.ts"], risk: "low", stepAt: 1_200_000,
     tokens: { spec: { input: 12_000, output: 3_000, cacheRead: 40_000 }, build: { input: 90_000, output: 30_000, cacheRead: 1_400_000 }, review: { input: 35_000, output: 6_000, cacheRead: 210_000 } },
     models: { spec: ["claude/opus"], build: ["claude/sonnet", "claude/opus"], review: ["claude/opus", "codex/gpt-6.2"] } },

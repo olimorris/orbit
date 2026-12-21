@@ -774,10 +774,10 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "shot" && props.item}>
         {(it) => {
           const x = () => it() as { label: string; path: string };
-          // Styled like the PR link in the rail: underlined in the stage's colour, and a click opens it.
+          // Like the PR link in the rail: "🔗 " (two cells and a space, not underlined), then the label underlined in the stage's colour. A click anywhere on the line opens it.
           return (
-            <text fg={stageColour.build} attributes={TextAttributes.UNDERLINE} wrapMode="none" onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.stopPropagation(); (props.onOpenUrl ?? openInBrowser)(x().path); }}>
-              {"  " + clip(x().label, props.width - 2)}
+            <text fg={stageColour.build} wrapMode="none" onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.stopPropagation(); (props.onOpenUrl ?? openInBrowser)(x().path); }}>
+              {"  🔗 "}<span style={{ underline: true }}>{clip(x().label, props.width - 5)}</span>
             </text>
           );
         }}

@@ -174,22 +174,26 @@ export function Rail(props: {
       return { prefix: rest ? t.slice(0, at) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
     };
     const second = () => secondOf(p.t);
-    // A stage line or an ask line ends in the PR's number. The text before it is cut first.
-    const secondLine = (s: string) => {
+    // A stage line or an ask line ends in " · 🔗 #N". The text before it is cut first. The 🔗 is two cells wide.
+    const secondParts = (s: string) => {
       const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
-      const suffix = n ? " · #" + n : "";
       const room = props.width - 2;
-      return clip(clip(s, room - Bun.stringWidth(suffix)) + suffix, room);
+      if (!n) return { head: clip(s, room), link: "", number: "" };
+      const link = " · 🔗 ";
+      const number = "#" + n;
+      const tail = Bun.stringWidth(link + number);
+      if (tail >= room) return { head: "", link: "", number: clip(link + number, room) };
+      return { head: clip(s, room - tail), link, number };
     };
-    // The line is one text, so the number's hit area is its columns: the "#N" the line ends in.
+    // The line is spans in one text, so the number's hit area is its columns: the "#N" the line ends in.
     const openPr = (e: MouseEvent) => {
       const url = p.t.pr;
-      const line = "  " + secondLine(second() ?? "");
-      const number = "#" + url?.match(/\d+$/)?.[0];
-      if (e.button !== 0 || !url || !e.target || !line.endsWith(" · " + number)) return;
+      const parts = secondParts(second() ?? "");
+      if (e.button !== 0 || !url || !e.target || !parts.link) return;
+      const line = "  " + parts.head + parts.link + parts.number;
       const column = e.x - e.target.x;
       const end = Bun.stringWidth(line);
-      if (column < end - number.length || column >= end) return;
+      if (column < end - parts.number.length || column >= end) return;
       // Neither the row nor the rail sees it: the task isn't opened or selected.
       e.stopPropagation();
       (props.onOpenUrl ?? openInBrowser)(url);
@@ -210,7 +214,15 @@ export function Rail(props: {
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
         <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth("  " + clip(split().rest, props.width - 2), on() ? props.width : 0)}</text>
-        <Show when={second()}>{(s) => <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>{padWidth("  " + secondLine(s()), on() ? props.width : 0)}</text>}</Show>
+        <Show when={second()}>{(s) => {
+          const parts = () => secondParts(s());
+          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth("  " + parts().head + parts().link + parts().number))) : "");
+          return (
+            <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>
+              {"  " + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span>{pad()}
+            </text>
+          );
+        }}</Show>
       </box>
     );
   };
