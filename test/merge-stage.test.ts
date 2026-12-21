@@ -486,3 +486,15 @@ test("two checks of a held PR that was merged on GitHub finish the task once", a
   expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);
   expect(await h.load()).toMatchObject({ status: "done" });
 });
+
+test("an approval that lands while a held-PR check finishes a merged PR doesn't finish the task twice", async () => {
+  const h = await setup({ view: () => ({ state: "MERGED" }) });
+  await h.store.save({ ...h.task, status: "needs-you" });
+  const inner = h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void>; claimed: Set<string> };
+  const check = inner.rebaseHeld({ moved: new Map([["main", "abc"]]) });
+  while (!inner.claimed.has("T1")) await Bun.sleep(1);
+  await Promise.all([h.stage.run(await h.load(), { why: "approved" }), check]);
+  expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
+  expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);
+  expect(await h.load()).toMatchObject({ status: "done" });
+});

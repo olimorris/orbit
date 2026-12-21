@@ -265,12 +265,17 @@ export class MergeStage {
     } finally { opened(); }
   }
 
-  private approved(task: Task) {
-    return this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
-      await this.d.moves.update(task, { stage: "merge", status: "working", approved: true });
-      this.toGate(task.id, []);
-      await this.gate(task, "", true);
-    });
+  private async approved(task: Task) {
+    // A held-PR check is already running the gate for this task: it finishes it, so this approval doesn't run it twice.
+    if (this.claimed.has(task.id)) return;
+    this.claimed.add(task.id);
+    try {
+      await this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
+        await this.d.moves.update(task, { stage: "merge", status: "working", approved: true });
+        this.toGate(task.id, []);
+        await this.gate(task, "", true);
+      });
+    } finally { this.claimed.delete(task.id); }
   }
 
   /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
