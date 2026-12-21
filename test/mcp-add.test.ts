@@ -242,5 +242,14 @@ test("checkConfig warns about bad top-level mcpServers and bad roles", async () 
   await mkdir(join(repo, ".orbit"));
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ mcpServers: [{ name: "orbit", url: "http://x" }, { url: "http://n" }, { name: "empty" }, { name: "r", url: "http://r", roles: ["worker", "boss"] }, { name: "s", url: "http://s", roles: "worker" }] }));
   const found = JSON.stringify(await checkConfig(repo, home));
-  for (const m of ["mcpServers[0]", "mcpServers[1]", "mcpServers[2]", "unknown roles \\\"boss\\\"", "roles that isn't a list"]) expect(found).toContain(m);
+  for (const m of ["mcpServers[0]", "mcpServers[1]", "mcpServers[2]", "unknown roles \\\"boss\\\"", "roles isn't a list"]) expect(found).toContain(m);
+});
+
+test("a top-level server whose roles isn't a list is skipped, not given to every role", async () => {
+  const repo = await temp(), home = await temp();
+  await mkdir(join(repo, ".orbit"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ mcpServers: [{ name: "s", url: "http://s", roles: "worker" }, { name: "ok", url: "http://ok" }] }));
+  const s = await loadSettings(repo, home);
+  expect(s.mcpServers?.map((x) => x.name)).toEqual(["ok"]);
+  expect(serversFor(s.allServers, "reviewer").map((x) => x.name)).toEqual(["ok"]);
 });

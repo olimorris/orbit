@@ -384,6 +384,7 @@ const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
 
 /** The roles in an entry's roles: that are known. Undefined when it has none, so every role gets it. */
+const rolesBad = (s: any) => s?.roles !== undefined && s.roles !== null && !Array.isArray(s.roles);
 const rolesOf = (s: any): McpRole[] | undefined => Array.isArray(s?.roles) ? s.roles.filter((r: unknown): r is McpRole => (MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
 const toServer = (s: any): RoleServer => { const { roles: _r, ...rest } = s; const roles = rolesOf(s); return roles ? { ...rest, roles } : rest; };
 
@@ -402,7 +403,7 @@ function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServer[] {
   const byName = new Map<string, RoleServer>();
   for (const l of layers) {
     if (orchestrator) for (const s of Array.isArray(l?.orchestrator?.mcpServers) ? l.orchestrator.mcpServers : []) if (isMcpServer(s)) byName.set(s.name, { ...toServer(s), roles: ["orchestrator"] });
-    for (const s of Array.isArray(l?.mcpServers) ? l.mcpServers : []) if (isMcpServer(s)) byName.set(s.name, toServer(s));
+    for (const s of Array.isArray(l?.mcpServers) ? l.mcpServers : []) if (isMcpServer(s) && !rolesBad(s)) byName.set(s.name, toServer(s));
   }
   return [...byName.values()];
 }
@@ -648,7 +649,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
         if (key === "mcpServers" && (s as any).roles !== undefined && (s as any).roles !== null) {
           const bad = Array.isArray((s as any).roles) ? (s as any).roles.filter((r: unknown) => !(MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
-          if (!bad) skip(shown, `${key}[${i}] (${s.name}) has roles that isn't a list, so it goes to every role.`);
+          if (!bad) skip(shown, `${key}[${i}] (${s.name}) is skipped: roles isn't a list.`);
           else if (bad.length) skip(shown, `${key}[${i}] (${s.name}) names unknown roles ${bad.map((r: unknown) => JSON.stringify(r)).join(", ")}, which are ignored. Roles are ${MCP_ROLES.join(", ")}.`);
         }
       });
