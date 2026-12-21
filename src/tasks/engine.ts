@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
+import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
@@ -120,6 +121,8 @@ type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: s
 /** stage: the build stage this worker runs. */
 type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: string[]; /** The turn in progress carries the user's messages, so the worker's text is its answer. */ answers?: boolean };
 /** A task whose step was part way through at a reload, and how to carry it on. */
+/** A stage session's repeat watch. nudge or stop is set when a count hits its threshold. cancel is set while a turn runs. */
+type Loop = { watch: RepeatWatch; stage: string; nudge?: Repeat; stop?: Repeat; cancel?: () => Promise<void> };
 type Rejoin = { task: Task; start: () => void };
 /** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. task is the copy its tokens count on. */
 type Reviewer = { seat: Seat; head: string; task: Task; /** The review stage it judges for, which its tokens count under. */ stage: string };
@@ -128,6 +131,8 @@ type Reviewer = { seat: Seat; head: string; task: Task; /** The review stage it 
 class StageBlocked extends Error {}
 /** A stage agent ended its turn, and then its reminder's turn, without calling its tool. */
 class NoSubmission extends Error {}
+/** The nudge a repeating agent hears in place of a reminder. */
+const nudgeText = (r: Repeat, tool: string) => `You have made the same tool call ${r.count} times: "${r.title}". Orbit interrupted your turn. Try something else, then finish with ${tool} as usual.`;
 
 /** Shortens a token count: 45k, 1.2M. */
 const short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
@@ -223,6 +228,8 @@ export class Engine {
   private lastBudget: { task?: number; run?: number } = {};
   private agents = new WeakMap<Grant, AgentKind>();
   private metered = new WeakSet<Grant>();
+  /** What each stage session has repeated, so its turn can be nudged or stopped (src/tasks/repeats.ts). */
+  private loops = new WeakMap<Grant, Loop>();
   private warnedUnmetered = new Set<AgentKind>();
   private configError?: string;
   private pumping: Promise<void> = Promise.resolve();
@@ -1702,9 +1709,20 @@ export class Engine {
   }
 
   /** Remembers which agent a session runs, and whether its turn reported tokens. */
-  private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void): (e: AgentEvent) => void {
+  private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void, stage = grant.role as string): (e: AgentEvent) => void {
     this.agents.set(grant, agent);
-    return (e) => { if (e.kind === "tokens") this.metered.add(grant); onEvent(e); };
+    const loop: Loop = { watch: new RepeatWatch(), stage };
+    this.loops.set(grant, loop);
+    return (e) => {
+      if (e.kind === "tokens") this.metered.add(grant);
+      const hit = loop.watch.feed(e);
+      if (hit && !loop.stop) {
+        if (hit.act === "stop") loop.stop = hit; else loop.nudge ??= hit;
+        // Cancels the turn. handoff reads what's pending when the turn ends.
+        if (loop.cancel) void loop.cancel().catch((err) => logError("engine", "repeat_cancel", err, grant.task));
+      }
+      onEvent(e);
+    };
   }
 
   /** A turn ended with no usage. With a budget set, says once per agent that budgets can't see it. */
@@ -2402,7 +2420,7 @@ export class Engine {
         this.steps.set(task.id, seat);
         onEvent = this.stepEvents(task, stage, seat);
       }
-      const { session, turn } = l.attach(this.meter(grant, agent, onEvent));
+      const { session, turn } = l.attach(this.meter(grant, agent, onEvent, stage));
       turn?.catch(() => {});
       this.live.add(session);
       seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); this.unsave(task.id, label, seatOf.sessionId); } };
@@ -3127,7 +3145,7 @@ export class Engine {
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
-      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }], meta: grant.meta() };
+      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);
@@ -3184,6 +3202,9 @@ export class Engine {
       });
     };
     const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
+    const loop = this.loops.get(w.grant);
+    // The nudge the next prompt carries in place of the reminder.
+    let nudge: string | undefined;
     for (let attempt = join?.attempt ?? 0; attempt < 2; attempt++) {
       let before: Awaited<ReturnType<Engine["snapshot"]>> | undefined;
       let run: () => Promise<void>;
@@ -3195,7 +3216,8 @@ export class Engine {
         run = join.run;
       } else {
         const refused = attempt > 0 && w.denied?.length ? ` Orbit refused ${[...new Set(w.denied)].slice(0, 3).join(", ")}: this session can't run that, so carry on without it.` : "";
-        const send = join?.unsent ?? { text: attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`, images: attempt === 0 ? images : undefined };
+        const send = join?.unsent ?? { text: nudge ?? (attempt === 0 ? prompt : `You ended without calling ${w.grant.tool}.${refused} Call it now.`), images: nudge === undefined && attempt === 0 ? images : undefined };
+        nudge = undefined;
         // A resumed session whose turn the restart cut off hears so, once, in front of what the step sends.
         if (attempt === 0 && !join?.unsent && this.carryOn.delete(w.grant)) send.text = `${CARRY_ON}\n\n${send.text}`;
         w.text = "";
@@ -3213,6 +3235,7 @@ export class Engine {
       }
       join = undefined;
       let got: Handoff | undefined;
+      if (loop) { loop.nudge = undefined; loop.stop = undefined; loop.cancel = () => w.session.cancel(); }
       try {
         await this.ask(w.grant, run);
         got = w.grant.take();
@@ -3230,8 +3253,15 @@ export class Engine {
         w.grant.take();
         at(() => undefined);
         throw e;
+      } finally {
+        if (loop) loop.cancel = undefined;
       }
       at(() => undefined);
+      if (loop?.stop && !got) {
+        const r = loop.stop;
+        log("engine", "repeat_stop", { stage: loop.stage, title: r.title, count: r.count, role: w.grant.role }, task.id);
+        throw new StageBlocked(`The ${who} ran "${trim(r.title, 200)}" ${r.count} times with the same input, so Orbit stopped the ${loop.stage} stage.`);
+      }
       if (opts.deliver) {
         if ((w as Worker).answers) {
           (w as Worker).answers = false;
@@ -3252,6 +3282,15 @@ export class Engine {
         }
       }
       if (got) return got;
+      // An agent stuck on one call is nudged in place of a reminder, which it keeps.
+      if (loop?.nudge && !this.moves.retired(task)) {
+        const r = loop.nudge;
+        loop.nudge = undefined;
+        nudge = nudgeText(r, w.grant.tool);
+        log("engine", "repeat_nudge", { stage: loop.stage, title: r.title, count: r.count, role: w.grant.role }, task.id);
+        attempt--;
+        continue;
+      }
       // A turn that owes no hand-in, because it changed no files, ends here.
       if (opts.unchanged && !this.moves.retired(task) && (await opts.unchanged())) return undefined;
       // No reminder for a session that's been replaced.

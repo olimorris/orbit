@@ -3252,3 +3252,68 @@ test("with done.checkRetries 0 a failing build check is not rerun in the task's 
   const worktree = realpathSync((await h.store.load("T1"))!.worktree!);
   expect(readFileSync(log, "utf8").trim().split("\n").filter((l) => l === worktree)).toHaveLength(1);
 });
+
+/** Workers repeat one call `times` times a turn, cut short when Orbit cancels. Once nudged, they stop repeating and hand in. */
+function repeating(times: number, prompts: string[], cancels: { n: number }, obeys = true): StartAgent {
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  return async (o) => {
+    const inner = await base(o);
+    if (o.role !== "implement") return inner;
+    let cancelled = false;
+    return {
+      ...inner,
+      async cancel() { cancelled = true; cancels.n++; },
+      async prompt(text: string) {
+        prompts.push(text);
+        cancelled = false;
+        if (obeys && text.includes("same tool call")) return inner.prompt(text);
+        for (let i = 0; i < times && !cancelled; i++) {
+          o.onEvent({ kind: "tool", id: `c${prompts.length}-${i}`, title: "bun test", status: "completed", input: { command: "bun test" } });
+          await Bun.sleep(1);
+        }
+        if (!cancelled) return inner.prompt(text);
+      },
+    };
+  };
+}
+
+async function logged(dir: string, event: string) {
+  await Bun.sleep(50);
+  const text = await Bun.file(join(dir, ".orbit/state/log.jsonl")).text();
+  return text.trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === event);
+}
+
+test("a worker that repeats one call 4 times has its turn cancelled and hears a nudge", async () => {
+  const dir = await tempRepo();
+  initLog(dir, {});
+  onTestFinished(stopLog);
+  const prompts: string[] = [];
+  const cancels = { n: 0 };
+  const h = harness(dir, repeating(10, prompts, cancels), 3, undefined, {}, offline, [], { reviewers: [{ agent: "claude" }] });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "done");
+  expect(cancels.n).toBe(1);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain("bun test");
+  expect(prompts[1]).toContain("Try something else");
+  expect(await logged(dir, "repeat_nudge")).toMatchObject([{ task: "T1", title: "bun test", count: 4 }]);
+  expect(await logged(dir, "repeat_stop")).toEqual([]);
+});
+
+test("a worker that keeps repeating to 8 is stopped and the task blocks", async () => {
+  const dir = await tempRepo();
+  initLog(dir, {});
+  onTestFinished(stopLog);
+  const prompts: string[] = [];
+  const thread: string[] = [];
+  const h = harness(dir, repeating(10, prompts, { n: 0 }, false), 3, undefined, {}, offline, thread, { reviewers: [{ agent: "claude" }] });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "blocked");
+  const t = (await h.store.load("T1"))!;
+  expect(t.note).toContain(`ran "bun test" 8 times with the same input`);
+  expect(blockedCards(h.cards).length).toBeGreaterThan(0);
+  expect(JSON.stringify(h.cards.filter((c) => c.id.includes("-blocked-")))).toContain("bun test");
+  expect(await logged(dir, "repeat_stop")).toMatchObject([{ task: "T1", title: "bun test", count: 8 }]);
+});

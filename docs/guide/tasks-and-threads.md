@@ -48,3 +48,7 @@ The orchestrator can also waive one of a spec's acceptance criteria, with a reas
 ## The spec agent and your checkout
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Orbit leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Orbit reloads during the turn.
+
+## An agent stuck in a loop
+
+Orbit watches each stage agent's tool calls. If an agent makes the same call (same tool, same input) a 4th time, Orbit interrupts its turn and tells it to try something else. At the 8th, Orbit stops the stage and blocks the task. The thread says which call repeated and how often, such as `The reviewer ran "bun test" 8 times with the same input, so Orbit stopped the review stage.` Retry the task once you've seen why. A file edit resets the counts, so running tests again after a change never trips it.

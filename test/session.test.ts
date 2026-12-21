@@ -54,6 +54,23 @@ await import(${agent});
   expect(empty.locations).toBeUndefined();
 });
 
+test("a tool call's rawInput rides on the tool event as input, only when the update has it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
+  const wrapper = join(dir, "wrap.ts");
+  const agent = JSON.stringify(fake[1]);
+  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+process.stdout.write = ((c: any, ...r: any[]) => w(typeof c === "string" ? c.replace('"kind":"read"', '"kind":"read","rawInput":{"command":"bun test"}') : c, ...r)) as any;
+await import(${agent});
+`);
+  const { session, events, until } = await start({ command: ["bun", wrapper] });
+  await session.prompt("ok");
+  await until(() => events.some((e) => e.kind === "done"));
+  const first = events.find((e) => e.kind === "tool" && e.id === "t1") as Extract<AgentEvent, { kind: "tool" }>;
+  expect(first.input).toEqual({ command: "bun test" });
+  const later = events.find((e) => e.kind === "tool" && e.id === "t1" && e.status === "completed") as Extract<AgentEvent, { kind: "tool" }>;
+  expect("input" in later).toBe(false);
+});
+
 test("a prompt streams the agent's text, tool calls and usage, then reports the turn's tokens", async () => {
   const { session, events, text, until } = await start();
   await session.prompt("ok");
