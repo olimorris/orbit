@@ -371,12 +371,14 @@ export function chatSections(entries: ChatEntry[]): { who: Speaker; entries: Cha
 /** A line of its own in a section, with no gap between it and the one before when that's one too. */
 const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "warning";
 
+const PLAN_QUESTION_ID = "plan-question";
+
 /** The orchestrator's question about the plan, on a rail. While it waits on you the rail and the ◆ are the Needs you colour. */
 function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView }) {
   // While it waits, its options are the picker's rows. Answered, it's its whole text.
   const asked = () => (props.open ? askedOf(props.text) : undefined);
   return (
-    <box flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
+    <box id={props.open ? PLAN_QUESTION_ID : undefined} flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
       <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? "◆ Plan question" : "Plan question"}</text>
       <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} />}>
         {(a) => (
@@ -1081,6 +1083,17 @@ export function App(props: AppProps) {
     const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
     return a && { key: s.plan!.id, where: "chat", asked: a };
   }, undefined, { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body });
+  // A new plan question scrolls into view and takes focus. While it's open the chat stops following, so later output
+  // can't push it off screen. Answered, the chat sticks to the bottom again.
+  createEffect(on(() => (asked()?.where === "chat" ? asked()!.key : undefined), (key) => {
+    const box = chat;
+    if (!box || box.isDestroyed) return;
+    if (!key) { box.stickyScroll = true; box.scrollTo(Infinity); return; }
+    box.stickyScroll = false;
+    box.scrollTo(Infinity);
+    box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
+    if (s.focus !== "input") m.setFocus("input");
+  }, { defer: true }));
   const [pickAt, setPickAt] = createSignal(0);
   const [own, setOwn] = createSignal("");
   createEffect(on(() => asked()?.key, () => { const a = asked(); setPickAt(a ? startRow(a.asked) : 0); setOwn(""); }));

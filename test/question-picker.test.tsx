@@ -246,3 +246,57 @@ test("the plan question: / and ! on an option row go to the chat input", async (
     expect(t.sent).toEqual([]);
   }
 });
+
+/** A chat long enough to scroll, with no question yet. */
+async function longChat(size = { width: 130, height: 24 }) {
+  const model = createModel();
+  model.stream(Array.from({ length: 60 }, (_, i) => `earlier line ${i}`).join("\n\n"));
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, size);
+  open.push(t);
+  await settle(t);
+  return { model, sent, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); } };
+}
+const planQ = { id: "plan-question-late", text: planText, at: Date.now() };
+const showsQuestion = (f: string) => ["Plan question", "Ship export as one feature?", "a) one feature", "b) two features", "Write your own…"].every((x) => f.includes(x));
+
+test("a new plan question scrolls into view with every option", async () => {
+  const t = await longChat();
+  t.model.setPlan(planQ);
+  await settle(t);
+  expect(showsQuestion(t.captureCharFrame())).toBe(true);
+});
+
+test("output after the question doesn't push it off screen", async () => {
+  const t = await longChat();
+  t.model.setPlan(planQ);
+  await settle(t);
+  t.model.stream(Array.from({ length: 30 }, (_, i) => `later line ${i}`).join("\n\n"));
+  await settle(t);
+  expect(showsQuestion(t.captureCharFrame())).toBe(true);
+});
+
+test("the question takes focus from the rail, and down then enter answers", async () => {
+  const t = await longChat();
+  t.model.setFocus("rail");
+  await settle(t);
+  t.model.setPlan({ ...planQ, text: planText.replace("recommend b", "recommend a") });
+  await settle(t);
+  expect(t.model.state.focus).toBe("input");
+  await t.press("ARROW_DOWN");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["b"]);
+});
+
+test("once answered, the chat follows new output at the bottom again", async () => {
+  const t = await longChat();
+  t.model.setPlan(planQ);
+  await settle(t);
+  t.model.answerPlan("a");
+  await settle(t);
+  t.model.stream("\n\nthe very latest line");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("the very latest line");
+});
