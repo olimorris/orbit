@@ -71,10 +71,19 @@ export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === 
 /** What the orchestrator does with a reviewer's findings that don't block the merge. */
 export type ReviewNits = "ignore" | "roadmap" | "task";
 export const reviewNitsOf = (v: unknown): ReviewNits => (v === "ignore" || v === "task" ? v : "roadmap");
+/** The roles an MCP server can be limited to. report is research and design, worker is build and fixing review findings. */
+export const MCP_ROLES = ["orchestrator", "spec", "report", "worker", "reviewer"] as const;
+export type McpRole = (typeof MCP_ROLES)[number];
+export type RoleServer = McpServer & { roles?: McpRole[] };
+
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
   orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   workers: { max: number };
+  /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
+  mcpServers?: RoleServer[];
+  /** Every server by role: the top-level list plus orchestrator.mcpServers, which is orchestrator-only. What sessions get. */
+  allServers?: RoleServer[];
   /** Token budgets, per task and per run. Unset means no limit. */
   budget: { task?: number; run?: number };
   /** Where update_roadmap writes the roadmap, relative to the repo root. */
@@ -374,6 +383,11 @@ const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
 
+/** The roles in an entry's roles: that are known. Undefined when it has none, so every role gets it. */
+const rolesBad = (s: any) => s?.roles !== undefined && s.roles !== null && !Array.isArray(s.roles);
+const rolesOf = (s: any): McpRole[] | undefined => Array.isArray(s?.roles) ? s.roles.filter((r: unknown): r is McpRole => (MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
+const toServer = (s: any): RoleServer => { const { roles: _r, ...rest } = s; const roles = rolesOf(s); return roles ? { ...rest, roles } : rest; };
+
 /** The config files' orchestrator.mcpServers, merged by name. A later layer wins. */
 function mergeServers(...layers: any[]): McpServer[] {
   const byName = new Map<string, McpServer>();
@@ -382,6 +396,21 @@ function mergeServers(...layers: any[]): McpServer[] {
     for (const s of Array.isArray(list) ? list : []) if (isMcpServer(s)) byName.set(s.name, s);
   }
   return [...byName.values()];
+}
+
+/** The top-level mcpServers, merged by name. A later layer wins. With orchestrator, each file's orchestrator.mcpServers join, orchestrator-only, and a file's top-level entry wins over its own. */
+function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServer[] {
+  const byName = new Map<string, RoleServer>();
+  for (const l of layers) {
+    if (orchestrator) for (const s of Array.isArray(l?.orchestrator?.mcpServers) ? l.orchestrator.mcpServers : []) if (isMcpServer(s)) byName.set(s.name, { ...toServer(s), roles: ["orchestrator"] });
+    for (const s of Array.isArray(l?.mcpServers) ? l.mcpServers : []) if (isMcpServer(s) && !rolesBad(s)) byName.set(s.name, toServer(s));
+  }
+  return [...byName.values()];
+}
+
+/** The servers a role gets: those with no roles, and those naming it. Orbit's own server is added by the caller. */
+export function serversFor(servers: RoleServer[] | undefined, role: McpRole): McpServer[] {
+  return (servers ?? []).filter((s) => !s.roles || s.roles.includes(role)).map(({ roles: _r, ...s }) => s as McpServer);
 }
 
 /**
@@ -419,6 +448,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const team = teamSettings(repo);
   const mine = mySettings(home);
   const servers = mergeServers(team, mine);
+  const topServers = mergeRoleServers([team, mine], false);
+  const allServers = mergeRoleServers([team, mine], true);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
@@ -429,6 +460,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   return {
     orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
+    mcpServers: topServers.length ? topServers : undefined,
+    allServers: allServers.length ? allServers : undefined,
     budget: { ...team.budget, ...mine.budget },
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
     adr: [mine.adr, team.adr].find(filled),
@@ -604,14 +637,23 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
     const at = c.orchestrator?.compactAt;
     if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAt is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAt} applies.`);
-    const list = c.orchestrator?.mcpServers;
-    if (list === undefined || list === null) continue;
-    if (!Array.isArray(list)) { skip(shown, "orchestrator.mcpServers isn't a list, so it's skipped."); continue; }
-    list.forEach((s, i) => {
-      if (isMcpServer(s)) return;
-      const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "orbit" ? "the name orbit is Orbit's own" : "it has neither url nor command";
-      skip(shown, `orchestrator.mcpServers[${i}] is skipped: ${why}.`);
-    });
+    for (const key of ["orchestrator.mcpServers", "mcpServers"]) {
+      const list = key === "mcpServers" ? c.mcpServers : c.orchestrator?.mcpServers;
+      if (list === undefined || list === null) continue;
+      if (!Array.isArray(list)) { skip(shown, `${key} isn't a list, so it's skipped.`); continue; }
+      list.forEach((s, i) => {
+        if (!isMcpServer(s)) {
+          const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "orbit" ? "the name orbit is Orbit's own" : "it has neither url nor command";
+          skip(shown, `${key}[${i}] is skipped: ${why}.`);
+          return;
+        }
+        if (key === "mcpServers" && (s as any).roles !== undefined && (s as any).roles !== null) {
+          const bad = Array.isArray((s as any).roles) ? (s as any).roles.filter((r: unknown) => !(MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
+          if (!bad) skip(shown, `${key}[${i}] (${s.name}) is skipped: roles isn't a list.`);
+          else if (bad.length) skip(shown, `${key}[${i}] (${s.name}) names unknown roles ${bad.map((r: unknown) => JSON.stringify(r)).join(", ")}, which are ignored. Roles are ${MCP_ROLES.join(", ")}.`);
+        }
+      });
+    }
   }
   return found;
 }

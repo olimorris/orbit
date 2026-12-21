@@ -169,9 +169,19 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       row("keep awake", settings.keepAwake, fromFiles((c) => c.keepAwake, settings.keepAwake)),
       row("agent MCP servers", settings.orchestrator.agentMcpServers === true, fromFiles((c) => obj(c.orchestrator).agentMcpServers, settings.orchestrator.agentMcpServers === true)),
     ];
+    const jsonOf = (s: unknown) => JSON.stringify(s);
     for (const s of settings.orchestrator.mcpServers ?? []) {
+      // A name in both lists shows once, as the one the orchestrator gets.
+      const top = settings.mcpServers?.find((t) => t.name === s.name);
+      if (top && jsonOf(settings.allServers?.find((a) => a.name === s.name)) === jsonOf(top)) continue;
       const inMine = (Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : []).some((m: any) => m?.name === s.name);
       other.push(row(`MCP server ${s.name}`, "url" in s && s.url ? "url" : "command", inMine ? MY_CONFIG : REPO_CONFIG));
+    }
+    for (const s of settings.mcpServers ?? []) {
+      const legacy = (settings.orchestrator.mcpServers ?? []).some((o) => o.name === s.name);
+      if (legacy && jsonOf(settings.allServers?.find((a) => a.name === s.name)) !== jsonOf(s)) continue;
+      const inMine = (Array.isArray(mine.mcpServers) ? mine.mcpServers : []).some((m: any) => m?.name === s.name);
+      other.push(row(`MCP server ${s.name}`, `${"url" in s && s.url ? "url" : "command"}, ${s.roles ? s.roles.join("/") : "every role"}`, inMine ? MY_CONFIG : REPO_CONFIG));
     }
     const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
     if (w.proof) other.push(row("proof.test", w.proof.test, proofFrom), row("proof.tests", w.proof.tests, proofFrom), row("proof.exempt", w.proof.exempt.length ? w.proof.exempt : "none", proofFrom));

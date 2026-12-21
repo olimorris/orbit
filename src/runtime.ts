@@ -5,7 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type Ag
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { addMcpServer, checkConfig, loadSettings, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, serversFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -556,7 +556,7 @@ export async function startRuntime(opts: {
     reload: () => { reloadWanted = true; reloader?.(); },
     delegated: (id, on) => model.delegate(id, on),
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
     try {
@@ -625,6 +625,10 @@ export async function startRuntime(opts: {
   let sized = false, toldUnsized = false;
   // The servers you added. ACP takes them only when a session starts, so adding one starts a new session.
   let servers: McpServer[] = settings.orchestrator.mcpServers ?? [];
+  // Names saved by /mcp add this session. They replace a top-level server of the same name.
+  const added = new Set<string>();
+  // What the orchestrator's session gets: every top-level server for its role, plus orchestrator.mcpServers.
+  const orchestratorServers = (): McpServer[] => [...serversFor(settings.allServers, "orchestrator").filter((s) => !added.has(s.name)), ...servers.filter((s) => added.has(s.name))];
   // Whether it keeps the agent's own MCP servers too. Only the orchestrator's session ever gets this.
   let agentMcp = settings.orchestrator.agentMcpServers ?? false;
   const orchestratorInstructions = [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n");
@@ -690,7 +694,7 @@ export async function startRuntime(opts: {
     guardRole: "orchestrator",
     // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
     headless: true,
-    mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...servers] : [],
+    mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...orchestratorServers()] : [],
     agentMcp,
     onEvent,
   }).then(async (s) => {
@@ -1052,7 +1056,7 @@ export async function startRuntime(opts: {
     // A command that isn't there would stop the orchestrator starting, now and on every later launch.
     if (!isUrl && !findCommand(target, opts.cwd)) return refuse(`There's no command "${target}", so ${serverName} wasn't added.`);
     const server: McpServer = isUrl ? { name: serverName, url: target } : { name: serverName, command: target, args: rest };
-    try { servers = addMcpServer(opts.cwd, server, home); }
+    try { servers = addMcpServer(opts.cwd, server, home); added.add(server.name); }
     catch (e) { logError("engine", "mcp_add", e); return refuse(`Couldn't add ${serverName}: ${e instanceof Error ? e.message : e}`); }
     log("engine", "mcp_added", { name: serverName });
     note(`Added the MCP server ${serverName}. The orchestrator starts a fresh conversation to get it.`);

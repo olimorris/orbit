@@ -263,6 +263,10 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(rw).toContain("Skill");
   expect(ro).not.toContain("ToolSearch");
   expect(await toolsFor({ access: "read-only", agentMcp: true })).toContain("ToolSearch");
+  // Any server but Orbit's own brings it back, on every role.
+  expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] })).not.toContain("ToolSearch");
+  expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://d" }] })).toContain("ToolSearch");
+  expect(await toolsFor({ access: "workspace-write", mcp: [{ name: "docs", url: "http://d" }] })).toContain("ToolSearch");
 });
 
 test("a session on an agent without _meta sends no tool list", async () => {

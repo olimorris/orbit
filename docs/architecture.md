@@ -126,6 +126,8 @@ The orchestrator's prompts are your messages, your replies in a **Thread**, and 
 
 ## How an agent answers
 
+Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator and every stage session. One with `roles` reaches only those: `orchestrator`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
+
 Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
 
 | Path | Who gets it | Tools |
