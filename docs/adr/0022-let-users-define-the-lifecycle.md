@@ -123,7 +123,7 @@ A task keeps the stage list it started with, saved in its folder. A change to th
 - Stage agents hand in only through a tool. Orbit reads no reply as a result (0013).
 - A worker edits only its owned paths. Every other stage is read-only (0005, 0014).
 - Only Orbit's code commits, pushes and merges, and a merge goes through the merge gate (0011).
-- Orbit merges nothing by itself without a reviewer's verdict.
+- ~~Orbit merges nothing by itself without a reviewer's verdict.~~ Superseded by [ADR 0032](0032-let-a-project-merge-without-review.md): a project can set `merge.withoutReview`.
 - Rounds, budgets and halt stop any stage.
 - Every role runs on any agent Orbit supports (0014).
 - All state is in plain files (0002).

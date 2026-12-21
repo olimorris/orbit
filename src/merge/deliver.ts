@@ -27,6 +27,8 @@ export type AttemptInput = {
   overruled?: string;
   /** Whether any reviewer gave a verdict on the task. */
   reviewed: boolean;
+  /** Whether the task's lifecycle has a review stage. */
+  hasReviewStage?: boolean;
   changes: () => Promise<Change[] | undefined>;
   /** When this run began, in ms. The cooldown counts the gate's merges since then. */
   runStart: number;
@@ -94,7 +96,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   ]);
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
   if (merge.maxRisk === "none" || merge.problem) {
-    const g = mergeGate({ merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, checks: [], now: now() });
+    const g = mergeGate({ merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, checks: [], now: now() });
     return hold(o, g.verdict === "hold" ? g.reasons : []);
   }
   const base = await baseOf(o, view);
@@ -116,7 +118,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const proof = await proofOf(o);
   return inTurn(async () => {
     const gate = mergeGate({
-      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, required, checks: settled.checks, proof, head: settled.sha, changes: await o.changes(),
+      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, required, checks: settled.checks, proof, head: settled.sha, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
     if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);

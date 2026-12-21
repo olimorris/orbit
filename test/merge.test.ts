@@ -55,6 +55,18 @@ test("the gate merges a passing PR with the head it checked, and records it", as
   expect(lines).toMatchObject([{ task: "T1", pr: "https://example.test/pr/1", sha: "abc123", by: "gate" }]);
 });
 
+test("withoutReview lets a PR with no review stage merge, and a review stage still holds it", async () => {
+  const repo = await tmp();
+  const merge = { ...defaultMerge, maxRisk: "medium" as const, withoutReview: true };
+  const f = fakeForge();
+  expect(await attemptMerge(input(repo, f.forge, { merge, reviewed: false, risk: undefined, hasReviewStage: false }))).toEqual({ merged: true, sha: "abc123", base: "main" });
+  expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
+  const g = fakeForge();
+  expect(await attemptMerge(input(repo, g.forge, { merge, reviewed: false, hasReviewStage: true }))).toMatchObject({ merged: false, reasons: [{ why: "no-review" }] });
+  const h = fakeForge();
+  expect(await attemptMerge(input(repo, h.forge, { merge: { ...merge, withoutReview: false }, reviewed: false, hasReviewStage: false }))).toMatchObject({ merged: false, reasons: [{ why: "no-review" }] });
+});
+
 test("maxRisk none holds without asking GitHub for anything but the PR", async () => {
   const repo = await tmp();
   const f = fakeForge();

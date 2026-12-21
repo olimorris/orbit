@@ -389,6 +389,7 @@ export class MergeStage {
       repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.policy(task), lifecycle: task.lifecycleName, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
       // A PR no reviewer gave a verdict on is held for you.
       reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
+      hasReviewStage: this.hasReviewStage(task),
       changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
       // While a main-fix task is open, only its own PR merges. Your approval merges anyway.
       ...(byUser ? {} : { waitFor: () => this.fixFirst(task) }),
@@ -431,6 +432,12 @@ export class MergeStage {
   /** The merge policy of the task's own lifecycle. Undefined when no lifecycle has its name. */
   private policy(task: Task) {
     return taskLifecycle(this.d.workflow, task.lifecycleName)?.merge;
+  }
+
+  /** Whether the task's own lifecycle has a review stage. Without a lifecycle, true: the PR stays held as before. */
+  private hasReviewStage(task: Task) {
+    const l = taskLifecycle(this.d.workflow, task.lifecycleName);
+    return !l || l.stages.some((s) => s.kind === "review");
   }
 
   /** Reruns the PR's failed required checks, up to merge.checkRetries for its head. spent: the reruns ran out. */
