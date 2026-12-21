@@ -19,7 +19,7 @@ const scenes: Scene[] = [
       { letter: "c", text: "Three tasks: form, session, tests" },
     ],
     recommended: "b",
-    why: "the session change touches shared code, so it merges more safely on its own",
+    why: "session code is shared, so it merges safer alone",
   },
   {
     name: "Question in a task's thread",
@@ -101,7 +101,7 @@ function Mock() {
               return (
                 <text fg={on() ? colour.needsYou : undefined} attributes={on() ? TextAttributes.BOLD : 0} wrapMode="none">
                   {(on() ? "› " : "  ") + (isOwn ? "  " : o.letter + ") ") + o.text}
-                  {rec() ? <span style={{ fg: colour.dim }}>{"  ★ recommended"}</span> : null}
+                  {rec() ? <span style={{ fg: colour.dim }}>{"  (recommended)"}</span> : null}
                 </text>
               );
             }}
