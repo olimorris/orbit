@@ -4307,3 +4307,19 @@ test("two orchestrator replies from different turns don't run together", async (
   expect(lines.join("\n")).not.toContain("falseNight");
   expect(lines.some((l) => l.includes("Night.") && !l.includes("false"))).toBe(true);
 });
+
+// The rail's stage line says "review fixes" while a worker fixes review findings.
+import { stageLine } from "../src/tui/panel.tsx";
+
+test("the rail's stage line reads review fixes in a fix round, by the stage's kind", () => {
+  const base: Task = { id: "T1", title: "x", stage: "build", status: "working", owned: [] };
+  const lifecycle = [
+    { name: "spec", kind: "spec" }, { name: "implement", kind: "build" },
+    { name: "security", kind: "review" }, { name: "merge", kind: "merge" },
+  ] as Task["lifecycle"];
+  expect(stageLine({ ...base, lifecycle, step: "security" })).toBe("build · review fixes");
+  expect(stageLine({ ...base, step: "review" })).toBe("build · review fixes");
+  expect(stageLine({ ...base, lifecycle, step: "implement" })).toBe("build · implement");
+  expect(stageLine({ ...base, lifecycle, stage: "review", step: "security" })).toBe("review · security");
+  expect(stageLine({ ...base, lifecycle, stage: "review", step: "review" })).toBe("review");
+});
