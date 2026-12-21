@@ -56,7 +56,7 @@ export function findCommand(command: string, cwd: string, path = process.env.PAT
   return Bun.which(command, { PATH: path ?? "" }) ?? undefined;
 }
 
-/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). `Skill` is there only when the session has skills to use (ADR 0032). Tool search stays only when the agent keeps its own MCP servers or the session has a user MCP server (any but orbit), whose tools are deferred. */
+/** The built-in tools a Claude session loads. Each one costs prompt tokens, so a role gets only what it uses (docs/findings.md, T131). `Skill` is there only when the session has skills to use (ADR 0033). Tool search stays only when the agent keeps its own MCP servers or the session has a user MCP server (any but orbit), whose tools are deferred. */
 export function claudeTools(access: "read-only" | "workspace-write", agentMcp: boolean, userMcp = false, skills = true): string[] {
   const edit = access === "workspace-write" ? ["Edit", "Write", "MultiEdit"] : [];
   return ["Read", "Grep", "Glob", "Bash", ...(skills ? ["Skill"] : []), ...edit, "WebFetch", "WebSearch", ...(agentMcp || userMcp ? ["ToolSearch"] : [])];
@@ -109,7 +109,7 @@ export type SessionOptions = {
   /**
    * The skills the session gets: the names of the only ones it may use, an empty list for none, or "all". Unset is "all", as
    * `orbit run` has it. An agent that can't filter (see filtersSkills) never starts with a non-empty list, and with
-   * none it keeps what it has (ADR 0032).
+   * none it keeps what it has (ADR 0033).
    */
   skills?: string[] | "all";
   /** MCP servers the agent can call. */

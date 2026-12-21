@@ -325,4 +325,4 @@ Orbit with no **TUI**: `orbit serve` runs it, and `orbit say`, `status`, `decide
 _Avoid_: daemon, server mode
 
 **Skills list**:
-The top-level `skills` in `config.json`: which of your skills each role gets. Stage agents get none unless it names them (ADR 0032).
+The top-level `skills` in `config.json`: which of your skills each role gets. Stage agents get none unless it names them (ADR 0033).
