@@ -445,7 +445,7 @@ Orbit cost about 3.4x plain Claude Code, mostly cache writes and reads from four
 
 **Results after (17 Dec 2026, T119)**
 
-Same task wording, same CodeCompanion commit (`6965838c`), same check script and same prices as above. Orbit commit `9fb3413` (main with T114-T117 and the small-task skip, ADR 0030), run headless the same way (`git archive`, `bun install`, `orbit serve`, `say`, `wait`). Each Orbit run ended at the same "Couldn't open a PR" block.
+Same task wording, same CodeCompanion commit (`6965838c`), same check script and same prices as above. Orbit commit `9fb3413` (main with T114-T117, T115's quieter wakes (#307), T116's waiting `run_checks` (#306) and the small-task skip, ADR 0030), run headless the same way (`git archive`, `bun install`, `orbit serve`, `say`, `wait`). Each Orbit run ended at the same "Couldn't open a PR" block.
 
 | Run | Role | Model | Input | Output | Cache write | Cache read | $ | Wall | Correct |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -504,7 +504,7 @@ Unchanged: the task's `done.checks` and `autoWiden`, `advance: auto`, build on s
 **Did plain Claude Code drift?**
 
 - Yes, down: 0.15 (a3) against 0.27 and 0.25 (a1, a2), and 10s against 28s and 23s. Prices are the same, so it is the run: a3 made 3 added and 1 removed lines and no test (558 output tokens), where a1 and a2 added tests (2,761 and 2,600 output tokens). On this task, plain's cost follows whether it writes tests. One run per side.
-- The Orbit after runs also added no test (each diff is the same 3 added, 1 removed lines in `lua/codecompanion/utils/init.lua`), where b1 and b2 added one or two. Part of the "after" saving is that behaviour change, not only T114-T117.
+- The Orbit after runs also added no test (each diff is the same 3 added, 1 removed lines in `lua/codecompanion/utils/init.lua`), where b1 and b2 added one or two. Part of the "after" saving is that behaviour change, not only T114-T117 and the T115 (#307) and T116 (#306) changes also in `9fb3413`.
 
 **Not measured, or different (after runs)**
 
@@ -514,7 +514,7 @@ Unchanged: the task's `done.checks` and `autoWiden`, `advance: auto`, build on s
 - The log shows `sonnet` for the spec, orchestrator and build sessions and `opus` for review. Cache TTL is still not logged, and the 1-hour write rate is used as before.
 - Two small runs and one of everything else. The spread between c1 and c2 is 0.25.
 
-**Task** (exact wording, used in all four runs):
+**Task** (exact wording, used in all runs, before and after):
 
 `In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
 
@@ -584,12 +584,12 @@ Done check: `rel.lua`, the same as T118 (fakes `os.time`, expects 30s, 2m, 2h, 3
 
 | Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Correct |
 | --- | --- | --- | --- |
-| plain | 0.14 ± 0.02 (0.11-0.17) | 9.0 ± 1.5s (7-11s) | 5/5 |
+| plain | 0.14 ± 0.02 (0.11-0.17) | 8.8 ± 1.5s (7-11s) | 5/5 |
 | Orbit | 0.46 ± 0.02 (0.44-0.48) | 33 ± 4s (28-38s) | 5/5 |
 
 All 5 Orbit runs used the brief as the spec (`spec_from_brief`), had one review and no fix round. Mean per stage: orchestrator 0.13, build 0.11, review 0.23. Every diff in both arms is the same kind of small edit to `make_relative` in `utils/init.lua`, with no test.
 
-**Small verdict.** Orbit cost 3.2x plain (0.46 against 0.14). The spread is 2.7x to 4.4x, taking Orbit's cheapest against plain's dearest and the reverse. The gap is well outside both arms' spread (each arm's sd is 0.02). Wall time was 3.7x. Both arms were 5/5 correct with the same diff and no test. Orbit's work was the **same**, so the extra cost bought nothing here but a review that found nothing.
+**Small verdict.** Orbit cost 3.2x plain (0.46 against 0.14). The spread is 2.6x to 4.4x, taking Orbit's cheapest against plain's dearest and the reverse. The gap is well outside both arms' spread (each arm's sd is 0.02). Wall time was 3.8x. Both arms were 5/5 correct with the same diff and no test. Orbit's work was the **same**, so the extra cost bought nothing here but a review that found nothing.
 
 **Medium task**
 
@@ -620,8 +620,8 @@ The checks were written before the first run and fail on the untouched repo (10 
 
 | Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass |
 | --- | --- | --- | --- |
-| plain | 0.22 ± 0.01 (0.20-0.24) | 26 ± 2s (25-30s) | 5/5 |
-| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (40-66s) | 5/5 (m-o4 in its worktree, not committed) |
+| plain | 0.22 ± 0.01 (0.20-0.24) | 26.6 ± 2s (25-30s) | 5/5 |
+| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (39-66s) | 5/5 (m-o4 in its worktree, not committed) |
 
 The checks passed for every diff. But only m-o1 and m-o3 reached the PR step: 3 of 5 Orbit runs ended blocked (below). Plain has no such step.
 
@@ -746,9 +746,9 @@ The 4s name no hour or day unit tests. m-s5's 3 is a test with "just now" at 30s
 
 | Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass | Existing test caught | Blind: correct / tests / scope |
 | --- | --- | --- | --- | --- | --- |
-| plain (one prompt, no shell) | 0.22 ± 0.01 (0.20-0.24) | 26 ± 2s (25-30s) | 5/5 | 0/5 | 5.0 / 3.6 / 5.0 |
+| plain (one prompt, no shell) | 0.22 ± 0.01 (0.20-0.24) | 26.6 ± 2s (25-30s) | 5/5 | 0/5 | 5.0 / 3.6 / 5.0 |
 | plain, structured (this) | 0.51 ± 0.04 (0.46-0.56) | 255 ± 57s (156-304s) | 5/5 | 5/5 | 5.0 / 3.8 / 5.0 |
-| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (40-66s) | 5/5 (m-o4 worktree only) | 3/5 (and blocked there) | 5.0 / 3.8 / 5.0 |
+| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (39-66s) | 5/5 (m-o4 worktree only) | 3/5 (and blocked there) | 5.0 / 3.8 / 5.0 |
 
 **Verdict.** On this task the edge is the **process**, not the enforcement. Given the suite and told to follow Orbit's steps, plain Claude Code cost the same as Orbit (0.51 against 0.53, inside Orbit's spread), scored the same blind (5.0 / 3.8 / 5.0), and caught the broken existing test in 5 of 5 runs where Orbit caught it in 3 and plain without a shell in 0. What it caught it with is the suite run (4 runs) or reading (1 run), not the review. It also finished the job: all 5 diffs fix `test_sessions.lua`. It could, because it **can edit `test_sessions.lua`**, which Orbit's worker could not (not in its owned paths), so Orbit's 3 catches ended blocked. The wall was 4.6x Orbit's (255s against 56s).
 
@@ -784,7 +784,7 @@ T122 showed Orbit costs 2-3x plain Claude Code on small tasks, with each session
 | | Plain baseline | Claude Code base | `AGENTS.md` + `CLAUDE.md` | Orbit MCP tools | Orbit role prompt | First message | `bear` MCP | Residual | **Orbit, measured (4 runs)** |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Orchestrator | 26,936 | 26,936 | 0 (+2,678) | 5,178 | 3,158 | 23 | 1,782 | -1,117 | **35,955-35,963** |
-| Spec | | 26,936 | 0 (+2,678) | 1,128 | 603 | 250 | 0 | -1,095 | **27,879-27,905** |
+| Spec | | 26,936 | 0 (+2,678) | 1,128 | 603 | 250 | 0 | -1,025 | **27,879-27,905** |
 | Worker | | 26,936 | 0 (+2,678) | 1,353 | 921 | 295 | 0 | -875 | **28,623-28,662** |
 | Reviewer | | 26,936 | 0 (+2,678) | 1,215 | 592 | 330 | 0 | -863 | **28,197-28,244** |
 
