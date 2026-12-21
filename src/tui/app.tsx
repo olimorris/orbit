@@ -1206,6 +1206,10 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Rail" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Rail" },
     ] },
+    // On the Chat tab with the input not focused, i goes back to typing, as on the Orbit tab.
+    { enabled: () => s.screen === "chat" && !m.typing(), bindings: [
+      { key: "i", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+    ] },
     { enabled: reading, bindings: [
       { key: "j", cmd: () => moveThread(1), desc: "move between tasks", group: "Tasks" },
       { key: "k", cmd: () => moveThread(-1), desc: "move between tasks", group: "Tasks" },
