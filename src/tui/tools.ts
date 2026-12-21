@@ -146,7 +146,14 @@ export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts = {}):
   const state = toolState(last.status);
   const rest: Span[] = state === "ok" ? [hint] : [{ text: " · " + (state === "fail" ? "✗" : "running"), ...(state === "run" ? {} : { tone: "fail" as const }) }, hint];
   const room = width - rest.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
-  if (room < 4) return [{ text: clip(toolText(last.title, opts) + rest.map((s) => s.text).join(""), width) }];
+  if (room < 4) {
+    // Too narrow for the tool: the hint stays whole and the text before it is cut. Past that, the status goes before the hint does.
+    const hintWidth = Bun.stringWidth(hint.text);
+    if (width < hintWidth) return [{ text: clip(toolText(last.title, opts) + hint.text, width) }];
+    const keep = room >= 1 ? rest : [hint];
+    const left = width - keep.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
+    return [...(left >= 1 ? [{ text: clip(toolText(last.title, opts), left) }] : []), ...keep];
+  }
   return [{ text: fitText(toolText(last.title, opts), room) }, ...rest];
 }
 
@@ -156,11 +163,31 @@ export const earlierText = (n: number) => `↑ ${n} earlier`;
 /** How many tool calls ctrl+t lists in a turn or thread. */
 export const TOOLS_SHOWN = 12;
 
-/** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */
-export function codeRows(lines: string[], width: number): { rows: string[]; more: number } {
+/** A code block past this many lines folds. */
+export const FOLD_AFTER = 8;
+
+/** A code block's lines without its trailing blank lines, as the fold counts them. */
+export function trimmedCode(lines: string[]): string[] {
   const all = [...lines];
   while (all.length && !all[all.length - 1]!.trim()) all.pop();
-  const shown = all.length > 8 ? all.slice(0, 6) : all;
+  return all;
+}
+
+/** The lines of a code block that folds, or undefined when it's short enough to show whole. One rule for the fold and the full view. */
+export function foldedCode(lines: string[]): string[] | undefined {
+  const all = trimmedCode(lines);
+  return all.length > FOLD_AFTER ? all : undefined;
+}
+
+/** Puts "🔗 " before each Markdown link's text, like the rail's PR link. Inline code, images and a link already marked are left as they are. Fenced code never gets here. */
+export function markLinks(text: string): string {
+  return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(/(?<!!)\[(?!🔗)([^\]\n]+)\]\(/g, "[🔗 $1]("))).join("");
+}
+
+/** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */
+export function codeRows(lines: string[], width: number): { rows: string[]; more: number } {
+  const all = trimmedCode(lines);
+  const shown = all.length > FOLD_AFTER ? all.slice(0, 6) : all;
   return { rows: shown.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), width)), more: all.length - shown.length };
 }
 

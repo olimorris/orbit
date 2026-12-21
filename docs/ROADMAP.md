@@ -71,7 +71,6 @@ Goal: show what Orbit costs per change you'd keep, against plain Claude Code and
 ## Backlog
 
 - **Low-severity audit items.** Windows (`sh`), image paste off macOS, the `overrule` example name.
-- **Tasks tab hint when everything is done.** j/k do nothing until `d` shows the Done group.
 - **UI changes.** The user has a few in mind.
 
 ## Done
