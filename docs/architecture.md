@@ -132,7 +132,7 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks` and the knowledge tools |
+| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
 

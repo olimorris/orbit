@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.ts";
+import { listDocs, readDoc, searchDocs } from "../docs.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { defaultSettings } from "../config/workflow.ts";
@@ -314,6 +315,31 @@ function knowledgeTools(repo: string): Tool[] {
   ];
 }
 
+/** The orchestrator's: search and read the docs that ship with this Orbit. */
+function docsTools(): Tool[] {
+  return [
+    {
+      name: "docs_search",
+      description: "Search Orbit's own docs (README and the guides) for how to use or configure Orbit. Every word of the query must appear. Returns doc names with a matching line; read one with docs_read.",
+      properties: { query: { type: "string", description: "Words to look for, like 'merge checks' or 'review stage'" } },
+      required: ["query"],
+      async run(args) {
+        const hits = await searchDocs(args.query as string);
+        return hits.length ? hits.map((h) => `${h.name}: ${h.snippet}`).join("\n") : "Nothing found.";
+      },
+    },
+    {
+      name: "docs_read",
+      description: "Read one of Orbit's docs by its name, as docs_search returns it. Call it with no name to list every doc.",
+      properties: { name: { type: "string", description: "The doc's name, like 'docs/guide/merging.md'. Leave empty to list all." } },
+      async run(args) {
+        if (!args.name) return (await listDocs()).join("\n");
+        return (await readDoc(args.name as string)) ?? `There's no doc ${args.name}. Call docs_search or docs_read with no name to see what exists.`;
+      },
+    },
+  ];
+}
+
 /** What a stage session sees: its own submit tool, report_blocked, report_progress, a worker's run_checks and the knowledge tools. */
 function stageTools(grant: Grant): Tool[] {
   return grant.tools.map((name) => {
@@ -347,13 +373,13 @@ function checkArgs(tool: Tool, args: unknown): Args {
 }
 
 /**
- * "all" is the orchestrator's: task tools and knowledge tools. "knowledge" is knowledge tools alone. A stage agent's
+ * "all" is the orchestrator's: task tools, knowledge tools and docs tools. "knowledge" is knowledge tools alone. A stage agent's
  * Grant gives its own submit tool, report_blocked, report_progress, a worker's run_checks and the knowledge tools, and
  * ties every call to its task and role.
  */
 export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap) {
   const grant = typeof scope === "object" ? scope : undefined;
-  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap), ...knowledgeTools(store.repo)] : knowledgeTools(store.repo);
+  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
   return rpcServer(list, grant);
 }
 
