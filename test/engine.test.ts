@@ -3317,3 +3317,24 @@ test("a worker that keeps repeating to 8 is stopped and the task blocks", async 
   expect(JSON.stringify(h.cards.filter((c) => c.id.includes("-blocked-")))).toContain("bun test");
   expect(await logged(dir, "repeat_stop")).toMatchObject([{ task: "T1", title: "bun test", count: 8 }]);
 });
+
+test("each stage session gets Orbit's server plus the user's MCP servers for its role", async () => {
+  const repo = await tempRepo();
+  const seen = new Map<string, string[]>();
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => { seen.set(o.role!, (o.mcp ?? []).map((s) => s.name)); return inner(o); };
+  const cards: Card[] = [];
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow }), store, agents,
+    { task: () => {}, card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, mcpServers: [{ name: "all", url: "http://all" }, { name: "build", url: "http://build", roles: ["worker"] }, { name: "look", command: "look", roles: ["spec", "reviewer"] }, { name: "boss", url: "http://boss", roles: ["orchestrator"] }] }, offline);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await until(() => seen.has("review"));
+  expect(seen.get("spec")).toEqual(["orbit", "all", "look"]);
+  expect(seen.get("implement")).toEqual(["orbit", "all", "build"]);
+  expect(seen.get("review")).toEqual(["orbit", "all", "look"]);
+});

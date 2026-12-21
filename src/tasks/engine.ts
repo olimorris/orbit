@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { loadSettings, loadSpecTemplate, taskLifecycle, type AgentRef, type Workflow, neverClash } from "../config/workflow.ts";
+import { loadSettings, loadSpecTemplate, serversFor, taskLifecycle, type AgentRef, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
@@ -35,6 +35,7 @@ import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
+const MCP_ROLE: Record<StageRole, McpRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
@@ -276,7 +277,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -3145,7 +3146,7 @@ export class Engine {
     const grant = this.stages.open(task.id, role, label, context);
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
-      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }], meta: grant.meta() };
+      const options: StageSessionOptions = { ...opts, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);

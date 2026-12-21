@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkConfig, loadSettings } from "../src/config/workflow.ts";
+import { checkConfig, loadSettings, serversFor } from "../src/config/workflow.ts";
 import { startRuntime } from "../src/runtime.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
@@ -219,4 +219,28 @@ test("with the setting on, only the orchestrator keeps the agent's own MCP serve
     expect(started.filter((o) => o.agentMcp).map((o) => o.role)).toEqual(["orchestrator"]);
     expect(started.every((o) => o.lean !== false)).toBe(true);
   } finally { rt.stop(); }
+});
+
+test("top-level mcpServers merge both files by name, keep roles and drop bad ones", async () => {
+  const repo = await temp(), home = await temp();
+  await mkdir(join(repo, ".orbit"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ mcpServers: [
+    { name: "a", url: "http://team" }, { name: "b", command: "team-b", roles: ["worker", "nope"] }, { name: "orbit", url: "http://x" }, { name: "empty" },
+  ], orchestrator: { mcpServers: [{ name: "bear", command: "bear" }] } }));
+  await Bun.write(config(home), JSON.stringify({ mcpServers: [{ name: "a", command: "mine", roles: ["reviewer"] }, { name: "c", url: "http://c" }] }));
+  const s = await loadSettings(repo, home);
+  expect(s.mcpServers).toEqual([{ name: "a", command: "mine", roles: ["reviewer"] }, { name: "b", command: "team-b", roles: ["worker"] }, { name: "c", url: "http://c" }]);
+  // orchestrator.mcpServers stays orchestrator-only.
+  expect(s.orchestrator.mcpServers).toEqual([{ name: "bear", command: "bear" }]);
+  expect(serversFor(s.allServers, "orchestrator").map((x) => x.name)).toEqual(["bear", "c"]);
+  expect(serversFor(s.allServers, "worker").map((x) => x.name)).toEqual(["b", "c"]);
+  expect(serversFor(s.allServers, "reviewer").map((x) => x.name)).toEqual(["a", "c"]);
+});
+
+test("checkConfig warns about bad top-level mcpServers and bad roles", async () => {
+  const repo = await temp(), home = await temp();
+  await mkdir(join(repo, ".orbit"));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ mcpServers: [{ name: "orbit", url: "http://x" }, { url: "http://n" }, { name: "empty" }, { name: "r", url: "http://r", roles: ["worker", "boss"] }, { name: "s", url: "http://s", roles: "worker" }] }));
+  const found = JSON.stringify(await checkConfig(repo, home));
+  for (const m of ["mcpServers[0]", "mcpServers[1]", "mcpServers[2]", "unknown roles \\\"boss\\\"", "roles that isn't a list"]) expect(found).toContain(m);
 });

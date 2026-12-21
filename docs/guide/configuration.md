@@ -21,7 +21,8 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.model` | A model the agent offers | The agent's own |
 | `orchestrator.effort` | An effort the agent offers, such as `"low"`, `"medium"` or `"high"` | The agent's own |
 | `orchestrator.instructions` | [Instructions](#instructions) | None |
-| `orchestrator.mcpServers` | A list of MCP servers | None |
+| `mcpServers` | A list of MCP servers for every role, or the roles each names | None |
+| `orchestrator.mcpServers` | A list of MCP servers for the orchestrator only | None |
 | `orchestrator.agentMcpServers` | `true` or `false` | `false` |
 | `orchestrator.compactAt` | A whole number of tokens, 0 or more. `0` turns it off | `120000` |
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
@@ -62,6 +63,12 @@ Claude and Codex are the only agents. If any role or `defaultAgent` names anothe
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
 `pruneAfterDays` in your personal `config.json` sets how old a done or dropped task must be before Orbit removes it on start, with its worktree and local branch. `0` turns it off. A value that isn't a whole number of 0 or more counts as unset. `orbit prune` does the same by hand and uses this value as its default age (30 when it is 0). A task that an unfinished task lists in `after` is never pruned.
+
+`mcpServers` in either `config.json` lists MCP servers for every agent Orbit starts: `{ "name", "url", "headers"?, "roles"? }` over HTTP, or `{ "name", "command", "args"?, "env"?, "roles"? }` over stdio. `roles` is a list of `orchestrator`, `spec`, `report` (research and design stages), `worker` (build stages, and a worker fixing review findings) and `reviewer`. With no `roles`, every role gets the server, read-only ones too. The two files' lists merge by name, and your personal file wins. Orbit's own `orbit` server is always passed as well. `orbit run` sessions get only Orbit's own.
+
+**An MCP tool isn't held to the owned paths or to read-only access.** Those guard the agent's built-in tools. A server you give a worker can write outside its owned paths, and one you give a spec agent, a report agent or a reviewer can write at all. Give a server only to the roles that need it. A Claude session with any such server also gets `ToolSearch`, which loads the server's tools.
+
+`orchestrator.mcpServers` has the same shape and reaches the orchestrator only, as if it had `roles: ["orchestrator"]`. `/mcp add` saves to it, and `/mcp` lists it. When a name is in both lists, the later file wins, and in one file the top-level entry wins.
 
 `orchestrator.mcpServers` in either `config.json` lists extra MCP servers for the orchestrator: `{ "name", "url", "headers"? }` over HTTP, or `{ "name", "command", "args"?, "env"? }` over stdio. The two lists merge by name, and your personal file wins. An entry with no name, with neither `url` nor `command`, or named `orbit` is skipped. URLs and args can hold secrets, so keep those in your personal file. A Codex orchestrator is read-only: when Codex asks permission for one of these tools, Orbit denies it unless it's a read.
 
@@ -235,7 +242,7 @@ Orbit won't launch when `commits` is any other word, a `format` has a placeholde
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
-Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server, an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 ## Instructions
 

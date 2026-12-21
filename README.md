@@ -121,7 +121,7 @@ orbit doctor
 
 Doctor prints one line when all is well, such as `✓ 14 checks passed`. Otherwise it prints only the warnings and failures, each with its fix. `orbit doctor --all` lists every check.
 
-Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Orbit's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
+MCP servers for your agents are set in `config.json`: `mcpServers` for any role (see [configuration](docs/guide/configuration.md)), `orchestrator.mcpServers` for the orchestrator only. Under Agents, doctor says whether each agent takes MCP servers over http and stdio. Without http it fails: Orbit's own tools reach an agent over http. Without stdio it warns: only your own stdio MCP servers need it. When an agent can't start, doctor shows the end of its stderr.
 
 A start that takes more than 2 minutes fails. A turn where the agent sends nothing for 30 minutes is stopped, and the task blocks with that reason. An agent that makes the same tool call (same tool, same input) a 4th time is interrupted and told to try something else. At the 8th, the stage stops and the task blocks, naming the call. Retry it once you've seen why. A file edit resets the counts. A turn that ends with `refusal`, `max_tokens` or `max_turn_requests` fails and names the reason. When an agent crashes, the error carries the end of its stderr, and `log.jsonl` has it too.
 
