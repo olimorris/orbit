@@ -853,6 +853,82 @@ Tokens are the table's; dollars are for one **small task** (T122's shape: orches
 - Run 5 ran by mistake in this task's own worktree for one turn (the `cd` failed). Its `.orbit/state` was deleted, nothing was committed, and its figure is not used.
 - Harness scripts and logs stay in `$TMPDIR`, uncommitted.
 
+## Are stage prompts the same across tasks? (21 Dec 2026, T132)
+
+The question: does a role's system prompt differ from one task to the next, so the second task's session can't read the first's cache? Research only. Nothing outside this file changed.
+
+**Setup**
+
+- Orbit `e5c883f` (main). Claude Code `2.1.353`, `@agentclientprotocol/claude-agent-acp` `0.114.0`. Model `sonnet` in every role.
+- T127's method: `bun run scaffold --new $TMPDIR/t<n>` (the "full" fixture), the same `config.json` and `workflow.yaml` as T127 (spec `advance: auto`, `smallTasks: false`, one build step, one reviewer, merge `withoutChecks`). `orbit serve`, driven with `orbit say` and `orbit wait`. One `say` asked for two independent tasks (`hello.txt` and `bye.txt`), so both ran in one serve and the cache was warm for the second.
+- **2 runs, 2 tasks each.** Each task went through spec, worker and reviewer, and ended at "Couldn't open a PR" (no GitHub). A first run of 2 tasks linked with `after` was thrown away: it stopped at the PR and never started the second.
+- Instructions compared byte for byte in run B only. I added a temporary line to `openSession` in `src/tasks/engine.ts` that wrote each session's `instructions` to a file, then removed it. The log's `session_start` event holds only how the prompt was passed (`meta`), not its text. Run A had no such line, so its sessions are in the cache table only.
+- First call usage from Claude's transcript (`~/.claude/projects/<cwd>/<sessionId>.jsonl`, first assistant message), as in T127.
+
+**Was Orbit's appended system prompt identical across the two tasks?**
+
+| Role | Identical? | Bytes | Parts that differed |
+| --- | --- | --- | --- |
+| Spec | yes (T1 vs T2, `cmp`) | 1,985 | none |
+| Worker | yes | 2,629 | none |
+| Reviewer | yes | 1,763 | none |
+| Orchestrator | not compared | | one session per run, so there is no second task to compare. Its prompt is filled once from repo config (`fitRepo`, `fillOrchestratorPrompt`) and has no task text. I did not capture its bytes. |
+
+- The stage prompts are `prompts/<role>.md` + `adrRule(...)` + the stage's `instructions` from `workflow.yaml`. All three come from repo config, none from the task. The task's spec, owned paths, ID and branch reach the agent in its first user message and through its MCP grant, not in the system prompt.
+- **So nothing was moved.** No prompt, test or README changed.
+- The MCP tool list per role is also the same for both tasks: Orbit builds it from the role, not the task. I compared it by the cache numbers only (below), not by capturing it.
+
+**First call, per session** (tokens; `input` was 2 in every session)
+
+| Run | Role | Task | Cache write | Cache read |
+| --- | --- | --- | --- | --- |
+| A | Orchestrator | - | 14,660 | 21,343 |
+| A | Spec | T1 | 14,932 | 12,973 |
+| A | Spec | T2 | 14,936 | 12,973 |
+| A | Worker | T1 | 15,436 | 13,198 |
+| A | Worker | T2 | 13,224 | 15,397 |
+| A | Reviewer | T1 | 13,279 | 14,930 |
+| A | Reviewer | T2 | 28,215 | 0 |
+| B | Orchestrator | - | 14,661 | 21,343 |
+| B | Spec | T1 | 12,967 | 14,926 |
+| B | Spec | T2 | 12,969 | 14,926 |
+| B | Worker | T1 | 13,228 | 15,397 |
+| B | Worker | T2 | 13,332 | 15,397 |
+| B | Reviewer | T1 | 13,403 | 14,814 |
+| B | Reviewer | T2 | 13,384 | 14,930 |
+
+- **The second task's sessions read no more than the first's.** In run B the worker read 15,397 in both tasks, the reviewer 14,814 and 14,930, spec 14,926 twice. Each session still **wrote 13k tokens**, though its role prompt was byte-identical to the earlier session of the same role. That write is Orbit's appended prompt, the stage's MCP tools and the first message, plus whatever else follows the break.
+- The read is Claude Code's own shared prefix (built-in tools and base prompt, about 15k). Roles read about the same amount, so the roles share it with each other, not just across tasks.
+- **Run A's T2 reviewer read 0 and wrote 28,215**: a full miss. T1's reviewer in the same run read 14,930. Orbit's prompt for it was the same, so Orbit didn't cause it. I did not find the cause, and run B did not repeat it.
+- The orchestrator reads 21,343 in both runs, even though the two repos had different working directories. It writes 14.6k every time: its prompt is identical run to run, yet it was not read back.
+
+**What breaks the cache, if not Orbit's prompt**
+
+Orbit's part is identical, yet it is written again. To see if the working directory or git status is why, I ran plain `claude -p "Reply with the word ok."` (sonnet, `--strict-mcp-config`, `--append-system-prompt-file` with the worker's prompt plus a nonce, so no earlier run had cached it) in scratch repos:
+
+| Call | Write | Read |
+| --- | --- | --- |
+| dir A, first | 20,937 | 12,031 |
+| dir A, again (same cwd, same prompt) | 18,366 | 14,611 |
+| dir B, first (other cwd, same prompt) | 18,358 | 14,611 |
+| dir A, after adding an untracked file (git status changed) | 18,366 | 14,611 |
+
+- **The working directory and git status don't change the cache.** Dir B read exactly what dir A's repeat did, and the changed git status changed nothing.
+- **The identical prompt is not read back even in the same directory.** The read stops at about 14.6k, where Claude Code's built-in prompt ends. Something per-session in Claude Code's part, before Orbit's appended text, differs every call. I did not find what it is. It is not Orbit's and I can't change it from Orbit's side (out of scope, and `src/acp/` is untouched).
+- A worker's cwd is its task's worktree, so it differs between tasks. This test says that is not what stops the hit.
+
+**So**
+
+- Orbit's stage prompts were already byte-identical across tasks. There is nothing to fix on Orbit's side for the cache. Moving text into the first message would not help: the part that follows the break is rewritten every session either way.
+- Orbit's appended text and stage tools (about 13k a session here with the first message) are written each time. The only lever is to make them smaller, as T127 said.
+
+**Not measured, or different**
+
+- 2 runs of 2 tasks, one model, one machine. The cwd/git test is the plain CLI, not through the adapter. The adapter's sessions have a different start-up size (about 1k less, T127), and I did not check whether the adapter breaks the cache in the same place.
+- Orchestrator bytes were not compared (no second task, and `src/runtime.ts` isn't mine to instrument).
+- The whole system prompt as the session saw it is not in Claude's transcript. I compared only Orbit's `instructions` byte for byte. Claude Code's own part I could judge only from the cache numbers.
+- Harness files and logs stay in `$TMPDIR`, uncommitted.
+
 ## MCP tool-call timeouts (how long `run_checks` may hold)
 
 Found for T116. `run_checks` holds until the checks end, so the ceiling must stay under each agent's MCP tool-call timeout.
