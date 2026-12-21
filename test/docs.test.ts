@@ -44,3 +44,8 @@ test("docs come from Orbit's install, not the working directory", async () => {
     expect((await searchDocs("merge")).length).toBeGreaterThan(0);
   } finally { process.chdir(prev); }
 });
+
+test("the docs root is decoded, so an install path with a space still works", async () => {
+  const { rootOf } = await import("../src/docs.ts");
+  expect(rootOf("file:///Users/a%20b/orbit/src/docs.ts")).toBe("/Users/a b/orbit/");
+});

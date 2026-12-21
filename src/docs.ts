@@ -1,11 +1,14 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Orbit's own user docs: README.md and docs/guide/*.md. Read from Orbit's install, relative to this file, never from
  * the user's repo. The orchestrator reads them through the docs_search and docs_read tools.
  */
-const root = new URL("..", import.meta.url).pathname;
+/** The install root from a module URL, decoded: a path with a space has %20 in the URL. */
+export const rootOf = (url: string) => fileURLToPath(new URL("..", url));
+const root = rootOf(import.meta.url);
 const guide = "docs/guide";
 
 export type DocHit = { name: string; snippet: string };

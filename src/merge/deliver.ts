@@ -53,10 +53,11 @@ export type AttemptInput = {
 export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const now = o.now ?? Date.now;
   const halted = haltRefusal(o.repo);
-  if (halted) return hold(o, [{ why: "halted", since: halted }]);
   let view = await o.forge.view(o.repo, o.pr);
+  // A PR merged on GitHub is merged, halted or not. Only an open one is held.
+  if (view?.state === "MERGED") return { merged: true, outside: true, sha: view.sha ?? "", base: await baseOf(o, view) };
+  if (halted) return hold(o, [{ why: "halted", since: halted }]);
   if (!view) return { error: "Couldn't read the PR from GitHub. Check that gh auth status works in this repo." };
-  if (view.state === "MERGED") return { merged: true, outside: true, sha: view.sha ?? "", base: await baseOf(o, view) };
   if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Orbit left it alone.` };
   const serial = o.serial ?? ((f) => f());
   // A halt can land while this PR waits its turn, so it's asked again.

@@ -697,3 +697,13 @@ test("with no proof: block the gate ignores a saved proof", async () => {
   const repo = await withProof({ status: "fail", head: "zzz", base: "b", type: "feat", files: [], at: "now" }, "");
   expect(await attemptMerge(input(repo, f.forge))).toMatchObject({ merged: true });
 });
+
+test("while halted, a PR already merged on GitHub is merged, and an open one is still held", async () => {
+  const repo = await tmp();
+  halt(repo);
+  const merged = fakeForge({ state: "MERGED" });
+  expect(await attemptMerge(input(repo, merged.forge))).toEqual({ merged: true, outside: true, sha: "abc123", base: "main" });
+  const open = fakeForge();
+  expect(await attemptMerge(input(repo, open.forge))).toMatchObject({ merged: false, reasons: [{ why: "halted" }] });
+  expect(open.calls.some((c) => c.startsWith("merge"))).toBe(false);
+});

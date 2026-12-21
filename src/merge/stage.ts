@@ -9,7 +9,7 @@ import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
 import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
 import type { Reload } from "../tasks/reload.ts";
-import type { GateEvidence, Task, TaskStore } from "../tasks/store.ts";
+import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection, withShotsSection } from "./shots.ts";
 import { readShots } from "../tasks/shots.ts";
@@ -244,7 +244,9 @@ export class MergeStage {
         } else {
           head = await this.updatePr(task);
           // The shots may have changed since the PR opened.
-          if (shots.length && this.d.forge.describe && this.d.forge.body && !joined) {
+          // A PR that's already merged keeps its body: the shots no longer matter.
+          const merged = shots.length && this.d.forge.describe && this.d.forge.body && !joined ? (await this.d.forge.view(this.d.repo, task.pr).catch(() => undefined))?.state === "MERGED" : false;
+          if (shots.length && this.d.forge.describe && this.d.forge.body && !joined && !merged) {
             // Only the Screenshots section changes: the rest of the body may have been edited by hand.
             const cwd = task.worktree ?? this.d.repo;
             const current = await this.d.forge.body(cwd, task.pr).catch(() => undefined);
@@ -263,12 +265,17 @@ export class MergeStage {
     } finally { opened(); }
   }
 
-  private approved(task: Task) {
-    return this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
-      await this.d.moves.update(task, { stage: "merge", status: "working", approved: true });
-      this.toGate(task.id, []);
-      await this.gate(task, "", true);
-    });
+  private async approved(task: Task) {
+    // A held-PR check is already running the gate for this task: it finishes it, so this approval doesn't run it twice.
+    if (this.claimed.has(task.id)) return;
+    this.claimed.add(task.id);
+    try {
+      await this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
+        await this.d.moves.update(task, { stage: "merge", status: "working", approved: true });
+        this.toGate(task.id, []);
+        await this.gate(task, "", true);
+      });
+    } finally { this.claimed.delete(task.id); }
   }
 
   /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
@@ -434,10 +441,9 @@ export class MergeStage {
     return taskLifecycle(this.d.workflow, task.lifecycleName)?.merge;
   }
 
-  /** Whether the task's own lifecycle has a review stage. Without a lifecycle, true: the PR stays held as before. */
+  /** Whether the task's saved stages have a review stage, whatever its named lifecycle has now. */
   private hasReviewStage(task: Task) {
-    const l = taskLifecycle(this.d.workflow, task.lifecycleName);
-    return !l || l.stages.some((s) => s.kind === "review");
+    return lifecycleOf(task, this.d.workflow).some((s) => s.kind === "review");
   }
 
   /** Reruns the PR's failed required checks, up to merge.checkRetries for its head. spent: the reruns ran out. */
@@ -599,7 +605,8 @@ export class MergeStage {
         if (view?.state === "MERGED") {
           const t = (await store.load(held.id)) ?? held;
           if (t.stage !== "merge" || t.status !== "needs-you" || this.claimed.has(t.id)) continue;
-          await this.gate(t, "", false);
+          this.claimed.add(t.id);
+          try { await this.gate(t, "", false); } finally { this.claimed.delete(t.id); }
           continue;
         }
         if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING" || this.d.reload.draining) continue;
