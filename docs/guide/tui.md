@@ -54,7 +54,7 @@ The third tab, Orbit, shows the whole run in the whole window below the header: 
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
-On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` goes back to typing. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
+On the chat, keys type into the input. Click the rail to use keys there: `j`/`k` move down the list, `enter` opens a task, `d` shows Done, `esc` or `i` goes back to typing. `i` does the same whenever the input isn't focused on Chat. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
 

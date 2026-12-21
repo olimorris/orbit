@@ -309,6 +309,40 @@ test("a newer message about a task replaces the one waiting", async () => {
   expect(model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
 });
 
+test("i on the Chat rail goes back to typing without typing an i, and types an i in the input", async () => {
+  const t = await setup(130, 70);
+  const { model, mockInput } = t;
+  await intoRail(t);
+  expect(model.state.focus).toBe("rail");
+  mockInput.pressKey("i");
+  await settle(t);
+  expect(model.state.focus).toBe("input");
+  expect(model.state.screen).toBe("chat");
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("");
+  mockInput.pressKey("i");
+  await settle(t);
+  expect(model.state.focus).toBe("input");
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("i");
+});
+
+test("i in a thread still replies, and on the Orbit tab it types to the orchestrator", async () => {
+  const t = await setup(130, 70);
+  t.model.openThread("T3");
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.model.typing()).toBe(true);
+  t.model.openTab("orbit");
+  await settle(t);
+  t.model.setFocus("rail");
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.model.state.screen).toBe("orbit");
+  expect(t.model.state.focus).toBe("input");
+});
+
 test("a click into the rail, then enter, opens the task's thread in the Tasks tab", async () => {
   // Tall enough for the dock and T3's two spec versions, so the brief at the top of its thread still shows.
   const t = await setup(130, 70);
