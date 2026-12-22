@@ -43,7 +43,7 @@ export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
 /** waits: it joins Needs you with no signal while other work runs (a held PR at hands-off). */
-export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions; waits?: boolean };
+export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions; waits?: boolean; restored?: boolean };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 /**
  * What the warning on a merged task says when your edits couldn't be put back. The files come first, so they show
@@ -1351,20 +1351,20 @@ export class Engine {
     return !!saved && (saved.status === "dropped" || saved.stage !== "spec");
   }
 
-  private postSpec(task: Task, spec: string, revised: boolean) {
+  private postSpec(task: Task, spec: string, revised: boolean, restored = false) {
     this.drafts.set(task.id, spec);
     this.store.patchState(task.id, (s) => { s.draft = spec; });
     const id = cardId(task.id, "spec");
     this.specCards.set(task.id, id);
     this.on.card({ id, taskId: task.id, stage: "spec", from: "Spec agent", title: `${task.id} ${task.title} - approve the ${revised ? "revised " : ""}spec`,
-      summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", ") + "\n\nCommit: " + git.taskMessage(task, this.workflow.commits), actions: ["approve", "reject"] });
+      summary: spec + "\n\nOwned paths you approve: " + task.owned.join(", ") + "\n\nCommit: " + git.taskMessage(task, this.workflow.commits), actions: ["approve", "reject"], ...(restored ? { restored } : {}) });
   }
 
   /** The spec goes to you: its card, and the task waits on you. A card already showing the draft stays as it is. */
-  private async toUser(task: Task, spec: string, revised: boolean, shown = false) {
+  private async toUser(task: Task, spec: string, revised: boolean, shown = false, restored = false) {
     await this.store.write(task.id, HELD, "");
     await this.moves.update(task, { status: "needs-you", note: undefined });
-    if (!shown) this.postSpec(task, spec, revised);
+    if (!shown) this.postSpec(task, spec, revised, restored);
   }
 
   /** Whether you've written in the task's thread: a say from you, or a reply. */
@@ -2402,7 +2402,7 @@ export class Engine {
       } else if (task.stage === "spec" && task.status === "working" && (await this.store.read(task.id, HELD))) {
         // The orchestrator held this spec when Orbit closed. Its turn is gone, so the spec goes to you.
         await this.moves.update(task, { parked: undefined });
-        await this.toUser(task, (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "", false);
+        await this.toUser(task, (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "", false, false, true);
       } else if (task.status === "working" && task.heldBy) {
         // Waiting for a main-fix task: no card, no block. Released below once that task is done or dropped.
         if (task.parked) await this.moves.update(task, { parked: undefined });
@@ -2424,7 +2424,7 @@ export class Engine {
         await this.moves.restore(task);
       } else if (task.status === "needs-you" && task.stage === "spec") {
         const spec = (live.length ? this.store.state(task.id).draft : undefined) ?? (await this.store.read(task.id, "spec.md")) ?? "";
-        this.postSpec(task, spec, false);
+        this.postSpec(task, spec, false, true);
       } else if (task.status === "needs-you") {
         await this.moves.restore(task);
       }

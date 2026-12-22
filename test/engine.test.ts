@@ -14,6 +14,8 @@ import { combine } from "../src/tasks/review.ts";
 import type { Stage as LifecycleStage } from "../src/config/lifecycle.ts";
 import type { StageEvent } from "../src/tasks/stages.ts";
 import { createModel, recordReply } from "../src/tui/model.ts";
+import { shrunkAt } from "../src/tui/dock.ts";
+import { threadItems } from "../src/tui/thread.tsx";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
@@ -3494,4 +3496,45 @@ test("a held-files warning comes back after a restart and after a question, unti
   const after = harness(repo, fakeAgents({ write: [] }));
   await after.engine.resume();
   expect(after.cards).toEqual([]);
+});
+
+test("a card posted again after a restart is marked restored, so a shrunk ask stays shrunk and a full one full", async () => {
+  for (const wrote of [true, false]) {
+    const repo = await tempRepo();
+    const h = harness(repo, fakeAgents({ write: [] }));
+    await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+    await h.specCard("T1");
+    // The thread as the TUI saves it.
+    const first = createModel();
+    const saved: Promise<unknown>[] = [];
+    first.onThread((id, e) => void saved.push(h.store.thread(id, e)));
+    const card = h.cards.at(-1)!;
+    first.message(card);
+    if (wrote) recordReply(first, "T1", "what about b?");
+    await Promise.all(saved);
+
+    const again = harness(repo, fakeAgents({ write: [] }));
+    await again.engine.resume();
+    const posted = again.cards.at(-1)!;
+    expect(posted.id).not.toBe(card.id);
+    expect(card.restored).toBeUndefined();
+    expect(posted.restored).toBe(true);
+
+    const model = createModel();
+    model.loadThreads(await again.store.threads());
+    model.message(posted);
+    const events = model.state.threads.T1!;
+    expect(shrunkAt(events, model.state.messages.at(-1))).toBe(wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined);
+    const kinds = threadItems(events, model.state.messages, [], undefined, false, undefined, false).map((i) => i.kind);
+    expect(kinds.filter((k) => k === "ask" || k === "message")).toEqual([wrote ? "ask" : "message"]);
+    if (wrote) expect(kinds.indexOf("ask")).toBeLessThan(kinds.indexOf("you"));
+  }
+});
+
+test("a blocked card posted again after a restart is marked restored", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: ["a.txt"], note: "stuck" });
+  await h.engine.resume();
+  expect(h.cards.map((c) => [c.id.split("-")[1], c.restored])).toEqual([["blocked", true]]);
 });

@@ -16,7 +16,7 @@ import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMAND
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, askOf, fitIds, railWidth } from "./panel.tsx";
-import { SWITCH_KEY, dockOf, foldLead, shortTokens } from "./dock.ts";
+import { SWITCH_KEY, dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -1464,7 +1464,8 @@ export function App(props: AppProps) {
   /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
   const toggleLead = () => {
     const t = openedTask(), msg = m.current();
-    if (!t || !msg || viewing() || picking()) return false;
+    // A shrunk ask's lead is whole in the thread.
+    if (!t || !msg || viewing() || picking() || shrunkAt(s.threads[t.id], msg) !== undefined) return false;
     const d = dockOf(t, msg, s.threads[t.id], lifecycle());
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
