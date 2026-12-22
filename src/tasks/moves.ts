@@ -10,9 +10,9 @@ import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import type { GateEvidence, Task, TaskStore } from "./store.ts";
 
-/** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. */
-export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question";
-const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question"] satisfies CardKind[];
+/** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
+export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning";
+const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question", "warning"] satisfies CardKind[];
 
 let sequence = 0;
 /** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
@@ -276,14 +276,26 @@ export class Moves {
   }
 
   /**
-   * Posts again what a stopped task waits with, as cards aren't saved: its open question, else the card of a task that
-   * was blocked or waiting on you. A spec card is the caller's. A halted task has no card of its own. A restored block
+   * A warning on a merged task, which stays until you dismiss it. It's saved first, so a reload or restart posts it
+   * again. An open question keeps its place, and the warning follows once that's answered.
+   */
+  async warn(task: Task, text: string) {
+    this.d.store.saveWarning(task.id, text);
+    const saved = await this.d.store.load(task.id);
+    if (!saved?.question) this.warningCard(saved ?? task, text);
+  }
+
+  /**
+   * Posts again what a stopped task waits with, as cards aren't saved: its open question, else its warning, else the
+   * card of a task that was blocked or waiting on you. A spec card is the caller's. A halted task has no card of its own. A restored block
    * counts as told.
    */
   async restore(task: Task) {
     if (task.status === "blocked" && !task.halted && task.note) this.announced.set(task.id, task.note);
     // A new ID, as every card gets its own.
+    const warning = this.d.store.warning(task.id);
     if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text);
+    else if (warning !== undefined) this.warningCard(task, warning);
     else if (task.status === "blocked") {
       if (!task.halted) this.blockedCard(task, false);
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
@@ -353,6 +365,10 @@ export class Moves {
   /** It has no actions: you answer it with a written reply. */
   private questionCard(task: Task, id: string, text: string) {
     this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text });
+  }
+
+  private warningCard(task: Task, text: string) {
+    this.card("warning", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - your edits are in a git stash`, summary: text, actions: ["dismiss"] });
   }
 
   private stageCard(task: Task, approval: Approval) {

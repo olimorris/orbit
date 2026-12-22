@@ -1032,11 +1032,12 @@ export function answerKeys(props: { message?: Message; task?: Task; autonomy?: A
   // A question's letters come first, so the switch key isn't one of its keys.
   const swap: [string, string][] = props.lifecycle?.others.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
   const full: [string, string][] = props.message && !isQuestion(props.message)
-    ? [["a", props.message.actions?.[0] ?? "approve"], ["r", props.message.actions?.[1] ?? "reject"],
+    ? [["a", props.message.actions?.[0] ?? "approve"],
+      ...(props.message.actions && !props.message.actions[1] ? [] : [["r", props.message.actions?.[1] ?? "reject"] as [string, string]]),
       ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to)]]
     : [...swap, ["i", keyLabel(to)]];
   const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
+  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, l === "dismiss" ? l : "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
   return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 

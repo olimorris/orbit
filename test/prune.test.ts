@@ -53,6 +53,15 @@ test("a task an unfinished task builds on is not pruned", async () => {
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(true);
 });
 
+test("prune and auto-prune skip a task with an open warning", async () => {
+  const { repo, store } = await repoWith([{ id: "T1" }]);
+  store.saveWarning("T1", "`a.ts` is in a stash.");
+  expect((await prunePlan(repo, 30)).tasks).toEqual([]);
+  expect(await autoPrune(repo, 30)).toBe(0);
+  store.saveWarning("T1", undefined);
+  expect(await autoPrune(repo, 30)).toBe(1);
+});
+
 test("prune of a merged task whose branch is already gone removes the task and worktree with no branch line", async () => {
   const { repo, store } = await repoWith([]);
   const wt = join(repo, ".orbit/state/worktrees/T1");

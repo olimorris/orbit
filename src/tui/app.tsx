@@ -1332,7 +1332,7 @@ export function App(props: AppProps) {
   const decide = (choice: Choice) => {
     const msg = m.current();
     if (!msg || msg.answer || isQuestion(msg)) return;
-    if (choice === "again" && !msg.actions?.[2]) return;
+    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1])) return;
     const before = m.waitingTasks();
     // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
     props.onDecide?.(msg.id, choice);

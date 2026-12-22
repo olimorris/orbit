@@ -6,7 +6,7 @@ import * as git from "../tasks/git.ts";
 
 export type SkipReason = "no remote" | "other branch" | "diverged" | "fetch failed" | "merge failed";
 /** A stash left behind because your changes conflicted when Orbit put them back. */
-export type Kept = { ref: string; message: string; files: string[] };
+export type Kept = { ref: string; sha: string; message: string; files: string[] };
 /** Roadmap files left with conflict markers, which you resolve. */
 export type Synced = ({ moved: true; files: string[]; renames: git.Rename[] } | { moved: false; skipped?: SkipReason }) & { kept?: Kept; marked?: string[] };
 
@@ -53,7 +53,7 @@ export async function syncBase(repo: string, base: string, task?: string, roadma
     back = await git.restoreStash(repo, stash.sha, roadmap);
     if (back.kept) log("engine", "base_sync_stash_kept", { base, ref: back.kept, message, files: back.files }, task);
   }
-  return { ...synced, ...(back.kept ? { kept: { ref: back.kept, message, files: back.files ?? [] } } : {}), ...(back.marked?.length ? { marked: back.marked } : {}) };
+  return { ...synced, ...(back.kept ? { kept: { ref: back.kept, sha: stash.sha, message, files: back.files ?? [] } } : {}), ...(back.marked?.length ? { marked: back.marked } : {}) };
 }
 
 /** Whether any of these files, named from the repo's top folder, is under the running Orbit's src/. */

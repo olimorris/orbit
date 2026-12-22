@@ -891,6 +891,26 @@ test("the header's first line has no band, the ID and title bold in the foregrou
   t.renderer.destroy();
 });
 
+test("a warning on a done task sits under Needs you with dismiss alone, and a removes it", async () => {
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add login", stage: "merge", status: "done", owned: [] });
+  model.message({ id: "T1-warning-a", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 Add login - your edits are in a git stash", summary: "`src/login.ts` conflicted when put back.", actions: ["dismiss"] });
+  model.openThread("T1");
+  const decided: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => { decided.push(choice); recordDecision(model, id, choice); }} />, { width: 130, height: 30 });
+  await settle(t);
+  const f = t.captureCharFrame();
+  for (const text of ["Needs you", "your edits are in a git stash", "src/login.ts", "a dismiss"]) expect(f).toContain(text);
+  expect(f).not.toContain("r reject");
+  t.mockInput.pressKey("r");
+  await settle(t);
+  expect(decided).toEqual([]);
+  t.mockInput.pressKey("a");
+  await settle(t);
+  expect(decided).toEqual(["approve"]);
+  expect(t.captureCharFrame()).not.toContain("a dismiss");
+});
+
 test("! runs a shell command and shows it in the chat's dimmed block, and the orchestrator hears of it with your next message", async () => {
   const model = createModel();
   const sent: string[] = [];

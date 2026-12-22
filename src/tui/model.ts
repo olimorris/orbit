@@ -142,7 +142,7 @@ export type State = {
 };
 
 /** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
-export const past: Record<string, string> = { approve: "approved", reject: "rejected", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
+export const past: Record<string, string> = { approve: "approved", reject: "rejected", dismiss: "dismissed", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
 
 /** What the chat's one-line record says about an answer. */
 /** What a message asks you to approve, from its ID: T3-spec-1 is a spec. */
@@ -154,7 +154,7 @@ export function answerWords(text: string, id: string): string {
   const words: Record<string, string> = {
     approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
     merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
-    "open PR anyway": "opened the PR anyway", stop: "stopped it", "run checks again": "ran the checks again",
+    "open PR anyway": "opened the PR anyway", stop: "stopped it", "run checks again": "ran the checks again", dismissed: "dismissed the warning",
   };
   return words[text] ?? text;
 }
@@ -576,7 +576,8 @@ export function createModel(init: Partial<State> = {}) {
       if (!msg || msg.answer) return;
       const i = state.messages.findIndex((x) => x.id === msg.id && !x.answer);
       set("messages", i, "answer", { kind, text });
-      if (kind !== "reply") set("tasks", (t) => t.id === msg.taskId, "status", "working");
+      // Dismissing a warning leaves its task done.
+      if (kind !== "reply" && cardKind(msg.id) !== "warning") set("tasks", (t) => t.id === msg.taskId, "status", "working");
       addThread(msg.taskId, { kind: "answer", id: msg.id, answer: { kind, text }, at });
       if (!quiet) record(kind, kind === "reply" ? `You replied about ${msg.taskId}` : `You ${answerWordsFor(text, msg.id, msg.taskId)}`);
       return msg;
@@ -651,10 +652,10 @@ export function createModel(init: Partial<State> = {}) {
       set("threads", threads);
       set("messages", (xs) => [...answered.sort((a, b) => a.at - b.at), ...xs]);
     },
-    /** The orchestrator dealt with a task, so anything still waiting about it is answered. */
+    /** The orchestrator dealt with a task, so anything still waiting about it is answered. A warning is only yours to dismiss. */
     handled(taskId: string, text: string) {
       state.messages.forEach((x, i) => {
-        if (x.taskId !== taskId || x.answer) return;
+        if (x.taskId !== taskId || x.answer || cardKind(x.id) === "warning") return;
         set("messages", i, "answer", { kind: "handled", text });
         addThread(taskId, { kind: "answer", id: x.id, answer: { kind: "handled", text } });
         record("handled", `${x.title} - ${text}`);
@@ -706,8 +707,8 @@ export function recordDecision(m: Model, id: string, choice: Choice): Message | 
   const msg = m.state.messages.find((x) => x.id === id && !x.answer);
   if (!msg) return undefined;
   const named = msg.actions?.[choiceOrder.indexOf(choice)];
-  // Only a message that names a third action can be answered with it.
-  if (choice === "again" && !named) return undefined;
+  // Only a message that names a third action can be answered with it, and one that names a single action has no reject.
+  if (!named && (choice === "again" || (choice === "reject" && msg.actions))) return undefined;
   const label = named ?? choice;
   log("tui", choice, { message: msg.id, label }, msg.taskId);
   m.answer(choice === "reject" ? "no" : "yes", past[label] ?? label, msg.id);

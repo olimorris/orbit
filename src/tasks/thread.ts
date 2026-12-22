@@ -6,8 +6,8 @@ import type { Task } from "./store.ts";
 export type Choice = "approve" | "reject" | "again";
 /** The choices in the order a message's actions name them. */
 export const choiceOrder: readonly Choice[] = ["approve", "reject", "again"];
-/** What a, r and e do. Only a checks stop has the third. */
-export type Actions = [string, string, string?];
+/** What a, r and e do. A warning has only the first, and only a checks stop has the third. */
+export type Actions = [string, string?, string?];
 
 /** How a message was answered: a key, a written reply, or the orchestrator dealt with it. */
 export type Answer = { kind: "yes" | "no" | "reply" | "handled"; text: string };

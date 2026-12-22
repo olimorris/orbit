@@ -25,7 +25,7 @@ import { lifecycleOf, spent, workerMessagesSection, type Task, type TaskStore, t
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
-import { changedSource, SOURCE, syncBase, type SkipReason } from "../merge/sync.ts";
+import { changedSource, SOURCE, syncBase, type Kept, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { isProtected } from "../merge/gate.ts";
@@ -42,6 +42,23 @@ export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "
 /** waits: it joins Needs you with no signal while other work runs (a held PR at hands-off). */
 export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions; waits?: boolean };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
+/**
+ * What the warning on a merged task says when your edits couldn't be put back. The files come first, so they show
+ * while the dock is folded. The stash is found by its name, since another stash renumbers stash@{n}.
+ */
+function heldWarning(base: string, { sha, message, files }: Kept): string {
+  const one = files.length === 1;
+  return [
+    `${files.map((f) => `\`${f}\``).join(", ")} conflicted when put back, so ${one ? "it was" : "they were"} left as ${base} has ${one ? "it" : "them"}.`,
+    `Your edits are kept in a git stash named "${message}".`,
+    "To get them back, run:",
+    "```sh\n" + `git diff ${sha}^1 ${sha} -- ${files.map(shellWord).join(" ")} | git apply --3way` + "\n```",
+    "Resolve any conflicts. Then find the stash's `stash@{n}` by its name with `git stash list`, and drop it:",
+    "```sh\ngit stash drop 'stash@{n}'\n```",
+    "If you don't want the edits, just drop the stash. Dismiss this warning when you're done.",
+  ].join("\n\n");
+}
+
 /** An ask_user call's question with its options lettered a), b), c) under it. Throws on one with too little to ask. */
 function questionText(question: string, options: string[]): string {
   if (!question.trim()) throw new Error("A question needs some text. Say what you need decided.");
@@ -558,6 +575,8 @@ export class Engine {
     if (this.withdrawn.has(cardId)) return;
     const task = await this.store.load(taskId);
     if (!task) return;
+    // Dismissing is all a warning offers. The task stays as it is, and so does your stash.
+    if (kind === "warning") return this.store.saveWarning(taskId, undefined);
     this.forgetRetries(taskId);
     // Every decision says at once what happens next.
     if (choice === "again") {
@@ -2309,7 +2328,7 @@ export class Engine {
         if (task.parked) await this.moves.update(task, { parked: undefined });
         heldBehind.add(task.heldBy);
       } else if (task.status === "done" || task.status === "dropped") {
-        if (task.question) await this.moves.restore(task);
+        if (task.question || this.store.warning(task.id) !== undefined) await this.moves.restore(task);
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working" && haltRefusal(this.repo)) {
@@ -2994,20 +3013,12 @@ export class Engine {
       const roadmap = await loadSettings(this.repo).then((s) => s.roadmap, () => undefined);
       const r = await syncBase(this.repo, base, task.id, roadmap);
       if (r.moved) recordSynced(this.repo, (await git.headSha(this.repo))!, task.id);
-      if (r.kept || r.marked?.length) {
+      if (r.marked?.length) {
         const lead = r.moved ? `Updated local ${base} to origin, but your` : "Your";
-        const parts: string[] = [];
-        if (r.kept) {
-          const { ref, message, files } = r.kept;
-          const list = files.map((f) => `\`${f}\``).join(", ");
-          parts.push(`${list} conflicted when put back, so ${files.length === 1 ? "it was" : "they were"} left as ${base} has ${files.length === 1 ? "it" : "them"}. `
-            + `${files.length === 1 ? "It's" : "They're"} safe in ${ref}, "${message}". `
-            + `To get ${files.length === 1 ? "it" : "them"} back, run \`git diff ${ref}^1 ${ref} -- ${files.map(shellWord).join(" ")} | git apply --3way\`, resolve any conflicts, then \`git stash drop ${ref}\`. `
-            + `If you don't want ${files.length === 1 ? "it" : "them"}, just drop the stash.`);
-        }
-        if (r.marked?.length) parts.push(`${r.marked.map((f) => `\`${f}\``).join(", ")} has conflict markers with both versions. Resolve them.`);
-        this.on.notice(`${lead} uncommitted changes didn't all fit. ${parts.join(" ")}`, "bad");
+        this.on.notice(`${lead} uncommitted changes didn't all fit. ${r.marked.map((f) => `\`${f}\``).join(", ")} has conflict markers with both versions. Resolve them.`, "bad");
       } else if (r.moved) this.on.notice(`Updated local ${base} to origin.`);
+      // Held files stay in the stash, so they wait on you until you dismiss them, rather than scroll away in the chat.
+      if (r.kept) await this.moves.warn(task, heldWarning(base, r.kept));
       if (!r.moved && r.skipped) this.on.notice(`${task.id} merged, but local ${base} wasn't updated: ${notSynced(r.skipped, base)}`, "bad");
       if (!r.moved) return false;
       await this.followRenames(r.renames).catch((e) => log("engine", "owned_rename_failed", { error: String(e) }, task.id));
