@@ -46,6 +46,18 @@ If the check still fails, Orbit looks at the same check on the latest commit of 
 
 The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Orbit updates the open PR.
 
+## Pull request description
+
+If your repo has a pull request template, the PR opens with it, filled in by the worker. Under it, Orbit adds the tasks it builds on, the review verdicts and any screenshots. When the template has its own `## Screenshots` section, the screenshots go there. The spec is left out.
+
+Orbit looks for `pull_request_template.md` or `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. It uses the first it finds in the task's worktree. A repo with only a `PULL_REQUEST_TEMPLATE/` folder counts as having no template.
+
+The worker is told to tick a checkbox only when it's true and it did that thing. Anything only a person can confirm stays unticked. Orbit doesn't check the ticks, so read them before you merge.
+
+With no template, the description is the spec, then the verdicts and screenshots. You get the same when the worker's text is missing or empty, or lacks or reorders the template's headings. `.orbit/state/log.jsonl` says why, as `pr_template_unused`.
+
+Once the PR is open, Orbit updates only its Screenshots section.
+
 ## Merge policy
 
 These sit under `stages.merge`.

@@ -70,6 +70,7 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
           required: ["title", "why", "refs"],
         },
       },
+      prDescription: { type: "string", description: "The repo's pull request template, filled in for your change: the whole text, with its headings kept in order. Send it only when your prompt names a template. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked. Send it again on a later call if your changes made it out of date." },
     },
     required: ["summary"],
   },
@@ -104,7 +105,7 @@ const text = (name: string) => z.string({ error: `${name} must be a string` }).t
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
   submit_report: z.strictObject({ report: text("report") }),
-  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional(), /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional() }),
+  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional(), /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional(), /* Nor does this one: takePrDescription ignores it. */ prDescription: z.unknown().optional() }),
   submit_verdict: z.strictObject({
     verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
     risk: z.enum(["low", "medium", "high"], { error: 'risk must be "low", "medium" or "high"' }),

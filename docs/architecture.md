@@ -186,6 +186,16 @@ A held PR has a walkthrough: numbered steps the user reads with `w`. It travels 
 4. When the merge gate holds the PR, `MergeStage.held` compares that fingerprint with the change at the PR's head commit on GitHub. Line numbers and blob ids aren't part of it, so a clean rebase matches. Whitespace is.
 5. On a match the steps are saved on the task as `walkthrough`, which is what the TUI shows. Otherwise the field is cleared.
 
+### Pull request description
+
+The worker fills in the repo's own pull request template, in the same hand-in (`src/tasks/pr-template.ts`).
+
+1. When the worktree has a default template, the build prompt names its path and gives the checkbox rule. With none, the prompt says nothing about it.
+2. The worker passes `submit_build` an optional `prDescription`: the whole filled template. One that isn't a string is ignored and logged, never refused.
+3. When the turn ends, the engine keeps it in `pr-description.md` in the task's state folder. A later one replaces it. A hand-in without one leaves it.
+4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, the "Builds on" line, `## Review` and `## Screenshots`. The shots go in the template's own `## Screenshots` section if it has one.
+5. With no template, the body is the "Builds on" line, the spec, `## Review` and `## Screenshots`. An unusable filled template gives the same body, and `pr_template_unused` in the log says why.
+
 ### News for the orchestrator
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. News that a task ended (done, merged or dropped) is one of these: it has no move left, so it is queued, saved with the rest of the queue across a `/reload`, and read under "[Orbit updates]" at the top of the next prompt, whether a message, a reply or a Wake-up. The orchestrator can also call `list_tasks`.

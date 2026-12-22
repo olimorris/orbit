@@ -11,7 +11,8 @@ import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
 import type { Reload } from "../tasks/reload.ts";
 import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
-import { githubSlug, shotsSection, withShotsSection } from "./shots.ts";
+import { githubSlug, shotsSection } from "./shots.ts";
+import { filledTemplate, placeShots } from "../tasks/pr-template.ts";
 import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
@@ -206,7 +207,14 @@ export class MergeStage {
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
         const deps = await Promise.all((task.after ?? []).map((d) => this.d.store.load(d)));
         const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
-        const body = [builds, spec, "## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)].filter(Boolean).join("\n\n");
+        const review = ["## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)];
+        /** The new PR's body: the repo's template as the worker filled it in, or else the spec, with Orbit's own evidence. */
+        const newBody = async (shotsText: string) => {
+          const filled = await filledTemplate(this.d.store, task);
+          const body = (filled ? [filled, builds, ...review] : [builds, spec, ...review]).filter(Boolean).join("\n\n");
+          if (!shotsText) return body;
+          return filled ? placeShots(body, shotsText) : body + "\n\n" + shotsText;
+        };
         const reviewed = verdicts.length ? "\n\nReviewers:\n" + trim(verdictText(verdicts), 3000) : "";
         // Whatever path led here (review passed, an overrule, you opening it past failed checks), the work is committed first.
         if (task.worktree && !joined) await rebase.commit(task);
@@ -237,7 +245,7 @@ export class MergeStage {
           let base: string | undefined = target.branch;
           if (!target.rebase) await rebase.checks(task, joined);
           else if (!(await rebase.onto(task, this.onto(task.id, target.branch), joined))) base = undefined;
-          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), await withShots().then((section) => (section ? body + "\n\n" + section : body)), base);
+          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), await newBody(await withShots()), base);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
           await moves.update(task, { pr, prBase: base });
@@ -253,7 +261,7 @@ export class MergeStage {
             const current = await this.d.forge.body(cwd, task.pr).catch(() => undefined);
             if (current === undefined) log("engine", "pr_describe_failed", { pr: task.pr, error: "couldn't read the PR's body" }, task.id);
             else {
-              const err = await this.d.forge.describe(cwd, task.pr, withShotsSection(current, await withShots())).catch((e) => message(e));
+              const err = await this.d.forge.describe(cwd, task.pr, placeShots(current, await withShots())).catch((e) => message(e));
               if (err) log("engine", "pr_describe_failed", { pr: task.pr, error: err }, task.id);
             }
           }

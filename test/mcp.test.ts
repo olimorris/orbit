@@ -310,6 +310,7 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   expect(staged).toContain("submit_build");
   const build = ((await router.handle(`/stage/${grant.token}`, { id: 2, method: "tools/list" })).body as any).result.tools.find((t: any) => t.name === "submit_build");
   expect(build.inputSchema.properties.walkthrough).toMatchObject({ type: "array", items: { type: "object", required: ["title", "why", "refs"], properties: { title: { type: "string" }, why: { type: "string" }, refs: { type: "array", items: { type: "string" } } } } });
+  expect(build.inputSchema.properties.prDescription).toMatchObject({ type: "string", description: expect.stringContaining("Tick a checkbox only when it's true and you did that thing.") });
   expect(build.inputSchema.required).toEqual(["summary"]);
   expect(staged).not.toContain("create_task");
   expect(staged).not.toContain("docs_search");

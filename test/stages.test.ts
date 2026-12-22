@@ -187,6 +187,8 @@ test("the spec check wants the template's headings and a backticked owned path",
   expect(checkSpec("# T\n", defaultSpecTemplate)).toHaveLength(2);
   expect(checkSpec(specMarkdown([]), defaultSpecTemplate)).toEqual(['"Owned paths" needs at least one path in backticks, one per bullet, like: - `src/status.ts`']);
   expect(validate("submit_build", { summary: "" }).ok).toBe(false);
+  // A bad filled template is ignored later, never refused.
+  for (const prDescription of ["## What\nx", "", 3]) expect(validate("submit_build", { summary: "Done.", prDescription })).toEqual({ ok: true, value: { summary: "Done.", prDescription } });
   expect(new Stages().find("x")).toBeUndefined();
   expect(() => new Stages().open("T1", "spec", "s")).toThrow("MCP server isn't running");
 });
@@ -243,6 +245,26 @@ test("the results are saved as files, and every session's link is closed when th
   expect(verdicts.every((v: any) => v.verdict === "approve" && v.risk === "low" && v.summary === "ok")).toBe(true);
   expect(closedGrant).toBeDefined();
   expect((await fetch(closedGrant!, { method: "POST", body: "{}" })).status).toBe(404);
+});
+
+test("a repo's pull request template is named in the build prompt, and the filled one is kept for the PR", async () => {
+  const run = async (template: boolean) => {
+    const repo = await tempRepo();
+    if (template) {
+      await Bun.write(`${repo}/.github/PULL_REQUEST_TEMPLATE.md`, "## What\n");
+      await $`git add .github && git commit -qm template`.cwd(repo).quiet();
+    }
+    const prompts: string[] = [];
+    const h = harness(repo, scripted({ worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "Built it.", prDescription: "## What\nAdds a." }); } }, prompts));
+    await start(h);
+    await until(() => h.tasks.get("T1")?.status === "done");
+    expect(await h.store.read("T1", "pr-description.md")).toBe("## What\nAdds a.");
+    return prompts.find((p) => p.endsWith("When you're done, call submit_build."))!;
+  };
+  const line = "\n\nThis repo has a pull request template: .github/PULL_REQUEST_TEMPLATE.md. Fill it in for your change and send the whole text as submit_build's prDescription. Keep its headings and their order. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked.";
+  const told = await run(true), plain = await run(false);
+  expect(told).toContain(line);
+  expect(told.replace(line, "")).toBe(plain);
 });
 
 test("a worker that ends without calling submit_build gets one reminder in the same session, then the task goes on", async () => {
