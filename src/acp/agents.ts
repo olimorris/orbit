@@ -3,15 +3,17 @@
  * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, add an entry.
  */
 
+import { realpathSync } from "node:fs";
+
 /** How an agent is kept to its owned paths: Claude's PreToolUse hook, a sandbox set through its "mode" config option, or not at all. */
 export type Guard = "hook" | "sandbox" | "none";
 
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
   label: string;
-  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin in node_modules/.bin, run from Orbit's folder. */
+  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin name: `agentCommand` swaps in the PATH copy, or else the bundled one in node_modules/.bin. */
   command: string[];
-  /** The npm package of the adapter. Pinned exactly in package.json, and doctor fails when the installed version isn't the pin. None: the command comes from PATH. */
+  /** The npm package of the adapter. Pinned exactly in package.json: the bundled fallback and the version Orbit is tested against (ADR 0035). A copy on PATH runs first, and doctor warns when it isn't the pin. None: the command comes from PATH. */
   package?: string;
   guard: Guard;
   /** The ACP protocol version the agent speaks. Default 2. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). */
@@ -61,9 +63,28 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
 /** The names as a sentence list: "claude, codex or gemini". */
 export const agentList = () => `${agentNames.slice(0, -1).join(", ")} or ${agentNames.at(-1)}`;
 
-/** The command that starts an agent: a packaged adapter's bin installed beside Orbit, so it runs whatever the cwd. */
-export function agentCommand(kind: AgentKind): string[] {
+/** The bundled copy of a packaged adapter's bin, in Orbit's own node_modules/.bin. */
+export function bundledBin(kind: AgentKind): string {
+  return new URL(`../../node_modules/.bin/${AGENTS[kind].command[0]}`, import.meta.url).pathname;
+}
+
+const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+
+/** A packaged adapter's bin found on PATH, or undefined when there is none or the hit is Orbit's own node_modules/.bin (as under `bun run`). */
+export function pathBin(kind: AgentKind, path: string | undefined = process.env.PATH): string | undefined {
+  if (!(AGENTS[kind] as AgentSpec).package || !path) return undefined;
+  const found = Bun.which(AGENTS[kind].command[0], { PATH: path });
+  if (!found) return undefined;
+  const bundled = bundledBin(kind);
+  return found === bundled || real(found) === real(bundled) ? undefined : found;
+}
+
+/**
+ * The command that starts an agent. A packaged adapter runs the bin on PATH when there is one, so a global upgrade needs no new Orbit,
+ * and the bundled copy otherwise, so it runs whatever the cwd (ADR 0035). An agent with no package runs its plain command.
+ */
+export function agentCommand(kind: AgentKind, path: string | undefined = process.env.PATH): string[] {
   const { command, package: pkg } = AGENTS[kind] as AgentSpec;
   if (!pkg) return [...command];
-  return [new URL(`../../node_modules/.bin/${command[0]}`, import.meta.url).pathname, ...command.slice(1)];
+  return [pathBin(kind, path) ?? bundledBin(kind), ...command.slice(1)];
 }

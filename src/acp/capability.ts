@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { spec, type AgentKind, type AgentSpec } from "./agents.ts";
+import { dirname } from "node:path";
+import { realpathSync } from "node:fs";
+import { pathBin, spec, type AgentKind, type AgentSpec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 
 /** Runs a command and returns whether it passed and what it printed. Tests pass a fake. */
@@ -26,7 +28,23 @@ type Input = {
   used: boolean;
   /** Orbit's own folder, where package.json pins the adapters and node_modules holds them. */
   root?: string;
+  /** The PATH to look for a packaged adapter on. Default: the process's. Tests pass a fake. */
+  path?: string;
 };
+
+/** The version of a PATH adapter: its package.json, found by following the bin's symlink, else `--version`. Undefined when neither reads. */
+async function pathVersion(bin: string, pkg: string, { exec, repo }: Input): Promise<string | undefined> {
+  try {
+    for (let dir = dirname(realpathSync(bin)); dir !== dirname(dir); dir = dirname(dir)) {
+      const json = await Bun.file(join(dir, "package.json")).json().catch(() => undefined);
+      if (json?.name === pkg && typeof json.version === "string") return json.version;
+    }
+  } catch {}
+  try {
+    const r = await exec([bin, "--version"], repo);
+    return r.ok ? r.out.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined;
+  } catch { return undefined; }
+}
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -63,12 +81,19 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const installed = Bun.file(join(root, "node_modules", a.package, "package.json"));
     const name = a.package.split("/").pop()!;
     const label = `${a.label} adapter`;
-    if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
-    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't installed`, fix: "Run `bun install` in Orbit's folder." });
+    const onPath = pathBin(kind, input.path);
+    if (onPath) {
+      const version = await pathVersion(onPath, a.package, input);
+      lines.push(version !== undefined && version === pin
+        ? { ok: true, label, detail: `${name} ${version} from PATH (${onPath}), matches Orbit's pin` }
+        : { ok: "warn", label, detail: `${name} ${version ?? "(version unreadable)"} from PATH (${onPath}) is untested against Orbit's pin ${pin ?? "(none)"}`,
+          fix: `Orbit runs it anyway. To use the tested copy, remove it from PATH, or install ${a.package}@${pin ?? "<pin>"}.` });
+    } else if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
+    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't on PATH or installed`, fix: "Run `bun install` in Orbit's folder." });
     else {
       const version = (await installed.json()).version;
       lines.push(version === pin
-        ? { ok: true, label, detail: `${name} ${version} (pinned ${pin})` }
+        ? { ok: true, label, detail: `${name} ${version} bundled (pinned ${pin})` }
         : { ok: missing, label, detail: `${name} ${version} is installed, but Orbit pins ${pin}`, fix: "Run `bun install` in Orbit's folder." });
     }
   } else {

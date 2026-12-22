@@ -1,9 +1,9 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -354,4 +354,25 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
   // An agent that can't start is a warning, not a verdict.
   checks = await doctor(dir, undefined, async () => { throw new Error("not logged in"); });
   expect(find(checks, "Spec agent")).toMatchObject({ ok: "warn", fix: "not logged in" });
+});
+
+test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and leaves Gemini alone", async () => {
+  const { agentCommand, bundledBin } = await import("../src/acp/agents.ts");
+  const { chmod } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "orbit-cmd-"));
+  try {
+    await Bun.write(join(dir, "bin/claude-agent-acp"), "#!/bin/sh\n");
+    await Bun.write(join(dir, "bin/gemini"), "#!/bin/sh\n");
+    await chmod(join(dir, "bin/claude-agent-acp"), 0o755);
+    await chmod(join(dir, "bin/gemini"), 0o755);
+    expect(agentCommand("claude", join(dir, "bin"))).toEqual([join(dir, "bin/claude-agent-acp")]);
+    expect(agentCommand("claude", join(dir, "none"))).toEqual([bundledBin("claude")]);
+    expect(agentCommand("claude", "")).toEqual([bundledBin("claude")]);
+    // Orbit's own node_modules/.bin on PATH (as under `bun run`) is the bundled copy. Only checkable where it is installed.
+    if (existsSync(bundledBin("claude"))) expect(agentCommand("claude", dirname(bundledBin("claude")))).toEqual([bundledBin("claude")]);
+    expect(agentCommand("gemini", join(dir, "bin"))).toEqual(["gemini", "--acp"]);
+    expect(agentCommand("gemini", join(dir, "none"))).toEqual(["gemini", "--acp"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
