@@ -59,11 +59,11 @@ test("a list taller than the panel keeps its lines and scrolls to the selected t
   const done = Array.from({ length: 12 }, (_, i) => "T" + (i + 1));
   t.move({ waiting: ["T30"], queued: ["T31"], finished: done });
   // The top of the list shows whole: no blank header, no skipped row.
-  const top = ["◆ Needs you  1", "◆ T30                     ━◆··", "  Title T30", "", "Queued  1", "◌ T31                     ━◌··", "  Title T31", "", "Done  12 · d to hide", "✓ T1                      ━✓··", "  Title T1", "✓ T2                      ━✓··", "  Title T2"];
+  const top = ["◆ Needs you  1", "◆ T30                     ━◆○○", "  Title T30", "", "Queued  1", "◌ T31                     ━◌○○", "  Title T31", "", "Done  12 · d to hide", "✓ T1                      ━✓○○", "  Title T1", "✓ T2                      ━✓○○", "  Title T2"];
   expect((await t.frame()).slice(0, 13)).toEqual(top);
 
   t.select("T12");
-  expect((await t.frame()).join("\n")).toContain("✓ T12                     ━✓··\n  Title T12");
+  expect((await t.frame()).join("\n")).toContain("✓ T12                     ━✓○○\n  Title T12");
   // Back to the first task, its header comes back with it.
   t.select("T30");
   expect((await t.frame()).slice(0, 13)).toEqual(top);
@@ -127,8 +127,8 @@ test("Needs you is never folded, and the selected task has a row even past the f
 
 test("the track has a cell for each stage: passed, the task's mark, and to come", () => {
   const T = (stage: Task["stage"], status: Task["status"]) => ({ id: "T1", title: "x", stage, status, owned: [] }) as Task;
-  expect(track(T("review", "needs-you"), "◆")).toBe("━━◆·");
+  expect(track(T("review", "needs-you"), "◆")).toBe("━━◆○");
   expect(track(T("merge", "done"), "✓")).toBe("━━━✓");
-  expect(track(T("spec", "queued"), "◌")).toBe("◌···");
-  expect(track(T("spec", "dropped"), "✗")).toBe("✗···");
+  expect(track(T("spec", "queued"), "◌")).toBe("◌○○○");
+  expect(track(T("spec", "dropped"), "✗")).toBe("✗○○○");
 });

@@ -102,7 +102,7 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(t.model.typing()).toBe(false);
   // The header: ID and title on line 1, then the ladder, with no stage or agent on line 1.
   expect(f).toContain("T3 ACP session wrapper");
-  expect(f).toContain("✓ spec ── ✓ build ── ◆ review ── · merge");
+  expect(f).toContain("✓ spec ── ✓ build ── ◆ review ── ○ merge");
   // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
   expect(f).toContain("Brief from the orchestrator");
   expect(f).toMatch(/YOU[^\n]*\n[^\n]*Also cover the case where initialize fails\./);
@@ -808,10 +808,10 @@ test("line 2 is the ladder: every stage with its glyph, the task's own in its st
   const text = (task: Task, agent: string | undefined, width: number) => ladder(task, agent, width).map((r) => r.text).join("");
   const base: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
   // Working: the working mark on the stage, passed stages ✓, later ones ·.
-  expect(text(base, undefined, 100)).toBe("✓ spec ── ✓ build ── ▸ review ── · merge");
-  expect(text({ ...base, status: "needs-you" }, undefined, 100)).toBe("✓ spec ── ✓ build ── ◆ review ── · merge");
-  expect(text({ ...base, status: "blocked", stage: "build" }, undefined, 100)).toBe("✓ spec ── ■ build ── · review ── · merge");
-  expect(text({ ...base, status: "dropped", stage: "spec" }, undefined, 100)).toBe("✗ spec ── · build ── · review ── · merge");
+  expect(text(base, undefined, 100)).toBe("✓ spec ── ✓ build ── ▸ review ── ○ merge");
+  expect(text({ ...base, status: "needs-you" }, undefined, 100)).toBe("✓ spec ── ✓ build ── ◆ review ── ○ merge");
+  expect(text({ ...base, status: "blocked", stage: "build" }, undefined, 100)).toBe("✓ spec ── ■ build ── ○ review ── ○ merge");
+  expect(text({ ...base, status: "dropped", stage: "spec" }, undefined, 100)).toBe("✗ spec ── ○ build ── ○ review ── ○ merge");
   expect(text({ ...base, status: "done", stage: "merge" }, undefined, 100)).toBe("✓ spec ── ✓ build ── ✓ review ── ✓ merge");
   expect(mark.working).toBe("▸");
   // Colours: the stage's mark in its status colour and its name in the stage colour. Later stages and joiners are dim.
@@ -827,7 +827,7 @@ test("the ladder puts the agent at the right end, cuts it with …, then drops i
   const { colour } = await import("../src/tui/theme.ts");
   const task: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
   const line = (width: number, agent: string | null = "claude (opus), codex (gpt-6.2)") => ladder(task, agent ?? undefined, width).map((r) => r.text).join("");
-  const full = "✓ spec ── ✓ build ── ▸ review ── · merge";
+  const full = "✓ spec ── ✓ build ── ▸ review ── ○ merge";
   const A = "claude (opus), codex (gpt-6.2)";
   // Right-aligned, at least two spaces from the ladder, dim.
   expect(line(100)).toBe(full + " ".repeat(100 - full.length - A.length) + A);
@@ -841,17 +841,17 @@ test("the ladder puts the agent at the right end, cuts it with …, then drops i
   // No agent: nothing at the right.
   expect(line(100, null)).toBe(full);
   // Then the other stages lose their names, then the joiners lose their spaces, then the current name is cut.
-  expect(line(full.length - 1)).toBe("✓ ── ✓ ── ▸ review ── ·");
-  expect(line(23)).toBe("✓ ── ✓ ── ▸ review ── ·");
-  expect(line(22)).toBe("✓─✓─▸ review─·");
-  expect(line(14)).toBe("✓─✓─▸ review─·");
-  expect(line(13)).toBe("✓─✓─▸ revi…─·");
-  expect(line(9)).toBe("✓─✓─▸ …─·");
+  expect(line(full.length - 1)).toBe("✓ ── ✓ ── ▸ review ── ○");
+  expect(line(23)).toBe("✓ ── ✓ ── ▸ review ── ○");
+  expect(line(22)).toBe("✓─✓─▸ review─○");
+  expect(line(14)).toBe("✓─✓─▸ review─○");
+  expect(line(13)).toBe("✓─✓─▸ revi…─○");
+  expect(line(9)).toBe("✓─✓─▸ …─○");
   for (let w = 1; w <= 120; w++) {
     const text = line(w);
     expect(Bun.stringWidth(text)).toBeLessThanOrEqual(w);
     // Anything below the glyphs' own width is cut with …, and above it every glyph stays.
-    if (w >= 9) for (const g of ["✓", "▸", "·"]) expect(text).toContain(g);
+    if (w >= 9) for (const g of ["✓", "▸", "○"]) expect(text).toContain(g);
   }
   expect(line(5)).toEndWith("…");
 });
@@ -866,9 +866,10 @@ test("the header's second line names the waiting message, or else the task's sta
   // A working task has no row: the ladder names its stage.
   const states = (["plan", "spec", "build", "review", "merge"] as const).map((stage) => neededLine({ ...task, stage, status: "working" }, undefined, 80));
   expect(states).toEqual([undefined, undefined, undefined, undefined, undefined]);
-  const others = (["queued", "blocked", "done", "dropped"] as const).map((status) => neededLine({ ...task, status }, undefined, 80));
-  expect(others.map((x) => x!.text)).toEqual(["◌ Queued", "■ Blocked", "✓ Done", "✗ Dropped"]);
-  expect(others.map((x) => x!.colour)).toEqual([colour.dim, colour.blocked, stageColour.merge, colour.blocked]);
+  expect(neededLine({ ...task, status: "queued", after: ["T3"] }, undefined, 80)).toBeUndefined();
+  const others = (["blocked", "done", "dropped"] as const).map((status) => neededLine({ ...task, status }, undefined, 80));
+  expect(others.map((x) => x!.text)).toEqual(["■ Blocked", "✓ Done", "✗ Dropped"]);
+  expect(others.map((x) => x!.colour)).toEqual([colour.blocked, stageColour.merge, colour.blocked]);
 });
 
 test("the header's first line has no band, the ID and title bold in the foreground, and the tokens dim", async () => {
@@ -1027,10 +1028,10 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
   expect(rail).toContain("Queued  1");
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
-  expect(rail).toMatch(/◆ T3 +━━◆· *\n  ACP session wrapper/);
-  expect(rail).toMatch(/■ T6 +━■·· *\n  Key bar and modes/);
+  expect(rail).toMatch(/◆ T3 +━━◆○ *\n  ACP session wrapper/);
+  expect(rail).toMatch(/■ T6 +━■○○ *\n  Key bar and modes/);
   // Every running row's lead mark is the spinner, a spec-stage one too. The track cell keeps the still ▸.
-  expect(rail).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T7 +▸··· *\n  Task drawer *\n  spec/);
+  expect(rail).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T7 +▸○○○ *\n  Task drawer *\n  spec/);
   expect(rail.match(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T\d/gm)?.length).toBe(4);
   // A task that needs you says what it wants on a second dim line.
   expect(rail).toMatch(/T3 .*\n.*\n +review ready/);
@@ -1052,7 +1053,7 @@ test("Queued tasks say what they wait on, and a tall rail shows every row", asyn
   expect(rail).toContain("Title T28");
   expect(rail).toContain("Queued  3");
   // T20 isn't a task here, so only T21 holds T31 back.
-  expect(rail).toMatch(/T31 +━◌·· *\n  Title T31 *\n +waits on T21/);
+  expect(rail).toMatch(/T31 +━◌○○ *\n  Title T31 *\n +waits on T21/);
   expect(rail).toContain("Title T33");
   expect(rail).not.toContain("more");
 });
@@ -2676,8 +2677,9 @@ test("a scrolled thread names its section and lines at the top and counts the li
   expect(more(bottom)).toBeUndefined();
   for (let i = 0; i < 6; i++) await t.mockMouse.scroll(20, 8, "up");
   const up = await frame();
-  // The section is the nearest heading above the top line, here a review's result label.
-  expect(sticky(up)).toMatch(/^ review · lines \d+–\d+ of \d+$/);
+  // Only the range, right-aligned: no section name.
+  expect(sticky(up)).toMatch(/^ +lines \d+–\d+ of \d+$/);
+  expect(sticky(up)!.length).toBeGreaterThan(80);
   const [from, to, total] = /lines (\d+)–(\d+) of (\d+)/.exec(sticky(up)!)!.slice(1).map(Number) as [number, number, number];
   expect(to).toBeGreaterThan(from);
   expect(to).toBeLessThan(total);
@@ -3016,8 +3018,8 @@ test("v opens only the latest spec from its first line, scrolls, and v or esc cl
     await settle(t);
     expect(model.state.specOpen).toBe(true);
     const rows = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-    const sticky = () => rows().find((l) => /^ ?Spec v\d+ · lines \d+–\d+ of \d+$/.test(l));
-    expect(sticky()).toMatch(/^ ?Spec v1 · lines 1–\d+ of \d+$/);
+    const sticky = () => rows().find((l) => /^ *lines \d+–\d+ of \d+$/.test(l));
+    expect(sticky()).toMatch(/^ *lines 1–\d+ of \d+$/);
     expect(t.captureCharFrame()).toContain("Acceptance criteria");
     expect(rows().some((l) => /↓ \d+ more lines?$/.test(l))).toBe(true);
     t.mockInput.pressKey("d", { ctrl: true });
@@ -3572,13 +3574,13 @@ test("the track and ladder draw the task's own stages, up to 8, with no plan cel
   const { ladder } = await import("../src/tui/thread.tsx");
   const { stageColour } = await import("../src/tui/theme.ts");
   const text = (task: Task, width: number) => ladder(task, undefined, width).map((r) => r.text).join("");
-  expect(track(eight, "◆")).toBe("━━━━━◆··");
+  expect(track(eight, "◆")).toBe("━━━━━◆○○");
   // The step says which report is running while the task's stage is build.
-  expect(track({ ...eight, stage: "build", step: "threat-model" }, "▸")).toBe("━━▸·····");
+  expect(track({ ...eight, stage: "build", step: "threat-model" }, "▸")).toBe("━━▸○○○○○");
   // Queued for its build with no step yet: the first stage after spec. Back for a fix after a review: the build.
-  expect(track({ ...eight, stage: "build", step: undefined }, "◌")).toBe("━◌······");
-  expect(track({ ...eight, stage: "build", step: "review" }, "▸")).toBe("━━━▸····");
-  expect(text(eight, 200)).toBe("✓ spec ── ✓ research ── ✓ threat-model ── ✓ build ── ✓ notes ── ◆ security ── · review ── · merge");
+  expect(track({ ...eight, stage: "build", step: undefined }, "◌")).toBe("━◌○○○○○○");
+  expect(track({ ...eight, stage: "build", step: "review" }, "▸")).toBe("━━━▸○○○○");
+  expect(text(eight, 200)).toBe("✓ spec ── ✓ research ── ✓ threat-model ── ✓ build ── ✓ notes ── ◆ security ── ○ review ── ○ merge");
   for (let w = 38; w <= 80; w++) {
     expect(Bun.stringWidth(text(eight, w))).toBeLessThanOrEqual(w);
     expect(text(eight, w)).toContain("◆ security");
@@ -3591,10 +3593,10 @@ test("the track and ladder draw the task's own stages, up to 8, with no plan cel
 test("a task saved with no stage list draws the default one, or the repo's once it's read", async () => {
   const { track } = await import("../src/tui/panel.tsx");
   const old: Task = { id: "T1", title: "a", stage: "review", status: "working", owned: [] };
-  expect(track(old, "▸")).toBe("━━▸·");
+  expect(track(old, "▸")).toBe("━━▸○");
   try {
     setFallbackLifecycle(written);
-    expect(track(old, "▸")).toBe("━━━━━━▸·");
+    expect(track(old, "▸")).toBe("━━━━━━▸○");
   } finally { setFallbackLifecycle(defaultWorkflow.lifecycle); }
 });
 
@@ -3644,7 +3646,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
     const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
     const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
     // 1: prefix on the ID line beside the track, the rest alone below.
-    expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 Lifecycles 5 +━▸··/);
+    expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 Lifecycles 5 +━▸○○/);
     expect(rail[at("T184") + 1]!.trimEnd()).toBe("  Turn on lifecycles");
     // Line 2 is italic, with and without a series.
     await t.renderOnce();
@@ -3656,10 +3658,10 @@ test("the rail puts the series prefix beside the track and the rest of the title
     expect(italic(at("T185") + 1, "No series")).toBe(true);
     expect(italic(at("T184"), "Lifecycles 5")).toBe(false);
     // 2: no prefix, the ID and track on line 1 and the whole title below, capitalised.
-    expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌··/);
+    expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌○○/);
     expect(rail[at("T185") + 1]).toMatch(/^  No series here, just a title|^  No series here/);
     // 3: a long title ends in …, and the ID and track stay whole.
-    expect(rail[at("T186")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T186 Series 2 +━▸··/);
+    expect(rail[at("T186")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T186 Series 2 +━▸○○/);
     expect(rail[at("T186") + 1]).toMatch(/^  Xxxx|^  xxx/);
     expect(rail[at("T186") + 1]).toContain("…");
     // 4: the status line is line 3.

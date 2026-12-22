@@ -340,7 +340,7 @@ export function ladder(task: Task, agent: string | undefined, width: number, lif
     const { name, kind } = stages[i]!;
     if (i < at) return { glyph: { text: mark.done, fg: stageColour.merge }, name: { text: name, fg: colour.text } };
     if (i === at) return { glyph: { text: mark[task.status], fg: markColour(task) }, name: { text: name, fg: stageColour[kind] } };
-    return { glyph: { text: "·", fg: colour.dim }, name: { text: name, fg: colour.dim } };
+    return { glyph: { text: "○", fg: colour.dim }, name: { text: name, fg: colour.dim } };
   };
   const build = (names: "all" | "current", joiner: string, cut?: number): Run[] => {
     const runs: Run[] = [];
@@ -379,21 +379,21 @@ export function ladder(task: Task, agent: string | undefined, width: number, lif
   return [{ text, fg: colour.dim }];
 }
 
-const standing: Record<Exclude<Task["status"], "working">, string> = { queued: "Queued", "needs-you": "Needs you", blocked: "Blocked", done: "Done", dropped: "Dropped" };
+const standing: Record<Exclude<Task["status"], "working" | "queued">, string> = { "needs-you": "Needs you", blocked: "Blocked", done: "Done", dropped: "Dropped" };
 
-/** The header's third line: the message waiting on you, or else where the task stands. A working task has none: the ladder names its stage. */
+/** The header's third line: the message waiting on you, or else where the task stands. A working or queued task has none: the ladder names its stage. */
 export function neededLine(task: Task, message: Message | undefined, width: number): { text: string; colour: string } | undefined {
   if (message && !message.answer) {
     return { text: clip(`${mark["needs-you"]} Needs you - ${askText(task, message)}`, width), colour: colour.needsYou };
   }
   if (task.halted && task.status === "blocked") return { text: clip(`${mark.queued} Stopped by the halt. It carries on when the halt is lifted.`, width), colour: colour.dim };
-  if (task.status === "working") return undefined;
+  if (task.status === "working" || task.status === "queued") return undefined;
   const state = standing[task.status];
   return { text: clip(`${mark[task.status]} ${state}${outcomeOf(task)}`, width), colour: markColour(task) };
 }
 
 /**
- * What follows the standing on the header's third line: the PR a done task merged as, what a queued one waits on, why
+ * What follows the standing on the header's third line: the PR a done task merged as, why
  * a blocked or dropped one stopped. The sections below say how it got there.
  */
 function outcomeOf(task: Task): string {
@@ -401,7 +401,6 @@ function outcomeOf(task: Task): string {
   const pr = task.pr?.match(/\/pull\/(\d+)/)?.[1];
   switch (task.status) {
     case "done": return pr ? ` · merged as PR #${pr}` : "";
-    case "queued": return task.after?.length ? " after " + task.after.join(", ") : "";
     case "blocked": case "dropped": return note ? ": " + note : "";
     default: return "";
   }
@@ -495,7 +494,7 @@ export function SpecView(props: { model: Model; taskId: string; width: number; r
     const top = Math.round(box.scrollTop), total = Math.round(box.scrollHeight);
     const height = box.viewport.height + (view() ? 1 : 0);
     const more = Math.max(0, total - top - height);
-    const next = more ? { section: `Spec v${sp.version}`, from: top + 1, to: Math.min(total, top + height), total, more } : undefined;
+    const next = more ? { from: top + 1, to: Math.min(total, top + height), total, more } : undefined;
     if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
   };
   const timer = setInterval(read, 100);
@@ -949,8 +948,8 @@ function Gutter(props: { at: number; items: ThreadItem[]; width: number; childre
   );
 }
 
-/** Where a scrolled thread is: the section holding its top line, the lines shown, and how many lines are below. */
-export type ScrollView = { section: string; from: number; to: number; total: number; more: number };
+/** Where a scrolled thread is: the lines shown, and how many lines are below. */
+export type ScrollView = { from: number; to: number; total: number; more: number };
 
 /**
  * Reads a thread's scrollbox. `more` is the lines below the view, and counts the row the "more lines" line takes when
@@ -961,31 +960,20 @@ export function scrollView(box: ScrollBoxRenderable, items: ThreadItem[], moreSh
   const height = box.viewport.height + (moreShown ? 1 : 0);
   const more = Math.max(0, total - top - height);
   if (!more) return undefined;
-  // The nearest heading at or above the top line. Above the first one, the first.
-  let section: string | undefined;
-  for (const [i, item] of items.entries()) {
-    const label = sectionLabel(item);
-    const el = label === undefined ? undefined : box.content.findDescendantById(SECTION_ID + i);
-    if (!el) continue;
-    section ??= label;
-    if (el.y - box.content.y <= top) section = label;
-  }
-  return { section: section ?? "Thread", from: top + 1, to: Math.min(total, top + height), total, more };
+  return { from: top + 1, to: Math.min(total, top + height), total, more };
 }
 
-/** The sticky line: `Spec v2 · lines 31–52 of 118`. The section is cut with `…` first. */
+/** The sticky line: `lines 31–52 of 118`, right-aligned in the width. */
 export function stickyLine(v: ScrollView, width: number): string {
-  const lines = `lines ${v.from}–${v.to} of ${v.total}`;
-  const room = width - Bun.stringWidth(lines) - 3;
-  return room >= 2 ? clip(v.section, room) + " · " + lines : clip(lines, width);
+  return clip(`lines ${v.from}–${v.to} of ${v.total}`, width).padStart(width);
 }
 
 /** `↓ 12 more lines`, right-aligned in the width. */
 export const moreLine = (more: number, width: number) => clip(`↓ ${more} more line${more === 1 ? "" : "s"}`, width).padStart(width);
 
 /**
- * The open thread's scrollbox. Scrolled up, the row above it names the section and the lines shown
- * (`Spec v2 · lines 31–52 of 118`), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
+ * The open thread's scrollbox. Scrolled up, the row above it gives the range
+ * (`lines 31–52 of 118`, right-aligned), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
  * always there, blank at the bottom, so the body never moves when it fills.
  */
 export function ThreadScroll(props: { model: Model; taskId: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; ref?: (el: ScrollBoxRenderable) => void }) {

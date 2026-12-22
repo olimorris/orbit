@@ -54,7 +54,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
-| `━` `·` | A track's passed and future stages |
+| `━` `○` | A track's passed and future stages |
 | `──` | The ladder's joiner between stages, dim |
 | `…` | Cut. A cut with no `…` is a bug |
 | `+N` | N more that don't fit |
@@ -99,7 +99,7 @@ One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that ne
 Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
 
 - A row is up to three lines. **Line 1:** mark, ID, the title's series prefix (the title up to its first `: `, without the colon) and the **track** at the right edge. **Line 2:** the rest of the title, first letter capitalised, under the ID (`Lifecycles 5` then `Turn on lifecycles`), in italic. A title with no `: ` has just the mark, ID and track on line 1 and the whole title on line 2. **Line 3:** the status line below. The ID column is as wide as the longest ID. A title that's too wide is cut with `…` and never wraps. The mark, ID and track never are. The selected row's band covers every line.
-- The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `·`. `━━◆·` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
+- The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `○`. `━━◆○` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
 - At 36 columns a task that needs you gets a third dim line saying what it wants (`review ready · merge held`). A running task gets one with its stage and step in the stage's colour (`build · implement`). While a worker fixes review findings, the task is in `build` with the review stage's name as its step, and the line reads `build · review fixes` in build's colour (any stage of kind `review` counts, whatever it's named). Queued tasks get one saying why they wait (`waits on T3`). Once a task has a PR, its stage line or ask line ends in the number (`review · 🔗 #147`). A long line is cut before the `· 🔗 #147` suffix, which is the last thing to go. Only `#147` is underlined. A click on the number opens the PR in the browser, and doesn't open or select the task.
 - A running task's leading mark is the spinner in its stage's colour, on the shared timer, so several spin together. Its track cell keeps `▸`.
 - Needs you always shows in full. Running and Queued fill the rail's height, row by row (2 lines, 3 with a second line): Running first, then Queued. What doesn't fit folds into `+ N more` and the IDs that fit, Queued before Running. Headers, rows, `+ N more` lines and the Done header all fit inside the panel. Done is one line, folded, `d` shows it, and its rows come after the budget and scroll. The open thread's row, or the one selected on the chat, always has a row: it takes the last place if it falls past the fold.
@@ -127,11 +127,11 @@ ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third
 Up to three lines, each the main pane's width. With an ask open there are two, title and ladder: the dock says the rest, so the needed line goes. A working task has two as well: the ladder names its stage, so there's no stage word row (`▸ Building`) and no blank row in its place.
 
 - Line 1: ID and title, both bold in the foreground, with no band: the active tab sits on the band right above it. Then then position and tokens at the right end, at least two spaces from the title. No stage and no agent, since the ladder shows them. It cuts the title with `…` first, then drops the position, then the tokens.
-- Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── · merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `·` and the name, dim. A done task is all `✓`.
-- Line 3 says where a task that isn't working stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `◌ Queued after T3`, `■ Blocked: tests fail`, or the halt line. A working task has no line 3: its step is the live line's. The history is the thread's sections, so there's no status line.
-- In a repo with `lifecycles:`, line 2 starts with the task's **lifecycle name**, dim, two spaces before the first glyph: `bugfix  ✓ spec ── ▸ build ── · merge`. It stays for the task's whole life. A repo without `lifecycles:` shows none.
+- Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── ○ merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `○` and the name, dim. A done task is all `✓`.
+- Line 3 says where a task that isn't working stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `■ Blocked: tests fail`, or the halt line. A working or queued task has no line 3: its step is the live line's. The history is the thread's sections, so there's no status line.
+- In a repo with `lifecycles:`, line 2 starts with the task's **lifecycle name**, dim, two spaces before the first glyph: `bugfix  ✓ spec ── ▸ build ── ○ merge`. It stays for the task's whole life. A repo without `lifecycles:` shows none.
 - The task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. None when the task is done or dropped.
-- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─·`), cut the lifecycle name with `…` and drop it once fewer than 3 columns are left for it, cut the current stage's name with `…`. Every glyph stays until the line is too narrow to hold them.
+- Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─○`), cut the lifecycle name with `…` and drop it once fewer than 3 columns are left for it, cut the current stage's name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
 
@@ -145,7 +145,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - **Conversation** is drawn as the chat's (see Chat). A run of one speaker's `you`, orchestrator or worker items sits under one `YOU`, `ORCHESTRATOR` or `WORKER` heading (spec, review and build colours): your text plain and unbanded, theirs as Markdown, a blank line between items. This reverses the earlier decision that a thread reply looks different from the chat.
 - A notice from Orbit is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
-- **Scrolled up**, the row above the thread body is a dim sticky line: the section holding the top visible line, then the lines shown, like `Spec v2 · lines 31–52 of 118`. The section is the label of the nearest heading above that line: a stage section, `Spec vN` or `Brief`. The section is cut with `…` first.
+- **Scrolled up**, the row above the thread body is a dim sticky line, right-aligned, with only the lines shown: `lines 31–52 of 118`. It names no section.
 - `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
 - **At the bottom** neither shows. The sticky row is always there, blank at the bottom, so the body never moves when it fills. Both are one-line elements.
 
@@ -247,7 +247,7 @@ For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk 
 
 ### Spec view
 
-`v` shows the task's latest spec version in place of the thread, drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `Spec v1 · lines 1–19 of 85`, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
+`v` shows the task's latest spec version in place of the thread, drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `lines 1–19 of 85`, right-aligned, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
 
 ### Live line
 

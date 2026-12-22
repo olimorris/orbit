@@ -94,7 +94,7 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
 test("the header's third line says where the task ended up: the PR it merged as, what it waits on, why it stopped", async () => {
   const { neededLine } = await import("../src/tui/thread.tsx");
   expect(neededLine(task("done", { pr: "https://github.com/o/r/pull/109" }), undefined, 80)!.text).toBe("✓ Done · merged as PR #109");
-  expect(neededLine(task("queued", { after: ["T3"] }), undefined, 80)!.text).toBe("◌ Queued after T3");
+  expect(neededLine(task("queued", { after: ["T3"] }), undefined, 80)).toBeUndefined();
   expect(neededLine(task("blocked", { note: "tests\nfail" }), undefined, 80)!.text).toBe("■ Blocked: tests fail");
 });
 
@@ -210,4 +210,11 @@ test("each spec result is a spec item numbered by version, and only the latest i
   expect(threadItems([], [], []).some((i) => i.kind === "spec")).toBe(false);
   const old = threadItems([{ kind: "result", at: 1, stage: "spec", role: "spec", text: specText(["A."], ["src/a.ts"]) }], [], []);
   expect(old[0]).toMatchObject({ kind: "spec", version: 1, latest: true, checks: [] });
+});
+
+test("the sticky line is only the line range, right-aligned", async () => {
+  const { stickyLine } = await import("../src/tui/thread.tsx");
+  const v = { from: 1, to: 21, total: 69, more: 48 };
+  expect(stickyLine(v, 30)).toBe(" ".repeat(30 - "lines 1–21 of 69".length) + "lines 1–21 of 69");
+  expect(stickyLine(v, 10)).not.toContain("Brief");
 });
