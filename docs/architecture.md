@@ -105,11 +105,12 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 | `report` | A read-only agent, which hands in with `submit_report`. The result is saved as `<name>.md` and goes in later stages' prompts | The report isn't empty and the stage's checks pass | To the nearest build stage before it. With none, back to its own session |
 | `build` | That stage's worker, which hands in with `submit_build` | Only owned paths changed, and `done.checks` and the stage's checks pass | Back to its worker |
 | `review` | The stage's reviewers, each handing in with `submit_verdict` | Every reviewer approves | Findings go to the worker of the nearest build stage before it |
-| `merge` | No agent. Orbit opens the PR and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it waits for you |
+| `merge` | No agent. Orbit opens the PR as a draft and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it's marked ready for review and waits for you |
 
 - A stage with `advance: approve` waits for you once it passes.
 - After a review's fix, every review stage runs again, from the first. The same goes for a build stage that's redone. Build stages already passed are skipped on the way.
 - The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you.
+- When the merge gate holds a PR for you, `MergeStage.held` marks it ready for review through `Forge.ready`. A failure is only logged. A PR that waits for a main-fix task isn't marked.
 - A task's fix rounds are capped across all its stages.
 
 ### Red-green proof

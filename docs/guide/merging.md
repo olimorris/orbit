@@ -10,6 +10,8 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The m
 - no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
 
+When a PR waits for you, Orbit marks it ready for review on GitHub. That isn't an approval: you still decide whether it merges. If GitHub refuses, the PR stays a draft and still waits for you. A PR that waits for a fix to main stays a draft.
+
 The message in the task's thread always has the same six sections. Orbit's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
 
 ```

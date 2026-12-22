@@ -12,6 +12,7 @@ import { reasonText, tryText, type MergeConfig } from "../src/merge/gate.ts";
 import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { initLog, stopLog } from "../src/log.ts";
 import { saveShots } from "../src/tasks/shots.ts";
 import { runMerges } from "../src/merge/record.ts";
 import { takeWalkthrough } from "../src/tasks/walkthrough.ts";
@@ -48,6 +49,8 @@ type Setup = {
   main?: () => "pass" | "fail";
   view?: (pr: string) => Partial<PrView>;
   unconflict?: (task: Task) => Promise<string | undefined>;
+  /** What marking the PR ready for review does. Unset, it works. */
+  ready?: () => Promise<string | undefined>;
   /** The PR's body as the forge reads it, edited since it opened. */
   prBody?: string;
   /** The named lifecycles lose their review stage, as when the workflow was edited after T1 started. */
@@ -75,13 +78,14 @@ async function setup(o: Setup = {}) {
     task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
     thread: (id, text) => thread.push(`${id}: ${text}`), update: (text) => news.push(text),
   };
-  const calls = { reruns: 0, merged: [] as string[], opened: 0, bodies: [] as string[], described: [] as string[] };
+  const calls = { reruns: 0, merged: [] as string[], ready: [] as string[], opened: 0, bodies: [] as string[], described: [] as string[] };
   const forge: Forge = {
     open: async (_c, _b, _t, body) => { calls.opened++; calls.bodies.push(body); return PR; },
     describe: async (_c, _pr, body) => { calls.described.push(body); return undefined; },
     body: async () => o.prBody ?? "",
     view: async (_c, pr) => ({ state: calls.merged.includes(pr) ? "MERGED" : "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }], ...o.view?.(pr) }),
     required: async () => ["ci"],
+    ready: async (_c, pr) => { calls.ready.push(pr); return o.ready?.(); },
     merge: async (_c, pr) => { calls.merged.push(pr); return undefined; },
     close: async () => undefined,
     rerun: async () => { calls.reruns++; return undefined; },
@@ -143,6 +147,8 @@ test("a PR the gate passes is merged, and the engine updates and frees the task"
   await h.stage.run(h.task);
   expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit: the merge gate passed." });
   expect(h.calls.merged).toEqual([PR]);
+  // Only a held PR is marked ready on its own. The forge's merge does it for this one.
+  expect(h.calls.ready).toEqual([]);
   expect(h.asked).toEqual(["commit T1", "merged T1 main abc123"]);
   // A reload doesn't wait for the flow, waited while the PR updated, and waited for the tidy after the merge.
   expect(h.registered.atMerge).toEqual(["T1"]);
@@ -170,10 +176,35 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   ].join("\n");
   expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
   // The orchestrator hears only that it's held: no held text and no verdicts.
-  expect(h.news).toEqual([`T1 passed review and its draft PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
+  expect(h.news).toEqual([`T1 passed review and its PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
   expect(h.calls.merged).toEqual([]);
+  expect(h.calls.ready).toEqual([PR]);
   expect(h.asked).toContain("release T1");
 });
+
+for (const [how, ready] of [
+  ["GitHub refuses", async () => "no permission"],
+  ["the call throws", async () => { throw new Error("no permission"); }],
+] as const) {
+  test(`a held PR waits for you as usual when marking it ready fails: ${how}`, async () => {
+    const fine = await setup({ merge: { maxRisk: "none" } });
+    await fine.stage.run(fine.task);
+    const h = await setup({ merge: { maxRisk: "none" }, ready });
+    const file = join(h.repo, ".orbit/state/log.jsonl");
+    initLog(h.repo, {}, file);
+    try { await h.stage.run(h.task); } finally { stopLog(); }
+    expect(h.calls).toMatchObject({ ready: [PR], merged: [] });
+    const t = await h.load();
+    expect(t).toMatchObject({ stage: "merge", status: "needs-you" });
+    expect(t.gate).toEqual((await fine.load()).gate!);
+    expect(mergeCards(h.cards).map((c) => c.summary)).toEqual(mergeCards(fine.cards).map((c) => c.summary));
+    expect(h.news).toEqual(fine.news);
+    expect(h.asked).not.toContain("block T1");
+    const logged = (await Bun.file(file).text()).split("\n").filter((l) => l.includes("pr_ready_failed"));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("no permission");
+  });
+}
 
 /** Runs a shell script in the repo, as someone changing the task's branch or main would. */
 const sh = (repo: string, script: string) => $`sh -ec ${script}`.cwd(repo).quiet().text();
@@ -247,6 +278,8 @@ test("a check that also fails on main creates a fix task and holds the PR for it
   expect(await h.load()).toMatchObject({ status: "working", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
   expect(h.asked.some((a) => a.startsWith("sendBack"))).toBe(false);
   expect(h.cards).toEqual([]);
+  // It waits for the fix task, not for you.
+  expect(h.calls.ready).toEqual([]);
   expect(h.notices.some((n) => n.includes("created T2"))).toBe(true);
 });
 

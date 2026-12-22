@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attemptMerge, type AttemptInput } from "../src/merge/deliver.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
-import { checksOf } from "../src/merge/forge.ts";
+import { checksOf, ghForge } from "../src/merge/forge.ts";
 import { changedSource, syncBase } from "../src/merge/sync.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
 import { halt } from "../src/halt/state.ts";
@@ -215,6 +215,30 @@ test("approving a held PR right after a push waits for its required checks", asy
   expect(f.calls.filter((c) => c.startsWith("merge"))).toEqual(["merge https://example.test/pr/1 h1"]);
 });
 
+/** Runs `run` with a stand-in gh whose `pr ready` runs the given shell. Returns the answer and each gh pr call. */
+async function withGh<T>(ready: string, run: (cwd: string) => Promise<T>) {
+  const bin = await tmp();
+  const path = process.env.PATH;
+  await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in "pr ready"*) ${ready};; esac\n`);
+  await chmod(join(bin, "gh"), 0o755);
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const result = await run(bin);
+    return { result, calls: (await Bun.file(join(bin, "gh.args")).text()).split("\n").filter((l) => l.startsWith("pr ")) };
+  } finally { process.env.PATH = path; }
+}
+
+test("ghForge marks a PR ready, takes one that isn't a draft as done, and says why GitHub refused", async () => {
+  expect(await withGh("exit 0", (d) => ghForge.ready!(d, "7"))).toEqual({ result: undefined, calls: ["pr ready 7"] });
+  expect((await withGh("echo 'Pull request #7 is not a draft' >&2; exit 1", (d) => ghForge.ready!(d, "7"))).result).toBeUndefined();
+  expect((await withGh("echo 'no permission' >&2; echo more >&2; exit 1", (d) => ghForge.ready!(d, "7"))).result).toBe("no permission");
+});
+
+test("ghForge takes a PR out of draft just before it merges it, and doesn't merge when that fails", async () => {
+  expect(await withGh("exit 0", (d) => ghForge.merge(d, "7", "abc"))).toEqual({ result: undefined, calls: ["pr ready 7", "pr merge 7 --squash --match-head-commit abc"] });
+  expect(await withGh("echo 'no permission' >&2; exit 1", (d) => ghForge.merge(d, "7", "abc"))).toEqual({ result: "no permission", calls: ["pr ready 7"] });
+});
+
 test("gh's check rollup reads as pass, fail and pending", () => {
   expect(checksOf([
     { name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { name: "b", status: "COMPLETED", conclusion: "FAILURE" }, { name: "c", status: "IN_PROGRESS" },
@@ -311,7 +335,7 @@ test("with maxRisk none the PR waits on you with the rule in its thread, and a m
   expect(card.actions).toEqual(["merge", "leave it"]);
   expect(h.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
-  await until(() => h.updates.some((u) => u.includes("T1 passed review and its draft PR is open")));
+  await until(() => h.updates.some((u) => u.includes("T1 passed review and its PR is open")));
   await h.engine.decide(card.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(f.calls).toContain("merge https://example.test/pr/1 abc123");
@@ -329,7 +353,7 @@ for (const [name, maxReviews, opening] of [["no review ran", 0, "T1 had no revie
     const h = engineWith(await remoteRepo(), {}, fakeForge().forge, wanting, { maxReviews });
     await approvedTask(h);
     await until(() => h.cards.some((c) => c.id.includes("-merge-")));
-    await until(() => h.updates.some((u) => u.includes(`${opening} and its draft PR is open`)));
+    await until(() => h.updates.some((u) => u.includes(`${opening} and its PR is open`)));
     await h.engine.decide(h.cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
     await until(() => h.tasks.get("T1")?.status === "done");
     await until(() => h.updates.some((u) => u.includes(`${opening} and Orbit merged its PR`)));
@@ -375,7 +399,7 @@ test("changes made after a passing review are reported as unreviewed", async () 
   await approvedTask(h);
   await until(() => h.cards.some((c) => c.id.includes("-merge-")));
   await h.engine.sendBack("T1", "One more thing.");
-  await until(() => h.updates.some((u) => u.startsWith("T1's last changes had no review and its draft PR is open")));
+  await until(() => h.updates.some((u) => u.startsWith("T1's last changes had no review and its PR is open")));
 });
 
 test("leaving a held PR open finishes the task without merging", async () => {
