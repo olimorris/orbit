@@ -86,8 +86,9 @@ export function unifiedDiff(before: string, after: string, from = "current", to 
   let i = 0, j = 0;
   while (i < a.length || j < b.length) {
     if (i < a.length && j < b.length && a[i] === b[j]) { ops.push({ op: " ", line: a[i]! }); i++; j++; }
-    else if (j < b.length && (i === a.length || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) ops.push({ op: "+", line: b[j++]! });
-    else ops.push({ op: "-", line: a[i++]! });
+    // On a tie take the removal first, so each changed run shows its "-" lines before its "+" lines.
+    else if (i < a.length && (j === b.length || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) ops.push({ op: "-", line: a[i++]! });
+    else ops.push({ op: "+", line: b[j++]! });
   }
   if (!ops.some((o) => o.op !== " ")) return "";
   const CONTEXT = 3;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { configReport, formatConfig, type Group } from "../src/commands/config.ts";
+import { unifiedDiff } from "../src/config/change.ts";
 
 /** A repo and a home folder, with the files written. */
 async function setup(files: { team?: unknown; mine?: unknown; workflow?: string } = {}) {
@@ -337,4 +338,16 @@ test("settleChange writes through a symlinked config file and keeps the link", a
     expect(readFileSync(target, "utf8")).toBe('{"x":1}\n');
     expect(readdirSync(real)).toEqual(["config.json"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("unifiedDiff shows the removed line before the added one", () => {
+  const d = unifiedDiff("a\nmaxRisk: low\nz\n", "a\nmaxRisk: medium\nz\n");
+  expect(d.split("\n").slice(2)).toEqual(["@@ -1,3 +1,3 @@", " a", "-maxRisk: low", "+maxRisk: medium", " z"]);
+});
+
+test("unifiedDiff puts all removed lines of a run before its added lines", () => {
+  const d = unifiedDiff("a\nb1\nb2\nc\n", "a\nx1\nx2\nx3\nc\n");
+  expect(d.split("\n").slice(2)).toEqual(["@@ -1,4 +1,5 @@", " a", "-b1", "-b2", "+x1", "+x2", "+x3", " c"]);
+  expect(unifiedDiff("a\n", "a\nb\n").split("\n").slice(2)).toEqual(["@@ -1,1 +1,2 @@", " a", "+b"]);
+  expect(unifiedDiff("a\nb\n", "a\n").split("\n").slice(2)).toEqual(["@@ -1,2 +1,1 @@", " a", "-b"]);
 });
