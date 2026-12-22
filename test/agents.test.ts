@@ -12,6 +12,7 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { serve } from "../src/commands/serve.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { doctor } from "../src/commands/doctor.ts";
+import { offline } from "./repo.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -335,7 +336,7 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
     ? [...(modes ? [good] : []), { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
     : [{ id: "effort", values: ["low", "high"] }];
   const find = (checks: Awaited<ReturnType<typeof doctor>>, label: string) => checks.find((c) => c.label === label)!;
-  let checks = await doctor(dir, undefined, probe(true));
+  let checks = await doctor(dir, undefined, probe(true), offline);
   expect(find(checks, "Spec agent")).toMatchObject({ ok: true });
   // A role that passes its probe doesn't repeat its settings. `orbit config` shows those.
   expect(find(checks, "Spec agent").detail).not.toContain("gpt-x");
@@ -347,12 +348,12 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
   expect(find(checks, "Reviewer 1").fix).toContain("Its efforts: low, high");
   // A failing role names what it asked for.
   expect(find(checks, "Reviewer 1").detail).toContain("effort ultra");
-  checks = await doctor(dir, undefined, probe(false));
+  checks = await doctor(dir, undefined, probe(false), offline);
   expect(find(checks, "Spec agent").ok).toBe(false);
   expect(find(checks, "Spec agent").fix).toContain("no mode option");
   expect(find(checks, "Implement").fix).toContain("refuses to start it");
   // An agent that can't start is a warning, not a verdict.
-  checks = await doctor(dir, undefined, async () => { throw new Error("not logged in"); });
+  checks = await doctor(dir, undefined, async () => { throw new Error("not logged in"); }, offline);
   expect(find(checks, "Spec agent")).toMatchObject({ ok: "warn", fix: "not logged in" });
 });
 

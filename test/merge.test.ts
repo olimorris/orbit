@@ -19,7 +19,9 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { quickGit } from "./repo.ts";
 
+quickGit();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 

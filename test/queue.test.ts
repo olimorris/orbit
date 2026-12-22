@@ -15,8 +15,10 @@ import { decidePermission, tokensOf } from "../src/acp/session.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { quickGit } from "./repo.ts";
 
 skipOriginCheck();
+quickGit();
 
 setDefaultTimeout(60_000);
 

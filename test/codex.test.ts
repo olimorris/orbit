@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { decidePermission } from "../src/acp/session.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { loadWorkflow } from "../src/config/workflow.ts";
+import { offline } from "./repo.ts";
 
 const options = [
   { kind: "allow_once", optionId: "yes" },
@@ -41,12 +42,12 @@ test("doctor reports the Codex adapter, and accepts Codex in any role", async ()
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n");
-  let checks = await doctor(dir);
+  let checks = await doctor(dir, undefined, undefined, offline);
   expect(checks.find((c) => c.label === "Codex" || c.label === "Codex adapter")?.detail).toContain("codex-acp");
   expect(checks.find((c) => c.label === "Workflow")?.ok).toBe(true);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n");
-  checks = await doctor(dir);
+  checks = await doctor(dir, undefined, undefined, offline);
   expect(checks.find((c) => c.label === "Workflow")?.ok).toBe(true);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: aider\n");
-  expect((await doctor(dir)).find((c) => c.label === "Workflow")?.ok).toBe(false);
+  expect((await doctor(dir, undefined, undefined, offline)).find((c) => c.label === "Workflow")?.ok).toBe(false);
 });
