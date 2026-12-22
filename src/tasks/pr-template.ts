@@ -2,7 +2,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { log, logError } from "../log.ts";
-import { withShotsSection } from "../merge/shots.ts";
 import type { Task, TaskStore } from "./store.ts";
 
 /** The task's file: the filled template as the worker last handed it in. */
@@ -54,9 +53,12 @@ export async function takePrDescription(store: TaskStore, task: Task, value: Rec
 /** A code block to its closing fence or the end, an HTML comment, or inline code, which is matched so a `<!--` in it starts no comment. */
 const HIDDEN = /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|$(?![\s\S]))|$(?![\s\S]))|<!--[\s\S]*?-->|`[^`\n]+`/gm;
 
+/** The text with its code blocks and HTML comments blanked out. Every other character keeps its place. */
+const visible = (markdown: string) => markdown.replace(HIDDEN, (m) => (/^`[^`]/.test(m) ? m : m.replace(/[^\r\n]/g, " ")));
+
 /** A markdown text's headings in order, each as "## Title". Those in a code block or an HTML comment don't count. */
 export function headings(markdown: string): string[] {
-  const text = markdown.replace(/\r\n?/g, "\n").replace(HIDDEN, (m) => (/^`[^`]/.test(m) ? m : ""));
+  const text = visible(markdown.replace(/\r\n?/g, "\n"));
   const out: string[] = [];
   const add = (level: number, title: string) => out.push(`${"#".repeat(level)} ${title.trim().replace(/\s+/g, " ")}`.trim());
   const lines = text.split("\n");
@@ -104,12 +106,18 @@ export async function filledTemplate(store: TaskStore, task: Task): Promise<stri
 }
 
 /**
- * withShotsSection for a body that may start with a filled template. Its Screenshots section can come right before a
- * top-level heading or the "Builds on" line, which aren't part of the section, so they stay.
+ * `body` with its `## Screenshots` section replaced by `section`, or with it added at the end when there's none. The
+ * section ends at the next heading of its level or above, or at the "Builds on" line, which can come right under a
+ * filled template. A heading in a code block or an HTML comment neither starts nor ends it.
  */
 export function placeShots(body: string, section: string): string {
-  const own = /^## Screenshots[ \t]*$/m.exec(body);
-  const from = own ? own.index + own[0].length : 0;
-  const end = own ? body.slice(from).search(/^(?:# |Builds on T\d)/m) : -1;
-  return end < 0 ? withShotsSection(body, section) : withShotsSection(body.slice(0, from + end), section) + body.slice(from + end);
+  const shown = visible(body);
+  const own = /^## Screenshots[ \t]*$/m.exec(shown);
+  if (!own) return body.trimEnd() ? body.trimEnd() + "\n\n" + section : section;
+  const from = own.index + own[0].length;
+  const next = shown.slice(from).search(/^(?:##? |Builds on T\d)/m);
+  const end = next < 0 ? body.length : from + next;
+  // The blank lines that closed the old section stay, so what follows keeps its gap.
+  const gap = /\s*$/.exec(body.slice(own.index, end))![0];
+  return body.slice(0, own.index) + section + gap + body.slice(end);
 }

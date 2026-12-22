@@ -62,3 +62,12 @@ test("placing the shots keeps what follows the section", () => {
   expect(placeShots("# Top\n\n## Screenshots\nOLD\n\n## Review\nok", section)).toBe("# Top\n\n## Screenshots\n\nNEW\n\n## Review\nok");
   expect(placeShots("# Top", section)).toBe("# Top\n\n" + section);
 });
+
+test("a Screenshots heading in a comment or code block isn't the section, and a hidden heading doesn't end one", () => {
+  const section = "## Screenshots\n\nNEW";
+  for (const hidden of ["<!--\n## Screenshots\nAdd if UI changed\n-->", "```md\n## Screenshots\nlike this\n```"]) {
+    expect(placeShots(`## What\nx\n\n${hidden}\n\n## Review\nok`, section)).toBe(`## What\nx\n\n${hidden}\n\n## Review\nok\n\n${section}`);
+    expect(placeShots(`${hidden}\n\n## Screenshots\nOLD\n\n## Review\nok`, section)).toBe(`${hidden}\n\n${section}\n\n## Review\nok`);
+  }
+  expect(placeShots("## Screenshots\n<!--\n## Before\n# After\n-->\nOLD\n\n## Review\nok", section)).toBe(`${section}\n\n## Review\nok`);
+});

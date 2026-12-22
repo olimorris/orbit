@@ -444,6 +444,13 @@ test("the shots go in the template's own Screenshots section, or last when it ha
   expect(last).toMatch(/^## What\nAdds a\.\n\n## Review\n\n[^\n]+\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
 });
 
+test("a template's commented-out Screenshots section stays whole, so the review and the shots show", async () => {
+  const hidden = "<!--\n## Screenshots\nAdd if UI changed\n-->";
+  const { body } = await openedBody({ template: `## What\n\n${hidden}\n`, filled: `## What\nAdds a.\n\n${hidden}`, shots: true });
+  expect(body).toStartWith(`## What\nAdds a.\n\n${hidden}\n\n## Review\n\n`);
+  expect(body).toMatch(/ok\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
+});
+
 test("the Builds on line survives right under the template's Screenshots section, when the PR opens and when it updates", async () => {
   const { body } = await openedBody({ template: "## Screenshots\n", filled: "## Screenshots\nNone.", shots: true, after: true });
   const whole = /^## Screenshots\n\n!\[thread folded[^\n]+\n\nBuilds on T9 [^\n]+\n\n## Review\n/;
