@@ -249,6 +249,14 @@ For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk 
 
 `v` shows the task's latest spec version in place of the thread, drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `lines 1–19 of 85`, right-aligned, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
 
+### Walkthrough view
+
+`w` shows a held PR's walkthrough in place of the thread, built like the spec view: the same `lines 1–19 of 85` row, `↓ N more lines` line, scroll keys and hidden dock. `w` or `esc` goes back. It's one scrolling page with every step, so it isn't an overlay.
+
+Each step is its number and title in bold, then why, both wrapped. Then each block: the file's path, and its lines as a `diff` code block. These blocks show every line, with no fold past 8, because the fold would hide the lines the step is about. Long lines and paths are still cut with `…`.
+
+The key row has `w walkthrough` only while there's one to open: the PR is held for you, and its change is still the one the walkthrough was made from. Nothing else in the thread says it exists. The view closes if the PR stops being held.
+
 ### Live line
 
 A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`. The time ticks each second. It names no file.
@@ -295,7 +303,7 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 | Content | Rule |
 | --- | --- |
 | Prose | Wraps. Bullets and numbered criteria keep a hanging indent |
-| Code blocks in prose | Never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`. In the Chat, the newest folded block's line adds ` · ctrl+o open` (cut like the line). `ctrl+o` opens that block in full in the `code` overlay (heading, lines, footer `c copy · esc close`; a tall block scrolls with dim `↑/↓ N more lines`); `c` copies it. Dim, behind a `│` gutter. A block fenced ```` ```diff ```` colours its lines: `+` (not `+++`) in the pass colour (2), `-` (not `---`) in the failed colour (1), `@@`, `---`, `+++`, `diff ` and `index ` lines dim, context in the code colour. The overlay shows the same colours, and `c` copies the plain lines. Any other language stays dim |
+| Code blocks in prose | Never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`, except in the walkthrough view, which shows them all. In the Chat, the newest folded block's line adds ` · ctrl+o open` (cut like the line). `ctrl+o` opens that block in full in the `code` overlay (heading, lines, footer `c copy · esc close`; a tall block scrolls with dim `↑/↓ N more lines`); `c` copies it. Dim, behind a `│` gutter. A block fenced ```` ```diff ```` colours its lines: `+` (not `+++`) in the pass colour (2), `-` (not `---`) in the failed colour (1), `@@`, `---`, `+++`, `diff ` and `index ` lines dim, context in the code colour. The overlay shows the same colours, and `c` copies the plain lines. Any other language stays dim |
 | A tool call | One line: time (`HH:MM`, when the TUI first saw it), a status, then the tool: `15:42 ✓ Read src/tui/tools.ts`. The status is a green `✓`, a red `✗`, or a one-column spinner while it runs. No column is right-aligned. The tool is the title's verb and target, and a shell (`Run`) call is only its command. Only the tool is cut: its paths first, longest first, in the middle, then the middle of the text. The end of a command is never cut |
 | A shell command | Newlines and runs of spaces become one space. A leading `cd <dir> &&` or `cd <dir>;` goes, so only the command after it shows. A heredoc shows its first line and `⏎ +N lines`. Cut in the middle, never at the end |
 | A path | In a task's thread, a path inside its worktree (`<repo>/.orbit/state/worktrees/<id>`) shows relative to it (`src/x.ts`), and the worktree itself shows as `.`. Any other absolute path under `$HOME` starts with `~`. A path too long for its row is cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. The chat has no worktree, so it only gets `~` |

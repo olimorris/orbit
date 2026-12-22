@@ -27,6 +27,7 @@ One screen shows the whole run, in your terminal's colours.
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
+| `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
 | `q` | Quit, from the Tasks or Orbit tab |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |

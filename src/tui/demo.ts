@@ -11,6 +11,16 @@ const lifecycle = (...list: (StageKind | [name: string, kind: StageKind])[]): Li
 /** The sample repo has two lifecycles, so threads name the task's one and a spec can switch. */
 const demoLifecycles = [{ name: "feature", when: "New behaviour, or a change that needs a design." }, { name: "bugfix", when: "A fix for something that's broken, with no new behaviour." }];
 
+/** What the held demo PR's walkthrough (w) holds. */
+const demoWalkthrough: NonNullable<Task["walkthrough"]> = [
+  { title: "Say why a task waits", why: "A queued task sat in the list with no reason. The queue now returns one with every task it holds back, so the list can show `waits on T4`.",
+    blocks: [{ path: "src/engine/queue.ts", lines: [" export function next(tasks: Task[]) {", "-  return tasks.find((t) => ready(t));", "+  for (const t of tasks) {", "+    const holder = overlaps(t, running(tasks));", "+    if (holder) t.note = `waits on ${holder.id}`;", "+    else if (ready(t)) return t;", "+  }", " }"] }] },
+  { title: "Keep shared docs out of the overlap check", why: "Two tasks that both add a glossary term no longer block each other.",
+    blocks: [{ path: "src/engine/locks.ts", lines: [" const owns = (t: Task) => t.owned;", "+const SHARED = [\"docs/GLOSSARY.md\", \"docs/ROADMAP.md\"];", "+const locked = (t: Task) => owns(t).filter((p) => !SHARED.includes(p));"] }] },
+  { title: "Show the reason in the task list", why: "The row under a waiting task says what it waits for, and the old spinner is gone.",
+    blocks: [{ path: "src/tui/panel.tsx", lines: ["-<Spinner />", "+<text fg={colour.dim} wrapMode=\"none\">{clip(task.note ?? \"queued\", width)}</text>"] }, { path: "src/tui/spinner.tsx", lines: ["-export const Spinner = () => <text>…</text>;"] }] },
+];
+
 export const demoTasks: Task[] = [
   // T1 merged a moment ago, so it is still drifting out of the orbit.
   { id: "T1", lifecycleName: "feature", title: "Parse workflow.yaml", stage: "merge", status: "done", owned: [], stepAt: 500 },
@@ -26,6 +36,8 @@ export const demoTasks: Task[] = [
     failure: { cmd: "bun run typecheck", lines: ["src/tui/keys.ts:41:7 - error TS2322: Type 'Mode' is not assignable to type 'Bindings'.", "src/tui/keys.ts:58:3 - error TS2304: Cannot find name 'fallback'.", "src/tui/keys.ts:60:9 - error TS2339: Property 'on' does not exist on type 'Bindings'."] } },
   { id: "T7", lifecycleName: "feature", title: "Task drawer", stage: "spec", status: "working", owned: [], stepAt: 60_000 },
   { id: "T8", lifecycleName: "feature", title: "Orbit view", stage: "spec", status: "queued", owned: [], after: ["T4"] },
+  { id: "T9", lifecycleName: "feature", title: "Say why a task waits", stage: "merge", status: "needs-you", owned: ["src/engine/queue.ts"], risk: "medium", stepAt: 90_000, pr: "https://github.com/o/r/pull/152",
+    gate: { files: 4, lines: 18, checks: [{ name: "test", state: "pass" }], reasons: [{ why: "max-risk", risk: "medium", max: "low" }] }, walkthrough: demoWalkthrough },
 ];
 
 /** The demo tasks' stepAt is how long ago the step began, in ms. A copy turns it into a time, so a long-lived process doesn't age it. */
@@ -129,6 +141,16 @@ export function loadDemo(m: Model) {
   move("T5", "build", 24);
   m.addThread("T7", { kind: "brief", at: at(1), text: "Remove the task drawer. Opening a task shows its thread in the Tasks tab." });
 
+  // T9: its PR is held, with a walkthrough.
+  m.addThread("T9", { kind: "brief", at: at(20), text: "Say in the task list why each queued task waits." });
+  move("T9", "build", 18);
+  m.addThread("T9", { kind: "result", stage: "build", role: "implement", at: at(9), text: "The queue now says why it holds a task back, and the task list shows it." });
+  move("T9", "review", 8);
+  m.addThread("T9", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "approve", risk: "medium", at: at(3), text: "Meets the spec. Medium risk: it changes what the queue starts next." });
+  move("T9", "merge", 2);
+  m.message({ id: "T9-merge-a", taskId: "T9", stage: "merge", from: "Orbit", title: "T9 Say why a task waits - PR waiting", actions: ["merge", "leave it"], at: at(0.5),
+    summary: "Held: its risk is medium, and Orbit merges low or less." });
+
   // You last had T3 open half an hour ago, so its review round is new. T2's thread has nothing new.
   m.loadSeen({ T3: at(30), T2: at(1) });
 
@@ -154,6 +176,12 @@ const writtenStages = writtenLifecycle.slice(0, 6).map((s) => s.name);
 const heavyLifecycles = ["feature", "bugfix", "dependency-upgrades-and-security-patches", "chore", "docs"].map((name) => ({ name, when: `For ${name}: ${"work that needs its own stages, reviewers and merge policy, ".repeat(3)}and nothing else.` }));
 const crowdedPaths = Array.from({ length: 21 }, (_, i) => `src/engine/queue/${"nested/".repeat(i % 4)}part-${i}.ts`);
 const crowdedErrors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40 + i}:7 - error TS2322: Type '{ mode: Mode; bindings: Record<Key, Action>; fallback?: Action }' is not assignable to type 'Bindings'.`);
+/** A walkthrough past any terminal: long titles, prose and paths, a long block and lines longer than any row. */
+const heavyWalkthrough: NonNullable<Task["walkthrough"]> = Array.from({ length: 5 }, (_, n) => ({
+  title: `Step ${n + 1}: ${heavyTitle}`,
+  why: `${heavyTitle}. `.repeat(4).trim(),
+  blocks: [{ path: "src/engine/queue/" + "deeply/nested/".repeat(8) + `part-${n}.ts`, lines: Array.from({ length: 12 }, (_, i) => `${[" ", "-", "+"][i % 3]}const line${i} = "${"a long value ".repeat(14)}";`) }],
+}));
 const dockEvidence: Record<number, Partial<Task>> = {
   2: {
     risk: "medium", owned: crowdedPaths,
@@ -172,6 +200,9 @@ const dockEvidence: Record<number, Partial<Task>> = {
   7: { owned: crowdedPaths, lifecycleName: "feature" },
   8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
   // T16 is on the written lifecycle, at its second-last review.
+  // T17 is a held PR with a walkthrough.
+  17: { stage: "merge", status: "needs-you", risk: "medium", pr: "https://github.com/o/r/pull/215", walkthrough: heavyWalkthrough,
+    gate: { files: 5, lines: 1_200, checks: [{ name: "test", state: "pass" }], reasons: [{ why: "max-lines", lines: 1_200, max: 800 }] } },
   16: {
     lifecycle: writtenLifecycle, lifecycleName: heavyLifecycles[2]!.name, stage: "review", step: "security", risk: "medium",
     tokens: Object.fromEntries(writtenStages.map((name, i) => [name, { input: 40_000 * (i + 1), output: 5_000, cacheRead: 900_000 * i, cacheWrite: 0 }])),
@@ -263,6 +294,7 @@ export function loadHeavyDemo(m: Model) {
   // The rest is the worst case beyond widths: long messages, a huge spec, a long failure and a tool-call storm.
   // The layout test's assertions are about T1 and T2, so these stay off them.
   heavyExtras(m);
+  m.message({ id: "T17-merge-a", taskId: "T17", stage: "merge", from: "Orbit", title: "T17 " + heavyTitle + " - PR waiting", actions: ["merge", "leave it"], summary: "Held: the PR is over 800 lines." });
   // Last, so it waits behind the others in Needs you.
   m.message({ id: "T16-review-a", taskId: "T16", stage: "security", from: "Reviewers", title: "T16 " + heavyTitle + " - review ready", actions: ["approve and open the PR", "reject"], summary: "The security review wants changes." });
   // T25 asks a question, with a recommendation and options longer than any row.

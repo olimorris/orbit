@@ -1,4 +1,5 @@
 import { mkdir, readdir, appendFile, readFile, rename, rm, stat } from "node:fs/promises";
+import type { WalkthroughStep } from "./walkthrough.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
@@ -31,6 +32,8 @@ export type CheckFailure = {
   cause?: string;
 };
 export type Task = {
+  /** The steps the Tasks tab shows for a held PR (w). Set only while they match the PR, as of when it was last held. */
+  walkthrough?: WalkthroughStep[];
   id: string;
   title: string;
   stage: Stage;

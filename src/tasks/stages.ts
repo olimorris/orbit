@@ -37,7 +37,8 @@ export type StageEvent = Extract<NewThreadEvent, { kind: "result" | "progress" }
 /** What a session handed over: the validated arguments of its submit tool, or why it can't go on. */
 export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<string, any> } | { kind: "blocked"; reason: string };
 
-type Prop = { type: "string" | "array"; description: string; enum?: string[] };
+/** items: an array's item schema, strings unless given. An array of objects isn't checked here: its tool says what it takes. */
+type Prop = { type: "string" | "array"; description: string; enum?: string[]; items?: Record<string, unknown> };
 export type StageToolDef = { description: string; properties: Record<string, Prop>; required: string[] };
 
 export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
@@ -52,10 +53,23 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
     required: ["report"],
   },
   submit_build: {
-    description: "Say you've finished building. Call it when the work is in the worktree. Orbit runs its checks and commits for you.",
+    description: "Say you've finished building. Call it when the work is in the worktree. Orbit runs its checks and commits for you. Send a walkthrough too, so the user can understand the change without reading the whole diff, and send it again on any later call after changing files.",
     properties: {
       summary: { type: "string", description: "What you changed, and anything you couldn't do." },
       screenshots: { type: "array", description: "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Orbit copies them, and any .json file next to each, into the task's state folder." },
+      walkthrough: {
+        type: "array",
+        description: "About 3 to 5 steps that walk the user through the task's whole change, not only the latest round, in the order to read them.",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "What this step does, in a few words" },
+            why: { type: "string", description: "What changed and why, in plain words" },
+            refs: { type: "array", items: { type: "string" }, description: "Only the key changed lines, such as 'src/a.ts:10-24' or 'src/a.ts:10', numbered as in the file you hand in. A deleted file is its path alone." },
+          },
+          required: ["title", "why", "refs"],
+        },
+      },
     },
     required: ["summary"],
   },
@@ -90,7 +104,7 @@ const text = (name: string) => z.string({ error: `${name} must be a string` }).t
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
   submit_report: z.strictObject({ report: text("report") }),
-  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional() }),
+  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional(), /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional() }),
   submit_verdict: z.strictObject({
     verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
     risk: z.enum(["low", "medium", "high"], { error: 'risk must be "low", "medium" or "high"' }),
