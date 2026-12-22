@@ -630,6 +630,7 @@ export async function stashTracked(cwd: string, message: string): Promise<{ sha?
  * each clashing file is left as the branch has it, so no conflict markers reach a config file or Orbit's own source.
  * They stay in the stash: its current stash@{n} and the held files are returned. The roadmap is the exception: it
  * keeps conflict markers, so both versions are in the file, and nothing is held back for it (it's returned as marked).
+ * A file the branch deleted isn't held either: the stashed version goes back on disk, unstaged.
  */
 export async function restoreStash(cwd: string, sha: string, roadmap?: string): Promise<{ kept?: string; files?: string[]; marked?: string[] }> {
   const apply = (flags: string[]) => logged(cwd, `git stash apply ${[...flags, sha].join(" ")}`, $`git stash apply -q ${flags} ${sha}`.cwd(cwd).quiet().nothrow());
@@ -662,11 +663,16 @@ export async function restoreStash(cwd: string, sha: string, roadmap?: string): 
   const changed = (await $`git diff --name-only --no-renames ${`${sha}^1`} ${sha}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean);
   const staged = new Set((await $`git diff --name-only --no-renames ${`${sha}^1`} ${`${sha}^2`}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean));
   const road = roadmap?.replace(/^\.\//, "");
+  // With -z, each rename is three fields: R<score>, old path, new path.
+  const moves = (await $`git diff --name-status -M --diff-filter=R -z ${`${sha}^1`} HEAD`.cwd(cwd).quiet().nothrow().text()).split("\0").filter(Boolean);
+  const renamed = new Map<string, string>();
+  for (let i = 0; i + 2 < moves.length; i += 3) renamed.set(moves[i + 1]!, moves[i + 2]!);
   const held: string[] = [];
   const marked: string[] = [];
   if (!tree || (merge.exitCode !== 0 && merge.exitCode !== 1)) return { kept: (await ref()) ?? sha, files: changed };
   for (const f of changed) {
     if (clash.has(f)) {
+      if (await keepDeleted(cwd, sha, f)) continue;
       if (f === road) {
         const blob = await $`git show ${`${tree}:${f}`}`.cwd(cwd).quiet().nothrow();
         if (blob.exitCode === 0) { await Bun.write(join(cwd, f), blob.stdout); marked.push(f); continue; }
@@ -675,6 +681,12 @@ export async function restoreStash(cwd: string, sha: string, roadmap?: string): 
       continue;
     }
     const there = await $`git cat-file -e ${`${tree}:${f}`}`.cwd(cwd).quiet().nothrow();
+    if (there.exitCode !== 0 && (await $`git cat-file -e ${`${sha}:${f}`}`.cwd(cwd).quiet().nothrow()).exitCode === 0) {
+      // The stash has it and the merge put it elsewhere: the branch renamed it. Write the merged file there, or hold it.
+      const to = renamed.get(f);
+      if (!to || clash.has(to) || !(await takeMerged(cwd, tree, to))) held.push(f);
+      continue;
+    }
     if (there.exitCode === 0) await logged(cwd, `git checkout ${tree} -- ${f}`, $`git checkout ${tree} -- ${f}`.cwd(cwd).quiet().nothrow());
     else await logged(cwd, `git rm -f ${f}`, $`git rm -q -f --ignore-unmatch -- ${f}`.cwd(cwd).quiet().nothrow());
     if (!staged.has(f)) await $`git reset -q -- ${f}`.cwd(cwd).quiet().nothrow();
@@ -684,6 +696,30 @@ export async function restoreStash(cwd: string, sha: string, roadmap?: string): 
     return marked.length ? { marked } : {};
   }
   return { kept: (await ref()) ?? sha, files: held, ...(marked.length ? { marked } : {}) };
+}
+
+/**
+ * Writes the stashed version of a file HEAD no longer has back to the working tree, mode kept, leaving the index alone.
+ * False when HEAD has the path, the stash doesn't, or something on disk is in the way.
+ */
+async function keepDeleted(cwd: string, sha: string, f: string): Promise<boolean> {
+  const has = async (rev: string) => (await $`git cat-file -e ${`${rev}:${f}`}`.cwd(cwd).quiet().nothrow()).exitCode === 0;
+  if ((await has("HEAD")) || !(await has(sha))) return false;
+  // Never write over a file that's there now, or swap a file for one of the folders the path needs.
+  const parts = f.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const at = lstatSync(join(cwd, ...parts.slice(0, i)), { throwIfNoEntry: false });
+    if (at && (i === parts.length || at.isFile())) return false;
+  }
+  const r = await logged(cwd, `git restore --source=${sha} --worktree -- ${f}`, $`git restore ${`--source=${sha}`} --worktree -- ${f}`.cwd(cwd).quiet().nothrow());
+  return r.exitCode === 0;
+}
+
+/** Writes the merged tree's version of a file HEAD has to the working tree, unstaged. False when it brings no change. */
+async function takeMerged(cwd: string, tree: string, f: string): Promise<boolean> {
+  if ((await $`git diff --quiet HEAD ${tree} -- ${f}`.cwd(cwd).quiet().nothrow()).exitCode !== 1) return false;
+  const r = await logged(cwd, `git restore --source=${tree} --worktree -- ${f}`, $`git restore ${`--source=${tree}`} --worktree -- ${f}`.cwd(cwd).quiet().nothrow());
+  return r.exitCode === 0;
 }
 
 /** Rebuilds the index from what the stash had staged, merged with HEAD. Left unstaged when that conflicts. */
