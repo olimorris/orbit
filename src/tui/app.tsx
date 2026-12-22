@@ -1344,7 +1344,7 @@ export function App(props: AppProps) {
     }
     if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
     if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
-    if (name === "return" || name === "enter") { answerAsked(a.asked.rows[at]![0]); return true; }
+    if (name === "return" || name === "enter") { answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`); return true; }
     if (name === "i" && a.where === "thread") { setPickAt(last); return true; }
     if (/^[a-z]$/.test(name) && !e.shift && !NEVER_ANSWER.includes(name) && a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
     return false;

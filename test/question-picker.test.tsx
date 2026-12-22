@@ -106,12 +106,12 @@ test("a thread: up, down, j and k move the highlight and stop at the ends, and t
   expect(t.replies).toEqual([]);
 });
 
-test("a thread: enter on an option sends its letter, and a letter sends it at once", async () => {
+test("a thread: enter on an option sends its letter and text, and a letter sends it at once", async () => {
   const byEnter = await thread();
   await byEnter.press("k");
   byEnter.mockInput.pressEnter();
   await settle(byEnter);
-  expect(byEnter.replies).toEqual(["T1: a"]);
+  expect(byEnter.replies).toEqual(["T1: a) remove it"]);
   expect(byEnter.model.waiting()).toEqual([]);
   // Answered, the question draws without the picker.
   expect(byEnter.captureCharFrame()).not.toContain("Write your own…");
@@ -170,7 +170,7 @@ test("a question with more options than letters shows every row and can pick one
   await renderUntil(t, (fr) => !fr.includes("▏"));
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.replies).toEqual(["T1: q"]);
+  expect(t.replies).toEqual(["T1: q) option q"]);
 });
 
 test("a thread's picker rows fit the dock at 80 columns", async () => {
@@ -203,12 +203,12 @@ test("the plan question shows the same picker, and the first highlight is the re
   expect(t.sent).toEqual([]);
 });
 
-test("the plan question: enter sends the letter, and a letter sends it at once", async () => {
+test("the plan question: enter sends the letter and text, and a letter sends it at once", async () => {
   const byEnter = await chat();
   await byEnter.press("k");
   byEnter.mockInput.pressEnter();
   await settle(byEnter);
-  expect(byEnter.sent).toEqual(["a"]);
+  expect(byEnter.sent).toEqual(["a) one feature"]);
   expect(byEnter.model.state.plan).toBeUndefined();
   const after = byEnter.captureCharFrame();
   expect(after).toContain("Plan question");
@@ -286,7 +286,7 @@ test("the question takes focus from the rail, and down then enter answers", asyn
   await t.press("ARROW_DOWN");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.sent).toEqual(["b"]);
+  expect(t.sent).toEqual(["b) two features"]);
 });
 
 test("once answered, the chat follows new output at the bottom again", async () => {

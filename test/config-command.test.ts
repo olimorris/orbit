@@ -308,7 +308,7 @@ test("config shows the proof settings, or that it's off", async () => {
 
 test("settleChange writes the change for a typed yes in any case, and declines anything else", async () => {
   const { settleChange, savePendingChange, YES } = await import("../src/config/change.ts");
-  for (const [answer, writes] of [["a", true], [YES, true], ["yes", true], ["YES", true], [" Yes ", true], ["no", false], ["yes please", false]] as const) {
+  for (const [answer, writes] of [["a", true], [YES, true], ["yes", true], ["YES", true], [" Yes ", true], ["no", false], ["yes please", false], ["a) Yes, write it", true], ["b) No, leave it", false]] as const) {
     const dir = await setup();
     try {
       savePendingChange(dir, { file: ".orbit/config.json", content: '{"x":1}\n', question: "q1" });
