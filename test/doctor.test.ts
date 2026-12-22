@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
+import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 
 async function tempRepo(sub = "") {
@@ -245,10 +246,12 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
   const root = await mkdtemp(join(tmpdir(), "orbit-pins-"));
   const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": "1.2.3" } }));
+  const realPath = process.env.PATH;
+  process.env.PATH = join(root, "empty");
   const line = async () => (await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Claude adapter");
   try {
     await adapter("1.2.3");
-    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 (pinned 1.2.3)" });
+    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
     await adapter("1.2.4");
     expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.4 is installed, but Orbit pins 1.2.3" });
 
@@ -258,7 +261,46 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
     expect(gemini!.fix).toContain("can run no role yet");
     expect(gemini!.fix).toContain("verified live");
   } finally {
+    process.env.PATH = realPath;
     await rm(dir, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("doctor's adapter line says a PATH copy runs, passes when it is the pin, and warns when it isn't or can't be read", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-path-"));
+  const pkg = "@agentclientprotocol/claude-agent-acp";
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
+  await Bun.write(join(root, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version: "1.2.3" }));
+  // A global install: bin/claude-agent-acp is a symlink into lib/node_modules/<pkg>/dist/index.js.
+  const global = async (version: string) => {
+    const lib = join(root, "g/lib/node_modules", pkg);
+    await Bun.write(join(lib, "package.json"), JSON.stringify({ name: pkg, version }));
+    await Bun.write(join(lib, "dist/index.js"), "#!/usr/bin/env node\n");
+    await chmod(join(lib, "dist/index.js"), 0o755);
+    await rm(join(root, "g/bin"), { recursive: true, force: true });
+    await mkdir(join(root, "g/bin"), { recursive: true });
+    await symlink(join(lib, "dist/index.js"), join(root, "g/bin/claude-agent-acp"));
+  };
+  const line = async (path: string, exec = async () => ({ ok: false, out: "" })) =>
+    (await (await checkAgent("claude", { exec, repo: root, used: true, root, path })).lines)[0]!;
+  try {
+    await global("1.2.3");
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.2.3 from PATH") });
+    await global("1.3.0");
+    const differs = await line(join(root, "g/bin"));
+    expect(differs.ok).toBe("warn");
+    expect(differs.detail).toContain("1.3.0 from PATH");
+    expect(differs.detail).toContain("untested against Orbit's pin 1.2.3");
+    // Not a package layout: falls back to --version, and warns when that fails too.
+    await rm(join(root, "g/bin"), { recursive: true, force: true });
+    await Bun.write(join(root, "plain/claude-agent-acp"), "#!/bin/sh\n");
+    await chmod(join(root, "plain/claude-agent-acp"), 0o755);
+    expect(await line(join(root, "plain"), async () => ({ ok: true, out: "claude-agent-acp 1.2.3\n" }))).toMatchObject({ ok: true });
+    expect(await line(join(root, "plain"))).toMatchObject({ ok: "warn", detail: expect.stringContaining("unreadable") });
+    // No PATH copy: the bundled check applies.
+    expect(await line(join(root, "nothing"))).toMatchObject({ ok: true, detail: expect.stringContaining("bundled") });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
