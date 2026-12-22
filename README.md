@@ -128,6 +128,16 @@ No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Or
 
 After Orbit merges a PR it fast-forwards your local main and puts your uncommitted changes back. A file that clashes is left as main has it and stays in a stash, and the other files come back as usual. The merged task then moves to Needs you, though it stays done, with a warning from Orbit. It names the files and the stash, gives one `git diff ... | git apply --3way` command that brings them back and says how to drop the stash. The warning stays until you dismiss it, with `a` or `orbit decide <id> dismiss`, through a `/reload` or a restart. Dismissing doesn't touch the stash. A file you edited and main deleted stays on disk with your changes, untracked. If the roadmap clashes, it keeps conflict markers with both versions and the chat asks you to resolve them.
 
+## Your CONTRIBUTING.md
+
+If your repo has a `CONTRIBUTING.md`, Orbit tells the orchestrator, spec agents, workers and reviewers to read it before they start. Your rules on tests, changelogs, style and PRs then reach each of them, with nothing to set up.
+
+- Orbit looks in `.github/`, then the repo root, then `docs/`, and uses the first one it finds. The name matches in any letter case.
+- Agents get its path, not its text. Orbit doesn't check that they read it.
+- Orbit's own rules win where the two clash. Workers still don't commit, push or open PRs, and they edit only their owned paths.
+- Workers and reviewers read the copy in the task's worktree, so commit the file.
+- Research, design and other report stages aren't told about it. Neither is `orbit run`.
+
 ## Skills per role
 
 Stage agents (spec, research and design, workers, reviewers) start with none of your skills. The orchestrator keeps all of them. To turn some on, add a top-level `skills` list to `.orbit/config.json` or `~/.config/orbit/config.json`:

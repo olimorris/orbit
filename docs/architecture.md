@@ -91,6 +91,17 @@ A prompt is plain text that the engine writes. It carries all the agent needs:
 - the reviewers' findings, or the diff since a reviewer's last verdict
 - the files with conflict markers during a rebase
 
+A repo's CONTRIBUTING.md reaches four roles through their session's instructions, as a path and never its text (`src/contributing.ts`). `findContributing` looks in `.github/`, the root, then `docs/`. `contributingRule` builds the role's paragraph, which says Orbit's own rules win. With no file, the instructions don't change.
+
+| Role | Where it's added | Folder searched |
+|---|---|---|
+| Orchestrator | `fillOrchestratorPrompt` in `src/runtime.ts`, when its instructions are built | The repo |
+| Spec agent | The engine, when the session opens | The repo |
+| Worker | `startWorker` in the engine, when the session opens | The task's worktree |
+| Reviewer | The engine, when the session opens | The task's worktree |
+
+Report stages and `orbit run` sessions don't get it.
+
 ### Walking the stage list
 
 A task saves its **Lifecycle** when it's created (`task.lifecycle`), and the engine runs from that list, not from `workflow.yaml`. `task.step` names the stage it's on. `task.stage` is the coarse one: `spec`, `build`, `review` or `merge`, with a report shown as `build`. The merge policy is the exception: it's read from the config as it is now.
