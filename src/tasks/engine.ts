@@ -223,7 +223,8 @@ const DUE = "rebase-due.json";
 const REFIX = "review-again";
 /** The task file naming the build stages the task has moved on from, so a rerun of the reviews doesn't build them again. */
 const BUILT = "built.json";
-type Due = { branch?: string; note?: string };
+/** from: the task's base before the rebase, so one a reload cut off still knows the rebase moved it. */
+type Due = { branch?: string; note?: string; from?: string };
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -822,7 +823,10 @@ export class Engine {
 
   /** A task stopped at build with a branch to its name is rebased before its worker's next turn. */
   private async oweRebase(task: Task) {
-    if (task.stage === "build" && task.worktree && task.branch) await this.store.write(task.id, DUE, "{}");
+    if (task.stage !== "build" || !task.worktree || !task.branch) return;
+    // One still owed keeps where it's going and where it started. The note is the new one's.
+    const { branch, from } = JSON.parse((await this.store.read(task.id, DUE)) || "{}") as Due;
+    await this.store.write(task.id, DUE, JSON.stringify({ branch, from }));
   }
 
   /**
@@ -834,27 +838,36 @@ export class Engine {
     if (!saved) return;
     let due: Due = JSON.parse(saved);
     const wt = task.worktree!;
+    // An earlier run moved the base, then was cut off before it finished.
+    const moved = !!due.from && due.from !== task.base;
     if (!rejoin) {
       // Left for the next Orbit.
       this.reload.stopIfDraining();
-      // Finding the base can need origin too. Without it the turn still runs.
-      const target = task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
+      // Finding the base can need origin too. Without it the turn still runs. A rebase already under way has its branch.
+      const target = moved && due.branch ? { rebase: true, branch: due.branch } : task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
         logError("engine", "rebase_skipped", e, task.id);
         this.on.notice(`${task.id}'s branch wasn't rebased: ${e instanceof Error ? e.message : e}`, "bad");
         return undefined;
       }) : undefined;
       if (!target?.rebase) return this.store.write(task.id, DUE, "");
-      due = { branch: target.branch, note };
+      due = { branch: target.branch, note, from: due.from ?? task.base };
       await this.store.write(task.id, DUE, JSON.stringify(due));
       // A turn that stopped before its check left its record. It's checked now, before the files move under it.
       const unchecked = await this.store.read(task.id, TURN);
       if (unchecked) await this.revertOutside(task, [], JSON.parse(unchecked));
     }
-    const from = task.base;
+    const from = due.from ?? task.base;
     this.base.set(task.id, task.base!);
     this.rebasingBuild.add(task.id);
     try {
       await this.rebases.beforeBuild(task, due.branch!, rejoin);
+      // Run again, the rebase finds its base already moved, so it sends nothing itself. A rejoined turn's run does.
+      if (moved && !rejoin && task.pr) {
+        const sent = await git.remoteHead(wt, task.branch!);
+        if (sent && sent !== (await git.headSha(wt))) await git.push(wt, task.branch!);
+        // The PR changed, so what the gate saw about it is stale.
+        await this.moves.update(task, { gate: undefined });
+      }
     } catch (e) {
       // A failed rebase is done with: only a new send-back or retry owes another. A reload, quit or halt that cut it
       // off isn't a failure, so it stays owed.
@@ -1297,8 +1310,9 @@ export class Engine {
       await this.finishSpec(task, spec, false, () => this.moves.retired(task), `${task.id}'s brief passed as its spec.`);
       return "used";
     } catch (e) {
-      if (this.reload.paused(e)) { paused = true; log("engine", "paused_for_reload", { stage: "spec" }, task.id); return "paused"; }
+      // Retired first: a switch replaced this spec stage, so its brief isn't tried again.
       if (this.moves.retired(task)) return "retired";
+      if (this.reload.paused(e)) { paused = true; log("engine", "paused_for_reload", { stage: "spec" }, task.id); return "paused"; }
       // Whatever went wrong, the spec agent still drafts it.
       logError("engine", "spec_brief_fallback", e, task.id);
       this.threadLine(task, `The brief couldn't be used as a spec (${e instanceof Error ? e.message : e}), so the spec agent will draft it.`);

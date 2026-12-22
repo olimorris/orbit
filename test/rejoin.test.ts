@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Engine, type Card, type LiveEvent, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
@@ -565,6 +566,104 @@ test("a handover stops the checks after a rebase, and they run again before the 
   await until(() => opened.length === 1);
   await until(() => next.status("T1") !== "working");
   expect(worker.prompts).toHaveLength(2);
+});
+
+test("a send-back's rebase whose checks a handover stopped still updates the open PR's branch and is reviewed afresh", async () => {
+  const repo = await tempRepo();
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  const check = await gated();
+  check.release();
+  const workflow: Partial<Workflow> = { ...checksOf(check.command), reviewers: [{ agent: "claude" }] };
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    // The first send-back stops the task at build, with its PR open. Only then does a send-back owe a rebase.
+    if (h.prompts.length === 2) { await callTool(h.o, "report_blocked", { reason: "stuck" }); return true; }
+    if (text.includes("conflict markers")) {
+      check.hold();
+      await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+      await callTool(h.o, "submit_build", { summary: "Resolved." });
+      return true;
+    }
+    await build(h);
+    return true;
+  });
+  const prs = { ...forge, open: async (cwd: string, branch: string) => { await push(cwd, branch); return "https://example.test/pr/1"; } };
+  const old = engineOn(repo, sup.start, workflow, prs);
+  await old.engine.createTask(task);
+  await until(() => !!old.tasks.get("T1")?.pr && old.status("T1") !== "working");
+  const reviews = () => sup.held.filter((h) => h.meta.role === "review");
+  const branch = (await old.store.load("T1"))!.branch!;
+  const onOrigin = () => $`git rev-parse ${branch}`.cwd(origin).text();
+
+  await old.engine.sendBack("T1", "Again");
+  await until(() => old.status("T1") === "blocked");
+  await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
+  const runs = check.runs().length;
+  await old.engine.sendBack("T1", "Once more");
+  await until(() => check.runs().length === runs + 1);
+  await old.engine.handOver();
+  await old.engine.park();
+  const before = await onOrigin();
+  const earlier = reviews().length;
+
+  const next = engineOn(repo, sup.start, workflow, prs);
+  await next.engine.resume(sup.live(next.engine));
+  await until(() => check.runs().length === runs + 2);
+  expect(await onOrigin()).toBe(before);
+  check.release();
+  await until(() => reviews().length === earlier + 1);
+  expect(reviews()[0]!.closed).toBe(true);
+  expect(await $`git log --format=%s ${branch}`.cwd(origin).text()).toContain("theirs");
+});
+
+test("a retried review fix whose rebase checks a handover stopped is judged by a new reviewer", async () => {
+  const repo = await tempRepo();
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  const check = await gated();
+  check.release();
+  const workflow: Partial<Workflow> = { ...checksOf(check.command), reviewers: [{ agent: "claude" }] };
+  let verdicts = 0;
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "review") {
+      if (verdicts++) return false;
+      await callTool(h.o, "submit_verdict", verdictArgs("changes"));
+      return true;
+    }
+    // The review fix stops the task at build, with the reviewer's session still open.
+    if (h.prompts.length === 2) { await callTool(h.o, "report_blocked", { reason: "stuck" }); return true; }
+    if (text.includes("conflict markers")) {
+      check.hold();
+      await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+      await callTool(h.o, "submit_build", { summary: "Resolved." });
+      return true;
+    }
+    await build(h);
+    return true;
+  });
+  const old = engineOn(repo, sup.start, workflow);
+  await old.engine.createTask(task);
+  await until(() => old.status("T1") === "blocked");
+  const reviews = () => sup.held.filter((h) => h.meta.role === "review");
+  await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
+  const runs = check.runs().length;
+  await old.engine.decide(old.cards.findLast((c) => c.taskId === "T1")!.id, "approve");
+  await until(() => check.runs().length === runs + 1);
+  await old.engine.handOver();
+  await old.engine.park();
+
+  const next = engineOn(repo, sup.start, workflow);
+  await next.engine.resume(sup.live(next.engine));
+  await until(() => check.runs().length === runs + 2);
+  check.release();
+  await until(() => reviews().length === 2);
+  expect(reviews()[0]!.closed).toBe(true);
+  expect(reviews()[0]!.prompts).toHaveLength(1);
 });
 
 /** Two build stages with their own names, so a seat has a stage to belong to. */
