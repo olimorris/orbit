@@ -168,10 +168,10 @@ function createMarkdownStyle() {
 const diffFg = (line: string, hunks?: boolean) => { const k = !hunks ? diffKind(line) : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx"; return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
 
 /** A code block's rows, one span per line when it's a diff, so each line has its colour. Other blocks are plain text. */
-function CodeText(props: { rows: string[]; diff?: boolean; hunks?: boolean; flexGrow?: number }) {
+function CodeText(props: { rows: string[]; diff?: boolean; hunks?: boolean; flexGrow?: number; wrap?: boolean }) {
   return (
-    <Show when={props.diff} fallback={<text fg={colour.dim} wrapMode="none" flexGrow={props.flexGrow}>{props.rows.join("\n")}</text>}>
-      <text fg={colour.dim} wrapMode="none" flexGrow={props.flexGrow}>
+    <Show when={props.diff} fallback={<text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>{props.rows.join("\n")}</text>}>
+      <text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>
         <For each={props.rows}>{(r, i) => <><span style={{ fg: diffFg(r, props.hunks) }}>{r}</span>{i() < props.rows.length - 1 ? "\n" : ""}</>}</For>
       </text>
     </Show>
@@ -180,16 +180,21 @@ function CodeText(props: { rows: string[]; diff?: boolean; hunks?: boolean; flex
 
 /**
  * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
- * and counts the rest, unless it's `whole`, as a walkthrough's are. The exception is a `command` block, one you have to run: it wraps whole, and copies
- * unbroken.
+ * and counts the rest, unless it's `whole`, as a walkthrough's are. Two kinds wrap, show every line and copy unbroken: a `command` block, one you have
+ * to run, and a block with `wrap`, as a plan question's are, since you approve what it shows.
  */
-export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean }) {
+export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped. */ wrap?: boolean }) {
   const rows = createMemo(() => {
     if (props.whole) return props.lines.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), props.width - 2));
     const { rows, more } = codeRows(props.lines, props.width - 2);
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? " · ctrl+o open" : ""), props.width - 2)] : rows;
   });
   // A border is the gutter here, so it runs down every row the wrapping makes.
+  if (props.wrap && props.lang !== "command") return (
+    <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+      <CodeText rows={props.lines.map((l) => l.replace(/\t/g, "  ").replace(/\s+$/, ""))} diff={props.lang === "diff"} wrap />
+    </box>
+  );
   if (props.lang === "command") return (
     <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
       <text fg={colour.dim} wrapMode="word">{props.lines.join("\n")}</text>
@@ -207,8 +212,8 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
   );
 }
 
-/** Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock. */
-export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number }) {
+/** Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of, wrapped. */
+export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean }) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs the App's MarkdownStyle");
   const blocks = createMemo(() => mdBlocks(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
@@ -219,7 +224,7 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
           <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
             <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
           }>
-            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} />}
+            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} />}
           </Show>
         )}
       </Index>
@@ -428,10 +433,10 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
   return (
     <box id={props.open ? PLAN_QUESTION_ID : undefined} flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
       <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? "◆ Plan question" : "Plan question"}</text>
-      <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} />}>
+      <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} wrap />}>
         {(a) => (
           <>
-            <Show when={a().body}><Md text={a().body} width={props.width - 2} /></Show>
+            <Show when={a().body}><Md text={a().body} width={props.width - 2} wrap /></Show>
             <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />
           </>
         )}

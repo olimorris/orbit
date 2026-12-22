@@ -300,3 +300,64 @@ test("once answered, the chat follows new output at the bottom again", async () 
   const f = t.captureCharFrame();
   expect(f).toContain("the very latest line");
 });
+
+const header = ["--- .orbit/workflow.yaml", "+++ .orbit/workflow.yaml", "@@ -1,7 +1,7 @@", " one: 1", " two: 2", " three: 3"];
+const long = "+notes: " + Array.from({ length: 30 }, (_, i) => "word" + i).join(" ");
+const diffText = (lines: string[]) => ["Change .orbit/workflow.yaml?", "", "```diff", ...lines, "```", "", "a) yes", "b) no"].join("\n");
+
+async function diffQuestion(lines: string[], size = { width: 130, height: 40 }) {
+  const t = await chat(size);
+  t.model.setPlan({ id: "plan-question-diff", text: diffText(lines), at: Date.now() });
+  await settle(t);
+  return t;
+}
+
+/** The colour of the first span holding `text`. */
+const fgOf = (t: Awaited<ReturnType<typeof chat>>, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))!.fg.toInts();
+
+test("a plan question's diff shows every line, open and answered, in its colours", async () => {
+  const { RGBA } = await import("@opentui/core");
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const ints = (c: Parameters<typeof RGBA.fromHex>[0] | InstanceType<typeof RGBA>) => (typeof c === "string" ? RGBA.fromHex(c) : c).toInts();
+  const lines = [...header, "+added: yes", "-removed: no", " four: 4", " five: 5"];
+  const t = await diffQuestion(lines);
+  const check = () => {
+    const f = t.captureCharFrame();
+    for (const l of lines) expect(f).toContain("│ " + l);
+    expect(f).not.toContain("more lines");
+    expect(fgOf(t, "+added")).toEqual(ints(stageColour.merge));
+    expect(fgOf(t, "-removed")).toEqual(ints(colour.blocked));
+    for (const head of ["--- .orbit", "+++ .orbit", "@@ -1"]) expect(fgOf(t, head)).toEqual(ints(colour.dim));
+  };
+  expect(t.captureCharFrame()).toContain("◆ Plan question");
+  check();
+  await t.press("b");
+  expect(t.model.state.plan).toBeUndefined();
+  expect(t.captureCharFrame()).not.toContain("◆ Plan question");
+  check();
+});
+
+test("a plan question's long diff line wraps inside the gutter, in its colour", async () => {
+  const t = await diffQuestion([...header, long], { width: 70, height: 40 });
+  const rows = t.captureCharFrame().split("\n");
+  const from = rows.findIndex((r) => r.includes("+notes:"));
+  const to = rows.findIndex((r) => r.includes("word29"));
+  expect(to).toBeGreaterThan(from);
+  const wrapped = rows.slice(from, to + 1);
+  for (const r of wrapped) expect(r).toContain("│ ");
+  expect(wrapped.join(" ").replace(/[┃│\s]+/g, " ")).toContain(long);
+  for (const r of wrapped) expect(r).not.toContain("…");
+  expect(fgOf(t, "word29")).toEqual(fgOf(t, "+notes:"));
+});
+
+test("a plan question's diff taller than the chat scrolls to its end, and still answers", async () => {
+  const lines = [...header, ...Array.from({ length: 60 }, (_, i) => `+key${i}: ${i}`)];
+  const t = await diffQuestion(lines, { width: 100, height: 24 });
+  expect(t.captureCharFrame()).not.toContain("+key59:");
+  for (let i = 0; i < 10; i++) await t.press("\x1b[6~");
+  const f = t.captureCharFrame();
+  expect(f).toContain("+key59:");
+  expect(f).toContain("b) no");
+  await t.press("b");
+  expect(t.sent).toEqual(["b"]);
+});
