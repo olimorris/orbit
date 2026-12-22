@@ -144,14 +144,29 @@ export function dockOf(task: Task, message: Message | undefined, events: ThreadE
 
 /**
  * Where an open ask was asked, as an index into the thread's events: its own message, or for a restored one the latest
- * earlier message of its kind that was posted fresh and never answered. -1 when the thread doesn't hold it.
+ * earlier message of its kind that was posted fresh. If the ask was first posted as restored (at hands-off a question
+ * can come before the card), that first copy is where it was asked. An ask that was dealt with is never the original:
+ * answering any copy settles it, and so does the task stopping again for something new. -1 when the thread doesn't hold it.
  */
 function askedAt(events: ThreadEvent[], message: Pick<Message, "id" | "restored">): number {
   const own = events.findLastIndex((e) => e.kind === "message" && e.message.id === message.id);
   if (own < 0 || !message.restored) return own;
-  const answered = new Set(events.flatMap((e) => (e.kind === "answer" ? [e.id] : [])));
-  const original = events.slice(0, own).findLastIndex((e) => e.kind === "message" && !e.message.restored && !answered.has(e.message.id) && cardKind(e.message.id) === cardKind(message.id));
-  return original < 0 ? own : original;
+  const kind = cardKind(message.id);
+  let at = -1;
+  // A question the orchestrator or Orbit closed. The ask it replaced is still open only if it's posted again next.
+  let closed = false;
+  for (const [i, e] of events.slice(0, own).entries()) {
+    if (e.kind === "answer") {
+      if (cardKind(e.id) === kind) at = -1;
+      else if (cardKind(e.id) === "question" && e.answer.kind === "handled") closed = true;
+    } else if (e.kind === "message") {
+      const m = e.message;
+      if (!m.restored && (closed || !isQuestion(m))) at = -1;
+      closed = false;
+      if (cardKind(m.id) === kind && (!m.restored || at < 0)) at = i;
+    }
+  }
+  return at < 0 ? own : at;
 }
 
 /**

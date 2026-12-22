@@ -2679,7 +2679,7 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
 });
 
 // The dock: the open ask and its evidence, built from what the task record and thread hold.
-import { dockOf, liveParts, midCut, onStep, specDiff } from "../src/tui/dock.ts";
+import { dockOf, liveParts, midCut, onStep, shrunkAt, specDiff } from "../src/tui/dock.ts";
 
 const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Orbit", title, summary, at: 1 });
 const base = { id: "T1", title: "Add a", stage: "review" as const, status: "needs-you" as const, owned: ["src/a.ts"] };
@@ -5544,7 +5544,6 @@ test("an answered ask is one line, and a question never shrinks", async () => {
   await settle(t);
   expect(details(t.captureCharFrame())).toBe(0);
   expect(t.captureCharFrame()).toContain("You approved the merge");
-  const { shrunkAt } = await import("../src/tui/dock.ts");
   const q = { id: "T3-question-a", taskId: "T3", stage: "merge" as const, from: "Orchestrator", title: "q", summary: "Why?", at: 1 };
   expect(shrunkAt([{ kind: "message", at: 1, message: q }, { kind: "say", at: 2, from: "you", text: "x" }], q)).toBeUndefined();
 });
@@ -5564,4 +5563,63 @@ test("x does nothing while the ask is shrunk, as its lead is whole in the thread
   t.mockInput.pressKey("x");
   await settle(t);
   expect(model.state.leadOpen).toBeUndefined();
+});
+
+/** A blocked task's thread, with where its open ask has shrunk to: the ID of the message it was asked at, or "full". */
+function blockedThread() {
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: [], note: "stuck" });
+  const post = (kind: "blocked" | "question", id: string, restored = false) => model.message({ id: `T1-${kind}-${id}`, taskId: "T1", stage: "build",
+    from: kind === "question" ? "Orchestrator" : "Orbit", title: `T1 Add a - ${kind}`, summary: "x", ...(kind === "question" ? {} : { actions: ["retry", "drop"] as ["retry", "drop"] }), ...(restored ? { restored } : {}) });
+  const asked = () => {
+    const events = model.state.threads.T1!;
+    const at = shrunkAt(events, model.state.messages.findLast((m) => !m.answer));
+    const e = at === undefined ? undefined : events[at];
+    return e?.kind === "message" ? e.message.id : "full";
+  };
+  return { model, post, asked, say: (text: string) => void recordReply(model, "T1", text) };
+}
+
+test("a restored ask is new once an earlier copy of the last one was answered", () => {
+  const t = blockedThread();
+  // An older block nobody answered, then the latest one.
+  t.post("blocked", "old");
+  t.post("blocked", "a");
+  t.say("hm");
+  t.post("blocked", "a2", true);
+  expect(t.asked()).toBe("T1-blocked-a");
+  recordDecision(t.model, "T1-blocked-a2", "approve");
+  // It blocks again at hands-off: a question first, with no card until that's answered.
+  t.post("question", "q");
+  t.say("yes");
+  t.post("blocked", "b", true);
+  expect(t.asked()).toBe("full");
+  // Shrunk, then posted again as after a reload: that first copy is where it was asked.
+  t.say("why?");
+  expect(t.asked()).toBe("T1-blocked-b");
+  t.post("blocked", "b2", true);
+  expect(t.asked()).toBe("T1-blocked-b");
+});
+
+test("a restored ask is new when the last one was dealt with while a question stood in for it", () => {
+  const t = blockedThread();
+  t.post("blocked", "a");
+  t.say("hm");
+  t.post("question", "q");
+  // The orchestrator sends the task back, which closes the question. The ask it replaced has no answer of its own.
+  t.model.handled("T1", "the orchestrator sent back: try again");
+  t.post("question", "q2");
+  t.say("yes");
+  t.post("blocked", "b", true);
+  expect(t.asked()).toBe("full");
+});
+
+test("an ask stays shrunk when the orchestrator closes the question that replaced it and it shows again", () => {
+  const t = blockedThread();
+  t.post("blocked", "a");
+  t.say("hm");
+  t.post("question", "q");
+  t.model.handled("T1", "the orchestrator added owned paths b.txt: needed");
+  t.post("blocked", "a2", true);
+  expect(t.asked()).toBe("T1-blocked-a");
 });
