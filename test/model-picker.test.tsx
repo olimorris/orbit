@@ -95,6 +95,14 @@ test("↑/↓ move over the models, 1-9 jump, and tab cycles the effort", async 
   expect(await t.frame()).toMatch(/❯ 1\. opus/);
 });
 
+test("shift+tab cycles the effort back and doesn't switch tabs", async () => {
+  const t = await setup();
+  t.mockInput.pressTab({ shift: true });
+  expect(await t.frame()).toContain("○ Low effort tab to adjust");
+  expect(t.model.state.screen).toBe("chat");
+  expect(t.model.state.modelPicker).toBeDefined();
+});
+
 test("an agent's rows arrive when its probe answers", async () => {
   const t = await setup(state("agents"));
   t.model.setModelGroup("codex", { state: "ready", models: many(3), efforts, effort: "high" });
