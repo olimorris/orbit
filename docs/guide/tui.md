@@ -22,12 +22,14 @@ One screen shows the whole run, in your terminal's colours.
 | `PgDn` / `PgUp` | Scroll the chat or the thread a full page. In the chat, even with text in the input |
 | `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
 | `Home` / `End` | The same, for terminals that keep cmd+arrows. In the chat only while the input is empty, otherwise they move the cursor. New messages follow again at the bottom |
-| `v` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
+| `f` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
+| `v` | Open the task's latest spec, in Tasks. `v` or `esc` goes back |
 | `c` | Show the open task's cost by stage |
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
+| `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with the spec or walkthrough open. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
 | `q` | Quit, from the Tasks or Orbit tab |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |

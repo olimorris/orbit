@@ -54,7 +54,7 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   return out;
 }
 
-const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
+const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string | string[]; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
   chat: {},
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
@@ -128,6 +128,10 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // T7's spec: two versions, 40 criteria, 21 deep paths and long checks. At the bottom, then scrolled up into it.
   spec: { setup: (m) => m.openThread("T7"), height: 52 },
   "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
+  // Commenting on a line (n): picking in the spec view and the walkthrough, then the note being typed.
+  "picking spec": { setup: (m) => m.openThread("T7"), press: ["v", "n"] },
+  "picking walkthrough": { setup: (m) => m.openThread("T17"), press: ["w", "n"] },
+  "typing a comment": { setup: (m) => m.openThread("T17"), press: ["w", "n", "RETURN"] },
 };
 
 for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
@@ -138,7 +142,11 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
       open.push(t);
       await t.renderOnce();
-      if (v.press) t.mockInput.pressKey(v.press);
+      // A later key waits for what the one before it opened to be drawn.
+      for (const [i, key] of [v.press ?? []].flat().entries()) {
+        if (i) { await Bun.sleep(10); await t.renderOnce(); }
+        t.mockInput.pressKey(key);
+      }
       await Bun.sleep(10);
       await t.renderOnce();
       // A thread's sections measure their text a render later, and the thread sticks to the bottom only after that.
@@ -480,3 +488,43 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
   expect(f).toContain("open the walkthrough");
   expect(f).toContain("any key closes this");
 });
+
+for (const [width, height] of [[80, 24], [130, 36]] as const) {
+  for (const [name, id, key] of [["spec", "T7", "v"], ["walkthrough", "T17", "w"]] as const) {
+    test(`picking a line in the ${name} works at ${width}x${height}: the band moves, stays in view and takes a note`, async () => {
+      const model = heavy();
+      model.openThread(id);
+      const before = { ...colour };
+      setColour({ text: "#ffffff", background: "#000000", band: "#333355" });
+      onTestFinished(() => setColour({ text: before.text, background: before.background, band: before.band }));
+      const replies: string[] = [];
+      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => replies.push(text)} />, { width, height });
+      open.push(t);
+      const draw = async () => { for (let i = 0; i < 3; i++) { await Bun.sleep(30); await t.renderOnce(); } };
+      /** The text on the band, in the main pane. */
+      const band = () => t.captureSpans().lines.flatMap((l) => {
+        const on = l.spans.filter((s) => String(s.bg.toInts()) === "51,51,85,255").map((s) => s.text).join("").trim();
+        return on && !on.startsWith("Tasks") && !on.includes("T" + id.slice(1)) ? [on] : [];
+      });
+      const press = async (k: string, times = 1) => { for (let i = 0; i < times; i++) t.mockInput.pressKey(k); await draw(); };
+      await draw();
+      await press(key);
+      await press("n");
+      const first = band();
+      expect(first.length).toBeGreaterThan(0);
+      await press("j", 25);
+      expect(band().length).toBeGreaterThan(0);
+      expect(band()).not.toEqual(first);
+      await press("RETURN");
+      expect(band().length).toBeGreaterThan(0);
+      // A note of several lines shrinks the view, and the picked line stays in it.
+      await t.mockInput.typeText("a long note ".repeat(40));
+      await draw();
+      expect(band().length).toBeGreaterThan(0);
+      expect(t.captureCharFrame()).toContain("comment on " + id);
+      await press("RETURN");
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toContain("a long note");
+    });
+  }
+}

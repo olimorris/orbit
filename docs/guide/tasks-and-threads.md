@@ -12,6 +12,23 @@ When a PR waits for your approval, the key row in its thread shows `w walkthroug
 
 The worker writes the steps when it hands in. The lines come from git. If a later commit changes the PR and brings no new walkthrough, `w` disappears. A clean rebase keeps it. A commit pushed to GitHub while the PR already waits is noticed only when Orbit next runs it through the merge gate.
 
+## Commenting on a line
+
+With the spec (`v`) or the walkthrough (`w`) open, press `n`. The first line in view is highlighted. `↑`/`↓` or `j`/`k` move it over every heading, line of text, criterion, owned path and diff line. A spec's checks and removed lines can't be picked.
+
+Press `enter`, type your note and press `enter` again. The view closes and your comment is at the end of the thread:
+
+```
+On Spec v2, Acceptance criteria:
+> 2. The picked line, in full.
+
+Your note.
+```
+
+A walkthrough comment names the step, such as `On the walkthrough, step 2, src/tui/app.tsx:120:` for a diff line. The line number is left out when Orbit can't tell which line of the file it is.
+
+It's an ordinary reply, so it goes where a reply goes: to the spec agent while the task is at spec, and otherwise as [Waiting messages](#waiting-messages) says. A comment on a spec made after that doesn't reopen the spec. `esc` steps back one level: from typing to picking, from picking to the view, from the view to the thread.
+
 ## Waiting messages
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.

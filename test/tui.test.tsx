@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { RGBA, TextAttributes } from "@opentui/core";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
@@ -4856,4 +4856,190 @@ test("a walkthrough's removed -- line is red and its added ++ line green, not di
   const fg = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes(text))!.fg.toInts();
   expect(fg("--- old comment")).toEqual(RGBA.fromHex(colour.blocked).toInts());
   expect(fg("+++i;")).toEqual(RGBA.fromHex(stageColour.merge).toInts());
+});
+
+/** The picked line's rows: the ones drawn on the selection band, without the rail. */
+const banded = (t: { captureSpans(): { lines: { spans: { text: string; bg: { toInts(): number[] } }[] }[] } }, band: string) =>
+  t.captureSpans().lines.flatMap((l) => {
+    let x = 0;
+    const on = l.spans.filter((s) => { const at = x; x += s.text.length; return at < 90 && String(s.bg.toInts()) === String(RGBA.fromHex(band).toInts()); });
+    const text = on.map((s) => s.text).join("").trim();
+    // The active tab sits on the band too.
+    return text && !/^Tasks/.test(text) ? [text] : [];
+  });
+
+/** A held PR (T9) or a task with two spec versions (T3), its view open, on colours that have a band. */
+async function commenting(id: string, key: "v" | "w", width = 130, height = 40) {
+  const { colour, setColour } = await import("../src/tui/theme.ts");
+  const before = { ...colour };
+  setColour({ text: "#ffffff", background: "#000000", band: "#333355" });
+  onTestFinished(() => setColour({ text: before.text, background: before.background, band: before.band }));
+  const t = await setup(width, height);
+  t.model.openThread(id);
+  await settle(t);
+  t.mockInput.pressKey(key);
+  await settle(t);
+  const press = async (...keys: string[]) => {
+    for (const k of keys) {
+      if (k === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
+      else if (k === "enter") t.mockInput.pressEnter();
+      else t.mockInput.pressKey(k);
+      await settle(t);
+    }
+  };
+  const band = () => banded(t, "#333355");
+  const keyRow = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trim()).findLast((l) => !l.startsWith("─") && /move|send|reply|walkthrough/.test(l));
+  return { ...t, press, band, keyRow };
+}
+
+test("n in the spec view picks a line, and j, k and the arrows move the band over every line of the spec", async () => {
+  const t = await commenting("T3", "v");
+  expect(t.band()).toEqual([]);
+  await t.press("n");
+  expect(t.band()).toEqual(["ACP session wrapper"]);
+  expect(t.keyRow()).toBe("↑/↓ move   enter comment   esc back");
+  const seen = [...t.band()];
+  for (let i = 0; i < 20; i++) {
+    await t.press(i % 2 ? "j" : "ARROW_DOWN");
+    if (seen.at(-1) !== t.band()[0]) seen.push(...t.band());
+  }
+  expect(seen).toEqual([
+    "ACP session wrapper", "What to build", "One class that owns an agent process and its session.", "Acceptance criteria",
+    "1. prompt streams text and tool calls.", "+ 2. close stops the process, also when initialize fails.", "+ 3. A test starts a fake agent and checks both.",
+    "Out of scope", "- The orchestrator's prompts.", "Owned paths", "src/acp/session.ts", "+ test/session.test.ts",
+  ]);
+  await t.press("k");
+  expect(t.band()).toEqual(["src/acp/session.ts"]);
+  await t.press("ARROW_UP");
+  expect(t.band()).toEqual(["Owned paths"]);
+});
+
+test("a long line is one pick with its band on all its rows, and picking scrolls it into view at 80x24", async () => {
+  const t = await commenting("T3", "v", 80, 24);
+  const long = "4. " + "a very long criterion that wraps ".repeat(6);
+  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: "## What to build\n" + Array.from({ length: 30 }, (_, i) => "Line " + i).join("\n") + "\n\n## Acceptance criteria\n" + long + "\n" });
+  await settle(t);
+  await t.press("n");
+  for (let i = 0; i < 40; i++) t.mockInput.pressKey("j");
+  await settle(t);
+  // The last pick is the heading of the paths the version before had; the criterion is the one above it.
+  t.mockInput.pressKey("k");
+  await settle(t);
+  const rows = t.band();
+  expect(rows.length).toBeGreaterThan(2);
+  expect(rows[0]).toStartWith("+ 4. a very long criterion");
+  for (let i = 0; i < 40; i++) t.mockInput.pressKey("k");
+  await settle(t);
+  await settle(t);
+  expect(t.band()).toEqual(["What to build"]);
+  // Scrolled down, n starts on the first line in view.
+  await t.press("esc", "END", "n");
+  expect(t.band()[0]).not.toBe("What to build");
+  expect(t.captureCharFrame()).toContain(t.band()[0]!);
+});
+
+test("enter takes a note with the line still picked, and enter again sends one reply quoting it", async () => {
+  const t = await commenting("T3", "v");
+  await t.press("n", "j", "j", "j", "j", "j", "enter");
+  const typing = t.captureCharFrame();
+  expect(typing).toContain("comment on T3");
+  expect(t.keyRow()).toBe("enter send   esc back");
+  expect(t.band()).toEqual(["+ 2. close stops the process, also when initialize fails."]);
+  // An empty note sends nothing.
+  await t.press("enter");
+  expect(t.replies).toEqual([]);
+  expect(t.model.state.comment?.typing).toBeDefined();
+  await t.mockInput.typeText("Name the error.");
+  await t.press("enter");
+  expect(t.replies).toEqual(["T3: On Spec v2, Acceptance criteria:\n> 2. `close` stops the process, also when `initialize` fails.\n\nName the error."]);
+  expect(t.model.state.specOpen).toBe(false);
+  expect(t.model.state.comment).toBeNull();
+  const f = t.captureCharFrame();
+  expect(f).toMatch(/YOU\s[^]*On Spec v2, Acceptance criteria:[^]*> 2\. `close` stops[^]*Name the error\./);
+  expect(f).not.toContain("comment on T3");
+});
+
+test("esc steps back from the note to picking, to the view, to the thread, and sends nothing", async () => {
+  const t = await commenting("T3", "v");
+  await t.press("i");
+  await t.mockInput.typeText("a half-written thought");
+  await t.press("esc", "v", "n", "enter");
+  // The note starts empty, and the reply you were writing waits.
+  expect(t.captureCharFrame()).not.toContain("a half-written thought");
+  await t.mockInput.typeText("a note");
+  await t.press("esc");
+  expect(t.model.state.replying).toBe(false);
+  expect(t.keyRow()).toBe("↑/↓ move   enter comment   esc back");
+  expect(t.band()).toHaveLength(1);
+  expect(t.captureCharFrame()).toContain("a half-written thought");
+  await t.press("esc");
+  expect(t.model.state.specOpen).toBe(true);
+  expect(t.model.state.comment).toBeNull();
+  expect(t.band()).toEqual([]);
+  await t.press("esc");
+  expect(t.model.state.specOpen).toBe(false);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.replies).toEqual([]);
+});
+
+test("while picking, the view's other keys do nothing, and a plain i reply in a view works as before", async () => {
+  const t = await commenting("T3", "v");
+  await t.press("n", "v", "i", "o", "c", "a", "q");
+  expect(t.model.state.specOpen).toBe(true);
+  expect(t.model.state.replying).toBe(false);
+  expect(t.decided).toEqual([]);
+  await t.press("esc", "i");
+  expect(t.model.state.specOpen).toBe(false);
+  await t.mockInput.typeText("plain");
+  await t.press("enter");
+  expect(t.replies).toEqual(["T3: plain"]);
+});
+
+test("n picks any line of a walkthrough, and a comment on it names the step and the file", async () => {
+  const t = await commenting("T9", "w");
+  await t.press("n");
+  expect(t.band()).toEqual(["1. Say why a task waits"]);
+  await t.press("j", "j", "j", "j");
+  expect(t.band()).toEqual(["│ -  return tasks.find((t) => ready(t));"]);
+  await t.press("enter");
+  expect(t.captureCharFrame()).toContain("comment on T9");
+  await t.mockInput.typeText("Why drop this?");
+  await t.press("enter");
+  expect(t.replies).toEqual(["T9: On the walkthrough, step 1, src/engine/queue.ts:\n> -  return tasks.find((t) => ready(t));\n\nWhy drop this?"]);
+  expect(t.model.state.walkOpen).toBe(false);
+  expect(t.captureCharFrame()).toContain("> -  return tasks.find");
+});
+
+test("a PR that stops being held while you type a note keeps the walkthrough until you're done", async () => {
+  const t = await commenting("T9", "w");
+  await t.press("n", "enter");
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, status: "working", walkthrough: undefined });
+  await settle(t);
+  expect(t.model.state.walkOpen).toBe(true);
+  expect(t.band()).toEqual(["1. Say why a task waits"]);
+  await t.mockInput.typeText("still sent");
+  await t.press("enter");
+  expect(t.replies).toEqual(["T9: On the walkthrough, step 1:\n> 1. Say why a task waits\n\nstill sent"]);
+});
+
+test("n is in the key list", async () => {
+  const t = await commenting("T3", "v", 80, 24);
+  await t.press("?");
+  expect(t.captureCharFrame()).toContain("comment on a line");
+  expect(t.captureCharFrame()).toContain("any key closes this");
+});
+
+test("a comment on a spec at its spec stage is one reply for the spec agent", async () => {
+  const t = await setup(130, 40);
+  t.model.addThread("T7", { kind: "result", stage: "spec", role: "spec", text: "## What to build\nRemove the drawer.\n" });
+  t.model.openThread("T7");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("i reply to the spec agent");
+  for (const k of ["v", "n", "j"]) { t.mockInput.pressKey(k); await settle(t); }
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.mockInput.typeText("Keep the keys.");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T7: On Spec v1, What to build:\n> Remove the drawer.\n\nKeep the keys."]);
 });

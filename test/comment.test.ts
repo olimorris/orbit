@@ -1,0 +1,102 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { $ } from "bun";
+import { expect, onTestFinished, test } from "bun:test";
+import { commentText, lineNumber, quoted, specRows, walkRows, type Row } from "../src/tui/comment.ts";
+import { diffSpec, parseSpec } from "../src/tui/spec.ts";
+import type { SpecItem } from "../src/tui/thread.tsx";
+import type { WalkthroughStep } from "../src/tasks/walkthrough.ts";
+
+const before = parseSpec("## Acceptance criteria\n1. Old one.\n\n## Owned paths\n- `src/old.ts`\n");
+const spec = parseSpec([
+  "# Queue", "", "## What to build", "A long line of prose.", "- a bullet", "  - nested", "",
+  "```", "bun test", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |", "",
+  "## Acceptance criteria", "1. The first.", "2. The second, which", "   runs over.", "", "## Owned paths", "- `src/new.ts`", "", "## Out of scope", "- Nothing.",
+].join("\n"));
+const item: SpecItem = { kind: "spec", version: 2, latest: true, label: "Spec v2 · 2 added, 1 removed", spec, checks: ["bun test"], diff: diffSpec(before, spec) };
+
+const picks = (rows: Row[]) => rows.flatMap((r) => (r.pick ? [r.pick] : []));
+
+test("every heading, line of prose, criterion and owned path of a spec can be picked, with its section", () => {
+  const got = picks(specRows(item));
+  expect(got.map((p) => p.n)).toEqual(got.map((_, i) => i));
+  expect(got.map((p) => [p.source.replace("Spec v2", ""), p.quote])).toEqual([
+    [", Queue", "# Queue"],
+    [", What to build", "## What to build"],
+    [", What to build", "A long line of prose."],
+    [", What to build", "- a bullet"],
+    [", What to build", "  - nested"],
+    [", What to build", "bun test"],
+    [", What to build", "| a | b |"],
+    [", What to build", "| 1 | 2 |"],
+    [", Acceptance criteria", "## Acceptance criteria"],
+    [", Acceptance criteria", "1. The first."],
+    [", Acceptance criteria", "2. The second, which\nruns over."],
+    [", Out of scope", "## Out of scope"],
+    [", Out of scope", "- Nothing."],
+    [", Owned paths", "## Owned paths"],
+    [", Owned paths", "src/new.ts"],
+  ]);
+});
+
+test("a spec's removed lines, checks and label line are drawn but can't be picked", () => {
+  const unpicked = specRows(item).filter((r) => !r.pick).map((r) => ("text" in r ? r.text : ""));
+  expect(unpicked).toEqual(["Spec v2 · 2 added, 1 removed", "|---|---|", "Old one.", "src/old.ts", "Checks", "bun test"]);
+});
+
+const block = { path: "src/a.ts", lines: [" const a = 1;", "-const b = 2;", "+const b = 3;", " const c = 4;"] };
+const steps: WalkthroughStep[] = [{ title: "First", why: "Because.", blocks: [] }, { title: "Second", why: "One.\n\nTwo.", blocks: [block] }];
+
+test("every line of a walkthrough's text and diff can be picked, with its step", () => {
+  expect(picks(walkRows(steps)).map((p) => [p.source.replace("the walkthrough, ", ""), p.quote])).toEqual([
+    ["step 1", "1. First"], ["step 1", "Because."],
+    ["step 2", "2. Second"], ["step 2", "One."], ["step 2", "Two."], ["step 2", "src/a.ts"],
+    ...block.lines.map((l) => ["step 2", l]),
+  ]);
+});
+
+test("a comment's text is the source, the whole line quoted, and the note", () => {
+  expect(commentText({ source: "Spec v2, Acceptance criteria", quote: "2. The second, which\nruns over." }, "Say how.")).toBe(
+    "On Spec v2, Acceptance criteria:\n> 2. The second, which\n> runs over.\n\nSay how.",
+  );
+});
+
+const diff = (lines: string[], header = "") => `diff --git a/x b/x\n${header}--- a/x\n+++ b/x\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
+
+test("a diff line's number is found in the file's diff, and a removed line takes the number now in its place", () => {
+  const whole = diff([" one", " const a = 1;", "-const b = 2;", "+const b = 3;", " const c = 4;", " five"]);
+  expect(block.lines.map((_, i) => lineNumber(block.lines, i, whole))).toEqual([2, 3, 3, 4]);
+  // A block that ends on a removal, one of removals only, and a deleted file's lines, which have their old numbers.
+  expect(lineNumber([" a", "-b"], 1, diff([" a", "-b", " c"]))).toBe(2);
+  expect(lineNumber(["-b", "-c"], 1, diff([" a", "-b", "-c", " d"]))).toBe(2);
+  expect(lineNumber(["-b", "-c"], 1, diff(["-a", "-b", "-c"], "deleted file mode 100644\n"))).toBe(3);
+  // A line that reads as context in the block and as added in the diff, as after a rebase.
+  expect(lineNumber([" b"], 0, diff([" a", "+b"]))).toBe(2);
+});
+
+test("a diff line that's in the file twice, or not at all, has no number", () => {
+  const twice = diff(["+}", " a", "+}"]);
+  expect(lineNumber(["+}"], 0, twice)).toBeUndefined();
+  expect(lineNumber(["+gone"], 0, twice)).toBeUndefined();
+  // The removed line beside it says which.
+  expect(lineNumber(["-x", "+}"], 1, diff(["+}", " a", "-x", "+}"]))).toBe(3);
+});
+
+test("a diff line's source names its file and line, from the task's worktree", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => $`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`.cwd(dir).quiet().text();
+  await git("init", "-q");
+  await Bun.write(join(dir, "a.ts"), "one\ntwo\n");
+  await git("add", "a.ts");
+  await git("commit", "-qm", "base");
+  const base = (await git("rev-parse", "HEAD")).trim();
+  await Bun.write(join(dir, "a.ts"), "one\nnew\ntwo\n");
+  await git("commit", "-qam", "change");
+  const pick = { n: 0, source: "the walkthrough, step 2", quote: "+new", diff: { block: { path: "a.ts", lines: ["+new"] }, index: 0 } };
+  expect(quoted(pick, { worktree: dir, base })).toEqual({ source: "the walkthrough, step 2, a.ts:2", quote: "+new" });
+  // With nowhere to look, the file alone.
+  expect(quoted(pick, {}).source).toBe("the walkthrough, step 2, a.ts");
+  expect(quoted(pick, { worktree: join(dir, "gone"), base }).source).toBe("the walkthrough, step 2, a.ts");
+});
