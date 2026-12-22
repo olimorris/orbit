@@ -336,7 +336,9 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
     ? [...(modes ? [good] : []), { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
     : [{ id: "effort", values: ["low", "high"] }];
   const find = (checks: Awaited<ReturnType<typeof doctor>>, label: string) => checks.find((c) => c.label === label)!;
-  let checks = await doctor(dir, undefined, probe(true), offline);
+  // The origin check is skipped here, so doctor asks the forge about squash merges. The default one runs the real gh.
+  const forge = { required: async () => [] };
+  let checks = await doctor(dir, forge, probe(true), offline);
   expect(find(checks, "Spec agent")).toMatchObject({ ok: true });
   // A role that passes its probe doesn't repeat its settings. `orbit config` shows those.
   expect(find(checks, "Spec agent").detail).not.toContain("gpt-x");
@@ -348,12 +350,12 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
   expect(find(checks, "Reviewer 1").fix).toContain("Its efforts: low, high");
   // A failing role names what it asked for.
   expect(find(checks, "Reviewer 1").detail).toContain("effort ultra");
-  checks = await doctor(dir, undefined, probe(false), offline);
+  checks = await doctor(dir, forge, probe(false), offline);
   expect(find(checks, "Spec agent").ok).toBe(false);
   expect(find(checks, "Spec agent").fix).toContain("no mode option");
   expect(find(checks, "Implement").fix).toContain("refuses to start it");
   // An agent that can't start is a warning, not a verdict.
-  checks = await doctor(dir, undefined, async () => { throw new Error("not logged in"); }, offline);
+  checks = await doctor(dir, forge, async () => { throw new Error("not logged in"); }, offline);
   expect(find(checks, "Spec agent")).toMatchObject({ ok: "warn", fix: "not logged in" });
 });
 

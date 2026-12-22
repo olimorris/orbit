@@ -195,8 +195,14 @@ test("doctor checks required checks for a merge policy under stages", async () =
   const dir = await repo();
   await $`git remote add origin https://github.com/owner/repo.git`.cwd(dir);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge: { maxRisk: low }\n");
-  const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
-  expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
+  // This origin can't be reached, so the real lookup would go to GitHub and then run the real gh.
+  const branch = spyOn(gitModule, "defaultBranch").mockResolvedValue("main");
+  try {
+    const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
+    expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
+  } finally {
+    branch.mockRestore();
+  }
 });
 
 test("orbit and orbit serve refuse an unknown agent with one line, before any supervisor", async () => {
