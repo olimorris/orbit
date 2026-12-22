@@ -59,7 +59,7 @@ afterEach(async () => {
     void done.then(() => { over = true; });
     while (!over) { await remote(dir, "stop", []); await Bun.sleep(100); }
     // The child made this in its own process, out of reach of the preload's cleanup.
-    removeTaskTmp(realpathSync(dir), "T1");
+    await removeTaskTmp(realpathSync(dir), "T1");
   }
 });
 

@@ -1,8 +1,9 @@
 import { $ } from "bun";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync,mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync,mkdirSync, mkdtempSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { readdir, rm } from "node:fs/promises";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
@@ -822,7 +823,24 @@ export function makeTaskTmp(repo: string, id: string): string {
   return dir;
 }
 
-/** Deletes the task's scratch folder, if there is one. */
-export function removeTaskTmp(repo: string, id: string): void {
-  rmSync(taskTmp(repo, id), { recursive: true, force: true });
+/** The renamed folders being deleted now. Two deletes of one folder at once can fail, so a later call waits for the first. */
+const deleting = new Map<string, Promise<void>>();
+
+/**
+ * Deletes the task's scratch folder, if there is one, without blocking: a big one takes many seconds. It's renamed
+ * before this returns, so a folder made at the same path afterwards is left alone. It also deletes renamed folders
+ * that an earlier delete didn't finish, say because Orbit quit.
+ */
+export async function removeTaskTmp(repo: string, id: string): Promise<void> {
+  const dir = taskTmp(repo, id);
+  const old = `${dir}.old-`;
+  try { renameSync(dir, old + randomUUID()); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  for (const name of await readdir(dirname(dir))) {
+    const path = join(dirname(dir), name);
+    if (!path.startsWith(old)) continue;
+    let going = deleting.get(path);
+    if (!going) deleting.set(path, going = rm(path, { recursive: true, force: true }).finally(() => deleting.delete(path)));
+    await going;
+  }
 }

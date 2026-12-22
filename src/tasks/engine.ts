@@ -3064,8 +3064,13 @@ export class Engine {
     for (const t of await this.store.list()) {
       if (t.status !== "done" && t.status !== "dropped") continue;
       if (t.worktree) await this.cleanUp(t, true);
-      else git.removeTaskTmp(this.repo, t.id);
+      else this.removeTmp(t.id);
     }
+  }
+
+  /** Nothing waits for it, since a big folder takes many seconds. One that can't be deleted is only logged. */
+  private removeTmp(id: string): void {
+    void git.removeTaskTmp(this.repo, id).catch((e) => log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, id));
   }
 
   /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
@@ -3076,7 +3081,7 @@ export class Engine {
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
     this.active.delete(task.id);
     if (task.mainFix) void this.mergeStage.release(task);
-    try { git.removeTaskTmp(this.repo, task.id); } catch (e) { log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, task.id); }
+    this.removeTmp(task.id);
     // The next task starts after the branch is gone, so none builds on a branch about to be deleted.
     try { await this.removeWork(task, quiet, merged); } finally { void this.pump(); }
   }

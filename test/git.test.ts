@@ -1,11 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
 import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
+import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
@@ -640,4 +642,59 @@ test("restoreStash keeps the stash when a renamed file's edits clash", async () 
   expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
   expect(await Bun.file(join(dir, "c")).text()).toBe("1\ntheirs\n3\n4\n5\n6\n7\n8\n9\n");
   expect(await $`git show stash@{0}:b`.cwd(dir).text()).toContain("mine");
+});
+
+/** A scratch folder for a repo that only this test names. Whatever is left of it goes afterwards. */
+async function scratch() {
+  const dir = await repo(false);
+  onTestFinished(() => removeTaskTmp(dir, "T1"));
+  return { repo: dir, tmp: makeTaskTmp(dir, "T1") };
+}
+const renamed = (tmp: string) => readdirSync(dirname(tmp)).filter((n) => n.startsWith(`${basename(tmp)}.old-`)).map((n) => join(dirname(tmp), n));
+
+test("the event loop keeps running while a temp folder is deleted", async () => {
+  const { repo, tmp } = await scratch();
+  const files = 5000;
+  for (let i = 0; i < files; i++) writeFileSync(join(tmp, String(i)), "");
+  let done = false;
+  let during = 0;
+  // Counts the turns of the loop that saw the folder part deleted, which a blocking delete never lets happen.
+  const look = () => {
+    if (done) return;
+    try {
+      const left = renamed(tmp).map((d) => readdirSync(d).length)[0];
+      if (left !== undefined && left > 0 && left < files) during++;
+    } catch {} // It went between the two reads.
+    setImmediate(look);
+  };
+  setImmediate(look);
+  await removeTaskTmp(repo, "T1");
+  done = true;
+  expect(during).toBeGreaterThan(0);
+  expect(renamed(tmp)).toEqual([]);
+});
+
+test("a temp folder made while an earlier one is being deleted is left alone", async () => {
+  const { repo, tmp } = await scratch();
+  writeFileSync(join(tmp, "earlier"), "x");
+  const removing = removeTaskTmp(repo, "T1");
+  makeTaskTmp(repo, "T1");
+  writeFileSync(join(tmp, "new"), "x");
+  await removing;
+  expect(readdirSync(tmp)).toEqual(["new"]);
+  expect(renamed(tmp)).toEqual([]);
+});
+
+test("two deletes of one temp folder at once both succeed", async () => {
+  const { repo, tmp } = await scratch();
+  for (let i = 0; i < 500; i++) writeFileSync(join(tmp, String(i)), "");
+  await Promise.all([removeTaskTmp(repo, "T1"), removeTaskTmp(repo, "T1")]);
+  expect(renamed(tmp)).toEqual([]);
+});
+
+test("a temp folder delete that didn't finish is picked up by the next one", async () => {
+  const { repo, tmp } = await scratch();
+  renameSync(tmp, `${tmp}.old-left`);
+  await removeTaskTmp(repo, "T1");
+  expect(renamed(tmp)).toEqual([]);
 });
