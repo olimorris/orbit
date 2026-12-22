@@ -690,3 +690,18 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
     throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
   } finally { clearTimeout(timer); conn.close(); proc.kill(); }
 }
+
+/**
+ * The model a session runs, short and lower-case, like "opus-5.5", from its config options. Undefined when the agent's
+ * option has no name this can trust, so the caller keeps its own label. Only Claude is read: its choice name ("Opus 5.5")
+ * or, for the "default" choice, its description. Other agents give no name yet (not checked live).
+ */
+export function liveModelName(kind: string, options: OfferedOption[] | undefined): string | undefined {
+  if (!filtersSkills(kind as AgentKind)) return undefined; // the Claude-style adapter, per the registry
+  const option = options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
+  if (!option?.current) return undefined;
+  const choice = option.choices?.find((c) => c.value === option.current);
+  const short = (s?: string) => { const m = s?.trim().match(/^([a-z]+) (\d+(?:\.\d+)*)$/i); return m ? `${m[1]!.toLowerCase()}-${m[2]}` : undefined; };
+  const fromId = option.current.match(/^claude-([a-z]+)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/);
+  return short(choice?.name) ?? (option.current === "default" ? short(choice?.description) : undefined) ?? (fromId ? `${fromId[1]}-${fromId[2]!.replace("-", ".")}` : undefined);
+}

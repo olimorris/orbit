@@ -1,7 +1,7 @@
 import { createModel, recordDecision, recordReply, agentCommand, type SavedChat } from "./tui/model.ts";
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
-import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
+import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
@@ -78,7 +78,8 @@ function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> 
   return { state: "ready", models, efforts: named(effort), effort: effort?.current };
 }
 
-const agentName = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
+const agentName = (r: AgentRef, live?: string) => { if (live) r = { ...r, model: live }; return agentLabel(r); };
+const agentLabel = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
 
 /** The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. */
 export function taskAgent(t: Pick<Task, "stage" | "lifecycleName">, workflow: Workflow, settings: Settings): string | undefined {
@@ -87,7 +88,7 @@ export function taskAgent(t: Pick<Task, "stage" | "lifecycleName">, workflow: Wo
   if (!own) return undefined;
   return t.stage === "spec" ? agentName(own.spec)
     : t.stage === "build" ? agentName(own.implement)
-    : t.stage === "review" ? own.reviewers.map(agentName).join(", ")
+    : t.stage === "review" ? own.reviewers.map((r) => agentName(r)).join(", ")
     : undefined;
 }
 
@@ -336,6 +337,12 @@ export async function startRuntime(opts: {
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
   let orchestrator: AgentSession | undefined;
+  /** The input rule's label: the live session's real model name when the agent gives one, else the config's. */
+  const showAgent = (live = true, force = false) => {
+    const name = live ? liveModelName(settings.orchestrator.agent, orchestrator?.options) : undefined;
+    // With no real name and nothing replaced yet, the TUI already shows the config's label.
+    if (force || name || model.state.agent !== undefined) model.setAgent(agentName(settings.orchestrator, name));
+  };
   // Why the orchestrator didn't start, repeated on each message you send after.
   let startError: string | undefined;
   let orchestratorTurn = "";
@@ -718,6 +725,7 @@ export async function startRuntime(opts: {
   }).then(async (s) => {
     if (stopped) return s.close();
     orchestrator = s;
+    showAgent();
     chatAcp = s.sessionId;
     if (s.sessionId) {
       try { writeState(sessionFile(opts.cwd), { sessionId: s.sessionId, agent: settings.orchestrator.agent }); }
@@ -753,6 +761,7 @@ export async function startRuntime(opts: {
     }
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
     orchestrator = supervisor!.attach(session, onEvent, (ended, error) => { if (ended === live) { warnLimit(error); rejoined.resolve(); } });
+    showAgent();
     log("engine", "orchestrator_rejoined", { session, turn: live });
     try {
       // The answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has all arrived.
@@ -968,9 +977,9 @@ export async function startRuntime(opts: {
     if (sameAgent && !modelChanged && !effortChanged) return;
     log("engine", "orchestrator_pick", { agent: pick.agent, model: pick.model, effort: pick.effort, sameAgent });
     const ref = { agent: pick.agent, model: pick.model, effort: pick.effort ?? (sameAgent ? now.effort : undefined) };
-    const keep = () => {
+    const keep = (inPlace = false) => {
       Object.assign(settings.orchestrator, ref);
-      model.setAgent(agentName(settings.orchestrator));
+      showAgent(inPlace, true);
       try { writeState(pickFile(opts.cwd), ref); } catch (e) { logError("engine", "save_orchestrator_pick", e); }
     };
     const runs = `${sameAgent ? "" : AGENTS[pick.agent as AgentKind].label + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
@@ -979,7 +988,7 @@ export async function startRuntime(opts: {
       try {
         if (modelChanged) await orchestrator.setOption("model", pick.model);
         if (effortChanged) await orchestrator.setOption("effort", pick.effort!);
-        keep();
+        keep(true);
         return note(`The orchestrator now runs ${runs}.`);
       } catch (e) { logError("acp", "orchestrator_set_option", e); }
     }
