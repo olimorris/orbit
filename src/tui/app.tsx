@@ -28,7 +28,7 @@ import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./question.tsx";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that there is none. */
@@ -178,10 +178,12 @@ function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number }) 
 
 /**
  * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
- * and counts the rest. The exception is a `command` block, one you have to run: it wraps whole, and copies unbroken.
+ * and counts the rest, unless it's `whole`, as a walkthrough's are. The exception is a `command` block, one you have to run: it wraps whole, and copies
+ * unbroken.
  */
-function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string }) {
+export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean }) {
   const rows = createMemo(() => {
+    if (props.whole) return props.lines.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), props.width - 2));
     const { rows, more } = codeRows(props.lines, props.width - 2);
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? " · ctrl+o open" : ""), props.width - 2)] : rows;
   });
@@ -900,8 +902,9 @@ export function App(props: AppProps) {
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let threadScroll: ScrollBoxRenderable | undefined;
   let specScroll: ScrollBoxRenderable | undefined;
-  /** The scrollbox the keys move: the spec when it's open, else the thread. */
-  const scroller = () => (s.specOpen ? specScroll : threadScroll);
+  let walkScroll: ScrollBoxRenderable | undefined;
+  /** The scrollbox the keys move: the spec or walkthrough when one's open, else the thread. */
+  const scroller = () => (s.specOpen ? specScroll : s.walkOpen ? walkScroll : threadScroll);
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
@@ -1294,7 +1297,7 @@ export function App(props: AppProps) {
   const pickLive = () => {
     const a = asked();
     if (!a || help()) return false;
-    return a.where === "thread" ? !s.breakdown && !s.reviewing && !s.specOpen : s.focus === "input" && !line();
+    return a.where === "thread" ? !viewing() : s.focus === "input" && !line();
   };
   const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
   const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
@@ -1308,6 +1311,11 @@ export function App(props: AppProps) {
   };
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
   const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
+  const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
+  // The PR stopped being held while its walkthrough was open, so the thread comes back.
+  createEffect(() => { if (s.walkOpen && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
+  /** Something is in the thread's place: the dock hides and the thread isn't drawn. */
+  const viewing = () => s.breakdown || s.reviewing || s.specOpen || s.walkOpen;
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
@@ -1350,7 +1358,7 @@ export function App(props: AppProps) {
   /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
   const toggleLead = () => {
     const t = openedTask(), msg = m.current();
-    if (!t || !msg || s.breakdown || s.reviewing || s.specOpen || picking()) return false;
+    if (!t || !msg || viewing() || picking()) return false;
     const d = dockOf(t, msg, s.threads[t.id], lifecycle());
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
@@ -1483,6 +1491,7 @@ export function App(props: AppProps) {
       { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
       { key: "f", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
       { key: "v", cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
+      { key: "w", cmd: toggleWalkthrough, desc: "open the walkthrough", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
       { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
       { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
@@ -1495,7 +1504,7 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1670,18 +1679,19 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
-                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!s.breakdown && !s.reviewing && !s.specOpen} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
+                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
                       <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} ref={(el) => (specScroll = el)} /></Show>
+                      <Show when={s.walkOpen}><WalkthroughView steps={walkthroughOf(t()) ?? []} width={chatWidth()} ref={(el) => (walkScroll = el)} /></Show>
                     </>
                   )}
                 </Show>
               </box>
               <Show when={openedTask()}>
                 {(t) => (
-                  <Show when={!s.breakdown && !s.reviewing && !s.specOpen}>
+                  <Show when={!viewing()}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} pick={pickView()} />
                       <Show when={t().status === "working" && !(m.current() && !m.current()!.answer)}>

@@ -1,6 +1,6 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
-import { ActivityLine, AgentLine, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
+import { ActivityLine, AgentLine, CodeBlock, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
@@ -14,6 +14,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
+import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
@@ -481,16 +482,14 @@ export function latestSpec(items: ThreadItem[]): SpecItem | undefined {
 }
 
 /**
- * The latest spec in place of the thread, drawn as the full thread draws it. Like the thread, the row above names it
- * and the lines shown (`Spec v1 · lines 1–19 of 85`), and `↓ N more lines` sits under it. Neither shows when it all fits.
+ * A page in place of the thread. Like the thread, the row above gives the lines shown (`lines 1–19 of 85`) and
+ * `↓ N more lines` sits under it. Neither shows when it all fits.
  */
-export function SpecView(props: { model: Model; taskId: string; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
-  const spec = () => latestSpecOf(props.model, props.taskId);
+function Page(props: { width: number; ref?: (el: ScrollBoxRenderable) => void; children: JSX.Element }) {
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
   const read = () => {
-    const sp = spec();
-    if (!box || box.isDestroyed || !sp) return setView(undefined);
+    if (!box || box.isDestroyed) return setView(undefined);
     const top = Math.round(box.scrollTop), total = Math.round(box.scrollHeight);
     const height = box.viewport.height + (view() ? 1 : 0);
     const more = Math.max(0, total - top - height);
@@ -514,10 +513,48 @@ export function SpecView(props: { model: Model; taskId: string; width: number; r
         }}
         flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}
       >
-        <Show when={spec()}>{(sp) => <SpecBlock item={sp()} width={props.width} />}</Show>
+        {props.children}
       </scrollbox>
       <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
     </box>
+  );
+}
+
+/** The latest spec in place of the thread, drawn as the full thread draws it. */
+export function SpecView(props: { model: Model; taskId: string; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  const spec = () => latestSpecOf(props.model, props.taskId);
+  return (
+    <Page width={props.width} ref={props.ref}>
+      <Show when={spec()}>{(sp) => <SpecBlock item={sp()} width={props.width} />}</Show>
+    </Page>
+  );
+}
+
+/** The walkthrough there is to open: a PR held for you, with steps. */
+export const walkthroughOf = (task?: Task): WalkthroughStep[] | undefined =>
+  task?.stage === "merge" && task.status === "needs-you" && task.walkthrough?.length ? task.walkthrough : undefined;
+
+/** A held PR's walkthrough in place of the thread: each step's number and title, why, then its diff lines by file. */
+export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  return (
+    <Page width={props.width} ref={props.ref}>
+      <Index each={props.steps}>
+        {(step, n) => (
+          <box flexDirection="column" flexShrink={0} marginTop={n ? 1 : 0}>
+            <text id="walk-title" fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="word">{`${n + 1}. ${step().title}`}</text>
+            <Md text={step().why} width={props.width} />
+            <Index each={step().blocks}>
+              {(b) => (
+                <box flexDirection="column" flexShrink={0} marginTop={1}>
+                  <text fg={colour.text} wrapMode="none">{clip(b().path, props.width)}</text>
+                  <CodeBlock lines={b().lines} width={props.width} lang="diff" whole />
+                </box>
+              )}
+            </Index>
+          </box>
+        )}
+      </Index>
+    </Page>
   );
 }
 
@@ -1018,6 +1055,7 @@ export function answerKeys(props: { message?: Message; task?: Task; autonomy?: A
   const to = props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator";
   const options = questionRows(props.message && !props.message.answer && isQuestion(props.message) ? props.message.summary : "").rows;
   const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+  const walk: [string, string][] = walkthroughOf(props.task) ? [["w", "walkthrough"]] : [];
   if (options.length) {
     if (props.writing) {
       const typing: [string, string][][] = [[["enter", "send"], ["esc", "back"], ["↑/↓", "move"]], [["enter", "send"], ["esc", "back"]]];
@@ -1025,7 +1063,7 @@ export function answerKeys(props: { message?: Message; task?: Task; autonomy?: A
     }
     const letters = options.map(([k]) => k).filter((k) => !NEVER_ANSWER.includes(k));
     const listed = letters.length > 3 ? letters[0] + "-" + letters.at(-1) : letters.join("/");
-    const keys = (move: boolean, own: string): [string, string][] => [...(move ? [["↑/↓", "move"] as [string, string]] : []), ["enter", "pick"], ...(letters.length ? [[listed, "answer"] as [string, string]] : []), ["i", own]];
+    const keys = (move: boolean, own: string): [string, string][] => [...(move ? [["↑/↓", "move"] as [string, string]] : []), ["enter", "pick"], ...(letters.length ? [[listed, "answer"] as [string, string]] : []), ...walk, ["i", own]];
     const forms = [keys(true, "write your own"), keys(true, "write"), keys(false, "write")];
     return forms.find((ks) => wide(ks) <= room) ?? forms.at(-1)!;
   }
@@ -1034,10 +1072,10 @@ export function answerKeys(props: { message?: Message; task?: Task; autonomy?: A
   const full: [string, string][] = props.message && !isQuestion(props.message)
     ? [["a", props.message.actions?.[0] ?? "approve"],
       ...(props.message.actions && !props.message.actions[1] ? [] : [["r", props.message.actions?.[1] ?? "reject"] as [string, string]]),
-      ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...swap, ["i", keyLabel(to)]]
-    : [...swap, ["i", keyLabel(to)]];
+      ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...walk, ...swap, ["i", keyLabel(to)]]
+    : [...walk, ...swap, ["i", keyLabel(to)]];
   const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, l === "dismiss" ? l : "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : [k, "reply"]));
+  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, l === "dismiss" ? l : "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : k === "w" ? [k, l] : [k, "reply"]));
   return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 

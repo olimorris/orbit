@@ -127,6 +127,8 @@ export type State = {
   reviewing: boolean;
   /** The latest spec in place of the thread (v). */
   specOpen: boolean;
+  /** A held PR's walkthrough in place of the thread (w). */
+  walkOpen: boolean;
   /** The tab the Orbit tab opened from, which l goes back to. Not saved. */
   orbitFrom: Screen;
   /** The ID of the open message whose long lead shows in full (x). Another message starts folded. Not saved. */
@@ -194,7 +196,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, specOpen: false, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, specOpen: false, walkOpen: false, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Moves the picker's cursor to the 0-based row, kept to the view's list. */
@@ -236,7 +238,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -354,18 +356,20 @@ export function createModel(init: Partial<State> = {}) {
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
     typing() { return state.screen === "tasks" ? state.replying : state.focus === "input"; },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("picking", null); } },
+    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); } },
     setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); set("specOpen", false); },
+    openPicker(id: string) { set("picking", id); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); },
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
-    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); set("specOpen", false); },
+    toggleBreakdown() { set("breakdown", !state.breakdown); set("reviewing", false); set("specOpen", false); set("walkOpen", false); },
     /** x: the open message's long lead in full, and folded again. */
     toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
-    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); set("specOpen", false); },
+    toggleReview() { set("reviewing", !state.reviewing); set("breakdown", false); set("specOpen", false); set("walkOpen", false); },
     /** v: the latest spec in place of the thread, and back. */
-    toggleSpec() { set("specOpen", !state.specOpen); set("breakdown", false); set("reviewing", false); },
+    toggleSpec() { set("specOpen", !state.specOpen); set("breakdown", false); set("reviewing", false); set("walkOpen", false); },
+    /** w: a held PR's walkthrough in place of the thread, and back. */
+    toggleWalkthrough() { set("walkOpen", !state.walkOpen); set("breakdown", false); set("reviewing", false); set("specOpen", false); },
     /** l: the whole run as rings, in place of the main pane, and back. */
     /** l: the Orbit tab, with the orbit keys. It remembers the tab it came from. */
     openOrbit,
@@ -667,7 +671,7 @@ export function createModel(init: Partial<State> = {}) {
       // The engine adds to a task's tokens and models in place, which the store can't see. A copy makes them show.
       // A JSON copy, since the task may come from this store, and structuredClone can't copy its proxies.
       const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
-      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}), ...(task.gate ? { gate: copy(task.gate) } : {}), ...(task.failure ? { failure: copy(task.failure) } : {}) };
+      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}), ...(task.gate ? { gate: copy(task.gate) } : {}), ...(task.walkthrough ? { walkthrough: copy(task.walkthrough) } : {}), ...(task.failure ? { failure: copy(task.failure) } : {}) };
       const i = state.tasks.findIndex((x) => x.id === t.id);
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {

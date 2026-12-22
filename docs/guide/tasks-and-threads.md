@@ -6,6 +6,12 @@ A thread's header is the task's title, then its ladder of stages. A task that is
 
 Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
 
+## Walkthrough of a waiting PR
+
+When a PR waits for your approval, the key row in its thread shows `w walkthrough`. Press `w` to read the change as about 3 to 5 numbered steps. Each has a title, a plain explanation of what changed and why, and its key lines as coloured diffs, under their file's path. It scrolls like a thread. `w` or `esc` goes back.
+
+The worker writes the steps when it hands in. The lines come from git. If a later commit changes the PR and brings no new walkthrough, `w` disappears. A clean rebase keeps it. A commit pushed to GitHub while the PR already waits is noticed only when Orbit next runs it through the merge gate.
+
 ## Waiting messages
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and the merge policy's reason, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. The thread scrolls above it. A task being worked has a **live line** there instead: stage, step, round, time on the step and the file being edited.

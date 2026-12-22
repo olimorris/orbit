@@ -35,6 +35,7 @@ import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
+import { buildWalkthrough, takeWalkthrough } from "./walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
@@ -2821,6 +2822,7 @@ export class Engine {
     await this.forgetRound(task);
     const committed = await this.commit(task);
     await this.store.write(task.id, "round.json", JSON.stringify({ changed: committed || !!(first.stopped && first.changed) }));
+    await buildWalkthrough(this.store, task);
   }
 
   private forgetRound(task: Task) { return this.store.write(task.id, "round.json", "{}"); }
@@ -3371,7 +3373,10 @@ export class Engine {
         await this.ask(w.grant, run);
         got = w.grant.take();
         tell();
-        if (got?.kind === "submitted" && w.grant.role === "implement") this.keepShots(task, got.value);
+        if (got?.kind === "submitted" && w.grant.role === "implement") {
+          this.keepShots(task, got.value);
+          await takeWalkthrough(this.store, task, got.value);
+        }
         const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
         if (result) this.on.report?.(task.id, result);
         if (w.watch && before) await this.untouched(task, who, w.watch, before);

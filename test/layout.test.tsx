@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { testRender } from "@opentui/solid";
@@ -6,6 +6,7 @@ import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { heavyTasks, loadHeavyDemo } from "../src/tui/demo.ts";
 import { fitIds } from "../src/tui/panel.tsx";
+import { colour, setColour } from "../src/tui/theme.ts";
 
 // A heavy run at every width: the heavy demo, with 32 tasks, long titles, a full Tasks tab and tokens in the millions.
 // A one-line element that wraps, or that is cut with no "…", fails the test.
@@ -38,8 +39,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
   if (node.visible === false) return out;
   const name = node.constructor.name;
-  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line.
-  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$/.test(node.id ?? "");
+  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line, and a walkthrough step's title.
+  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$|^walk-title$/.test(node.id ?? "");
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
@@ -122,6 +123,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "question writing": { setup: (m) => m.openThread("T25"), press: "i" },
   // The lifecycle picker on T7's spec, with long names and long lines saying what each is for.
   "lifecycle picker": { setup: (m) => m.openThread("T7"), press: "s" },
+  // T17's held PR: five steps with long titles, prose, paths and diff lines.
+  walkthrough: { setup: (m) => m.openThread("T17"), press: "w" },
   // T7's spec: two versions, 40 criteria, 21 deep paths and long checks. At the bottom, then scrolled up into it.
   spec: { setup: (m) => m.openThread("T7"), height: 52 },
   "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
@@ -434,3 +437,46 @@ for (const width of [60, 89, 110, 125]) {
     });
   }
 }
+
+for (const [width, height] of [[80, 24], [130, 36]] as const) {
+  test(`the walkthrough scrolls to its last line at ${width}x${height}, with cut lines ending in …`, async () => {
+    const model = heavy();
+    model.openThread("T17");
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height });
+    open.push(t);
+    const draw = async () => { for (let i = 0; i < 3; i++) { await Bun.sleep(60); await t.renderOnce(); } };
+    await draw();
+    t.mockInput.pressKey("w");
+    await draw();
+    expect(t.captureCharFrame()).toContain("1. Step 1:");
+    expect(t.captureCharFrame()).toMatch(/lines 1–\d+ of \d+/);
+    expect(t.captureCharFrame()).toMatch(/↓ \d+ more lines/);
+    t.mockInput.pressKey("END");
+    await draw();
+    const end = t.captureCharFrame();
+    expect(end).not.toMatch(/↓ \d+ more line/);
+    // Every diff line is longer than the screen, so each one drawn is cut, the last step's last among them.
+    expect(end).toContain("const line11 = ");
+    const code = end.split("\n").filter((l) => l.includes("const line")).map((l) => l.slice(l.indexOf("const line")).split(" │")[0]!.trimEnd());
+    expect(code.length).toBeGreaterThan(0);
+    for (const line of code) expect(line).toEndWith("…");
+  });
+}
+
+test("the Tasks key list still fits 24 rows with the walkthrough's key", async () => {
+  const model = heavy();
+  model.openThread("T17");
+  // With the terminal's colours the list's box is solid, so nothing under it shows through.
+  const before = { ...colour };
+  setColour({ text: "#ffffff", background: "#000000" });
+  onTestFinished(() => setColour({ text: before.text, background: before.background }));
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 24 });
+  open.push(t);
+  await t.renderOnce();
+  t.mockInput.pressKey("?");
+  await Bun.sleep(20);
+  await t.renderOnce();
+  const f = t.captureCharFrame();
+  expect(f).toContain("open the walkthrough");
+  expect(f).toContain("any key closes this");
+});

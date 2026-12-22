@@ -70,7 +70,7 @@ test("the Orbit tab fills the window: no rail, the header and the input stay, an
   expect(f).toMatch(/◆ T3/);
   expect(f).toMatch(/■ T6/);
   expect(f).toMatch(/✓ T1/);
-  expect(f).toMatch(/◆ 1 needs you · ■ 1 blocked/);
+  expect(f).toMatch(/◆ 2 needs you · ■ 1 blocked/);
 });
 
 test("l types on Chat, opens Orbit from Tasks and stays there; tab and esc leave", async () => {
@@ -117,7 +117,7 @@ test("the card follows the selection and enter opens the thread", async () => {
   expect(rows[at]).toContain(model.state.tasks.find((x) => x.id === "T4")!.title);
   expect(rows[at + 1]).toMatch(/^ build( · \w[\w-]*)? · \d+m/);
   // No ask, so no ask row: the counts line follows.
-  expect(rows[at + 2]).toMatch(/^ ◆ 1 needs you/);
+  expect(rows[at + 2]).toMatch(/^ ◆ 2 needs you/);
   t.mockInput.pressEnter();
   await Bun.sleep(10);
   await t.renderOnce();
@@ -379,10 +379,10 @@ test("the card is two rows with no ask, three with one, and the rings get the ro
   const a = await at(asked.id), p = await at(plain.id);
   expect(a.row).toBeGreaterThan(0);
   expect(a.ls[a.row + 2]).toMatch(/^ ◆ \S/);
-  expect(a.ls[a.row + 3]).toMatch(/^ ◆ 1 needs you/);
+  expect(a.ls[a.row + 3]).toMatch(/^ ◆ 2 needs you/);
   // No ask: the counts line follows the stage line, and the card starts a row lower, which the rings took.
   expect(p.ls[p.row + 1]).toMatch(/^ \w+( · [\w-]+)? · \d+m/);
-  expect(p.ls[p.row + 2]).toMatch(/^ ◆ 1 needs you/);
+  expect(p.ls[p.row + 2]).toMatch(/^ ◆ 2 needs you/);
   expect(p.row).toBe(a.row + 1);
 });
 

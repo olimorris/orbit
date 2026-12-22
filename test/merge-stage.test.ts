@@ -14,6 +14,7 @@ import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { saveShots } from "../src/tasks/shots.ts";
 import { runMerges } from "../src/merge/record.ts";
+import { takeWalkthrough } from "../src/tasks/walkthrough.ts";
 
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 setDefaultTimeout(30_000);
@@ -497,4 +498,35 @@ test("an approval that lands while a held-PR check finishes a merged PR doesn't 
   expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
   expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);
   expect(await h.load()).toMatchObject({ status: "done" });
+});
+
+test("a held PR keeps its walkthrough through a clean rebase, and loses it when the change differs", async () => {
+  let head = "";
+  const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: head }) });
+  const push = async (script: string) => { head = (await sh(h.repo, `${script} && git push -qf origin orbit/t1 && git rev-parse HEAD`)).trim(); };
+  await push("true");
+  await takeWalkthrough(h.store, h.task, { walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }] });
+  const shown = [{ title: "Add a", why: "It was missing.", blocks: [{ path: "a.txt", lines: ["+a"] }] }];
+  await h.stage.run(h.task);
+  expect((await h.load()).walkthrough).toEqual(shown);
+
+  // main moves, and the branch is rebased onto it: a new head, the same change.
+  const before = head;
+  await push(`git checkout -q main && ${save("other", "other.txt")} && git push -q origin main && git checkout -q orbit/t1 && git rebase -q main`);
+  expect(head).not.toBe(before);
+  await h.stage.run(await h.load());
+  expect((await h.load()).walkthrough).toEqual(shown);
+
+  await push(save("more", "a.txt", "b"));
+  await h.stage.run(await h.load());
+  expect((await h.load()).status).toBe("needs-you");
+  expect((await h.load()).walkthrough).toBeUndefined();
+});
+
+test("a PR whose head Orbit can't read shows no walkthrough", async () => {
+  const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: undefined }) });
+  await takeWalkthrough(h.store, h.task, { walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }] });
+  await h.stage.run(h.task);
+  expect((await h.load()).status).toBe("needs-you");
+  expect((await h.load()).walkthrough).toBeUndefined();
 });

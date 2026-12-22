@@ -60,10 +60,10 @@ const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): stri
 test("wide terminal shows chat, the rail and the key hint", async () => {
   const { captureCharFrame } = await setup(130);
   const f = captureCharFrame();
-  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("◆ Needs you  3");
   expect(f.split("\n")[0]).toContain("? keys");
-  expect(f).toContain("Chat  Tasks ◆ 2");
-  expect(f.split("\n")[0]).toContain("Tasks ◆ 2");
+  expect(f).toContain("Chat  Tasks ◆ 3");
+  expect(f.split("\n")[0]).toContain("Tasks ◆ 3");
 });
 
 test("the logo shows until the conversation starts", async () => {
@@ -130,7 +130,7 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(f).toContain("a approve");
   expect(f).toContain("i reply to the orchestrator");
   // The list sits where the rail was, waiting first, then running, then finished.
-  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("◆ Needs you  3");
   expect(f).toContain("Running  4");
   expect(f).toContain("Done  1");
   const row = f.split("\n").find((l) => l.includes("From Reviewers"))!;
@@ -146,7 +146,11 @@ test("j and k move between tasks, and the thread follows", async () => {
   expect(t.captureCharFrame()).toContain("T6 Key bar and modes");
   t.mockInput.pressKey("j");
   await settle(t);
+  expect(t.model.state.thread).toBe("T9");
+  t.mockInput.pressKey("j");
+  await settle(t);
   expect(t.model.state.thread).toBe("T2");
+  t.mockInput.pressKey("k");
   t.mockInput.pressKey("k");
   t.mockInput.pressKey("k");
   t.mockInput.pressKey("k");
@@ -160,7 +164,7 @@ test("a answers the latest waiting message in the thread, and moves on to the ne
   t.mockInput.pressKey("a");
   await settle(t);
   expect(t.decided).toEqual(["T3-review approve"]);
-  expect(t.model.waitingTasks()).toEqual(["T6"]);
+  expect(t.model.waitingTasks()).toEqual(["T6", "T9"]);
   expect(t.model.state.thread).toBe("T6");
   expect(t.model.state.tasks.find((x) => x.id === "T3")?.status).toBe("working");
   t.model.openThread("T3");
@@ -202,7 +206,7 @@ test("i writes a reply, which goes to the orchestrator, and the chat gets one li
   expect(t.model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "reply", text: "You replied about T3" });
   // The reply answers nothing: the view stays, and the message still waits with its rail and keys.
   expect(t.model.state.thread).toBe("T3");
-  expect(t.model.waitingTasks()).toEqual(["T3", "T6"]);
+  expect(t.model.waitingTasks()).toEqual(["T3", "T6", "T9"]);
   expect(t.model.current()?.id).toBe("T3-review");
   expect(t.model.taskGroups().waiting.map((x) => x.id)).toContain("T3");
   expect(t.model.state.threads["T3"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "fix the leak first" });
@@ -339,7 +343,7 @@ test("a full chat still shows the Tasks count, and your message brings you back 
   for (let i = 0; i < 30; i++) model.notice("line " + i);
   await renderOnce();
   await renderOnce();
-  expect(captureCharFrame().split("\n")[0]).toContain("Tasks ◆ 2");
+  expect(captureCharFrame().split("\n")[0]).toContain("Tasks ◆ 3");
   for (let i = 0; i < 3; i++) { await mockMouse.scroll(20, 5, "up"); await renderOnce(); }
   model.say("my question");
   await renderOnce();
@@ -1044,7 +1048,7 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   const f = t.captureCharFrame();
   const rail = f.split("\n").map((l) => l.slice(96)).join("\n");
   // Groups in order: Needs you, Running, Done folded to its count.
-  expect(rail.indexOf("◆ Needs you  2")).toBeGreaterThan(-1);
+  expect(rail.indexOf("◆ Needs you  3")).toBeGreaterThan(-1);
   expect(rail.indexOf("◆ Needs you")).toBeLessThan(rail.indexOf("Running  4"));
   expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
   expect(rail).toContain("Queued  1");
@@ -1268,7 +1272,7 @@ test("on Tasks, the open thread's row sits on the band, and j moves it", async (
   await toTasks(t);
   const at = (id: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(id) && s.bg.toInts().join() === band.join());
   expect(t.model.state.thread).toBe("T3");
-  expect(t.captureCharFrame()).toContain("◆ Needs you  2");
+  expect(t.captureCharFrame()).toContain("◆ Needs you  3");
   expect(at("T3")).toBeDefined();
   t.mockInput.pressKey("j");
   await settle(t);
@@ -2502,7 +2506,7 @@ test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes
   await toTasks(t);
   // The list: groups as the rail has them, no thread yet.
   let f = t.captureCharFrame();
-  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("◆ Needs you  3");
   expect(f).toContain("Running  4");
   expect(f).not.toContain("Brief from the orchestrator");
   expect(t.model.state.screen).toBe("tasks");
@@ -2514,11 +2518,11 @@ test("narrow: Tasks opens on the full-width list, enter opens a thread, esc goes
   await settle(t);
   expect(t.model.state.thread).toBe("T6");
   f = t.captureCharFrame();
-  expect(f).not.toContain("◆ Needs you  2");
+  expect(f).not.toContain("◆ Needs you  3");
   expect(f).toContain("T6 Key bar and modes");
   // esc in the thread goes back to the list, on the same task.
   t.mockInput.pressEscape();
-  await renderUntil(t, (f) => f.includes("◆ Needs you  2"));
+  await renderUntil(t, (f) => f.includes("◆ Needs you  3"));
   expect(t.model.state.screen).toBe("tasks");
   expect(t.model.state.selectedTask).toBe("T6");
   // esc on the list goes back to the chat.
@@ -2548,7 +2552,7 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
   t.renderer.resize(80, 24);
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("◆ Needs you  2");
+  expect(f).toContain("◆ Needs you  3");
   expect(f).not.toContain("Make the terminal");
   expect({ screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length }).toEqual(before);
 });
@@ -4792,4 +4796,50 @@ test("a chat scrolled up with a plan question open stays put when you visit the 
   await settle(t);
   await settle(t);
   expect(rows(t.captureCharFrame())).toEqual(read);
+});
+
+test("a held PR offers w, which opens its walkthrough in the thread's place until w or esc", async () => {
+  const t = await setup(130, 40);
+  t.model.openThread("T9");
+  await settle(t);
+  const thread = t.captureCharFrame();
+  expect(thread).toContain("w walkthrough");
+  expect(thread).not.toContain("Keep shared docs out of the overlap check");
+  t.mockInput.pressKey("w");
+  await settle(t);
+  const open = t.captureCharFrame();
+  const at = ["1. Say why a task waits", "A queued task sat in the list", "src/engine/queue.ts", "return tasks.find", "for (const t of tasks) {", "2. Keep shared docs out of the overlap check", "3. Show the reason in the task list", "src/tui/spinner.tsx"].map((x) => open.indexOf(x));
+  expect(at.every((x) => x >= 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  // The dock and the thread are gone.
+  expect(open).not.toContain("┃");
+  expect(open).not.toContain("Brief from the orchestrator");
+  t.mockInput.pressKey("w");
+  await settle(t);
+  expect(t.model.state.walkOpen).toBe(false);
+  t.mockInput.pressKey("w");
+  await settle(t);
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  expect(t.model.state.walkOpen).toBe(false);
+  expect(t.captureCharFrame()).not.toContain("Keep shared docs out");
+});
+
+test("w does nothing with no walkthrough, and the view closes when the PR stops being held", async () => {
+  const t = await setup(130, 40);
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("w walkthrough");
+  t.mockInput.pressKey("w");
+  await settle(t);
+  expect(t.model.state.walkOpen).toBe(false);
+  t.model.openThread("T9");
+  await settle(t);
+  t.mockInput.pressKey("w");
+  await settle(t);
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, status: "working", walkthrough: undefined });
+  await settle(t);
+  expect(t.model.state.walkOpen).toBe(false);
+  expect(t.captureCharFrame()).not.toContain("w walkthrough");
 });

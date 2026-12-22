@@ -166,6 +166,10 @@ A picture pasted into the chat's input or a thread reply, shown as `[Image N]` a
 **Shot**:
 A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots`. It's a PNG from `bun run shot`, with a sidecar `.json` holding its name and size. Orbit keeps them in the task's `shots/` folder, lists them in the **Thread** and the PR, and gives their paths to **Reviewers**.
 
+**Walkthrough**:
+The numbered steps a **Worker** hands in with `submit_build`'s `walkthrough`, each a title, why and key diff lines. The user reads it with `w` while the task's PR is held for them.
+_Avoid_: tour, summary
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

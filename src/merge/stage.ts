@@ -13,6 +13,7 @@ import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../ta
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection, withShotsSection } from "./shots.ts";
 import { readShots } from "../tasks/shots.ts";
+import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
 import type { Forge } from "./forge.ts";
 import { reasonText, type Change } from "./gate.ts";
@@ -471,7 +472,7 @@ export class MergeStage {
     const news = outside
       ? `${await this.outcome(task)} and its PR was merged outside Orbit: ${task.pr}`
       : `${await this.outcome(task)} and Orbit merged its PR: ${task.pr}${reviewed}`;
-    await this.d.moves.done(task, outside ? "The PR was merged outside Orbit." : byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: outside ? `${task.id} done: its PR was merged outside Orbit: ${task.pr}` : `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined });
+    await this.d.moves.done(task, outside ? "The PR was merged outside Orbit." : byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: outside ? `${task.id} done: its PR was merged outside Orbit: ${task.pr}` : `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined, walkthrough: undefined });
     // A reload waits for all of this, so it can't stop Orbit part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
       this.tidying++;
@@ -491,6 +492,8 @@ export class MergeStage {
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
     const commits = await this.unreviewed(task);
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}) };
+    const walkthrough = await currentWalkthrough(this.d.store, task, async () => result.head ?? (await this.d.forge.view(this.d.repo, task.pr!))?.sha);
+    if (walkthrough || task.walkthrough) await this.d.moves.update(task, { walkthrough });
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
     const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;

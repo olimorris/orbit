@@ -23,7 +23,7 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
-type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: { type: "string" } };
+type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: Record<string, unknown> };
 type Tool = {
   name: string;
   description: string;
@@ -392,6 +392,8 @@ function checkArgs(tool: Tool, args: unknown): Args {
   for (const [key, value] of Object.entries(a)) {
     const prop = tool.properties[key];
     if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
+    // Objects in an array are the tool's to judge, so a bad walkthrough never refuses a hand-in.
+    if (prop.items?.type === "object") continue;
     const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : prop.type === "boolean" ? typeof value === "boolean" : typeof value === "string";
     if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : prop.type === "boolean" ? `${key} must be true or false` : `${key} must be a string`);
   }
@@ -424,7 +426,7 @@ function rpcServer(list: Tool[], grant?: Grant) {
         return {};
       case "tools/list":
         // Claude Code defers MCP tool schemas behind tool search. The orchestrator always needs Orbit's, so load them up front.
-        return { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(t.properties).map(([k, p]) => [k, p.type === "array" ? { type: "array", items: { type: "string" }, description: p.description } : p])), required: t.required ?? [] }, _meta: { "anthropic/alwaysLoad": true } })) };
+        return { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(t.properties).map(([k, p]) => [k, p.type === "array" ? { type: "array", items: p.items ?? { type: "string" }, description: p.description } : p])), required: t.required ?? [] }, _meta: { "anthropic/alwaysLoad": true } })) };
       case "tools/call": {
         const tool = list.find((t) => t.name === params.name);
         // A stage agent calling another stage's tool is told which one is its own.

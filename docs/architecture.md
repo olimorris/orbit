@@ -173,6 +173,16 @@ A worker on a TUI task (one that owns a path under `src/tui`) hands in screensho
 5. The reviewers' first message has a `## Screenshots` section with each shot's name, size and absolute path, so they can open the files.
 6. When the merge stage opens or updates the PR, `src/merge/shots.ts` pushes the files to the `orbit/shots` branch on origin, under `<task id>/`, with git plumbing (`hash-object`, `mktree`, `commit-tree`, `push`). It never touches the worktree, the task branch or `main`. The PR body's `## Screenshots` section links each as `https://github.com/<owner>/<repo>/blob/<commit sha>/<task id>/<file>?raw=true`. GitHub renders that for anyone who can see a private repo, and no image lands on `main`. With no remote, a non-GitHub remote or a failed push (logged), the body lists the names without images and the PR still opens.
 
+### Walkthrough
+
+A held PR has a walkthrough: numbered steps the user reads with `w`. It travels in the worker's hand-in, so it adds no session or turn (`src/tasks/walkthrough.ts`).
+
+1. The worker passes `submit_build` an optional `walkthrough`: steps of `{ title, why, refs }`. A ref is `src/a.ts:10-24`, `src/a.ts:10` or a deleted file's path. A malformed one is ignored and logged, never refused.
+2. When the turn ends, the engine keeps it in `walkthrough-pending.json` in the task's state folder, with the worktree's git tree. A later hand-in without one drops it once the files have changed.
+3. After Orbit commits, it takes each ref's lines from `git diff task.base...HEAD`, with the removed lines next to them, and writes `walkthrough.json` with a fingerprint of the change. A ref that names no changed line is left out.
+4. When the merge gate holds the PR, `MergeStage.held` compares that fingerprint with the change at the PR's head commit on GitHub. Line numbers and blob ids aren't part of it, so a clean rebase matches. Whitespace is.
+5. On a match the steps are saved on the task as `walkthrough`, which is what the TUI shows. Otherwise the field is cleared.
+
 ### News for the orchestrator
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. News that a task ended (done, merged or dropped) is one of these: it has no move left, so it is queued, saved with the rest of the queue across a `/reload`, and read under "[Orbit updates]" at the top of the next prompt, whether a message, a reply or a Wake-up. The orchestrator can also call `list_tasks`.
