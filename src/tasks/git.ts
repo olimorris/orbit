@@ -663,6 +663,10 @@ export async function restoreStash(cwd: string, sha: string, roadmap?: string): 
   const changed = (await $`git diff --name-only --no-renames ${`${sha}^1`} ${sha}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean);
   const staged = new Set((await $`git diff --name-only --no-renames ${`${sha}^1`} ${`${sha}^2`}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean));
   const road = roadmap?.replace(/^\.\//, "");
+  // With -z, each rename is three fields: R<score>, old path, new path.
+  const moves = (await $`git diff --name-status -M --diff-filter=R -z ${`${sha}^1`} HEAD`.cwd(cwd).quiet().nothrow().text()).split("\0").filter(Boolean);
+  const renamed = new Map<string, string>();
+  for (let i = 0; i + 2 < moves.length; i += 3) renamed.set(moves[i + 1]!, moves[i + 2]!);
   const held: string[] = [];
   const marked: string[] = [];
   if (!tree || (merge.exitCode !== 0 && merge.exitCode !== 1)) return { kept: (await ref()) ?? sha, files: changed };
@@ -677,6 +681,12 @@ export async function restoreStash(cwd: string, sha: string, roadmap?: string): 
       continue;
     }
     const there = await $`git cat-file -e ${`${tree}:${f}`}`.cwd(cwd).quiet().nothrow();
+    if (there.exitCode !== 0 && (await $`git cat-file -e ${`${sha}:${f}`}`.cwd(cwd).quiet().nothrow()).exitCode === 0) {
+      // The stash has it and the merge put it elsewhere: the branch renamed it. Write the merged file there, or hold it.
+      const to = renamed.get(f);
+      if (!to || clash.has(to) || !(await takeMerged(cwd, tree, to))) held.push(f);
+      continue;
+    }
     if (there.exitCode === 0) await logged(cwd, `git checkout ${tree} -- ${f}`, $`git checkout ${tree} -- ${f}`.cwd(cwd).quiet().nothrow());
     else await logged(cwd, `git rm -f ${f}`, $`git rm -q -f --ignore-unmatch -- ${f}`.cwd(cwd).quiet().nothrow());
     if (!staged.has(f)) await $`git reset -q -- ${f}`.cwd(cwd).quiet().nothrow();
@@ -702,6 +712,13 @@ async function keepDeleted(cwd: string, sha: string, f: string): Promise<boolean
     if (at && (i === parts.length || at.isFile())) return false;
   }
   const r = await logged(cwd, `git restore --source=${sha} --worktree -- ${f}`, $`git restore ${`--source=${sha}`} --worktree -- ${f}`.cwd(cwd).quiet().nothrow());
+  return r.exitCode === 0;
+}
+
+/** Writes the merged tree's version of a file HEAD has to the working tree, unstaged. False when it brings no change. */
+async function takeMerged(cwd: string, tree: string, f: string): Promise<boolean> {
+  if ((await $`git diff --quiet HEAD ${tree} -- ${f}`.cwd(cwd).quiet().nothrow()).exitCode !== 1) return false;
+  const r = await logged(cwd, `git restore --source=${tree} --worktree -- ${f}`, $`git restore ${`--source=${tree}`} --worktree -- ${f}`.cwd(cwd).quiet().nothrow());
   return r.exitCode === 0;
 }
 

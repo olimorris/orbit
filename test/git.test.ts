@@ -616,3 +616,28 @@ test("restoreStash keeps a deleted file on disk while another clashing file stay
   expect(await Bun.file(join(dir, "b")).text()).toBe("b\ntheirs\n");
   expect(await $`git status --porcelain`.cwd(dir).text()).toBe("?? a\n");
 });
+
+test("restoreStash puts edits to a renamed file under its new name when another file was deleted", async () => {
+  const dir = await repo();
+  await $`echo a > a && seq 1 9 > b && git add a b && git commit -qm ab`.cwd(dir).quiet();
+  await $`echo mine >> a && sed s/^2$/mine/ b > t && mv t b`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: moved");
+  await $`git rm -q a && git mv b c && sed s/^8$/theirs/ c > t && mv t c && git commit -qam moved`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({});
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+  expect(await Bun.file(join(dir, "c")).text()).toBe("1\nmine\n3\n4\n5\n6\n7\ntheirs\n9\n");
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe(" M c\n?? a\n");
+  expect(await $`git stash list`.cwd(dir).text()).toBe("");
+});
+
+test("restoreStash keeps the stash when a renamed file's edits clash", async () => {
+  const dir = await repo();
+  await $`echo a > a && seq 1 9 > b && git add a b && git commit -qm ab`.cwd(dir).quiet();
+  await $`echo mine >> a && sed s/^2$/mine/ b > t && mv t b`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: moved clash");
+  await $`git rm -q a && git mv b c && sed s/^2$/theirs/ c > t && mv t c && git commit -qam moved`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({ kept: "stash@{0}", files: ["b"] });
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+  expect(await Bun.file(join(dir, "c")).text()).toBe("1\ntheirs\n3\n4\n5\n6\n7\n8\n9\n");
+  expect(await $`git show stash@{0}:b`.cwd(dir).text()).toContain("mine");
+});
