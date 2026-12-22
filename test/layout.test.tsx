@@ -49,7 +49,7 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   }
   // Your chat message is prose too: its "› " is a text of its own, and the message is the one after it.
   let prev: Node | undefined;
-  for (const c of node.getChildren?.() ?? []) { wrapped(c, prose || prev?.plainText === "› ", out); prev = c; }
+  for (const c of node.getChildren?.() ?? []) { wrapped(c, prose || /^(› |[·✓✗] )$/.test(prev?.plainText ?? ""), out); prev = c; }
   return out;
 }
 

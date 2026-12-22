@@ -1173,6 +1173,20 @@ test("Orbit's lines in the chat mark good outcomes with a check and bad ones wit
   expect(f).toContain("· The spec agent is drafting T7's spec.");
 });
 
+test("a notice that wraps keeps its later rows under its first word", async () => {
+  const t = await setup(60, 30);
+  t.model.notice("The spec agent drafted T168's spec. It's queued: waiting for T162, which owns some of the same paths.");
+  await settle(t);
+  const rows = t.captureCharFrame().split("\n");
+  const i = rows.findIndex((r) => r.includes("· The spec agent"));
+  expect(i).toBeGreaterThanOrEqual(0);
+  const first = rows[i]!.indexOf("The spec agent");
+  expect(first).toBeGreaterThan(0);
+  const next = rows[i + 1]!;
+  expect(next.trim().length).toBeGreaterThan(0);
+  expect(next.length - next.trimStart().length).toBe(first);
+});
+
 test("clicking Chat or Tasks in the header moves between them", async () => {
   const t = await setup(130);
   const header = () => t.captureCharFrame().split("\n")[0]!;
