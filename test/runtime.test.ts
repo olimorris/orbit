@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts"
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
+import { savePendingChange } from "../src/config/change.ts";
 
 setDefaultTimeout(30_000);
 
@@ -499,6 +500,79 @@ test("an agent's slash command runs as usual while a plan question is open", asy
   expect(r.model.state.plan).toBeDefined();
   expect(new TaskStore(dir).planQuestion()).toBeDefined();
   a.end();
+});
+
+test("each way of naming an option answers the plan question", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  for (const answer of ["b", " B) ", "b) two", "b, but keep the old flag", "a) whatever", "Keep it as is", "yes", "NO"]) {
+    r.engine.askPlan("Change it?", ["yes, change it", "no, not yet", "keep it as is"]);
+    const n = a.prompts.length;
+    const said = r.say(answer);
+    expect(r.model.state.plan).toBeUndefined();
+    await until(() => a.prompts.length > n);
+    expect(a.prompts[n]).toStartWith(`[The user answered your plan question]\n${answer}\n`);
+    a.end();
+    await said;
+  }
+});
+
+test("any other message leaves the plan question and its config change open, and tells the orchestrator", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const config = join(dir, ".orbit/config.json");
+  const pending = join(dir, ".orbit/state/config-change.json");
+  r.engine.askPlan("Change the config?", ["Yes, write it", "No, leave it"]);
+  savePendingChange(dir, { file: ".orbit/config.json", content: "{}", question: r.model.state.plan!.id });
+  for (const text of ["a new idea: add dark mode", "c", "b but", "yess", "it", "write it"]) {
+    const n = a.prompts.length;
+    const said = r.say(text);
+    expect(r.model.state.plan).toBeDefined();
+    expect(new TaskStore(dir).planQuestion()).toBeDefined();
+    expect(existsSync(pending)).toBe(true);
+    expect(existsSync(config)).toBe(false);
+    expect(r.model.state.items.some((i) => i.kind === "you" && i.text === text)).toBe(true);
+    await until(() => a.prompts.length > n);
+    expect(a.prompts[n]).toStartWith(`${text}\n\n[Orbit] Your plan question is still open`);
+    expect(a.prompts[n]).toContain("close_question");
+    expect(a.prompts[n]).toContain("Change the config?\na) Yes, write it\nb) No, leave it");
+    a.end();
+    await said;
+  }
+  // The picker's words answer whatever they say.
+  void r.say("add dark mode", undefined, true);
+  expect(r.model.state.plan).toBeUndefined();
+  expect(existsSync(pending)).toBe(false);
+  expect(existsSync(config)).toBe(false);
+});
+
+test("a config change is written only by a yes, and an answer that adds more writes nothing", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const config = join(dir, ".orbit/config.json");
+  for (const [answer, writes] of [["a, but change the budget too", false], ["a", true], ["a)", true], ["yes", true], ["Yes, write it", true]] as const) {
+    rmSync(config, { force: true });
+    r.engine.askPlan("Change the config?", ["Yes, write it", "No, leave it"]);
+    savePendingChange(dir, { file: ".orbit/config.json", content: "{}", question: r.model.state.plan!.id });
+    void r.say(answer);
+    expect(r.model.state.plan).toBeUndefined();
+    expect(existsSync(config)).toBe(writes);
+  }
+});
+
+test("closing the plan question draws one line with the reason", async () => {
+  const dir = await repo();
+  const r = await start(dir, undefined, async () => agent().session);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  r.engine.closePlan("You asked for\nsomething else.");
+  expect(r.model.state.plan).toBeUndefined();
+  expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+  expect(r.model.state.items.filter((i) => i.kind === "notice").map((i) => i.text)).toContain("The orchestrator closed its plan question: You asked for something else.");
+  r.engine.askPlan("Another?", ["x", "y"]);
+  expect(r.model.state.plan?.text).toStartWith("Another?");
 });
 
 test("after a reload the restored chat shows the plan question once, and the next message answers it", async () => {
@@ -1079,7 +1153,7 @@ test("update_config opens a plan question with the diff, and writes nothing unti
 });
 
 test("update_config leaves the file alone on no, or on a written reply", async () => {
-  for (const answer of ["b", "yes please, but also change the budget"]) {
+  for (const answer of ["b", "a, but change the budget too"]) {
     const dir = await repo();
     mkdirSync(join(dir, ".orbit"), { recursive: true });
     writeFileSync(configAt(dir, CONFIG), '{"autonomy":"balanced"}');

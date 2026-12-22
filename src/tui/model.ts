@@ -546,6 +546,8 @@ export function createModel(init: Partial<State> = {}) {
     current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
     /** The plan question is open: it shows in the chat. */
     setPlan(question: PlanQuestion) { set("plan", question); postPlan(); },
+    /** The plan question is closed with no answer: it draws as an answered one does. */
+    closePlan() { set("plan", undefined); },
     /**
      * Answers the plan question. The chat shows your answer under it, as your message. Returns the question, or
      * undefined when none is open.
@@ -774,6 +776,19 @@ export function questionRows(text: string): { rows: [string, string][]; lines: S
     if (line.startsWith(letter + ") ")) { rows.push([letter, line.slice(3).trim()]); at.add(i); }
   });
   return { rows, lines: at };
+}
+
+/**
+ * Whether a typed message names one of a question's options, so it answers it. Ignoring case and outer spaces, that's an
+ * option's letter, alone or followed by `)` or `,`, an option's whole text, or `yes` or `no` when exactly one option
+ * starts with that word.
+ */
+export function namesOption(message: string, question: string): boolean {
+  const said = message.trim().toLowerCase();
+  const rows = questionRows(question).rows.map(([k, text]) => [k, text.toLowerCase()] as const);
+  const letter = /^([a-z])(?=$|[),])/.exec(said)?.[1];
+  if (rows.some(([k, text]) => k === letter || text === said)) return true;
+  return (said === "yes" || said === "no") && rows.filter(([, text]) => new RegExp(`^${said}(?![\\w'-])`).test(text)).length === 1;
 }
 
 /**

@@ -5,7 +5,7 @@ import { listDocs, readDoc, searchDocs } from "../docs.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { homedir } from "node:os";
-import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
+import { CONFIG_FILES, proposeChange, savePendingChange, settleChange } from "../config/change.ts";
 import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
@@ -171,7 +171,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string):
     },
     {
       name: "ask_user",
-      description: "Put a question to the user. With no id it's a plan question, about no task: Orbit shows the question, options and recommendation in the chat, and the user's next chat message answers it. Don't repeat the question, options or recommendation in your reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
+      description: "Put a question to the user. With no id it's a plan question, about no task: Orbit shows the question, options and recommendation in the chat, and it stays open until the user picks an option, writes their own answer, or sends a message that names an option. Any other message of theirs reaches you as usual and leaves it open. Don't repeat the question, options or recommendation in your reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. Call close_question when the user's words settle it or make it out of date. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'. Leave it out for a plan question, about no task" },
         question: { type: "string", description: "What you need decided, in a few plain lines, with your recommendation" },
@@ -182,7 +182,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string):
         const options = Array.isArray(args.options) ? args.options.map(String) : [];
         if (args.id === undefined) {
           engine.askPlan(args.question as string, options);
-          return "Asked the user. The question, options and recommendation show in the chat, so don't repeat them in your reply. Their next message there answers it.";
+          return "Asked the user. The question, options and recommendation show in the chat, so don't repeat them in your reply. It stays open until they answer it. Call close_question if their words settle it or make it out of date.";
         }
         const t = await engine.askUser(args.id as string, args.question as string, options);
         return `Asked the user in ${t.id}'s thread. In the chat, say only that ${t.id} needs an answer there.`;
@@ -190,7 +190,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string):
     },
     {
       name: "update_config",
-      description: `Change one of Orbit's config files after the user says yes. Send the whole new file. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. One plan question is open at a time.`,
+      description: `Change one of Orbit's config files after the user says yes. Send the whole new file. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. The question stays open until the user answers it: a message that names no option leaves it and the change waiting. Call close_question to give the change up. One plan question is open at a time.`,
       properties: {
         file: { type: "string", enum: [...CONFIG_FILES], description: "The file to change" },
         content: { type: "string", description: "The whole new content of the file" },
@@ -198,12 +198,24 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string):
       required: ["file", "content"],
       async run(args) {
         const open = store.planQuestion();
-        if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer.`);
+        if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`);
         const change = await proposeChange(store.repo, args.file, args.content, home);
         engine.askPlan(change.text, change.options);
         const q = store.planQuestion();
         savePendingChange(store.repo, { file: change.file, content: change.content, question: q!.id });
-        return `Asked the user to confirm the change to ${change.file}. The diff and the yes/no options show in the chat, so don't repeat them. Nothing is written unless they pick yes. Orbit tells you what it did in their answer.`;
+        return `Asked the user to confirm the change to ${change.file}. The diff and the yes/no options show in the chat, so don't repeat them. Nothing is written unless they pick yes. It stays open until they answer it, and Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.`;
+      },
+    },
+    {
+      name: "close_question",
+      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a config file: a config change waiting on the question is cleared.",
+      properties: { reason: { type: "string", description: "Why, in a short sentence the user will see" } },
+      required: ["reason"],
+      async run(args) {
+        const q = engine.closePlan(String(args.reason ?? ""));
+        // An empty answer is never a yes, so this only clears the change.
+        const changed = settleChange(store.repo, q.id, "", home);
+        return `Closed the plan question.${changed ? ` ${changed}` : ""}`;
       },
     },
     {

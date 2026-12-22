@@ -301,7 +301,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         const f = t.captureCharFrame();
         expect(f).toContain("Plan question");
         expect(f).toContain("b) wait for the queue");
-        expect(f).toMatch(/─ answer the plan question ─/);
+        expect(f).toMatch(/─ plan question open ─/);
       }
       if (name === "written") {
         const f = t.captureCharFrame();

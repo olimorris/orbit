@@ -1,4 +1,4 @@
-import { createModel, recordDecision, recordReply, agentCommand, type SavedChat } from "./tui/model.ts";
+import { createModel, recordDecision, recordReply, agentCommand, namesOption, type SavedChat } from "./tui/model.ts";
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
@@ -582,6 +582,7 @@ export async function startRuntime(opts: {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
     card: (c) => model.message(c),
     plan: (q) => model.setPlan(q),
+    planClosed: (reason) => { model.closePlan(); note(`The orchestrator closed its plan question: ${oneLine(reason)}`); },
     brief: (id, text) => { chunks.flush(); model.addThread(id, { kind: "brief", text }); },
     thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
@@ -848,11 +849,15 @@ export async function startRuntime(opts: {
     return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
   };
 
-  /** A message in the chat: the orchestrator answers it there. Resolves to what the orchestrator said, when its turn ends. */
-  const say = (text: string, images?: Image[]) => {
+  /**
+   * A message in the chat: the orchestrator answers it there. picked: it came from the plan question's picker.
+   * Resolves to what the orchestrator said, when its turn ends.
+   */
+  const say = (text: string, images?: Image[], picked?: boolean) => {
     const command = !!agentCommand(text, model.state.commands);
-    // While a plan question is open, your message answers it. An agent command runs as usual.
-    if (model.state.plan && !command) return answerPlan(text, images);
+    const open = model.state.plan;
+    // The picker's words answer the open plan question whatever they say. A typed message answers it only when it names an option.
+    if (open && (picked || (!command && namesOption(text, open.text)))) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
     if (reloading && !supervisor) { note("Orbit is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     if (restarting) { note("Orbit is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
@@ -863,7 +868,9 @@ export async function startRuntime(opts: {
     setBusy(true);
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
     if (command) return turn(text, undefined, images, true);
-    return turn(model.withShell(text), undefined, images);
+    // Any other message leaves the plan question open, and the orchestrator hears that it is.
+    const still = open ? `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${open.text}` : "";
+    return turn(model.withShell(text) + still, undefined, images);
   };
 
   /** The autonomy level now, from the config files, so a change takes effect on the next reply. */
