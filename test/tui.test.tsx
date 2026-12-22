@@ -22,6 +22,7 @@ import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts"
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Message, Task } from "../src/tui/model.ts";
+import { colour, setColour } from "../src/tui/theme.ts";
 
 async function setup(width: number, height = 30, kitty = false) {
   // These tests read a thread's whole history, which is the full view. Quiet has tests of its own.
@@ -5083,4 +5084,184 @@ test("n keeps your place in a spec with a table and folded code above the view",
   await settle(t);
   expect(view()).toEqual(before);
   expect(t.band()).toEqual([before[0]!.trim()]);
+});
+
+/** A thread with two spec versions and two review rounds, the second with two reviewers. */
+async function highlightThread(width = 100, height = 40, quiet = false) {
+  const model = createModel({ planning: false, quiet });
+  model.setTasks([{ id: "T1", title: "a", stage: "review", status: "working", owned: [] }, { id: "T2", title: "b", stage: "build", status: "working", owned: [] }]);
+  const spec = (criteria: string[]) => "## What to build\nA thing.\n\n## Acceptance criteria\n" + criteria.map((c, i) => `${i + 1}. ${c}`).join("\n");
+  const move = (stage: "spec" | "build" | "review") => model.addThread("T1", { kind: "move", stage, text: "Moved to " + stage });
+  const review = (reviewer: string, verdict: string, text: string) => model.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", text });
+  move("spec");
+  model.addThread("T1", { kind: "result", stage: "spec", role: "spec", text: spec(["It starts."]), checks: [] });
+  model.addThread("T1", { kind: "result", stage: "spec", role: "spec", text: spec(["It starts.", "It stops."]), checks: [] });
+  move("build");
+  move("review");
+  review("claude/opus", "changes", "First round words.");
+  move("build");
+  move("review");
+  review("claude/opus", "approve", "Second round words.");
+  review("codex/gpt", "approve", "Codex words.");
+  model.openThread("T1");
+  const sent: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => sent.push(text)} />, { width, height });
+  await settle(t);
+  const press = async (key: string) => {
+    if (key === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
+    else if (key === "enter") t.mockInput.pressEnter();
+    else if (key === "up" || key === "down") t.mockInput.pressArrow(key);
+    else t.mockInput.pressKey(key === "space" ? " " : key);
+    await settle(t);
+  };
+  const frame = () => t.captureCharFrame();
+  /** The line that has the `›`, outside the picker. */
+  const marked = () => frame().split("\n").filter((l) => /^\s*› (Spec|REVIEW|✓|✗)/.test(l)).map((l) => l.split("│")[0]!.trim());
+  return { t, model, press, frame, marked, sent };
+}
+
+for (const quiet of [true, false]) {
+  test(`space highlights the newest spec or review, j/k move between them, and space opens one (${quiet ? "quiet" : "full"})`, async () => {
+    const { t, model, press, frame, marked } = await highlightThread(100, 40, quiet);
+    try {
+      expect(marked()).toEqual([]);
+      await press("space");
+      expect(marked()).toEqual([expect.stringMatching(/^› REVIEW  \d\d:\d\d · 2 reviewers · round 2/)]);
+      expect(frame()).toMatch(/↑\/↓ move +space open +esc back/);
+      await press("j");
+      expect(model.state.thread).toBe("T1");
+      expect(marked()[0]).toMatch(/^› REVIEW .*round 2/);
+      await press("k");
+      expect(marked()).toEqual([expect.stringMatching(/^› REVIEW  \d\d:\d\d · claude\/opus ✗ changes/)]);
+      await press("up");
+      expect(marked()[0]).toMatch(/^› Spec v2/);
+      await press("k");
+      await press("k");
+      expect(marked()[0]).toMatch(/^› Spec v1/);
+      expect(model.state.thread).toBe("T1");
+      // The older version opens in full, says it was replaced, and esc comes back to it.
+      await press("space");
+      expect(model.state.specOpen).toBe(true);
+      expect(frame()).toContain("Spec v1 · replaced");
+      expect(frame()).toContain("It starts.");
+      expect(frame()).not.toContain("It stops.");
+      await press("esc");
+      expect(model.state.specOpen).toBe(false);
+      expect(marked()[0]).toMatch(/^› Spec v1/);
+      await press("down");
+      await press("space");
+      expect(frame()).toContain("Spec v2 · 1 added");
+      expect(frame()).not.toContain("replaced ");
+      await press("esc");
+      // The first round: its reviewer and no other round.
+      await press("j");
+      await press("space");
+      expect(model.state.reviewing).toBe(true);
+      expect(frame()).toContain("First round words.");
+      expect(frame()).not.toContain("Second round words.");
+      expect(frame()).not.toContain("Codex words.");
+      await press("esc");
+      await press("esc");
+      expect(marked()).toEqual([]);
+      expect(model.state.screen).toBe("tasks");
+      // A double tap opens the newest, every reviewer of the round.
+      await press("space");
+      await press("space");
+      expect(frame()).toContain("Second round words.");
+      expect(frame()).toContain("Codex words.");
+      expect(frame()).not.toContain("First round words.");
+      await press("esc");
+      await press("esc");
+      await press("esc");
+      // At 100 columns the thread's own esc goes to the list.
+      expect(model.state.listed).toBe(true);
+    } finally { t.renderer.destroy(); }
+  });
+}
+
+test("the highlight stays on screen in a short terminal, and leaving the thread or replying clears it", async () => {
+  const { t, model, press, marked } = await highlightThread(100, 20);
+  try {
+    await press("space");
+    for (let i = 0; i < 4; i++) { await press("k"); expect(marked()).toHaveLength(1); }
+    expect(marked()[0]).toMatch(/^› Spec v1/);
+    for (let i = 0; i < 4; i++) { await press("j"); expect(marked()).toHaveLength(1); }
+    await press("i");
+    expect(model.state.highlight).toBeUndefined();
+    await press("esc");
+    await press("space");
+    model.openThread("T2");
+    await settle(t);
+    expect(model.state.highlight).toBeUndefined();
+    // No spec or review: space does nothing, and j/k still move between tasks.
+    await press("space");
+    expect(model.state.highlight).toBeUndefined();
+    await press("k");
+    expect(model.state.thread).toBe("T1");
+  } finally { t.renderer.destroy(); }
+});
+
+test("a comment on a replaced spec says so, and one on the latest doesn't", async () => {
+  const { t, model, press, sent } = await highlightThread();
+  try {
+    await press("space");
+    await press("k");
+    await press("k");
+    await press("k");
+    await press("space");
+    await press("n");
+    for (let i = 0; i < 20; i++) await press("j");
+    await press("enter");
+    await press("x");
+    await press("enter");
+    expect(sent.at(-1)).toStartWith("On Spec v1 (replaced), Acceptance criteria:\n> 1. It starts.");
+    expect(model.state.highlight).toBeUndefined();
+    await press("v");
+    await press("n");
+    for (let i = 0; i < 20; i++) await press("j");
+    await press("enter");
+    await press("x");
+    await press("enter");
+    expect(sent.at(-1)).toStartWith("On Spec v2, Acceptance criteria:\n> 2. It stops.");
+  } finally { t.renderer.destroy(); }
+});
+
+test("with a question open, space starts the highlight except on the row you write on", async () => {
+  const { t, model, press, frame, marked, sent } = await highlightThread();
+  try {
+    model.message({ id: "T1-question-1", taskId: "T1", stage: "review", from: "Orchestrator", title: "T1 a - a question", summary: "Which one?\na) left\nb) right" });
+    await settle(t);
+    await press("i");
+    await press("o");
+    await press("space");
+    await press("k");
+    expect(frame()).toContain("o k▏");
+    expect(model.state.highlight).toBeUndefined();
+    await press("esc");
+    await press("up");
+    await press("space");
+    expect(marked()).toHaveLength(1);
+    await press("k");
+    expect(marked()[0]).toMatch(/^› REVIEW .*claude\/opus ✗/);
+    await press("enter");
+    expect(sent).toEqual([]);
+    // esc gives the keys back to the picker.
+    await press("esc");
+    expect(model.state.highlight).toBeUndefined();
+    await press("enter");
+    expect(sent).toEqual(["a) left"]);
+  } finally { t.renderer.destroy(); }
+});
+
+test("the key list names space and still fits 24 rows", async () => {
+  const { t, press, frame } = await highlightThread(80, 24);
+  // With the terminal's colours the list's box is solid, so nothing under it shows through.
+  const before = { ...colour };
+  setColour({ text: "#ffffff", background: "#000000" });
+  onTestFinished(() => setColour({ text: before.text, background: before.background }));
+  try {
+    await press("?");
+    expect(frame()).toContain("pick, open spec/review");
+    expect(frame()).toContain("any key closes this");
+  } finally { t.renderer.destroy(); }
 });

@@ -87,9 +87,9 @@ function proseRows(text: string, source: string): Draft[] {
   return out;
 }
 
-/** The latest spec as rows. Removed lines and the checks aren't part of the current spec, so they have no pick. */
+/** A spec version as rows, the latest or a replaced one. Removed lines and the checks aren't part of the current spec, so they have no pick. */
 export function specRows(item: SpecItem): Row[] {
-  const spec = `Spec v${item.version}`;
+  const spec = `Spec v${item.version}${item.replaced ? " (replaced)" : ""}`;
   let section = "";
   const source = () => (section ? `${spec}, ${section}` : spec);
   const added = new Set(item.diff?.added);

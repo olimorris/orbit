@@ -29,7 +29,7 @@ import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./question.tsx";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that there is none. */
@@ -1331,7 +1331,8 @@ export function App(props: AppProps) {
   const pickLive = () => {
     const a = asked();
     if (!a || help()) return false;
-    return a.where === "thread" ? !viewing() : s.focus === "input" && !line();
+    // A highlighted spec or review has the move and open keys until esc.
+    return a.where === "thread" ? !viewing() && !s.highlight : s.focus === "input" && !line();
   };
   const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
   const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
@@ -1351,7 +1352,7 @@ export function App(props: AppProps) {
   /** The open view's rows as drawn while picking, and its lines you can comment on. */
   const pickRows = createMemo(() => {
     const id = openedTask()?.id;
-    const spec = id && s.specOpen ? latestSpecOf(m, id) : undefined;
+    const spec = id && s.specOpen ? latestSpecOf(m, id, s.specVersion) : undefined;
     return spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
   });
   const picks = createMemo(() => pickRows().flatMap((r) => (r.pick ? [r.pick] : [])));
@@ -1452,10 +1453,41 @@ export function App(props: AppProps) {
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
   };
+  /** The specs and reviews the open thread shows now. */
+  const stops = () => { const id = openedTask()?.id; return id ? stopsOf(threadItemsOf(m, id)) : []; };
+  /** space: highlights the newest spec or review, then opens the highlighted one. */
+  const pickOrOpen = () => {
+    if (viewing()) return;
+    const all = stops();
+    const on = all.find((x) => x.key === s.highlight);
+    if (!on) m.setHighlight(all.at(-1)?.key);
+    else if (on.kind === "spec") m.toggleSpec(on.n);
+    else m.toggleReview(on.n);
+  };
+  /** j/k: the next or previous spec or review while one is highlighted, else the next or previous task. */
+  const moveDown = (dir: 1 | -1) => {
+    if (!s.highlight) return moveThread(dir);
+    if (viewing()) return;
+    const all = stops();
+    const at = all.findIndex((x) => x.key === s.highlight);
+    m.setHighlight((at < 0 ? all.at(-1) : all[Math.max(0, Math.min(all.length - 1, at + dir))])?.key);
+  };
+  // The highlight stays on screen as it moves, and as the thread around it changes. When the view stops showing it (quiet),
+  // it goes to the newest one shown.
+  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, dims().width, dims().height], () => {
+    const box = threadScroll;
+    if (!s.highlight || viewing() || !box || box.isDestroyed) return;
+    const all = stops();
+    const on = all.find((x) => x.key === s.highlight);
+    if (!on) return m.setHighlight(all.at(-1)?.key);
+    box.afterLayout(() => { if (!box.isDestroyed && s.highlight === on.key) box.scrollChildIntoView(on.anchor); });
+    renderer.requestRender();
+  }, { defer: true }));
   const reply = () => { if (!s.thread || listing() || s.comment?.typing) return false; m.setReplying(true); };
   /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
   const sendReply = (id: string, text: string, images?: Image[]) => {
     props.onReply?.(id, text, images);
+    m.setHighlight(undefined);
     m.setReplying(false);
     threadScroll?.scrollTo(Infinity);
   };
@@ -1567,10 +1599,11 @@ export function App(props: AppProps) {
       { key: "?", cmd: () => setHelp(true) },
     ] },
     { enabled: reading, bindings: [
-      { key: "j", cmd: () => moveThread(1), desc: "move between tasks", group: "Tasks" },
-      { key: "k", cmd: () => moveThread(-1), desc: "move between tasks", group: "Tasks" },
-      { key: "down", cmd: () => moveThread(1) },
-      { key: "up", cmd: () => moveThread(-1) },
+      { key: "j", cmd: () => moveDown(1), desc: "move between tasks", group: "Tasks" },
+      { key: "k", cmd: () => moveDown(-1), desc: "move between tasks", group: "Tasks" },
+      { key: "down", cmd: () => moveDown(1) },
+      { key: "up", cmd: () => moveDown(-1) },
+      { key: "space", cmd: pickOrOpen, desc: "pick, open spec/review", group: "Tasks" },
       { key: "ctrl+d", cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
       { key: "ctrl+u", cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
       { key: "pageup", cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
@@ -1596,7 +1629,7 @@ export function App(props: AppProps) {
       { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1783,8 +1816,8 @@ export function App(props: AppProps) {
                       <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
-                      <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
-                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} at={s.comment?.at} ref={(el) => (specScroll = el)} /></Show>
+                      <Show when={s.reviewing}><ReviewView items={s.reviewRound === undefined ? threadItemsOf(m, t().id) : fullItemsOf(m, t().id)} round={s.reviewRound} width={chatWidth()} /></Show>
+                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} version={s.specVersion} at={s.comment?.at} ref={(el) => (specScroll = el)} /></Show>
                       <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>
                     </>
                   )}
@@ -1805,7 +1838,7 @@ export function App(props: AppProps) {
               <Show when={!picking()} fallback={
                 <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
               }>
-                <AnswerKeys comment={s.comment} message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
+                <AnswerKeys highlighted={!!s.highlight && !viewing()} comment={s.comment} message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
               </Show>
             </Show>
           </Show>

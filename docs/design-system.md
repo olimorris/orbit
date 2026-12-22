@@ -239,15 +239,26 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 `c` shows the open task's tokens and models in place of its thread: a row for each stage that used tokens, in the task's order, named by stage and coloured by kind, then the total. Tokens under an old key (`research`, `design`, `implement`) still get a row. The name column is as wide as the longest name. The models are cut with `…` first.
 
+### Highlighted spec or review
+
+`space` in a thread puts `› ` (Needs you colour, bold) on the newest spec or review and scrolls it into view. A spec is marked on its `Spec vN` line, a review round on its `REVIEW` heading, or on its first verdict line when it has no heading. In a section's margin the `›` sits in the margin, so the line doesn't move. At the edge, as on a heading, the line moves right by two.
+
+- A review round is one stop, however many reviewers it has. Only what the current view shows is a stop, so quiet with an ask open may hide earlier rounds. If the view stops showing the marked one, the mark goes to the newest shown.
+- `↑`/`↓` and `j`/`k` move between stops, stop at the ends and keep the mark on screen. With no mark they move between tasks.
+- `space` opens the marked one in the spec or review view, which stays on that version or round when a newer one arrives. An older spec's label ends `· replaced`, and a comment on it starts `On Spec v1 (replaced), …`.
+- `esc` steps back one level: view, mark, thread. Leaving the thread, starting or sending a reply, and the lifecycle picker clear the mark.
+- The key row is `↑/↓ move   space open   esc back` while the thread shows a mark.
+- With a question open, `space` on `Write your own…` types a space. On any other row it starts the mark, and the picker takes no keys until `esc` clears it. Option letters still answer.
+
 ### Review view
 
-`o` shows the latest review section in place of the thread, with every reviewer in it, as `c` does for the cost view. `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls when it's longer than the screen.
+`o` shows the latest review section in place of the thread, with every reviewer in it, as `c` does for the cost view. `space` can open an earlier round the same way (see Highlighted spec or review). `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls when it's longer than the screen.
 
 For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk · 3 notes`), a blank line, the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
 
 ### Spec view
 
-`v` shows the task's latest spec version in place of the thread, drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `lines 1–19 of 85`, right-aligned, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
+`v` shows the task's latest spec version in place of the thread (`space` can open an older one), drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `lines 1–19 of 85`, right-aligned, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
 
 ### Walkthrough view
 
