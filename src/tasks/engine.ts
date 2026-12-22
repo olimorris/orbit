@@ -138,7 +138,7 @@ type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this 
 /** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. */
 type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean> };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
-type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; run: () => Promise<void> };
+type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; /** The hand-in of a turn whose checks were stopped: nothing is sent or waited for. */ kept?: Handoff; run: () => Promise<void> };
 /** stage: the build stage this worker runs. */
 type Worker = Seat & { task: Task; stage: string; agent: AgentKind; extra: string[]; /** The turn in progress carries the user's messages, so the worker's text is its answer. */ answers?: boolean };
 /** A task whose step was part way through at a reload, and how to carry it on. */
@@ -207,6 +207,8 @@ const RECHECK = "recheck";
 const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
+/** The task file there while a small task's brief is checked as its spec. It stays when a reload stops the checks. */
+const FROM_BRIEF = "brief-check";
 /** The task file there from a lifecycle switch until the new spec stage's draft passes: the draft it works from, and a reply that draft didn't have yet. */
 const SWITCHED = "switched.json";
 /** The task file that says the orchestrator holds the spec draft, to approve it or send it back. Empty once it doesn't. */
@@ -221,7 +223,8 @@ const DUE = "rebase-due.json";
 const REFIX = "review-again";
 /** The task file naming the build stages the task has moved on from, so a rerun of the reviews doesn't build them again. */
 const BUILT = "built.json";
-type Due = { branch?: string; note?: string };
+/** from: the task's base before the rebase, so one a reload cut off still knows the rebase moved it. */
+type Due = { branch?: string; note?: string; from?: string };
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -285,6 +288,10 @@ export class Engine {
   private fallen = new Set<string>();
   /** Each task's latest run_checks, which a hand-in with no change since reuses. */
   private readonly checkRuns: CheckRuns;
+  /** Each task's last hand-in, as the turn record to put back if a handover stops its checks (owed). */
+  private handedIn = new Map<string, { seat: string; turn: TurnRecord }>();
+  /** The handover in progress or done. A stopped run_checks is answered once it resolves. */
+  private handing?: Promise<void>;
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
   readonly stages = new Stages();
   /** Every change to a task goes through here. Tests await a task's next state with moves.next. */
@@ -318,7 +325,7 @@ export class Engine {
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),
       checks: {
-        run: (task, extra) => { this.base.set(task.id, task.base!); return this.check(task, extra, undefined, this.builtChecks(task)); },
+        run: (task, extra) => { this.base.set(task.id, task.base!); return this.owed(task, () => this.check(task, extra, undefined, this.builtChecks(task))); },
         commit: (task, extra) => this.commit(task, extra),
       },
       reload: this.reload,
@@ -326,7 +333,7 @@ export class Engine {
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
     this.watchHeld = () => this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
     this.unwatch = this.watchHeld();
-    this.checkRuns = new CheckRuns(limits.checkMinutes);
+    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal);
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
@@ -549,11 +556,7 @@ export class Engine {
     this.on.brief?.(task.id, input.brief);
     if (input.small && this.specStage(task).smallTasks !== false) {
       this.on.notice(`${task.id} is small: Orbit is checking its brief as the spec.`);
-      void this.specFromBrief(task, input.brief).then((outcome) => {
-        if (outcome !== "fallback") return;
-        this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
-        return this.draftSpec(task);
-      });
+      void this.briefThenDraft(task, input.brief);
       return task;
     }
     this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
@@ -820,7 +823,10 @@ export class Engine {
 
   /** A task stopped at build with a branch to its name is rebased before its worker's next turn. */
   private async oweRebase(task: Task) {
-    if (task.stage === "build" && task.worktree && task.branch) await this.store.write(task.id, DUE, "{}");
+    if (task.stage !== "build" || !task.worktree || !task.branch) return;
+    // One still owed keeps where it's going and where it started. The note is the new one's.
+    const { branch, from } = JSON.parse((await this.store.read(task.id, DUE)) || "{}") as Due;
+    await this.store.write(task.id, DUE, JSON.stringify({ branch, from }));
   }
 
   /**
@@ -832,27 +838,36 @@ export class Engine {
     if (!saved) return;
     let due: Due = JSON.parse(saved);
     const wt = task.worktree!;
+    // An earlier run moved the base, then was cut off before it finished.
+    const moved = !!due.from && due.from !== task.base;
     if (!rejoin) {
       // Left for the next Orbit.
       this.reload.stopIfDraining();
-      // Finding the base can need origin too. Without it the turn still runs.
-      const target = task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
+      // Finding the base can need origin too. Without it the turn still runs. A rebase already under way has its branch.
+      const target = moved && due.branch ? { rebase: true, branch: due.branch } : task.branch && task.base && (await git.hasRemote(wt)) ? await this.mergeStage.target(task).catch((e) => {
         logError("engine", "rebase_skipped", e, task.id);
         this.on.notice(`${task.id}'s branch wasn't rebased: ${e instanceof Error ? e.message : e}`, "bad");
         return undefined;
       }) : undefined;
       if (!target?.rebase) return this.store.write(task.id, DUE, "");
-      due = { branch: target.branch, note };
+      due = { branch: target.branch, note, from: due.from ?? task.base };
       await this.store.write(task.id, DUE, JSON.stringify(due));
       // A turn that stopped before its check left its record. It's checked now, before the files move under it.
       const unchecked = await this.store.read(task.id, TURN);
       if (unchecked) await this.revertOutside(task, [], JSON.parse(unchecked));
     }
-    const from = task.base;
+    const from = due.from ?? task.base;
     this.base.set(task.id, task.base!);
     this.rebasingBuild.add(task.id);
     try {
       await this.rebases.beforeBuild(task, due.branch!, rejoin);
+      // Run again, the rebase finds its base already moved, so it sends nothing itself. A rejoined turn's run does.
+      if (moved && !rejoin && task.pr) {
+        const sent = await git.remoteHead(wt, task.branch!);
+        if (sent && sent !== (await git.headSha(wt))) await git.push(wt, task.branch!);
+        // The PR changed, so what the gate saw about it is stale.
+        await this.moves.update(task, { gate: undefined });
+      }
     } catch (e) {
       // A failed rebase is done with: only a new send-back or retry owes another. A reload, quit or halt that cut it
       // off isn't a failure, so it stays owed.
@@ -1214,7 +1229,7 @@ export class Engine {
         const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
         if ((await this.pastSpec(task.id)) || stoodDown()) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
-        const problems = await this.stageChecks(task, this.repo, spec.checks);
+        const problems = await this.owed(task, () => this.stageChecks(task, this.repo, spec.checks));
         if (stoodDown()) return;
         if (!problems.length) break;
         if (round >= MAX_ROUNDS) throw new Error(`The spec's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
@@ -1255,15 +1270,25 @@ export class Engine {
     });
   }
 
+  /** A small task: its brief is tried as its spec, and the spec agent drafts it when that doesn't pass. */
+  private async briefThenDraft(task: Task, brief: string): Promise<void> {
+    if ((await this.specFromBrief(task, brief)) !== "fallback") return;
+    this.on.notice(`The spec agent is drafting ${task.id}'s spec.`);
+    return this.draftSpec(task);
+  }
+
   /**
    * A small task's brief is its spec (ADR 0030), when it passes the template check and the spec stage's checks. Returns
    * "fallback", with the thread saying why, when it doesn't: the caller then runs the spec agent from the same brief.
-   * "retired" means a lifecycle switch replaced this spec stage, so nothing more runs.
+   * "retired" means a lifecycle switch replaced this spec stage, so nothing more runs. "paused" means a reload stopped
+   * the checks, so the next Orbit tries the brief again.
    */
-  private async specFromBrief(task: Task, brief: string): Promise<"used" | "fallback" | "retired"> {
+  private async specFromBrief(task: Task, brief: string): Promise<"used" | "fallback" | "retired" | "paused"> {
     const end = this.reload.begin("flow", task.id);
     this.specRuns.set(task.id, task);
+    let paused = false;
     try {
+      await this.store.write(task.id, FROM_BRIEF, "1");
       const spec = this.specStage(task);
       const wrong = checkSpec(brief, await loadSpecTemplate(this.repo));
       if (!wrong.length) {
@@ -1285,12 +1310,17 @@ export class Engine {
       await this.finishSpec(task, spec, false, () => this.moves.retired(task), `${task.id}'s brief passed as its spec.`);
       return "used";
     } catch (e) {
+      // Retired first: a switch replaced this spec stage, so its brief isn't tried again.
       if (this.moves.retired(task)) return "retired";
+      if (this.reload.paused(e)) { paused = true; log("engine", "paused_for_reload", { stage: "spec" }, task.id); return "paused"; }
       // Whatever went wrong, the spec agent still drafts it.
       logError("engine", "spec_brief_fallback", e, task.id);
       this.threadLine(task, `The brief couldn't be used as a spec (${e instanceof Error ? e.message : e}), so the spec agent will draft it.`);
       return "fallback";
-    } finally { end(); }
+    } finally {
+      if (!paused) await this.store.write(task.id, FROM_BRIEF, "");
+      end();
+    }
   }
 
   /** Whether the user already decided on a draft: the task is dropped or has left spec, so a revision stands down. */
@@ -2067,7 +2097,15 @@ export class Engine {
     // It goes by the worker's agent kind, which survives the supervisor's proxy session (that copies no limit).
     const agent = this.workers.get(id)?.agent;
     const wait = Math.min(this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS, agent ? (this.limits.toolCallWait ?? toolCallWaitMs)(agent) : Infinity);
-    const ran = await this.checkRuns.run(id, worktree, commands, wait);
+    let ran: CheckResult[] | undefined;
+    try { ran = await this.checkRuns.run(id, worktree, commands, wait); }
+    catch (e) {
+      if (!this.reload.handedOver(e)) throw e;
+      log("check", "run_checks", { commands, result: "stopped" }, id);
+      // Answered once the rest of the handover is done: a quicker answer would have the worker call this Orbit again.
+      await this.handing;
+      return "Orbit is reloading, so the checks were stopped and didn't finish. Call run_checks again.";
+    }
     log("check", "run_checks", { commands, result: !ran ? "running" : ran.every((r) => r.ok) ? "passed" : "failed" }, id);
     if (!ran) {
       const minutes = Math.max(1, Math.round(wait / 60_000));
@@ -2076,10 +2114,28 @@ export class Engine {
     return ran.map(checkText).join("\n\n");
   }
 
+  /** Every check the engine runs. A handover stops it with Paused. */
+  private runCheck(task: Task, cwd: string, cmd: string) {
+    return git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal);
+  }
+
+  /**
+   * Runs the checks the task's last hand-in owes. A handover that stops them puts that turn's record back, so the next
+   * Orbit keeps the session and runs them again without a prompt.
+   */
+  private async owed<T>(task: Task, checks: () => Promise<T>): Promise<T> {
+    const handedIn = this.handedIn.get(task.id);
+    try { return await checks(); }
+    catch (e) {
+      if (handedIn && this.reload.handedOver(e) && !this.moves.retired(task)) this.store.patchState(task.id, (s) => { const seat = s.seats?.[handedIn.seat]; if (seat) seat.turn = handedIn.turn; });
+      throw e;
+    } finally { this.handedIn.delete(task.id); }
+  }
+
   /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
   private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
     const ran: { cmd: string; ok: boolean; output: string }[] = [];
-    for (const c of commands) ran.push({ cmd: c, ...(await git.runCheck(cwd, c, task.id, this.limits.checkMinutes)) });
+    for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
     await this.saveFailure(task, ran);
     return ran.filter((r) => !r.ok).map(checkText);
   }
@@ -2111,7 +2167,7 @@ export class Engine {
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(v.report).trim();
-        const problems = await this.stageChecks(task, task.worktree!, stage.checks);
+        const problems = await this.owed(task, () => this.stageChecks(task, task.worktree!, stage.checks));
         if (!problems.length || !ownRounds) return { result, problems };
         if (round >= MAX_ROUNDS) throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
         prompt = `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` + problems.join("\n\n");
@@ -2129,23 +2185,25 @@ export class Engine {
       const stage = this.buildStageOf(task);
       for (;;) {
         const broken: string[] = [];
-        let problems = await this.check(task, [], async (cmd, run) => {
-          const judged = await this.judgeFailure(task, cmd, run);
-          if (judged.onBase) broken.push(cmd);
-          return judged;
-        }, stage.checks);
-        // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
-        if (this.unsentMessages(task.id).length && this.workers.get(task.id)?.stage === stage.name) {
-          reply = await this.turn(task, "Finish with submit_build.", { then: "build" });
-          continue;
-        }
-        if (problems.length === 0) {
+        const problems = await this.owed(task, async () => {
+          const found = await this.check(task, [], async (cmd, run) => {
+            const judged = await this.judgeFailure(task, cmd, run);
+            if (judged.onBase) broken.push(cmd);
+            return judged;
+          }, stage.checks);
+          // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
+          if (this.unsentMessages(task.id).length && this.workers.get(task.id)?.stage === stage.name) return undefined;
+          if (found.length) return found;
           await this.store.write(task.id, BROKEN, JSON.stringify(broken));
           await this.commitRound(task);
           // The proof reads the committed code, and a failed one is a failed check: the worker gets a fix round.
-          problems = await this.proveTests(task);
-          if (!problems.length) break;
+          return this.proveTests(task);
+        });
+        if (!problems) {
+          reply = await this.turn(task, "Finish with submit_build.", { then: "build" });
+          continue;
         }
+        if (!problems.length) break;
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) {
           // Running the checks again can pass this round, and its reviewers read the summary.
@@ -2378,7 +2436,8 @@ export class Engine {
       if (restarted.includes(task)) this.threadLine(task, `Orbit closed while this was at ${task.stage}. It carried on from there.`);
       await this.moves.update(task, { parked: undefined });
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
-      if (task.stage === "spec") void this.draftSpec(task);
+      // A reload that stopped a small task's checks leaves its brief to be tried again.
+      if (task.stage === "spec") void ((await this.store.read(task.id, FROM_BRIEF)) ? this.briefThenDraft(task, (await this.store.read(task.id, "brief.md")) ?? "") : this.draftSpec(task));
       else if (task.stage === "merge") void this.mergeStage.run(task);
       else await this.queue(task, false);
     }
@@ -2455,13 +2514,13 @@ export class Engine {
       if (turnOf) {
         const unsent = turnOf.prompt === undefined ? undefined : { text: turnOf.prompt, images: turnOf.images };
         const error = turnOf.ended?.error;
-        seat.join = { attempt: turnOf.attempt, before: turnOf.before, unsent, run: turn ? () => turn : () => error === undefined ? Promise.resolve() : Promise.reject(new Error(error)) };
-        if (!unsent) grant.rejoin(turnOf.got);
+        seat.join = { attempt: turnOf.attempt, before: turnOf.before, unsent, kept: turnOf.kept, run: turn ? () => turn : () => error === undefined ? Promise.resolve() : Promise.reject(new Error(error)) };
+        if (!unsent && !turnOf.kept) grant.rejoin(turnOf.got);
       } else if (turn) {
         // Its task stopped, so nothing reads this turn.
         void session.cancel().catch((e) => logError("engine", "cancel_on_rejoin", e, task.id));
       }
-      log("engine", "session_rejoined", { role, session: label, turn: turnOf ? (seat.join!.unsent ? "unsent" : turn ? "running" : "ended") : "none" }, task.id);
+      log("engine", "session_rejoined", { role, session: label, turn: turnOf ? (turnOf.kept ? "checks" : seat.join!.unsent ? "unsent" : turn ? "running" : "ended") : "none" }, task.id);
     }
 
     const carry = new Map<string, Rejoin>();
@@ -2539,7 +2598,7 @@ export class Engine {
     let last = first;
     const retries = this.workflow.done.checkRetries ?? 1;
     for (let n = 0; n < retries; n++) {
-      const run = await git.runCheck(task.worktree!, cmd, task.id, this.limits.checkMinutes);
+      const run = await this.runCheck(task, task.worktree!, cmd);
       if (this.reload.closing) return last;
       if (run.ok) {
         this.sayCheck(task, cmd, last.output, "It passed on a rerun, so it counts as passed. No fix round.");
@@ -2575,8 +2634,10 @@ export class Engine {
   /** Runs a check on a clean checkout of the base commit, set up like any worktree. Undefined when it couldn't be run. */
   private async checkOnBase(task: Task, cmd: string, base: string): Promise<CheckRun | undefined> {
     try {
-      return await this.onBase(task, base, (path) => git.runCheck(path, cmd, task.id, this.limits.checkMinutes));
+      return await this.onBase(task, base, (path) => this.runCheck(task, path, cmd));
     } catch (e) {
+      // A reload stopped it, which says nothing about the base.
+      if (this.reload.paused(e)) throw e;
       logError("engine", "check_on_base", e, task.id);
       return undefined;
     }
@@ -2622,14 +2683,14 @@ export class Engine {
       // This run says more than an earlier run_checks.
       this.checkRuns.forget(task.id);
       for (const c of done) {
-        let r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
+        let r = await this.runCheck(task, task.worktree!, c);
         if (!r.ok && judge) r = await judge(c, r);
         ran.push({ cmd: c, ...r });
         if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
       }
     }
     for (const c of own) {
-      const r = await git.runCheck(task.worktree!, c, task.id, this.limits.checkMinutes);
+      const r = await this.runCheck(task, task.worktree!, c);
       ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
     }
@@ -2709,13 +2770,15 @@ export class Engine {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
     this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
-    const problems = await this.check(task, [], undefined, this.ownChecks(task, this.at(task)));
-    if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
-    await this.store.write(task.id, BROKEN, "[]");
-    await this.commitRound(task);
-    const unproven = await this.proveTests(task);
-    if (unproven.length) { await this.needsYou(task, "build", "Red-green proof fails after review fixes", unproven.join("\n\n")); return false; }
-    return true;
+    return this.owed(task, async () => {
+      const problems = await this.check(task, [], undefined, this.ownChecks(task, this.at(task)));
+      if (problems.length) { await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n")); return false; }
+      await this.store.write(task.id, BROKEN, "[]");
+      await this.commitRound(task);
+      const unproven = await this.proveTests(task);
+      if (unproven.length) { await this.needsYou(task, "build", "Red-green proof fails after review fixes", unproven.join("\n\n")); return false; }
+      return true;
+    });
   }
 
   /**
@@ -2730,11 +2793,18 @@ export class Engine {
     const saved = parseProof(await this.store.read(task.id, PROOF_FILE));
     if (saved && saved.head === head && saved.status !== "fail") return [];
     const base = this.base.get(task.id) ?? task.base!;
-    const result = await prove({
-      config, commits: this.workflow.commits, task, worktree: task.worktree, base,
-      onBase: (f) => this.onBase(task, base, f),
-      run: (cwd, cmd) => git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes),
-    });
+    let result: Awaited<ReturnType<typeof prove>>;
+    try {
+      result = await prove({
+        config, commits: this.workflow.commits, task, worktree: task.worktree, base,
+        onBase: (f) => this.onBase(task, base, f),
+        run: (cwd, cmd) => this.runCheck(task, cwd, cmd),
+      });
+    } catch (e) {
+      // The round is committed already, so running it again commits nothing. Its first record is kept.
+      if (this.reload.handedOver(e)) await this.store.write(task.id, "round.json", JSON.stringify({ ...JSON.parse((await this.store.read(task.id, "round.json")) || "{}"), stopped: true }));
+      throw e;
+    }
     // A quit stopped the runs, which says nothing about the tests.
     if (this.reload.closing) return [];
     await this.store.write(task.id, PROOF_FILE, JSON.stringify(result, null, 2));
@@ -2745,9 +2815,12 @@ export class Engine {
 
   /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */
   private async commitRound(task: Task) {
+    // stopped: a reload stopped this round's proof after it was committed.
+    const first = JSON.parse((await this.store.read(task.id, "round.json")) || "{}") as { changed?: boolean; stopped?: boolean };
     // Closing between the commit and the record leaves no record, never a stale one.
     await this.forgetRound(task);
-    await this.store.write(task.id, "round.json", JSON.stringify({ changed: await this.commit(task) }));
+    const committed = await this.commit(task);
+    await this.store.write(task.id, "round.json", JSON.stringify({ changed: committed || !!(first.stopped && first.changed) }));
   }
 
   private forgetRound(task: Task) { return this.store.write(task.id, "round.json", "{}"); }
@@ -3115,10 +3188,15 @@ export class Engine {
 
   /**
    * For a reload that keeps the agents running (ADR 0019): starts no task or session and sends no new prompt, waits for
-   * no agent turn and closes no session. Resolves once Orbit's own work in flight is done: git commands, checks, a PR
-   * opening or rebasing, and hooks. Call park() after it.
+   * no agent turn and closes no session. Every running or waiting check is stopped, for the next engine to run again.
+   * Resolves once the rest of Orbit's work in flight is done: git commands, a PR opening or rebasing, and hooks. Call
+   * park() after it.
    */
-  async handOver(): Promise<void> {
+  handOver(): Promise<void> {
+    return (this.handing = this.stopWork());
+  }
+
+  private async stopWork(): Promise<void> {
     this.unwatch();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     const done = this.reload.handOver();
@@ -3241,6 +3319,20 @@ export class Engine {
       });
     };
     const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
+    // What owed() puts back if a handover stops the checks on this hand-in. A rebase's conflict turn owes none: the rebase
+    // has moved on, and rebase.json already has the next Orbit run its checks.
+    const keep = (got: Handoff, attempt: number) => {
+      const flow = w.flow;
+      if (w.grant.role === "review" || got.kind !== "submitted" || this.moves.retired(task) || (flow && "then" in flow && flow.then === "conflict")) return;
+      // The branch was compared after the turn. Orbit's own commit may move it before the next Orbit looks.
+      this.handedIn.set(task.id, { seat: w.grant.session, turn: { attempt, flow: flow && "then" in flow ? { ...flow, codex: undefined } : flow, kept: got } });
+    };
+    if (w.grant.role !== "review") this.handedIn.delete(task.id);
+    if (join?.kept) {
+      at(() => undefined);
+      keep(join.kept, join.attempt);
+      return join.kept;
+    }
     const loop = this.loops.get(w.grant);
     // The nudge the next prompt carries in place of the reminder.
     let nudge: string | undefined;
@@ -3320,7 +3412,7 @@ export class Engine {
           continue;
         }
       }
-      if (got) return got;
+      if (got) { keep(got, attempt); return got; }
       // An agent stuck on one call is nudged in place of a reminder, which it keeps.
       if (loop?.nudge && !this.moves.retired(task)) {
         const r = loop.nudge;

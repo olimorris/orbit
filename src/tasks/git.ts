@@ -354,14 +354,19 @@ function fillSlots() {
   }
 }
 
-/** Resolves once the check has a slot. */
-function takeSlot(cwd: string, command: string, task?: string): Promise<void> {
+/** Resolves once the check has a slot. A check stopped while it waits leaves the line, and rejects with the reason. */
+function takeSlot(cwd: string, command: string, task?: string, stop?: AbortSignal): Promise<void> {
   if (taken < slots && !waiting.length) {
     taken++;
     return Promise.resolve();
   }
   log("check", "wait", { command, cwd, slots, ahead: waiting.length }, task);
-  return new Promise((resolve) => waiting.push(resolve));
+  return new Promise((resolve, reject) => {
+    const leave = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); reject(stop!.reason); };
+    const go = () => { stop?.removeEventListener("abort", leave); resolve(); };
+    waiting.push(go);
+    stop?.addEventListener("abort", leave, { once: true });
+  });
 }
 
 function freeSlot() {
@@ -370,8 +375,9 @@ function freeSlot() {
 }
 
 /**
- * Stops every running check and all it started. Orbit calls it when it quits or reloads. A check still waiting for a
- * slot never starts, and its call never resolves, so nothing acts on a result it doesn't have.
+ * Stops every running check and all it started. Orbit calls it when it quits. A check still waiting for a slot never
+ * starts, and its call never resolves, so nothing acts on a result it doesn't have. A reload stops checks through
+ * runCheck's `stop` instead, which rejects them.
  */
 export function stopChecks() {
   waiting.length = 0;
@@ -389,19 +395,27 @@ export const CHECK_MINUTES = 15;
  * Runs a check, once a slot is free (ADR 0023). It runs at low CPU priority, in a session of its own, with no terminal,
  * so nothing it starts can be paused by Orbit's terminal, and its process group can be stopped whole. `minutes` counts
  * from when it gets its slot. Past that it's stopped and fails.
+ *
+ * Aborting `stop` kills a running check's process group and drops a waiting one, and no check given it starts after.
+ * Each call rejects with the signal's reason, so a stopped check is never read as a result.
  */
-export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES): Promise<{ ok: boolean; output: string }> {
-  await takeSlot(cwd, command, task);
+export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal): Promise<{ ok: boolean; output: string }> {
+  stop?.throwIfAborted();
+  await takeSlot(cwd, command, task, stop);
   try {
-    return await spawnCheck(cwd, command, task, minutes);
+    // It can be stopped between getting its slot and getting here.
+    stop?.throwIfAborted();
+    return await spawnCheck(cwd, command, task, minutes, stop);
   } finally {
     freeSlot();
   }
 }
 
-async function spawnCheck(cwd: string, command: string, task: string | undefined, minutes: number): Promise<{ ok: boolean; output: string }> {
+async function spawnCheck(cwd: string, command: string, task: string | undefined, minutes: number, stop?: AbortSignal): Promise<{ ok: boolean; output: string }> {
   const p = Bun.spawn(["nice", "-n", "10", "sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   runningChecks.add(p.pid);
+  const kill = () => stopGroup(p.pid);
+  stop?.addEventListener("abort", kill, { once: true });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stopGroup(p.pid); }, minutes * 60_000);
   try {
@@ -410,6 +424,10 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
     // Anything the check left running goes too. It could hold the output open, and a check has no business outliving itself.
     stopGroup(p.pid);
     const [out, err] = await reads;
+    if (stop?.aborted) {
+      log("check", "stopped", { command, cwd }, task);
+      throw stop.reason;
+    }
     const note = timedOut ? `\nTimed out after ${minutes} minute${minutes === 1 ? "" : "s"}, so Orbit stopped it.\n` : "";
     const output = (out + err + note).slice(-4000);
     const exit = timedOut ? "timeout" : code;
@@ -417,6 +435,7 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
     return { ok: !timedOut && code === 0, output };
   } finally {
     clearTimeout(timer);
+    stop?.removeEventListener("abort", kill);
     runningChecks.delete(p.pid);
   }
 }

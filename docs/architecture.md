@@ -207,17 +207,27 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
 | A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-orbit-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
-| A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | Until the run ends, up to 30 minutes a call (50 seconds on Codex, whose MCP tool calls time out at 60). Then it says it's still running and to call again, and the next call waits on the same run |
+| A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | Until the run ends, up to 30 minutes a call (50 seconds on Codex, whose MCP tool calls time out at 60). Then it says it's still running and to call again, and the next call waits on the same run. A reload stops the run, and answers the call once its other work in hand is done |
 | A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
-| A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
+| A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
 Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a waiting check never starts.
 
-A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload forgets them.
+A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
+
+- **After a hand-in.** The turn has ended, so its record in `step.json` is gone. `Engine.owed` puts it back with the hand-in (`kept`). The new engine takes the session over and runs the checks with no prompt.
+- **After a rebase's conflict turn.** No record goes back. `rebase.json` already makes the next Orbit run the checks before it pushes.
+- **A small task's brief.** `brief-check` in the task's folder says to try the brief again, not to start a spec agent.
+- **A proof.** It runs after the commit, so `round.json` is marked `stopped` and keeps saying whether the round changed anything.
+- **A `run_checks` call.** It's answered only when the rest of the handover is done, telling the worker to call again. The supervisor holds that next call for the new Orbit.
+
+`/restart`, a reload with no supervisor and `orbit run` don't abort the signal.
+
+A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload stops the run and forgets the result.
 
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
 

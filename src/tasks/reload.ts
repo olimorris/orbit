@@ -10,6 +10,8 @@ export class Paused extends Error {}
  * - opening: a task's PR opening or being rebased.
  * - tidy: the update and cleanup after a merge.
  * - hook: one run of your hook commands. handOver() waits for it. drain() leaves it to the caller.
+ *
+ * Checks aren't work of their own. handOver() stops them through checkSignal, and drain() leaves them to finish.
  */
 export type Work = "turn" | "flow" | "opening" | "tidy" | "hook";
 
@@ -32,11 +34,14 @@ export class Reload {
   private closed = false;
   /** Rejects at handOver(), so every turn waited on stops waiting. */
   private cut = Promise.withResolvers<never>();
+  private checks = new AbortController();
 
   constructor() {
     this.cut.promise.catch(() => {});
   }
 
+  /** Aborted by handOver(), with Paused: every check given it stops, and none starts (git.runCheck). */
+  get checkSignal(): AbortSignal { return this.checks.signal; }
   /** Set by drain() or handOver(): no task starts and no prompt goes out. */
   get draining() { return this.mode !== "running"; }
   /** Set by handOver(): turns aren't waited for, and no session closes. */
@@ -98,11 +103,13 @@ export class Reload {
 
   /**
    * For a reload that keeps the agents running (ADR 0019): as drain(), but waits for no turn. Every turn waited on
-   * stops waiting with Paused. Resolves once Orbit's own work in flight is done, hooks included.
+   * stops waiting with Paused, and every check is stopped. Resolves once Orbit's own work in flight is done, hooks
+   * included.
    */
   handOver(): Promise<void> {
     this.mode = "handingOver";
     this.cut.reject(new Paused("Orbit is reloading"));
+    this.checks.abort(new Paused("Orbit is reloading"));
     return this.idle(...HAND_OVER);
   }
 
