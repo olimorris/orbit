@@ -29,6 +29,7 @@ import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
 import { coalesce } from "./tui/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
+import { contributingRule } from "./contributing.ts";
 import { createAwake } from "./awake.ts";
 import pkg from "../package.json";
 
@@ -122,13 +123,15 @@ function smallTasksSection(workflow: Workflow, template: string) {
 /** The orchestrator's instructions: its prompt, filled in from the repo and its config. */
 export async function fillOrchestratorPrompt(text: string, cwd: string, workflow: Workflow, settings: Settings) {
   const template = workflow.spec.smallTasks === false ? "" : await loadSpecTemplate(cwd);
-  return (await fitRepo(text, cwd, workflow.shared))
+  const filled = (await fitRepo(text, cwd, workflow.shared))
     .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
     .replace("{{small-tasks}}\n", () => smallTasksSection(workflow, template))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
     .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
+  const contributing = contributingRule("orchestrator", cwd);
+  return contributing ? `${filled.trimEnd()}\n\n${contributing}` : filled;
 }
 
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent and the worker (its answer lands in the thread later). */
