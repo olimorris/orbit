@@ -564,10 +564,12 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => (
-          <text fg={colour.dim} wrapMode={wrap()}>
-            <span style={{ fg: it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim }}>{it().tone === "good" ? "✓ " : it().tone === "bad" ? "✗ " : "· "}</span>
-            {props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, it().text, props.width - 2) : fit(it().text)}
-          </text>
+          <box flexDirection="row">
+            <text flexShrink={0} wrapMode="none" fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}>{it().tone === "good" ? "✓ " : it().tone === "bad" ? "✗ " : "· "}</text>
+            <text flexGrow={1} flexShrink={1} fg={colour.dim} wrapMode={wrap()}>
+              {props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, it().text, props.width - 2) : fit(it().text)}
+            </text>
+          </box>
         )}
       </Match>
       <Match when={props.item.kind === "shell" && props.item}>
