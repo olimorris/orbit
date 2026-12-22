@@ -4600,3 +4600,97 @@ test("a long diff block folds, ctrl+o opens it coloured, and c copies the plain 
   await settle(t);
   expect(copied).toEqual([lines.join("\n")]);
 });
+
+/** The chat's rows, as drawn left of the panel, with the notice lines only. */
+const chatRows = (f: string, w: number) => f.split("\n").map((l) => l.slice(0, w).trimEnd()).filter((l) => /line \d+/.test(l));
+
+test("the chat stays at the bottom through a resize, and still follows new content", async () => {
+  const t = await setup(100, 30);
+  for (let i = 0; i < 40; i++) t.model.notice("line " + i + " with enough words to wrap when the terminal gets narrow, so heights change, and a good deal more of them again so it wraps twice");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("line 39");
+  for (const [w, h] of [[70, 24], [100, 30], [60, 20], [100, 30], [60, 16], [140, 40]] as const) {
+    t.renderer.resize(w, h);
+    await t.renderOnce();
+    expect(t.captureCharFrame()).toContain("line 39");
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("line 39");
+  }
+  t.model.notice("after the resizes");
+  await settle(t);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("after the resizes");
+});
+
+test("a chat scrolled up keeps the same line at the top through a resize", async () => {
+  const t = await setup(100, 30);
+  const long = " and then a good many more words so that this line wraps once the terminal gets narrow";
+  for (let i = 0; i < 60; i++) t.model.notice("line " + i + long);
+  await settle(t);
+  for (let i = 0; i < 4; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const rows = (f: string) => f.split("\n").map((l) => l.trimEnd());
+  // The first chat row that starts a line, with its number.
+  const first = (f: string) => rows(f).map((l) => l.match(/line (\d+) and then/)?.[1]).find((n) => n !== undefined);
+  const top = first(t.captureCharFrame());
+  expect(top).toBeDefined();
+  expect(top).not.toBe("59");
+  for (const [w, h] of [[70, 24], [100, 30], [70, 24], [100, 30]] as const) {
+    t.renderer.resize(w, h);
+    await settle(t);
+    await settle(t);
+    // The line at the top may be one row of its wrap, so the number found is that line or the next.
+    const at = Number(first(t.captureCharFrame()));
+    expect([Number(top), Number(top) + 1]).toContain(at);
+  }
+});
+
+test("a chat scrolled up doesn't move for updates you didn't cause", async () => {
+  const t = await setup(100, 20);
+  for (let i = 0; i < 40; i++) t.model.notice("line " + i);
+  await settle(t);
+  for (let i = 0; i < 3; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const read = chatRows(t.captureCharFrame(), 64);
+  expect(read).not.toEqual([]);
+  for (let i = 0; i < 5; i++) {
+    t.model.stream("streamed " + i + " ");
+    t.model.notice("later notice " + i);
+    t.model.tool("x" + i, "ls", "pending");
+    t.model.tool("x" + i, "ls", "completed");
+    t.model.warn("warn " + i);
+    await settle(t);
+    expect(chatRows(t.captureCharFrame(), 64)).toEqual(read);
+  }
+});
+
+test("a chat scrolled up doesn't move as turns, tool calls and the spinner come and go", async () => {
+  const t = await setup(100, 20);
+  for (let i = 0; i < 12; i++) {
+    t.model.setBusy(true);
+    t.model.tool("h" + i, "read file " + i, "completed");
+    t.model.stream("reply number " + i + " with enough words that it wraps over a couple of rows in a narrow chat view, again and again");
+    t.model.setBusy(false);
+    t.model.notice("line " + i);
+  }
+  await settle(t);
+  for (let i = 0; i < 5; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 64).trimEnd()).filter((l) => /reply number|line \d+/.test(l));
+  const read = rows(t.captureCharFrame());
+  expect(read).not.toEqual([]);
+  for (let i = 0; i < 4; i++) {
+    t.model.setBusy(true);
+    await settle(t);
+    expect(rows(t.captureCharFrame())).toEqual(read);
+    t.model.tool("n" + i, "ls", "pending");
+    t.model.stream("new reply " + i + " ".repeat(1) + "which is long enough to wrap in the narrow chat view and grow while it streams in");
+    t.model.tool("n" + i, "ls", "completed");
+    await settle(t);
+    expect(rows(t.captureCharFrame())).toEqual(read);
+    t.model.setBusy(false);
+    t.model.notice("later " + i);
+    await settle(t);
+    expect(rows(t.captureCharFrame())).toEqual(read);
+  }
+});

@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
-import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
+import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
@@ -1198,6 +1198,22 @@ export function App(props: AppProps) {
   // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
   const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
   createEffect(on(sentCount, () => chat?.scrollTo(Infinity), { defer: true }));
+  // A resize rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
+  // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows.
+  createEffect(on(() => [dims().width, dims().height], () => {
+    const box = chat;
+    if (!box || box.isDestroyed) return;
+    if (box.scrollTop + box.viewport.height >= box.scrollHeight - 1) return;
+    const topOf = (n: Renderable): Renderable => {
+      const kids = n.getChildren().filter((k) => k.height > 0);
+      const hit = kids.find((k) => k.y + k.height > box.viewport.y);
+      return hit && hit.getChildrenCount() ? topOf(hit) : hit ?? n;
+    };
+    const node = topOf(box);
+    if (node === box) return;
+    const release = box.anchor(node);
+    box.afterLayout(release);
+  }, { defer: true }));
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
   // opens it too, so the screen is watched as well. The marker has a position only after layout.
