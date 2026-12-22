@@ -35,6 +35,7 @@ import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
 import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
+import { takePrDescription, templateLine } from "./pr-template.ts";
 import { buildWalkthrough, takeWalkthrough } from "./walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
@@ -1612,7 +1613,7 @@ export class Engine {
         // No worker left, as after a restart: a new one gets the usual prompt, which holds the messages.
         if (open) { open.session.close(); this.workers.delete(id); }
         await this.startWorker(task, stage);
-        text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
+        text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
       }
       this.base.set(id, task.base!);
       const reply = await this.turnOf(task, text, { then: "build" }, [], await this.marks(task));
@@ -2024,7 +2025,7 @@ export class Engine {
       }
       await this.startWorker(task, stage);
     }
-    const reply = await this.turn(task, `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+    const reply = await this.turn(task, `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}${templateLine(task.worktree)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
     this.unfinished.delete(task.id);
     await this.afterBuild(task, reply);
   }
@@ -2079,7 +2080,7 @@ export class Engine {
       this.threadLine(task, text);
       log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
     }
-    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}\n\n`;
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\n`;
   }
 
   /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
@@ -3395,6 +3396,7 @@ export class Engine {
         if (got?.kind === "submitted" && w.grant.role === "implement") {
           this.keepShots(task, got.value);
           await takeWalkthrough(this.store, task, got.value);
+          await takePrDescription(this.store, task, got.value);
         }
         const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
         if (result) this.on.report?.(task.id, result);

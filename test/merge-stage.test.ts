@@ -15,6 +15,7 @@ import { githubOrigin } from "./fixtures/origin.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { saveShots } from "../src/tasks/shots.ts";
 import { runMerges } from "../src/merge/record.ts";
+import { takePrDescription } from "../src/tasks/pr-template.ts";
 import { takeWalkthrough } from "../src/tasks/walkthrough.ts";
 
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
@@ -405,6 +406,81 @@ test("the PR opens with a Screenshots section linking the shots on orbit/shots, 
   expect((await $`git ls-tree -r --name-only ${sha}`.cwd(h.repo).text()).trim()).toBe("T1/a.png");
   expect((await $`git ls-tree -r --name-only orbit/t1`.cwd(h.repo).text()).trim()).toBe("README.md\na.txt");
   expect((await $`git ls-tree -r --name-only main`.cwd(h.repo).text()).trim()).toBe("README.md");
+});
+
+const TEMPLATE = "## What\n<!-- say what -->\n\n## Screenshots\n\n# Checks\n- [ ] Tested\n";
+const FILLED_IN = "## What\nAdds a.\n\n## Screenshots\nSee below.\n\n# Checks\n- [x] Tested";
+
+/** Opens T1's PR, with a template in the worktree and what the worker handed in. Returns its body and why a template went unused. */
+async function openedBody(o: { template?: string; at?: string; filled?: string; shots?: boolean; after?: boolean }) {
+  const h = await setup();
+  if (o.template !== undefined) await Bun.write(join(h.repo, o.at ?? ".github/pull_request_template.md"), o.template);
+  await h.store.write("T1", "spec.md", "THE SPEC");
+  if (o.shots) await handedShots(h);
+  if (o.after) await h.store.save({ ...h.task, id: "T9", status: "done", pr: "https://example.test/pr/9" });
+  await takePrDescription(h.store, h.task, { prDescription: o.filled });
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined, ...(o.after ? { after: ["T9"] } : {}) });
+  initLog(h.repo, {});
+  try { await h.stage.run(await h.load()); } finally { stopLog(); }
+  const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text()).split("\n").filter((l) => l.includes("pr_template_unused"));
+  expect(h.calls.opened).toBe(1);
+  return { body: h.calls.bodies[0]!, logged };
+}
+const shotSections = (body: string) => body.split("\n").filter((l) => l.startsWith("## Screenshots")).length;
+
+test("with a template, the PR opens with the filled one, then what it builds on and the review, and no spec", async () => {
+  for (const at of ["PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.txt", ".github/Pull_Request_Template.md"]) {
+    const { body, logged } = await openedBody({ template: "## What\n", at, filled: "## What\nAdds a.", after: true });
+    expect(body).toMatch(/^## What\nAdds a\.\n\nBuilds on T9 \(https:[^)]+\/pr\/9\)\.\n\n## Review\n\n- [^\n]+ok$/);
+    expect(logged).toEqual([]);
+  }
+});
+
+test("the shots go in the template's own Screenshots section, or last when it has none", async () => {
+  const own = (await openedBody({ template: TEMPLATE, filled: FILLED_IN, shots: true })).body;
+  expect(own).toMatch(/^## What\nAdds a\.\n\n## Screenshots\n\n!\[thread folded[^\n]+\n\n# Checks\n- \[x\] Tested\n\n## Review\n/);
+  expect(shotSections(own)).toBe(1);
+  const last = (await openedBody({ template: "## What\n", filled: "## What\nAdds a.", shots: true })).body;
+  expect(last).toMatch(/^## What\nAdds a\.\n\n## Review\n\n[^\n]+\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
+});
+
+test("a template's commented-out Screenshots section stays whole, so the review and the shots show", async () => {
+  const hidden = "<!--\n## Screenshots\nAdd if UI changed\n-->";
+  const { body } = await openedBody({ template: `## What\n\n${hidden}\n`, filled: `## What\nAdds a.\n\n${hidden}`, shots: true });
+  expect(body).toStartWith(`## What\nAdds a.\n\n${hidden}\n\n## Review\n\n`);
+  expect(body).toMatch(/ok\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
+});
+
+test("the Builds on line survives right under the template's Screenshots section, when the PR opens and when it updates", async () => {
+  const { body } = await openedBody({ template: "## Screenshots\n", filled: "## Screenshots\nNone.", shots: true, after: true });
+  const whole = /^## Screenshots\n\n!\[thread folded[^\n]+\n\nBuilds on T9 [^\n]+\n\n## Review\n/;
+  expect(body).toMatch(whole);
+  expect(shotSections(body)).toBe(1);
+  const h = await setup({ prBody: body });
+  await handedShots(h);
+  await h.stage.run(h.task);
+  expect(h.calls.described[0]).toMatch(whole);
+});
+
+test("with no template, or a filled one that isn't usable, the PR opens with the spec, and an unusable one is logged", async () => {
+  const today = await openedBody({ shots: true });
+  expect(today.body).toMatch(/^THE SPEC\n\n## Review\n\n[^\n]+\n\n## Screenshots\n\n!\[/);
+  // Each repo's shots have their own commit.
+  const same = (body: string) => expect(body.replace(/blob\/\w+/, "")).toBe(today.body.replace(/blob\/\w+/, ""));
+  const none = await openedBody({ filled: FILLED_IN, shots: true });
+  same(none.body);
+  expect([...today.logged, ...none.logged]).toEqual([]);
+  for (const [filled, why] of [
+    [undefined, "didn't hand in"],
+    ["  \n", "is empty"],
+    ["## What\nAdds a.\n\n# Checks", "lacks the heading"],
+    ["# Checks\n\n## What\nAdds a.\n\n## Screenshots", "is out of order"],
+  ] as const) {
+    const r = await openedBody({ template: TEMPLATE, filled, shots: true });
+    same(r.body);
+    expect(r.logged).toHaveLength(1);
+    expect(r.logged[0]).toContain(why);
+  }
 });
 
 test("an updated PR gets its body again, with the shots", async () => {
