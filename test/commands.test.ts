@@ -26,6 +26,16 @@ async function repo() {
   return dir;
 }
 
+test("init keeps config.json out of git, and works outside a git repo", async () => {
+  const dir = await repo();
+  expect((await init(dir, false, false, false, await temp())).lines.join("\n")).not.toContain("Commit both");
+  expect((await $`git status --porcelain`.cwd(dir).text())).not.toContain("config.json");
+  expect(await Bun.file(join(dir, ".git/info/exclude")).text()).toContain(".orbit/config.json");
+  const plain = await mkdtemp(join(tmpdir(), "orbit-plain-"));
+  expect((await init(plain, false, false, false, await temp())).ok).toBe(true);
+  expect(await Bun.file(join(plain, ".orbit/config.json")).exists()).toBe(true);
+});
+
 test("init writes a workflow Orbit can read, with checks from package.json", async () => {
   const dir = await repo();
   const r = await init(dir, false, false, false, await temp());

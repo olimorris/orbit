@@ -49,13 +49,20 @@ export function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 }
 
-/** Keeps .orbit/state/ out of git without changing a committed file. */
-async function ignoreState(repo: string) {
-  const exclude = (await $`git rev-parse --git-path info/exclude`.cwd(repo).quiet().text()).trim();
+/** Keeps .orbit/state/ and .orbit/config.json out of git through .git/info/exclude, each line once, without touching a committed file. Returns false when the folder isn't a git repo. */
+export async function ignoreOrbitFiles(repo: string): Promise<boolean> {
+  const r = await $`git rev-parse --git-path info/exclude`.cwd(repo).quiet().nothrow();
+  if (r.exitCode !== 0) return false;
+  const exclude = r.text().trim();
   const path = exclude.startsWith("/") ? exclude : join(repo, exclude);
   const f = Bun.file(path);
-  const text = (await f.exists()) ? await f.text() : "";
-  if (!text.split("\n").includes(".orbit/state/")) await Bun.write(path, text + (text && !text.endsWith("\n") ? "\n" : "") + ".orbit/state/\n");
+  let text = (await f.exists()) ? await f.text() : "";
+  const have = text.split("\n");
+  const add = [".orbit/state/", ".orbit/config.json"].filter((l) => !have.includes(l));
+  if (!add.length) return true;
+  mkdirSync(dirname(path), { recursive: true });
+  await Bun.write(path, text + (text && !text.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n");
+  return true;
 }
 
 /** True when git has a branch of that name here or on origin. */
@@ -104,7 +111,7 @@ async function freshBase(repo: string): Promise<{ start: string; missed?: { base
  */
 export async function addWorktree(repo: string, id: string, title: string, from: string[] = []) {
   if (!(await headSha(repo))) throw new Error("The repo has no commits yet. Commit once, then try again.");
-  await ignoreState(repo);
+  await ignoreOrbitFiles(repo);
   const branch = await freeBranch(repo, `orbit/${id.toLowerCase()}-${slug(title)}`);
   const path = join(repo, ".orbit/state/worktrees", id);
   const { start, missed } = from[0] ? { start: from[0], missed: undefined } : await freshBase(repo);
