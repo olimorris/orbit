@@ -90,7 +90,19 @@ test("list_tasks says when there are none, then lists each task with its depende
   expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No tasks yet.");
   await store.save(task("T1", { status: "done", pr: "http://pr/1" }));
   await store.save(task("T2", { status: "blocked", after: ["T1"], note: "Review failed" }));
-  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\nT2 Task T2: build, blocked, after T1 - Review failed Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.");
+  const open = "T2 Task T2: build, blocked, after T1 - Review failed Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.";
+  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\n" + open);
+  const left = "Left out 1 done or dropped task. Call list_tasks with all: true to see it.";
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe(open + "\n" + left);
+  expect((await call(rpc, "list_tasks", { all: false })).result.content[0].text).toBe(open + "\n" + left);
+});
+
+test("list_tasks with only done and dropped tasks says there are no open ones", async () => {
+  const { rpc, store } = await setup();
+  await store.save(task("T1", { status: "done" }));
+  await store.save(task("T2", { status: "dropped" }));
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No open tasks.\nLeft out 2 done or dropped tasks. Call list_tasks with all: true to see them.");
+  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe("T1 Task T1: build, done\nT2 Task T2: build, dropped");
 });
 
 test("drop_task drops a task, and says why it can't when it is gone or already over", async () => {
