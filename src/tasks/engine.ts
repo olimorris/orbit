@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
+import { liveModelName, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, taskLifecycle, type AgentRef, type SkillRole, type SkillRule, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
@@ -3182,6 +3182,9 @@ export class Engine {
         this.threadLine(task, `Couldn't resume the ${label}'s session: ${why}. Started a fresh one.`);
       }
       // The caller doesn't hold the session yet, so a failed save has to close it here.
+      // The real model name, read once now. Saved on the task so the thread's header follows it.
+      const name = liveModelName(opts.agent, session.options);
+      if (name && (task.live ??= {})[label]?.name !== name) { task.live[label] = { agent: opts.agent, name }; await this.moves.update(task).catch(() => {}); }
       await this.ran(task, stage, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); this.unsave(task.id, label, session.sessionId); throw e; });
       return { session: { ...session, close: () => { grant.close(); session.close(); this.unsave(task.id, label, session.sessionId); } }, grant };
     } catch (e) {

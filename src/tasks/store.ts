@@ -97,6 +97,8 @@ export type Task = {
   tokens?: Record<string, Tokens>;
   /** What ran each stage, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
   models?: Record<string, string[]>;
+  /** The short model name each stage session actually runs, by seat label, read once when it opened. For the thread's header. */
+  live?: Record<string, { agent: string; name: string }>;
 };
 
 /** The task's stages: the ones it started with, else the workflow's for a task that saved none. */

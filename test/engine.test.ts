@@ -160,6 +160,26 @@ test("research and design run first, each with its own model, and hand their res
   expect(prompts[2]!.text).toContain("DESIGN PLAN");
 });
 
+test("a stage session's real model name lands on the task, per seat, only when it has one", async () => {
+  const base = fakeAgents({ write: ["a.txt"] });
+  const opt = (value: string, name: string) => [{ id: "model", current: value, values: [value], choices: [{ value, name }] }];
+  // Spec agent and worker name their model. The first reviewer names none.
+  const agents: StartAgent = async (o) => {
+    const s = await base(o);
+    const options = o.instructions?.includes("You are a reviewer") ? undefined : opt("m", "Sonnet 5.5");
+    return { ...s, options };
+  };
+  const tasks = new Map<string, Task>();
+  const h = stepHarness(await tempRepo(), {}, [], tasks);
+  const e = new Engine(h.engine["repo"], h.engine["workflow"], h.store, agents, { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
+  serve(e, h.store);
+  const t = await e.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  await until(() => tasks.get(t.id)?.live?.worker !== undefined);
+  expect(tasks.get(t.id)!.live!.worker).toEqual({ agent: "claude", name: "sonnet-5.5" });
+  await until(() => tasks.get(t.id)?.stage === "review" || tasks.get(t.id)?.status !== "working");
+  expect(Object.keys(tasks.get(t.id)!.live!).some((k) => k.includes("claude"))).toBe(false);
+});
+
 /** The instructions every agent of one task started with, through its reviews. */
 async function instructionsWith(adr?: string) {
   const instructions: string[] = [];
