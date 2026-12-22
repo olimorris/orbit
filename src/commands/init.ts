@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ignoreOrbitFiles } from "../tasks/git.ts";
 
 /** The package manager's run command, from the lockfile. */
 async function runner(repo: string): Promise<string> {
@@ -198,10 +199,11 @@ export async function init(repo: string, force = false, lifecycle = false, lifec
   }
   await mkdir(join(repo, ".orbit"), { recursive: true });
   for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".orbit", name), text);
+  await ignoreOrbitFiles(repo);
   return { ok: true, lines: [
     copied ? "Wrote .orbit/workflow.yaml: a copy of ~/.config/orbit/workflow.yaml." : "Wrote .orbit/workflow.yaml from the built-in template: the lifecycle and its gates.",
     "Wrote .orbit/config.json: the orchestrator's model and how many workers run at once.",
     ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .orbit/workflow.yaml."]),
-    "Commit both, then run `orbit doctor`.",
+    "Commit .orbit/workflow.yaml. .orbit/config.json is yours: Orbit keeps it out of git. Then run `orbit doctor`.",
   ] };
 }

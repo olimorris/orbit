@@ -235,7 +235,7 @@ Orbit never signs you in. It uses the login each agent already has: `claude setu
 In the repo you want to work on:
 
 ```sh
-orbit init      # write .orbit/workflow.yaml (a copy of ~/.config/orbit/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .orbit/config.json. It sets no advance, so your autonomy level decides
+orbit init      # write .orbit/workflow.yaml (a copy of ~/.config/orbit/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .orbit/config.json. Commit only workflow.yaml: init adds config.json to `.git/info/exclude`, so it stays your own. It sets no advance, so your autonomy level decides
 orbit           # open the TUI
 ```
 

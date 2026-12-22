@@ -5,7 +5,7 @@ import { getPriority, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import { reason } from "../src/tasks/git.ts";
-import { commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
+import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
@@ -123,6 +123,16 @@ test("a worktree starts from HEAD, or from the first branch with the others merg
   expect(await Bun.file(join(c.path, "b.txt")).exists()).toBe(true);
   expect(c.base).toBe(await headSha(c.path) as string);
   expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.orbit\/state\//g)).toHaveLength(1);
+  expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.orbit\/config\.json/g)).toHaveLength(1);
+});
+
+test("ignoreOrbitFiles adds each line once and keeps existing ones", async () => {
+  const dir = await repo();
+  const path = join(dir, ".git/info/exclude");
+  await writeFile(path, "mine\n.orbit/state/");
+  expect(await ignoreOrbitFiles(dir)).toBe(true);
+  expect(await ignoreOrbitFiles(dir)).toBe(true);
+  expect((await Bun.file(path).text()).split("\n").filter(Boolean)).toEqual(["mine", ".orbit/state/", ".orbit/config.json"]);
 });
 
 test("branches that conflict stop the worktree, and the merge is aborted", async () => {
