@@ -254,7 +254,7 @@ test("the spec approval's dock names the lifecycle, and the key row has the key 
   const f = await t.frame();
   expect(f).toMatch(/┃ lifecycle +feature · s to switch/);
   expect(f).toContain("s switch lifecycle");
-  expect(f).toMatch(/feature  ✓?.*spec ── · build ── · review ── · merge/);
+  expect(f).toMatch(/feature  ✓?.*spec ── ○ build ── ○ review ── ○ merge/);
   expect(await t.press("?")).toMatch(/s\s+switch lifecycle/);
 });
 
@@ -317,17 +317,17 @@ test("a switch's line shows in a quiet thread with the new spec's ask open", asy
 test("a short ladder line cuts the lifecycle name after the stages shrink, and never drops a glyph", () => {
   const task: Task = { id: "T1", title: "Add a", stage: "build", status: "working", owned: [] };
   const line = (width: number, agent?: string) => ladder(task, agent, width, "dependencies").map((r) => r.text).join("");
-  expect(line(100, "claude")).toMatch(/^dependencies {2}✓ spec ── ▸ build ── · review ── · merge +claude$/);
+  expect(line(100, "claude")).toMatch(/^dependencies {2}✓ spec ── ▸ build ── ○ review ── ○ merge +claude$/);
   // The agent goes first.
-  expect(line(55, "claude (opus)")).toBe("dependencies  ✓ spec ── ▸ build ── · review ── · merge");
-  expect(line(45)).toBe("dependencies  ✓ ── ▸ build ── · ── ·");
-  expect(line(30)).toBe("dependencies  ✓─▸ build─·─·");
-  expect(line(22)).toBe("depend…  ✓─▸ build─·─·");
-  expect(line(18)).toBe("de…  ✓─▸ build─·─·");
-  expect(line(17)).toBe("✓─▸ build─·─·");
-  expect(line(11)).toBe("✓─▸ bu…─·─·");
+  expect(line(55, "claude (opus)")).toBe("dependencies  ✓ spec ── ▸ build ── ○ review ── ○ merge");
+  expect(line(45)).toBe("dependencies  ✓ ── ▸ build ── ○ ── ○");
+  expect(line(30)).toBe("dependencies  ✓─▸ build─○─○");
+  expect(line(22)).toBe("depend…  ✓─▸ build─○─○");
+  expect(line(18)).toBe("de…  ✓─▸ build─○─○");
+  expect(line(17)).toBe("✓─▸ build─○─○");
+  expect(line(11)).toBe("✓─▸ bu…─○─○");
   for (let width = 11; width < 100; width++) {
     expect(Bun.stringWidth(line(width))).toBeLessThanOrEqual(width);
-    expect(line(width).match(/[✓▸·]/g)).toHaveLength(4);
+    expect(line(width).match(/[✓▸○]/g)).toHaveLength(4);
   }
 });

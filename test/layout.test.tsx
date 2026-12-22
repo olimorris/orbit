@@ -169,7 +169,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(lines[2]).toMatch(/[▸◆] review/);
         // The rail, from 126 columns, takes the right end of the frame.
         const main = lines[2]!.split("│")[0]!.trimEnd();
-        expect(main).toMatch(/· merge/);
+        expect(main).toMatch(/○ merge/);
         // The agent is whole where it fits, and cut with … where it doesn't.
         if (width !== 60) expect(main).toMatch(/claude \(opus\), codex \(gpt-6\.2\)$/);
         else expect(main).toMatch(/merge {1,}c.*…$/);
@@ -222,9 +222,9 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
           // The caps and "+ N more" lines show in the tall test below: three-line rows push them past this height.
           // A long title is on its own line, cut with …. The track stays on the ID line with every cell: 4 by default, 8 for T16's written lifecycle.
           expect(f).toMatch(/Rework the[^│\n]*…/);
-          expect(f).toMatch(/T16 +━━━━━◆··/);
+          expect(f).toMatch(/T16 +━━━━━◆○○/);
           // T8's prefix sits beside its track, and the rest of its title is alone on the next line.
-          expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
+          expect(f).toMatch(/T8 +Lifecycles 5 +[━○◆▸■◌✓✗]{4}\s*\n[^\n]*│   Rework the/);
           expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
         }
       }
@@ -275,7 +275,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "scrolled spec") {
         const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
         // Scrolled up: the section and the lines at the top, the count below, right-aligned and one line each.
-        expect(rows.some((l) => /^ .+ · lines \d+–\d+ of \d+$/.test(l))).toBe(true);
+        expect(rows.some((l) => /^ +lines \d+–\d+ of \d+$/.test(l))).toBe(true);
         const more = rows.find((l) => /↓ \d+ more lines$/.test(l));
         expect(more).toBeDefined();
         expect(more!.length).toBeGreaterThan(width - 40 - 10);
@@ -295,7 +295,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "written") {
         const f = t.captureCharFrame();
         const ladder = f.split("\n")[2]!.split("│")[0]!;
-        expect(ladder.match(/[✓◆·]/g)!.length).toBeGreaterThanOrEqual(8);
+        expect(ladder.match(/[✓◆○]/g)!.length).toBeGreaterThanOrEqual(8);
         expect(ladder).toContain("◆ security");
         expect(f).toMatch(/ACCESSIBILITY-NOTES  \d\d:\d\d/);
         expect(f).toMatch(/SECURITY  \d\d:\d\d · codex/);
@@ -426,8 +426,8 @@ for (const width of [60, 89, 110, 125]) {
         expect(f).not.toMatch(/\+ \d+ more T30/);
         expect(f).toMatch(/\+ \d+ more T\d+/);
         if (width < 100) expect(f).toMatch(/Rework the[^\n]*…/);
-        expect(f).toMatch(/T16 +━━━━━◆··/);
-        expect(f).toMatch(/T8 +Lifecycles 5 +[━·◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
+        expect(f).toMatch(/T16 +━━━━━◆○○/);
+        expect(f).toMatch(/T8 +Lifecycles 5 +[━○◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
         expect(f).not.toContain("Brief from the orchestrator");
       }

@@ -105,10 +105,10 @@ export function railLayout(groups: Groups, showDone: boolean, selected: string |
   return { waiting: groups.waiting, running, queued, finished: showDone ? groups.finished : [] };
 }
 
-/** A cell per stage of the task's: ━ for the stages passed, the task's mark at its stage, · for the stages to come. */
+/** A cell per stage of the task's: ━ for the stages passed, the task's mark at its stage, ○ for the stages to come. */
 export function track(t: Task, markOf: string): string {
   const at = stageAt(t);
-  return stagesOf(t).map((_, i) => (i < at ? "━" : i === at ? markOf : "·")).join("");
+  return stagesOf(t).map((_, i) => (i < at ? "━" : i === at ? markOf : "○")).join("");
 }
 
 /** What a message wants, short: its title without the "ID title - " in front. */
