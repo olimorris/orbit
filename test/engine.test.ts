@@ -2681,6 +2681,29 @@ test("a dropped task's temp folder is deleted, even with no worktree", async () 
   expect(existsSync(dir)).toBe(false);
 });
 
+test("a temp folder that can't be deleted is logged, and the worktree still goes", async () => {
+  const repo = await tempRepo();
+  initLog(repo, {});
+  onTestFinished(stopLog);
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const dir = git.taskTmp(repo, "T1");
+  await Bun.write(join(dir, "locked/file"), "x");
+  await $`chmod 000 ${join(dir, "locked")}`;
+  onTestFinished(async () => {
+    // The failed delete leaves it renamed. Unlocked, the next delete takes it.
+    await $`chmod -R u+rwx ${dir}.old-*`.nothrow().quiet();
+    await git.removeTaskTmp(repo, "T1");
+  });
+  const { path: worktree } = await git.addWorktree(repo, "T1", "old");
+  await h.store.save({ id: "T1", title: "old", stage: "merge", status: "done", owned: [], worktree });
+  await h.engine.sweep();
+  let kept: { task: string }[] = [];
+  for (let i = 0; i < 100 && !kept.length; i++) kept = await logged(repo, "tmp_kept");
+  expect(kept).toMatchObject([{ task: "T1" }]);
+  expect(existsSync(worktree)).toBe(false);
+  expect((await h.store.load("T1"))!.worktree).toBeUndefined();
+});
+
 test("sweep deletes temp folders left by finished tasks", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
