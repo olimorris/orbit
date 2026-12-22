@@ -23,7 +23,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { commentLabel, commentText, pickId, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, diffKind, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
@@ -543,6 +543,18 @@ function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
   );
 }
 
+/** A turn's folded tool calls, on one line. It holds the shared tick only while a call runs. */
+function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
+  const running = createMemo(() => props.tools.some((t) => toolState(t.status) === "run"));
+  createEffect(() => { if (running()) { const stop = holdToolTick(); onCleanup(stop); } });
+  const spans = () => foldSpans(props.tools, props.width, { task: props.task, spin: running() ? spinnerFrames[toolTick()] : undefined });
+  return (
+    <text fg={colour.dim} wrapMode="none">
+      <For each={spans()}>{(s) => <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>{s.text}</span>}</For>
+    </text>
+  );
+}
+
 /** A chat item that keeps to one line: a tool call, or a run of the same notice. A lone notice wraps like prose. */
 const oneLiner = (x: ChatItem) => x.kind === "tool" || (x.kind === "notice" && (x.ids?.length ?? 0) > 1);
 
@@ -572,11 +584,7 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
         {(it) => <ToolLine item={it()} width={props.width ?? 80} task={props.task} />}
       </Match>
       <Match when={props.item.kind === "fold" && props.item}>
-        {(it) => (
-          <text fg={colour.dim} wrapMode="none">
-            <For each={foldSpans((it() as { tools: ToolRef[] }).tools, props.width ?? 80, { task: props.task })}>{(s) => <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>{s.text}</span>}</For>
-          </text>
-        )}
+        {(it) => <FoldLine tools={(it() as { tools: ToolRef[] }).tools} width={props.width ?? 80} task={props.task} />}
       </Match>
       <Match when={props.item.kind === "earlier" && props.item}>
         {(it) => <text fg={colour.dim} wrapMode="none">{clip(earlierText((it() as { n: number }).n), props.width ?? 80)}</text>}

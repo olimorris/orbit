@@ -82,11 +82,13 @@ export function shortenPaths(text: string, opts: ToolOpts = {}): string {
   return out;
 }
 
-/** A tool call as text: its verb and target, with paths shortened. A shell call is only its command. */
+/** A tool call as text: its verb and target, with paths shortened. A shell call is only its command. A leading `cd` marks one too. */
 export function toolText(title: string, opts: ToolOpts = {}): string {
   const { verb, target } = splitTool(title);
-  if (verb === "Run" && target) {
-    const { text, more } = shellTarget(target);
+  // Some agents title a shell call with the bare command, so it has no `Run`.
+  const command = verb === "Run" && target ? target : verb === "cd" ? title : undefined;
+  if (command !== undefined) {
+    const { text, more } = shellTarget(command);
     return shortenPaths(text, opts) + (more ? ` ⏎ +${more} line${more === 1 ? "" : "s"}` : "");
   }
   return shortenPaths(oneLine(title), opts);
@@ -138,23 +140,26 @@ export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): Too
 
 export type Span = { text: string; tone?: "ok" | "fail" };
 
-/** The fold line: `bun test x.ts · running · ctrl+t`. A call that went through shows no mark. The latest call's tool is cut first. It never wraps. */
-export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts = {}): Span[] {
-  const last = tools[tools.length - 1];
+/**
+ * The fold line, which never wraps. While a call runs: the spinner frame `spin` and the latest running call. Then `✓`
+ * and how many calls there were, or `✗` and the latest call when that one failed. Each ends ` · ctrl+t`.
+ */
+export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts & { spin?: string } = {}): Span[] {
   const hint: Span = { text: " · ctrl+t" };
-  if (!last) return [hint];
-  const state = toolState(last.status);
-  const rest: Span[] = state === "ok" ? [hint] : [{ text: " · " + (state === "fail" ? "✗" : "running"), ...(state === "run" ? {} : { tone: "fail" as const }) }, hint];
-  const room = width - rest.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
-  if (room < 4) {
-    // Too narrow for the tool: the hint stays whole and the text before it is cut. Past that, the status goes before the hint does.
-    const hintWidth = Bun.stringWidth(hint.text);
-    if (width < hintWidth) return [{ text: clip(toolText(last.title, opts) + hint.text, width) }];
-    const keep = room >= 1 ? rest : [hint];
-    const left = width - keep.reduce((n, s) => n + Bun.stringWidth(s.text), 0);
-    return [...(left >= 1 ? [{ text: clip(toolText(last.title, opts), left) }] : []), ...keep];
-  }
-  return [{ text: fitText(toolText(last.title, opts), room) }, ...rest];
+  const running = tools.findLast((t) => toolState(t.status) === "run");
+  const shown = running ?? tools[tools.length - 1];
+  if (!shown) return [hint];
+  const state = toolState(shown.status);
+  const mark: Span = state === "ok" ? { text: "✓", tone: "ok" } : state === "fail" ? { text: "✗", tone: "fail" } : { text: opts.spin ?? "⠋" };
+  const body = state === "ok" ? `${tools.length} tool call${tools.length === 1 ? "" : "s"}` : toolText(shown.title, opts);
+  const hintWidth = Bun.stringWidth(hint.text);
+  if (width < hintWidth) return [{ text: clip(`${mark.text} ${body}${hint.text}`, width) }];
+  // Too narrow for the text: the hint stays whole, and the text goes before the mark does.
+  const room = width - hintWidth - 2;
+  if (room < 1) return width > hintWidth ? [mark, hint] : [hint];
+  // A call is cut as its row is. The count, and a call with little room, are cut at the end.
+  const text = state === "ok" || room < 4 ? clip(body, room) : fitText(body, room);
+  return [mark, { text: " " + text }, hint];
 }
 
 /** The line above a turn's listed calls when older ones are left out. */

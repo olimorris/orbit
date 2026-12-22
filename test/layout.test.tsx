@@ -165,8 +165,8 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/ctrl\+t|Edit src\/tui\/deeply|track width was read/);
       // The live line never names the file being edited.
       expect(t.captureCharFrame()).not.toMatch(/editing /);
-      // The fold line is the latest call, its status, then the hint. The hint stays.
-      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/lines · ctrl\+t/);
+      // One of the calls is still running, so the fold line is it, though later calls finished. The hint stays.
+      if (name === "full thread") expect(t.captureCharFrame()).toMatch(/[⠀-⣿] Edit src\/tui\/\S+ · ctrl\+t/);
       // The reply label and the status share the rule, and neither is dropped.
       if (name === "thread" || name === "replying") expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens ─/);
       if (name === "replying") expect(model.state.replying).toBe(true);
@@ -330,8 +330,8 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       if (name === "chat") {
         expect(t.captureCharFrame()).not.toContain("1235k");
-        // The turn's 16 calls fold to one line: the latest call, here the failed Edit, then ctrl+t.
-        expect(t.captureCharFrame()).toMatch(/Edit \S+ · ✗ · ctrl\+t/);
+        // The turn's 16 calls fold to one line: a ✗ and the latest call, here the failed Edit, then ctrl+t.
+        expect(t.captureCharFrame()).toMatch(/✗ Edit \S+ · ctrl\+t/);
         // The reply's code blocks never wrap. The log block shows 6 lines of 12 behind its gutter, then the rest counted.
         const f = t.captureCharFrame();
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
@@ -355,9 +355,9 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(f).not.toContain("more lines");
         expect(f.match(/│ src\/tui\/keys\.ts:\d+:7 - error/g)).toBeNull();
       }
-      // T24's storm: 142 calls fold to one line, the latest call, then listed 12 at a time, one line each.
-      // The latest call, a Fetch that went through, shows no mark. It is cut with … where the chat is narrow, and the hint stays.
-      if (name === "working") expect(t.captureCharFrame()).toMatch(/│ Fetch \S+ · ctrl\+t/);
+      // T24's storm: 142 calls fold to one line, a count, then listed 12 at a time, one line each.
+      // The latest call went through, so the line counts every call, and the hint stays.
+      if (name === "working") expect(t.captureCharFrame()).toMatch(/│ ✓ \d+ tool calls · ctrl\+t/);
       if (name === "full storm") {
         const f = t.captureCharFrame();
         expect(f).toContain("↑ 130 earlier");
