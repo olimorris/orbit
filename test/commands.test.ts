@@ -10,6 +10,7 @@ import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
 import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import * as gitModule from "../src/tasks/git.ts";
+import { offline } from "./repo.ts";
 
 // Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
 setDefaultTimeout(30_000);
@@ -91,7 +92,7 @@ test("orbit init --lifecycle won't overwrite without --force", async () => {
 test("doctor flags a repo with no commits and a workflow with an unsupported agent", async () => {
   const dir = await repo();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: aider\n        model: gpt\n");
-  const checks = await doctor(dir);
+  const checks = await doctor(dir, undefined, undefined, offline);
   expect(checks.find((c) => c.label === "Git")?.ok).toBe(false);
   expect(checks.find((c) => c.label === "Remote")).toMatchObject({ ok: false, group: "Repo" });
   expect(checks.find((c) => c.label === "Workflow")?.fix).toContain("Not aider");
@@ -101,14 +102,6 @@ test("doctor flags a repo with no commits and a workflow with an unsupported age
   // The warning count depends on which agents this machine is logged in to.
   expect(out).toMatch(/✗ \d+ problems?(, \d+ warnings?)?\./);
 });
-
-/** gh and claude answer from here, so doctor never reaches GitHub or Anthropic. Git runs for real. */
-const offline: Exec = async (cmd, cwd) => {
-  if (cmd[0] === "gh") return { ok: false, out: "" };
-  if (cmd[0] === "claude") return { ok: true, out: JSON.stringify({ loggedIn: true, authMethod: "test" }) };
-  const r = await $`${cmd}`.cwd(cwd).quiet().nothrow();
-  return { ok: r.exitCode === 0, out: r.stdout.toString().trim() };
-};
 
 test("doctor warns when GitHub's required checks can't be read, and says what the gate does", async () => {
   const dir = await repo();
@@ -202,8 +195,14 @@ test("doctor checks required checks for a merge policy under stages", async () =
   const dir = await repo();
   await $`git remote add origin https://github.com/owner/repo.git`.cwd(dir);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge: { maxRisk: low }\n");
-  const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
-  expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
+  // This origin can't be reached, so the real lookup would go to GitHub and then run the real gh.
+  const branch = spyOn(gitModule, "defaultBranch").mockResolvedValue("main");
+  try {
+    const checks = await doctor(dir, { required: async () => undefined }, undefined, offline);
+    expect(checks.find((c) => c.label === "Required checks")?.ok).toBe("warn");
+  } finally {
+    branch.mockRestore();
+  }
 });
 
 test("orbit and orbit serve refuse an unknown agent with one line, before any supervisor", async () => {
@@ -264,9 +263,9 @@ test("config prints a sample commit message, and doctor names a bad commits: lin
   const shown = await configReport(dir, join(dir, "home"));
   expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".orbit/workflow.yaml" });
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{oops}'\n");
-  const bad = (await doctor(dir)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
+  const bad = (await doctor(dir, undefined, undefined, offline)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
   expect(bad).toContain("unknown placeholder {oops}");
-  expect((await doctor(dir)).some((c) => c.label === "Commits")).toBe(false);
+  expect((await doctor(dir, undefined, undefined, offline)).some((c) => c.label === "Commits")).toBe(false);
 });
 
 test("init copies ~/.config/orbit/workflow.yaml byte for byte and names it", async () => {

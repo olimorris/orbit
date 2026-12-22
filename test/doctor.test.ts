@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
+import { offline, quickGit } from "./repo.ts";
+
+quickGit();
 
 async function tempRepo(sub = "") {
   const dir = join(await mkdtemp(join(tmpdir(), "orbit-doctor-")), sub);
@@ -23,7 +26,7 @@ test("doctor checks the review fallback like any reviewer", async () => {
   const check = async (fallback = "") => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`);
     // An empty home, so the user's own config can't add a fallback.
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     return checks.find((c) => c.label === "Review fallback");
   };
   try {
@@ -46,7 +49,7 @@ test("doctor checks the review fallback like any reviewer", async () => {
 
 test("doctor keeps the Agent MCP check, which passes while every agent can keep its MCP servers", async () => {
   const dir = await tempRepo();
-  const line = async () => (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).find((c) => c.label === "Agent MCP");
+  const line = async () => (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Agent MCP");
   try {
     expect(await line()).toMatchObject({ ok: true, group: "Agents" });
     await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
@@ -59,7 +62,7 @@ test("doctor keeps the Agent MCP check, which passes while every agent can keep 
 
 test("doctor prints keep-awake only when the machine can't keep awake", async () => {
   const dir = await tempRepo();
-  const line = async (able: boolean) => (await doctor(dir, undefined, probe, undefined, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
+  const line = async (able: boolean) => (await doctor(dir, undefined, probe, offline, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
   try {
     expect(await line(true)).toEqual([]);
     expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Orbit can't keep this machine awake" })]);
@@ -74,7 +77,7 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
-    return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail]);
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail]);
   };
   const failed = (message: string) => [false, expect.stringContaining(message)];
   const valid = "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n";
@@ -92,7 +95,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
-    return (await doctor(dir, undefined, probe, undefined, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.group, c.detail]);
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.group, c.detail]);
   };
   const failed = (message: string) => [false, "Config", `.orbit/workflow.yaml: ${message}`];
   try {
@@ -131,7 +134,7 @@ lifecycles:
       - kind: merge
 `);
   try {
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     const roles = checks.filter((c) => c.group === "Agents" && /^(Orchestrator|feature:|bugfix:)/.test(c.label));
     expect(roles.map((c) => c.label)).toEqual([
       "Orchestrator",
@@ -153,7 +156,7 @@ test("doctor no longer prints the autonomy level or its switches", async () => {
   const dir = await tempRepo();
   try {
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge.") || c.label.endsWith("advance") || c.label.startsWith("orchestrator."))).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -165,7 +168,7 @@ test("doctor fails a bad autonomy naming its file, and prints no switches", asyn
   try {
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
     await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ autonomy: "loose" }));
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     const bad = checks.filter((c) => c.ok === false && c.detail.includes("autonomy"));
     expect(bad).toHaveLength(1);
     expect(bad[0]!.detail).toContain("~/.config/orbit/config.json");
@@ -183,7 +186,7 @@ test("doctor passes a scratch repo's local origin and skips GitHub's required ch
       await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`.cwd(dir.startsWith(tmp) ? tmp : elsewhere).quiet();
       await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n");
       let asked = false;
-      const checks = await doctor(dir, { required: async () => { asked = true; return ["ci"]; } }, probe, undefined, join(dir, "home"));
+      const checks = await doctor(dir, { required: async () => { asked = true; return ["ci"]; } }, probe, offline, join(dir, "home"));
       expect(checks.find((c) => c.label === "Remote")?.ok).toBe(ok);
       expect(asked).toBe(false);
     }
@@ -230,7 +233,7 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
   const dir = await tempRepo();
   const line = async (mcp: { http: boolean; stdio: boolean }) => {
     const p = async (agent: string) => ({ options: (await probe(agent)) as never[], images: false, mcp });
-    return (await doctor(dir, undefined, p as never, undefined, join(dir, "home"))).find((c) => c.label === "MCP (claude)");
+    return (await doctor(dir, undefined, p as never, offline, join(dir, "home"))).find((c) => c.label === "MCP (claude)");
   };
   try {
     expect(await line({ http: false, stdio: true })).toMatchObject({ ok: false, group: "Agents" });
@@ -317,7 +320,7 @@ test("doctor's Compact line passes with a compact command, warns without one, an
   const line = async (commands: string[] | undefined, config: object = {}) => {
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
     const p = async (agent: string) => ({ options: (await probe(agent)) as never[], images: false, commands });
-    return (await doctor(dir, undefined, p as never, undefined, join(dir, "home"))).find((c) => c.label === "Compact");
+    return (await doctor(dir, undefined, p as never, offline, join(dir, "home"))).find((c) => c.label === "Compact");
   };
   try {
     expect(await line(["init", "compact"])).toMatchObject({ ok: true, group: "Agents" });
@@ -343,7 +346,7 @@ lifecycles:
       - { kind: merge, maxRisk: medium, withoutReview: true }
 `);
   try {
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     const w = checks.find((c) => c.label === "Merge without review");
     expect(w?.ok).toBe("warn");
     expect(w?.detail).toBe("merge.withoutReview is on (quick)");
@@ -357,7 +360,7 @@ test("doctor names no lifecycle when the repo has just one", async () => {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "merge:\n  withoutReview: true\n");
   try {
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     expect(checks.find((c) => c.label === "Merge without review")?.detail).toBe("merge.withoutReview is on");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -385,7 +388,7 @@ test("formatChecks wraps a long fix under the arrow's text, ignoring colour code
 test("doctor says what each agent does with skills, and fails a Codex role that's given some", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
-  const lines = async () => (await doctor(dir, undefined, probe, undefined, home)).filter((c) => c.label.startsWith("Skills"));
+  const lines = async () => (await doctor(dir, undefined, probe, offline, home)).filter((c) => c.label.startsWith("Skills"));
   try {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n");
     // No skills entries: Claude limits, and Codex can only warn that it keeps everything.
@@ -411,7 +414,7 @@ test("doctor fails a Codex stage whose instructions.skills names a skill", async
   const home = join(dir, "home");
   try {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n");
-    const got = (await doctor(dir, undefined, probe, undefined, home)).find((c) => c.label === "Skills (codex)");
+    const got = (await doctor(dir, undefined, probe, offline, home)).find((c) => c.label === "Skills (codex)");
     expect(got).toMatchObject({ ok: false });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -422,7 +425,7 @@ async function noEffect(yaml: string) {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), yaml);
   try {
-    const checks = await doctor(dir, undefined, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     return checks.filter((c) => c.label === "Merge without review" && c.detail.includes("no effect"));
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -514,7 +517,7 @@ async function squashLine(origin: string, answer: boolean | undefined | "none") 
   let asked = false;
   const forge = { required: async () => ["ci"], ...(answer === "none" ? {} : { squashAllowed: async () => { asked = true; return answer; } }) };
   try {
-    const checks = await doctor(dir, forge, probe, undefined, join(dir, "home"));
+    const checks = await doctor(dir, forge, probe, offline, join(dir, "home"));
     return { line: checks.find((c) => c.label === "Squash merges"), asked };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -545,7 +548,7 @@ test("doctor warns when the socket path is too long, and not when it's short", a
   const short = await tempRepo();
   const long = await tempRepo("x".repeat(MAX_SOCKET));
   try {
-    const find = async (d: string) => (await doctor(d, undefined, probe, undefined, join(d, "home"))).find((c) => c.label === "Serve socket");
+    const find = async (d: string) => (await doctor(d, undefined, probe, offline, join(d, "home"))).find((c) => c.label === "Serve socket");
     expect(await find(short)).toBeUndefined();
     const w = await find(long);
     expect(w?.ok).toBe("warn");
