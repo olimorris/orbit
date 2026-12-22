@@ -1611,8 +1611,7 @@ export function App(props: AppProps) {
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
   const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
-  const lineLabel = () => (inputLines() > 1 ? inputLines() + " lines" : "");
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0) - (lineLabel() ? lineLabel().length + 3 : 0), s.tokens, s.agent ?? props.agent, s.context);
+  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
@@ -1731,7 +1730,7 @@ export function App(props: AppProps) {
               <Show when={replyLabel()}>
                 <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || talking() || bang() ? colour.needsYou : colour.dim} />
               </Show>
-              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? [lineLabel(), status()].filter(Boolean).join(" · ")) + " "} titleAlignment="right" titleColor={armed() || bang() ? colour.needsYou : colour.dim} />
+              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() || bang() ? colour.needsYou : colour.dim} />
             </box>
             <textarea
               ref={(el: TextareaRenderable) => (input = el)}
