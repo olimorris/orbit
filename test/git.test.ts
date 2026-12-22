@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
@@ -589,4 +589,30 @@ test("restoreStash marks the roadmap and holds another clashing file", async () 
   expect(await restoreStash(dir, sha!, "R.md")).toEqual({ kept: "stash@{0}", files: ["a"], marked: ["R.md"] });
   expect(await Bun.file(join(dir, "R.md")).text()).toContain("<<<<<<<");
   expect(await Bun.file(join(dir, "a")).text()).toBe("a\ntheirs\n");
+});
+
+test("restoreStash keeps an edited file the incoming commit deleted on disk, unstaged and with its mode", async () => {
+  const dir = await repo();
+  await $`mkdir d && echo a > d/conf && chmod +x d/conf && echo b > b && git add . && git commit -qm ab`.cwd(dir).quiet();
+  await $`echo mine >> d/conf && echo mine >> b && git add d/conf`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: gone");
+  await $`git rm -q d/conf && git commit -qm gone`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({});
+  expect(await Bun.file(join(dir, "d/conf")).text()).toBe("a\nmine\n");
+  expect((await stat(join(dir, "d/conf"))).mode & 0o111).not.toBe(0);
+  expect(await Bun.file(join(dir, "b")).text()).toBe("b\nmine\n");
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe(" M b\n?? d/\n");
+  expect(await $`git stash list`.cwd(dir).text()).toBe("");
+});
+
+test("restoreStash keeps a deleted file on disk while another clashing file stays in the stash", async () => {
+  const dir = await repo();
+  await $`echo a > a && echo b > b && git add a b && git commit -qm ab`.cwd(dir).quiet();
+  await $`echo mine >> a && echo mine >> b`.cwd(dir).quiet();
+  const { sha } = await stashTracked(dir, "orbit: gone and clash");
+  await $`git rm -q a && echo theirs >> b && git commit -qam theirs`.cwd(dir).quiet();
+  expect(await restoreStash(dir, sha!)).toEqual({ kept: "stash@{0}", files: ["b"] });
+  expect(await Bun.file(join(dir, "a")).text()).toBe("a\nmine\n");
+  expect(await Bun.file(join(dir, "b")).text()).toBe("b\ntheirs\n");
+  expect(await $`git status --porcelain`.cwd(dir).text()).toBe("?? a\n");
 });
