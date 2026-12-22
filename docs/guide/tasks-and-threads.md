@@ -6,6 +6,23 @@ A thread's header is the task's title, then its ladder of stages. A task that is
 
 Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
 
+## Opening an older spec or review
+
+Press `space` in a thread. A `›` marks the newest spec or review:
+
+```
+  Spec v1 · 12 criteria · 4 paths · replaced
+  Spec v2 · 14 criteria · 4 paths · v to read
+  REVIEW  17:09 · claude/opus ✗ changes
+› REVIEW  17:31 · claude/opus ✓ approve
+```
+
+`↑`/`↓` or `j`/`k` now move between the specs and reviews only, not between tasks. `space` opens the marked one, so a double tap opens the newest. A spec opens at that version with what changed since the one before. An older one says it was replaced, and so does a comment you make on it. A review opens with every reviewer of that round.
+
+`esc` steps back: from the view to the mark, then from the mark to the thread. Replying or leaving the thread clears the mark too. The mark only goes to what the thread shows, so press `f` to reach rounds the quiet view hides.
+
+With a question open, `space` on `Write your own…` types a space. On any other row it starts the mark, and the question's options get `↑`/`↓` and `enter` back after `esc`.
+
 ## Walkthrough of a waiting PR
 
 When a PR waits for your approval, the key row in its thread shows `w walkthrough`. Press `w` to read the change as about 3 to 5 numbered steps. Each has a title, a plain explanation of what changed and why, and its key lines as coloured diffs, under their file's path. It scrolls like a thread. `w` or `esc` goes back.

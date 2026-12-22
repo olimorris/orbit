@@ -127,8 +127,14 @@ export type State = {
   breakdown: boolean;
   /** The latest review in full, in place of the thread. */
   reviewing: boolean;
+  /** The review round the review view shows, when `space` opened it. Without one it shows the latest. */
+  reviewRound?: number;
+  /** The spec or review `space` has highlighted in the open thread, such as `spec:2`. */
+  highlight?: string;
   /** The latest spec in place of the thread (v). */
   specOpen: boolean;
+  /** The spec version the spec view shows, when `space` opened it. Without one it shows the latest. */
+  specVersion?: number;
   /** A held PR's walkthrough in place of the thread (w). */
   walkOpen: boolean;
   /**
@@ -245,7 +251,7 @@ export function createModel(init: Partial<State> = {}) {
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
   /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => { set("highlight", undefined); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -363,7 +369,7 @@ export function createModel(init: Partial<State> = {}) {
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
     typing() { return state.screen === "tasks" ? state.replying : state.focus === "input"; },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); } },
+    setReplying(b: boolean) { set("replying", b); if (b) { set("highlight", undefined); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); } },
     /** n: start picking a line. */
     startComment(steps?: WalkthroughStep[]) { set("comment", { at: -1, ...(steps ? { steps } : {}) }); },
     pickLine(at: number) { if (state.comment) set("comment", "at", at); },
@@ -379,18 +385,20 @@ export function createModel(init: Partial<State> = {}) {
     /** esc from picking, back to the view. */
     stopComment() { set("comment", null); },
     /** A sent comment closes the view it was made in. */
-    closeComment() { set("comment", null); set("specOpen", false); set("walkOpen", false); },
+    closeComment() { set("highlight", undefined); set("comment", null); set("specOpen", false); set("walkOpen", false); },
     setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("picking", id); set("comment", null); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); },
+    openPicker(id: string) { set("highlight", undefined); set("picking", id); set("comment", null); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); },
     closePicker() { set("picking", null); },
     /** c: the open thread's tokens and models by stage, and back. */
     toggleBreakdown() { set("comment", null); set("breakdown", !state.breakdown); set("reviewing", false); set("specOpen", false); set("walkOpen", false); },
     /** x: the open message's long lead in full, and folded again. */
     toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
-    toggleReview() { set("comment", null); set("reviewing", !state.reviewing); set("breakdown", false); set("specOpen", false); set("walkOpen", false); },
-    /** v: the latest spec in place of the thread, and back. */
-    toggleSpec() { set("comment", null); set("specOpen", !state.specOpen); set("breakdown", false); set("reviewing", false); set("walkOpen", false); },
+    setHighlight(key?: string) { set("highlight", key); },
+    /** o: the latest review in place of the thread, and back. With a round, that one. */
+    toggleReview(round?: number) { set("comment", null); set("reviewRound", round); set("reviewing", !state.reviewing); set("breakdown", false); set("specOpen", false); set("walkOpen", false); },
+    /** v: the latest spec in place of the thread, and back. With a version, that one. */
+    toggleSpec(version?: number) { set("comment", null); set("specVersion", version); set("specOpen", !state.specOpen); set("breakdown", false); set("reviewing", false); set("walkOpen", false); },
     /** w: a held PR's walkthrough in place of the thread, and back. */
     toggleWalkthrough() { set("comment", null); set("walkOpen", !state.walkOpen); set("breakdown", false); set("reviewing", false); set("specOpen", false); },
     /** l: the whole run as rings, in place of the main pane, and back. */

@@ -14,8 +14,9 @@ One screen shows the whole run, in your terminal's colours.
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, close the cost view or the review, go back to the chat from Tasks or Orbit, or back to the orbit keys from its input |
-| `j/k` or `up` / `down` | Move between tasks, in Tasks |
+| `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, or back to the orbit keys from its input |
+| `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
+| `space` | In a task's thread, [mark the newest spec or review](tasks-and-threads.md#opening-an-older-spec-or-review). Press it again to open the marked one |
 | `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. In the chat's input only while it's empty |
