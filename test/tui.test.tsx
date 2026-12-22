@@ -2941,7 +2941,7 @@ test("clearing the input starts the long paste numbers again, and an unknown num
   expect(t.sent).toEqual([{ text: long + " [Pasted Text #7]", images: undefined }]);
 });
 
-test("the input grows to 6 lines then scrolls, and the rule shows the line count once there's more than one", async () => {
+test("the input grows to 6 lines then scrolls, and the rule never shows a line count", async () => {
   const t = await setup(100, 30);
   await settle(t);
   expect(t.captureCharFrame()).not.toMatch(/\d+ lines/);
@@ -2949,14 +2949,15 @@ test("the input grows to 6 lines then scrolls, and the rule shows the line count
   t.mockInput.pressKey("j", { ctrl: true });
   await t.mockInput.typeText("two");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/─ 2 lines · .*tokens ─/);
+  expect(t.captureCharFrame()).not.toMatch(/\d+ lines/);
+  expect(t.captureCharFrame()).toMatch(/─ [^─]*tokens ─/);
   for (const w of ["three", "four", "five", "six", "seven", "eight"]) { t.mockInput.pressKey("j", { ctrl: true }); await t.mockInput.typeText(w); }
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toMatch(/─ 8 lines · /);
+  expect(f).not.toMatch(/\d+ lines/);
   // Six rows of text under the rule, then the screen's end: the first lines have scrolled out of view.
   const rows = f.split("\n");
-  const rule = rows.findIndex((r) => /─ 8 lines · /.test(r));
+  const rule = rows.findIndex((r) => /tokens ─/.test(r));
   expect(rows.slice(rule + 1).filter((r) => r.trim()).length).toBeLessThanOrEqual(6);
   expect(f).toContain("eight");
   expect(f).not.toMatch(/^ one +/m);
