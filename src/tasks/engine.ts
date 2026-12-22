@@ -46,13 +46,13 @@ export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: stri
  * What the warning on a merged task says when your edits couldn't be put back. The files come first, so they show
  * while the dock is folded. The stash is found by its name, since another stash renumbers stash@{n}.
  */
-function heldWarning(base: string, { sha, message, files }: Kept): string {
+export function heldWarning(base: string, { sha, message, files }: Kept): string {
   const one = files.length === 1;
   return [
     `${files.map((f) => `\`${f}\``).join(", ")} conflicted when put back, so ${one ? "it was" : "they were"} left as ${base} has ${one ? "it" : "them"}.`,
     `Your edits are kept in a git stash named "${message}".`,
     "To get them back, run:",
-    "```sh\n" + `git diff ${sha}^1 ${sha} -- ${files.map(shellWord).join(" ")} | git apply --3way` + "\n```",
+    "```command\n" + `git diff ${sha.slice(0, 12)}^1 ${sha.slice(0, 12)} -- ${files.map(shellWord).join(" ")} | git apply --3way` + "\n```",
     "Resolve any conflicts. Then find the stash's `stash@{n}` by its name with `git stash list`, and drop it:",
     "```sh\ngit stash drop 'stash@{n}'\n```",
     "If you don't want the edits, just drop the stash. Dismiss this warning when you're done.",
