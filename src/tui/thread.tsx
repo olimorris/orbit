@@ -19,7 +19,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -55,7 +55,9 @@ export type ThreadItem =
   | { kind: "shot"; label: string; path: string }
   | SpecItem
   | { kind: "progress"; text: string; at: number }
-  | { kind: "message"; id: string };
+  | { kind: "message"; id: string }
+  /** A shrunk ask's details, where it was asked. full: it also holds what the "Needs you" card says. */
+  | { kind: "ask"; id: string; full: boolean };
 
 /**
  * A review's hand-in in the thread. `solo` is the only review in its section, so the section's heading says its
@@ -161,6 +163,7 @@ export type SpecItem = {
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
+ * Once the ask has shrunk, its details are where it was asked, in place of the message at the end.
  */
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: Pick<Task, "lifecycle">): ThreadItem[] {
   return markReviews(buildItems(events, messages, feed, since, showTools, tokens, quiet, task));
@@ -172,6 +175,8 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
   const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
+  const open = events.flatMap((e) => (e.kind === "message" ? [messages.find((x) => x.id === e.message.id && !x.answer)] : [])).findLast((m) => !!m);
+  const shrunk = shrunkAt(events, open);
   let marked = since === undefined;
   // A message answered more than once (a press while halted, say) shows only its last answer.
   const lastAnswer = new Map<string, ThreadEvent>();
@@ -189,7 +194,8 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     if (!marked && at > since!) { marked = true; out.push({ kind: "new" }); }
     out.push(...items);
   };
-  for (const e of events) {
+  for (const [n, e] of events.entries()) {
+    if (n === shrunk) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
     if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text });
     else if (e.kind === "message") { const m = messages.find((x) => x.id === e.message.id); if (m && !m.answer) waiting = { id: m.id, at: e.at }; }
     else if (e.kind === "answer") {
@@ -228,7 +234,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     for (const f of shown) if (f.kind === "tool") out.push({ kind: "tool", id: f.id, title: f.title, status: f.status, at: f.at });
   }
   else if (tools.length) out.push({ kind: "fold", tools: tools.flatMap((f) => (f.kind === "tool" ? [{ title: f.title, status: f.status }] : [])) });
-  if (waiting) add(waiting.at, { kind: "message", id: waiting.id });
+  if (waiting && shrunk === undefined) add(waiting.at, { kind: "message", id: waiting.id });
   if (!quiet) return out;
   // Quiet folds the spec to one line unless it's the thing waiting on you.
   const specAsk = !!waiting && cardKind(waiting.id) === "spec";
@@ -237,11 +243,14 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
   // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
-  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep);
+  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask";
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
-  return shown.slice(Math.max(0, round)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i));
+  // A shrunk ask asked before that round still shows, with what followed it.
+  const asked = shown.findIndex((i) => i.kind === "ask");
+  const from = Math.max(0, round);
+  return shown.slice(asked < 0 ? from : Math.min(from, asked)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i));
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -688,21 +697,61 @@ function MessageCard(props: { message?: Message; task?: Task; width: number; bar
     <Show when={props.message}>
       {(m) => {
         const folded = () => askKind(m()) === "block";
-        const stage = () => (folded() ? " · see below" : "") + " · " + m().stage;
-        const label = "Needs you";
         return (
           <box flexDirection="column" marginTop={1} border={["left"]} borderColor={colour.needsYou} paddingLeft={1}>
-            <text fg={colour.dim} wrapMode="none">
-              <span style={{ fg: colour.needsYou, attributes: TextAttributes.BOLD }}>{label}</span>
-              {clip(" · From " + m().from + " · " + clock(m().at), props.width - 2 - label.length - stage().length)}
-              <span style={{ fg: stageColour[kindOf(props.task, m().stage)] }}>{stage()}</span>
-            </text>
+            <CardLabel message={m()} task={props.task} width={props.width} note={folded() ? " · see below" : ""} />
             {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
             <Show when={!folded() && !(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
           </box>
         );
       }}
     </Show>
+  );
+}
+
+/**
+ * A shrunk ask's details, where it was asked: all the full dock showed, with the lead whole. In full it also keeps the
+ * "Needs you" card's label and text.
+ */
+function AskDetails(props: { model: Model; taskId: string; id: string; full: boolean; spec: boolean; width: number }) {
+  const task = () => props.model.state.tasks.find((t) => t.id === props.taskId);
+  const message = () => props.model.state.messages.find((x) => x.id === props.id);
+  const dock = createMemo(() => {
+    const t = task();
+    return t && dockOf(t, message(), props.model.state.threads[props.taskId], lifecycleView(t, props.model.state.lifecycles));
+  });
+  const room = () => props.width - 2;
+  /** The card's text, when the lead and rows don't already say it. A failed check's and a spec's are left out, as on the card. */
+  const body = () => {
+    const m = message()!;
+    if (!props.full || askKind(m) === "block" || (props.spec && m.stage === "spec")) return undefined;
+    return m.summary.trim() === dock()?.lead ? undefined : m.summary;
+  };
+  return (
+    <Show when={dock()}>
+      {(d) => (
+        <box flexDirection="column" marginTop={1} border={["left"]} borderColor={d().tone === "blocked" ? colour.blocked : colour.needsYou} paddingLeft={1}>
+          <Show when={props.full}><CardLabel message={message()!} task={task()} width={props.width} /></Show>
+          <AskLine dock={d()} />
+          <Show when={d().lead}>{(l) => <Md text={l()} width={room()} />}</Show>
+          <EvidenceRows rows={d().rows} width={room()} />
+          <Show when={body()}>{(text) => <Md text={text()} width={room()} marginTop={1} />}</Show>
+        </box>
+      )}
+    </Show>
+  );
+}
+
+/** `Needs you · From Orbit · 15:42 · merge`, on one line. */
+function CardLabel(props: { message: Message; task?: Task; width: number; note?: string }) {
+  const stage = () => (props.note ?? "") + " · " + props.message.stage;
+  const label = "Needs you";
+  return (
+    <text fg={colour.dim} wrapMode="none">
+      <span style={{ fg: colour.needsYou, attributes: TextAttributes.BOLD }}>{label}</span>
+      {clip(" · From " + props.message.from + " · " + clock(props.message.at), props.width - 2 - label.length - stage().length)}
+      <span style={{ fg: stageColour[kindOf(props.task, props.message.stage)] }}>{stage()}</span>
+    </text>
   );
 }
 
@@ -910,6 +959,9 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       </Match>
       {/* No line of its own: the lines after it carry a bar in the margin, and the first of them is what a thread scrolls to. */}
       <Match when={props.item.kind === "new" && props.item}>{null}</Match>
+      <Match when={props.item.kind === "ask" && props.item}>
+        {(it) => <AskDetails model={props.model} taskId={props.taskId} {...(it() as { id: string; full: boolean })} spec={props.spec} width={props.width} />}
+      </Match>
       <Match when={props.item.kind === "message" && props.item}>
         {(it) => <MessageCard message={message((it() as { id: string }).id)} task={task()} width={props.width} bare={props.spec} />}
       </Match>
@@ -1201,24 +1253,22 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
 
 /**
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
- * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls.
+ * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls. Once you've written in
+ * the thread it shrinks to one line, and the details are in the thread.
  */
 export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean; expanded?: boolean; pick?: PickView }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
   /** An open question's options, drawn as the picker's rows under its text. */
   const asked = createMemo(() => (props.message && !props.message.answer && isQuestion(props.message) ? askedOf(props.message.summary) : undefined));
+  const shrunk = createMemo(() => shrunkAt(props.events, props.message) !== undefined);
   return (
     <Show when={dock()}>
       {(d) => {
         const bar = () => (d().tone === "blocked" ? colour.blocked : colour.needsYou);
-        const room = () => props.width - 2 - LABEL_WIDTH;
         return (
-          <Show when={props.folded} fallback={
+          <Show when={props.folded || shrunk()} fallback={
           <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={bar()} paddingLeft={1}>
-            <text fg={colour.text} wrapMode="word">
-              <span style={{ fg: colour.text, bold: true }}>{d().ask}</span>
-              <span style={{ fg: colour.dim }}>{" · from " + d().from}</span>
-            </text>
+            <AskLine dock={d()} />
             <Show when={asked() ? asked()!.body : d().lead}>
               {(l) => {
                 const fold = () => foldedLead(l(), props.width - 2, d().foldable !== false);
@@ -1237,18 +1287,10 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
             <Show when={asked()}>
               {(a) => <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />}
             </Show>
-            <Index each={d().rows}>
-              {(r) => (
-                <text fg={colour.dim} wrapMode="none">
-                  {r().label.padEnd(LABEL_WIDTH)}
-                  <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>
-                  <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room() - (r().mark ? Bun.stringWidth(r().mark!.text) + 1 : 0))}</span>
-                </text>
-              )}
-            </Index>
+            <EvidenceRows rows={d().rows} width={props.width - 2} />
           </box>
           }>
-            <FoldedDock dock={d()} task={props.task} message={props.message} autonomy={props.autonomy} lifecycle={props.lifecycle} width={props.width} bar={bar()} />
+            <FoldedDock dock={d()} task={props.task} message={props.message} autonomy={props.autonomy} lifecycle={props.lifecycle} width={props.width} bar={bar()} shrunk={!props.folded} />
           </Show>
         );
       }}
@@ -1256,13 +1298,42 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
   );
 }
 
-/** The dock while you reply, in one line: the mark, the ask, the PR number, then the ask's keys. Cut with `…`, never wrapped. */
-function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string }) {
+/** The ask and who sent it. It's never cut. */
+function AskLine(props: { dock: DockView }) {
+  return (
+    <text fg={colour.text} wrapMode="word">
+      <span style={{ fg: colour.text, bold: true }}>{props.dock.ask}</span>
+      <span style={{ fg: colour.dim }}>{" · from " + props.dock.from}</span>
+    </text>
+  );
+}
+
+/** An ask's evidence, one line a row in `width` columns, label first. */
+function EvidenceRows(props: { rows: DockRow[]; width: number }) {
+  const room = () => props.width - LABEL_WIDTH;
+  return (
+    <Index each={props.rows}>
+      {(r) => (
+        <text fg={colour.dim} wrapMode="none">
+          {r().label.padEnd(LABEL_WIDTH)}
+          <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>
+          <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room() - (r().mark ? Bun.stringWidth(r().mark!.text) + 1 : 0))}</span>
+        </text>
+      )}
+    </Index>
+  );
+}
+
+/**
+ * The dock in one line, cut with `…` and never wrapped. While you reply: the mark, the ask, the PR number, then the
+ * ask's keys. Shrunk, after you've written in the thread: the same as `· PR #N`, with no keys.
+ */
+function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string; shrunk?: boolean }) {
   const line = () => {
     const room = props.width - 2;
     const mk = props.dock.tone === "blocked" ? "■" : "◆";
-    const head = mk + " " + props.dock.ask + (prNumber(props.task) ? " · #" + prNumber(props.task) : "");
-    const forms = (r: number) => answerKeys({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([k]) => k !== "i");
+    const head = mk + " " + props.dock.ask + (prNumber(props.task) ? (props.shrunk ? " · PR #" : " · #") + prNumber(props.task) : "");
+    const forms = (r: number): [string, string][] => props.shrunk ? [] : answerKeys({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([k]) => k !== "i");
     let keys = forms(Infinity);
     const text = (ks: [string, string][]) => ks.map(([k, l]) => k + " " + l).join("   ");
     // The key row's shortening, using what the ask leaves.

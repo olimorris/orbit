@@ -4180,7 +4180,10 @@ for (const width of [130, 80]) {
     t.mockInput.pressEnter();
     await settle(t);
     expect(t.model.state.replying).toBe(false);
-    expect(dockLines().length).toBeGreaterThan(1);
+    // Sending shrinks it, with no keys.
+    expect(dockLines()).toHaveLength(1);
+    expect(dockLines()[0]).toContain("◆ PR held for you · PR #222");
+    expect(dockLines()[0]).not.toContain("a approve");
     t.renderer.destroy();
   });
 }
@@ -5432,4 +5435,133 @@ test("the key list names space and still fits 24 rows", async () => {
     expect(frame()).toContain("pick, open spec/review");
     expect(frame()).toContain("any key closes this");
   } finally { t.renderer.destroy(); }
+});
+
+// A pinned ask shrinks to one line once you've written in its thread, and its details are then in the thread.
+const HELD = { taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "HELD BODY TEXT", actions: ["merge", "leave it"] } as const;
+
+async function held(width: number, quiet: boolean, height = 45) {
+  const model = createModel({ quiet });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/97",
+    gate: { reasons: [{ why: "max-lines", lines: 900, max: 800 }], checks: [{ name: "ci", state: "pass" }], files: 3, lines: 900 } });
+  model.addThread("T3", { kind: "result", stage: "build", role: "implement", text: "BUILT IT", at: 1 });
+  model.message({ ...HELD, id: "T3-merge-a", actions: [...HELD.actions] });
+  model.openThread("T3");
+  const decided: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, c) => void decided.push(id + " " + c)} onReply={(id, text) => recordReply(model, id, text)} />, { width, height });
+  await settle(t);
+  /** The dock's rows, without the rail beside them. */
+  const dock = () => t.captureCharFrame().split("\n").filter((l) => l.includes("┃")).map((l) => l.split("│")[0]!);
+  const reply = async (text: string) => {
+    t.mockInput.pressKey("i");
+    await settle(t);
+    await t.mockInput.typeText(text);
+    t.mockInput.pressEnter();
+    await settle(t);
+  };
+  return { ...t, model, decided, dock, reply };
+}
+/** How many times the frame says the ask's size row, which only the ask's details do. */
+const details = (f: string) => f.match(/3 files · 900 lines/g)?.length ?? 0;
+
+for (const [width, quiet] of [[130, true], [130, false], [80, true], [80, false]] as const) {
+  test(`the ask shrinks to one line once you reply, and its details are in the thread, at ${width} columns, ${quiet ? "quiet" : "full"}`, async () => {
+    const t = await held(width, quiet);
+    expect(t.dock().length).toBeGreaterThan(1);
+    expect(details(t.captureCharFrame())).toBe(1);
+    await t.reply("WHY SO BIG");
+    expect(t.dock().map((l) => l.trim())).toEqual(["┃ ◆ PR held for you · PR #97"]);
+    const f = t.captureCharFrame();
+    expect(details(f)).toBe(1);
+    expect(f).toContain("PR held for you · from Orbit");
+    expect(f).toContain("merge.maxLines");
+    expect(f).toMatch(/checks +1 passed/);
+    expect(f).toContain("pull/97");
+    expect(f.indexOf("3 files · 900 lines")).toBeLessThan(f.indexOf("WHY SO BIG"));
+    expect(f.includes("HELD BODY TEXT")).toBe(!quiet);
+    expect(f.includes("Needs you · From Orbit")).toBe(!quiet);
+    // The keys work as before.
+    t.mockInput.pressKey("a");
+    await settle(t);
+    expect(t.decided).toEqual(["T3-merge-a approve"]);
+  });
+}
+
+test("the shrunk ask's details scroll with the thread, and the reply form keeps its keys until esc or send", async () => {
+  const t = await held(130, true, 24);
+  await t.reply("WHY SO BIG");
+  for (let i = 0; i < 30; i++) t.model.threadSay("T3", "orchestrator", "answer line " + i);
+  await settle(t);
+  expect(details(t.captureCharFrame())).toBe(0);
+  t.mockInput.pressKey("HOME");
+  await settle(t);
+  expect(details(t.captureCharFrame())).toBe(1);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  expect(t.dock()[0]).toMatch(/◆ PR held for you · #97 · a merge/);
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  expect(t.dock()[0]!.trim()).toBe("┃ ◆ PR held for you · PR #97");
+});
+
+test("a shrunk ask is cut with …, a new ask of the same kind opens in full, and a restored one stays shrunk", async () => {
+  const t = await held(80, true);
+  t.model.message({ ...HELD, id: "T3-merge-b", title: "T3 Add a - PR held for you " + "and more ".repeat(20), actions: ["merge"] });
+  await settle(t);
+  await t.reply("hm");
+  expect(t.dock()).toHaveLength(1);
+  expect(t.dock()[0]!.trimEnd()).toEndWith("…");
+  // Switching task and tab keeps it.
+  t.model.openTab("chat");
+  await settle(t);
+  t.model.openThread("T3");
+  await settle(t);
+  expect(t.dock()).toHaveLength(1);
+  // Posted again with a new ID, as after a reload: still shrunk, the details once, where it was first asked.
+  t.model.message({ ...HELD, id: "T3-merge-c", actions: ["merge"], restored: true });
+  await settle(t);
+  expect(t.dock()).toHaveLength(1);
+  let f = t.captureCharFrame();
+  expect(details(f)).toBe(1);
+  expect(f.indexOf("3 files · 900 lines")).toBeLessThan(f.indexOf("hm"));
+  // The next ask of the same kind is new.
+  t.model.message({ ...HELD, id: "T3-merge-d", actions: ["merge"] });
+  await settle(t);
+  expect(t.dock().length).toBeGreaterThan(1);
+  f = t.captureCharFrame();
+  expect(details(f)).toBe(1);
+  // Restored before you wrote: still full.
+  t.model.message({ ...HELD, id: "T3-merge-e", actions: ["merge"], restored: true });
+  await settle(t);
+  expect(t.dock().length).toBeGreaterThan(1);
+});
+
+test("an answered ask is one line, and a question never shrinks", async () => {
+  const t = await held(130, true);
+  await t.reply("hm");
+  recordDecision(t.model, "T3-merge-a", "approve");
+  await settle(t);
+  expect(details(t.captureCharFrame())).toBe(0);
+  expect(t.captureCharFrame()).toContain("You approved the merge");
+  const { shrunkAt } = await import("../src/tui/dock.ts");
+  const q = { id: "T3-question-a", taskId: "T3", stage: "merge" as const, from: "Orchestrator", title: "q", summary: "Why?", at: 1 };
+  expect(shrunkAt([{ kind: "message", at: 1, message: q }, { kind: "say", at: 2, from: "you", text: "x" }], q)).toBeUndefined();
+});
+
+test("x does nothing while the ask is shrunk, as its lead is whole in the thread", async () => {
+  const model = createModel({ quiet: true });
+  model.upsertTask({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: [], note: "word ".repeat(100) + "LASTWORD" });
+  model.message({ id: "T1-blocked-a", taskId: "T1", stage: "build", from: "Orbit", title: "T1 Add a - blocked", summary: "x", actions: ["retry", "drop"] });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 40 });
+  await settle(t);
+  recordReply(model, "T1", "hm");
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("■ blocked");
+  expect(f).toContain("LASTWORD");
+  t.mockInput.pressKey("x");
+  await settle(t);
+  expect(model.state.leadOpen).toBeUndefined();
 });

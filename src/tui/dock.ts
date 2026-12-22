@@ -121,10 +121,9 @@ function specRows(m: Message, events: ThreadEvent[], lifecycle?: LifecycleView):
   const words = m.summary.split(/\s+/).filter(Boolean).length;
   const rows: DockRow[] = lifecycle ? [{ label: "lifecycle", text: lifecycle.name + (lifecycle.others.length ? ` · ${SWITCH_KEY} to switch` : ""), tone: "text" }] : [];
   rows.push({ label: "size", text: `${plural(specLines(m.summary).length, "line")} · ${`${short(words)} word${words === 1 ? "" : "s"}`}`, tone: "text" });
-  // The version before it: the latest earlier spec message in the thread.
-  const specs = events.flatMap((e) => (e.kind === "message" && e.message.stage === "spec" && askKind(e.message) === "spec" ? [e.message] : []));
-  const at = specs.findIndex((x) => x.id === m.id);
-  const before = at > 0 ? specs[at - 1] : undefined;
+  // The version before it: the latest spec message posted fresh before this one was asked.
+  const at = askedAt(events, m);
+  const before = events.slice(0, Math.max(0, at)).flatMap((e) => (e.kind === "message" && !e.message.restored && e.message.stage === "spec" && askKind(e.message) === "spec" ? [e.message] : [])).at(-1);
   if (!before) return [...rows, { label: "changes", text: "first version", tone: "dim" }];
   const d = specDiff(before.summary, m.summary);
   if (!d.added.length && !d.removed.length) return [...rows, { label: "changes", text: "none since the last version", tone: "dim" }];
@@ -141,6 +140,28 @@ export function dockOf(task: Task, message: Message | undefined, events: ThreadE
   const kind = askKind(message);
   const rows = kind === "spec" ? specRows(message, events, lifecycle) : kind === "block" ? blockRows(task) : kind === "review" ? reviewRows(task, events) : [];
   return { tone: task.status === "blocked" ? "blocked" : "needsYou", ask: askText(task, message), from: message.from, lead: leadOf(kind, task, message), foldable: !isQuestion(message), rows };
+}
+
+/**
+ * Where an open ask was asked, as an index into the thread's events: its own message, or for a restored one the latest
+ * earlier message of its kind that was posted fresh and never answered. -1 when the thread doesn't hold it.
+ */
+function askedAt(events: ThreadEvent[], message: Pick<Message, "id" | "restored">): number {
+  const own = events.findLastIndex((e) => e.kind === "message" && e.message.id === message.id);
+  if (own < 0 || !message.restored) return own;
+  const answered = new Set(events.flatMap((e) => (e.kind === "answer" ? [e.id] : [])));
+  const original = events.slice(0, own).findLastIndex((e) => e.kind === "message" && !e.message.restored && !answered.has(e.message.id) && cardKind(e.message.id) === cardKind(message.id));
+  return original < 0 ? own : original;
+}
+
+/**
+ * Where an open ask has shrunk to: the index of the event it was asked at, once you've written in the thread since.
+ * Undefined while it's still in full. A question never shrinks, as any message in its thread answers it.
+ */
+export function shrunkAt(events: ThreadEvent[] = [], message: Message | undefined): number | undefined {
+  if (!message || message.answer || isQuestion(message)) return undefined;
+  const at = askedAt(events, message);
+  return at >= 0 && events.slice(at + 1).some((e) => e.kind === "say" && e.from === "you") ? at : undefined;
 }
 
 /** The PR's number from its link (`…/pull/222` is 222), when the task has one. */

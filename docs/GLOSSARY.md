@@ -238,7 +238,7 @@ How a stage agent gives Orbit its result: it calls the tool for its **Stage kind
 _Avoid_: reply, output, submission (use it for one call, hand-in for the practice)
 
 **Dock**:
-The open **Message** pinned above the key row in a **Task**'s thread, with its evidence under it: a bar in the ask's colour, the ask and who sent it, then one row per piece of evidence. History scrolls above it and it never scrolls. Orbit's code builds it from the task record, never from an agent's words.
+The open **Message** pinned above the key row in a **Task**'s thread, with its evidence under it: a bar in the ask's colour, the ask and who sent it, then one row per piece of evidence. History scrolls above it and it never scrolls. Once the **User** writes in the thread while the ask is open, the dock shrinks to one line, and the details are in the thread where it was asked, scrolling with it. Orbit's code builds it from the task record, never from an agent's words.
 _Avoid_: footer, banner, pinned message
 
 **Live line**:

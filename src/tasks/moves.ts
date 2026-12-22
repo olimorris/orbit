@@ -294,16 +294,16 @@ export class Moves {
     if (task.status === "blocked" && !task.halted && task.note) this.announced.set(task.id, task.note);
     // A new ID, as every card gets its own.
     const warning = this.d.store.warning(task.id);
-    if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text);
-    else if (warning !== undefined) this.warningCard(task, warning);
+    if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text, true);
+    else if (warning !== undefined) this.warningCard(task, warning, true);
     else if (task.status === "blocked") {
-      if (!task.halted) this.blockedCard(task, false);
+      if (!task.halted) this.blockedCard(task, false, true);
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
-      this.heldCard(task, await this.heldMessage(task));
+      this.heldCard(task, await this.heldMessage(task), true);
     } else if (task.status === "needs-you") {
       const approval = await this.approvalOf(task);
-      if (approval) this.stageCard(task, approval);
-      else this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "");
+      if (approval) this.stageCard(task, approval, true);
+      else this.reviewCard(task, task.stage, task.note ?? "needs you", task.note ?? "", true);
     }
   }
 
@@ -358,38 +358,39 @@ export class Moves {
     if (said.news) this.d.on.update?.(said.news, false, task.id);
   }
 
-  private card(kind: CardKind, task: Task, c: Omit<Card, "id" | "taskId">) {
-    this.d.on.card({ id: cardId(task.id, kind), taskId: task.id, ...c });
+  /** restored: it was up before, and is posted again. */
+  private card(kind: CardKind, task: Task, c: Omit<Card, "id" | "taskId">, restored = false) {
+    this.d.on.card({ id: cardId(task.id, kind), taskId: task.id, ...c, ...(restored ? { restored } : {}) });
   }
 
   /** It has no actions: you answer it with a written reply. */
-  private questionCard(task: Task, id: string, text: string) {
-    this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text });
+  private questionCard(task: Task, id: string, text: string, restored = false) {
+    this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text, ...(restored ? { restored } : {}) });
   }
 
-  private warningCard(task: Task, text: string) {
-    this.card("warning", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - your edits are in a git stash`, summary: text, actions: ["dismiss"] });
+  private warningCard(task: Task, text: string, restored = false) {
+    this.card("warning", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - your edits are in a git stash`, summary: text, actions: ["dismiss"] }, restored);
   }
 
-  private stageCard(task: Task, approval: Approval) {
-    this.card("stage", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] });
+  private stageCard(task: Task, approval: Approval, restored = false) {
+    this.card("stage", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] }, restored);
   }
 
-  private blockedCard(task: Task, again: boolean) {
+  private blockedCard(task: Task, again: boolean, restored = false) {
     this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
-      summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] });
+      summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] }, restored);
   }
 
-  private reviewCard(task: Task, stage: Stage, title: string, summary: string) {
+  private reviewCard(task: Task, stage: Stage, title: string, summary: string, restored = false) {
     this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Orbit", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary,
       // At build it's the checks that stopped it.
-      actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"] });
+      actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"] }, restored);
   }
 
-  private heldCard(task: Task, text: string) {
+  private heldCard(task: Task, text: string, restored = false) {
     // At hands-off it waits in Needs you, with no signal while other work runs.
     this.card("merge", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"], ...(this.level() === "hands-off" ? { waits: true } : {}) });
+      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"], ...(this.level() === "hands-off" ? { waits: true } : {}) }, restored);
   }
 
   /** Orbit, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */

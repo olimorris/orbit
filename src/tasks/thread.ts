@@ -25,6 +25,8 @@ export type Message = {
   /** When it arrived, in ms. */
   at: number;
   answer?: Answer;
+  /** Orbit posted it again, after a reload or a closed question. It was asked where its original was. */
+  restored?: boolean;
 };
 
 /** A question from the orchestrator: no a and r, answered by a written reply. */
