@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
-import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
+import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
@@ -1198,6 +1198,22 @@ export function App(props: AppProps) {
   // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
   const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
   createEffect(on(sentCount, () => chat?.scrollTo(Infinity), { defer: true }));
+  // A resize rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
+  // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows.
+  createEffect(on(() => [dims().width, dims().height], () => {
+    const box = chat;
+    if (!box || box.isDestroyed) return;
+    if (box.scrollTop + box.viewport.height >= box.scrollHeight - 1) return;
+    const topOf = (n: Renderable): Renderable => {
+      const kids = n.getChildren().filter((k) => k.height > 0);
+      const hit = kids.find((k) => k.y + k.height > box.viewport.y);
+      return hit && hit.getChildrenCount() ? topOf(hit) : hit ?? n;
+    };
+    const node = topOf(box);
+    if (node === box) return;
+    const release = box.anchor(node);
+    box.afterLayout(release);
+  }, { defer: true }));
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
   // opens it too, so the screen is watched as well. The marker has a position only after layout.
@@ -1224,13 +1240,38 @@ export function App(props: AppProps) {
     const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
     return a && { key: s.plan!.id, where: "chat", asked: a };
   }, undefined, { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body });
+  // Hiding the chat (the Tasks tab) shrinks its box to nothing, which clamps its scroll to the top. So the place is read as
+  // the box is hidden: undefined at the bottom, else the row at the top, and put back when it shows again.
+  let kept: number | undefined;
+  let wasShown = true;
+  const chatShown = () => {
+    const shown = under() === "chat";
+    const box = chat;
+    if (box && !box.isDestroyed && shown !== wasShown) {
+      if (!shown) kept = box.scrollTop + box.viewport.height >= box.scrollHeight - 1 ? undefined : box.scrollTop;
+      else if (kept !== undefined) {
+        // The first layout after showing still has the old range, which undoes a scroll made in it, so wait for the second.
+        const top = kept;
+        box.afterLayout(() => box.afterLayout(() => box.scrollTo(top)));
+      }
+    }
+    wasShown = shown;
+    return shown;
+  };
   // A new plan question scrolls into view and takes focus. While it's open the chat stops following, so later output
   // can't push it off screen. Answered, the chat sticks to the bottom again.
+  let openPlan: string | undefined;
   createEffect(on(() => (asked()?.where === "chat" ? asked()!.key : undefined), (key) => {
     const box = chat;
     if (!box || box.isDestroyed) return;
-    if (!key) { box.stickyScroll = true; box.scrollTo(Infinity); return; }
+    // Leaving the chat with the question open, or coming back to it, isn't a new question: the view stays where it was.
+    const again = key !== undefined && key === openPlan;
+    const answered = !key && s.screen === "chat";
+    if (key) openPlan = key;
+    else if (answered) openPlan = undefined;
+    if (!key) { box.stickyScroll = true; if (answered) box.scrollTo(Infinity); return; }
     box.stickyScroll = false;
+    if (again) return;
     box.scrollTo(Infinity);
     box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
     if (s.focus !== "input") m.setFocus("input");
@@ -1610,7 +1651,7 @@ export function App(props: AppProps) {
           </Show>
           {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
-          <Show when={under() === "chat"} fallback={
+          <Show when={under() !== "chat"}>
             <Show when={!listing()} fallback={
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
@@ -1646,8 +1687,8 @@ export function App(props: AppProps) {
                 <AnswerKeys message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
               </Show>
             </Show>
-          }>
-            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", syncScroll); el.onSizeChange = syncScroll; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
+          </Show>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", syncScroll); el.onSizeChange = syncScroll; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>
@@ -1666,7 +1707,6 @@ export function App(props: AppProps) {
               </For>
               <box flexShrink={0} height={rowsBelow()} />
             </scrollbox>
-          </Show>
           </box>
           <Show when={slash().length}>
             <box id={overlayId("slash")} flexDirection="column" flexShrink={0}>
