@@ -151,7 +151,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 ### Chat
 
-The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. While the orchestrator thinks, the last section is its own, with the spinner under it.
+The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. When the orchestrator settles a waiting message, the chat says so once, in one short line (`The orchestrator sent T34 back. A worker is starting.`). The full note or reason is in the task's thread, under the message it settled. While the orchestrator thinks, the last section is its own, with the spinner under it.
 
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.

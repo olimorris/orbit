@@ -258,6 +258,68 @@ test("a thread line goes under the task's own stage, not always build", async ()
   expect(line).toMatchObject({ kind: "move", stage: "merge", text: 'The orchestrator waived "1. a": Not worth it' });
 });
 
+/** T34 waits on you with a message. Returns what a move adds to the chat, and the line its thread keeps under that message. */
+async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {}) {
+  const dir = await repo();
+  await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
+  // A new task needs an origin on GitHub. git rewrites it to this repo, so nothing leaves the machine.
+  await $`git remote add origin https://github.com/o/r.git && git config url.${dir}.insteadOf https://github.com/o/r.git`.cwd(dir);
+  // Saved before Orbit starts, so the message is the one Orbit posts for it. A task added later could be found by the start's resume, which posts another.
+  const store = new TaskStore(dir);
+  await store.save({ id: "T34", title: "a", stage: "build", status: "blocked", owned: ["a.ts"], ...extra,
+    // An overrule's PR step runs git in the worktree, or where `bun test` was started without one.
+    ...(extra.stage === "review" ? { worktree: dir } : {}) });
+  await store.write("T34", "spec.md", "# T\n\n## Acceptance criteria\n1. a");
+  if (extra.stage === "review") await store.write("T34", "review.json", JSON.stringify(["claude", "codex"].map((reviewer) => ({ reviewer, verdict: "changes", risk: "low", summary: "s", findings: [] }))));
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { start: async () => agent().session, orchestrator: async () => agent().session } });
+  running.push(r);
+  await r.ready;
+  await until(() => r.model.waiting().some((m) => m.taskId === "T34"));
+  const { id } = r.model.waiting().find((m) => m.taskId === "T34")!;
+  const before = r.model.state.items.length;
+  const chat = () => r.model.state.items.slice(before).flatMap((i) => (i.kind === "record" || i.kind === "notice" ? [i.text] : []));
+  const answer = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "answer" && e.id === id ? [e.answer.text] : []));
+  return { r, chat, answer };
+}
+
+test("a send-back shows one line in the chat, and the thread keeps the note", async () => {
+  const { r, chat, answer } = await waitingOnYou();
+  await r.engine.sendBack("T34", "Use tabs.\nThen run the tests.");
+  expect(chat()).toEqual(["The orchestrator sent T34 back. A worker is starting."]);
+  expect(answer()).toEqual(["the orchestrator sent back: Use tabs.\nThen run the tests."]);
+});
+
+test("an overrule says so once in the chat, without the reason", async () => {
+  const { r, chat, answer } = await waitingOnYou({ stage: "review", status: "needs-you" });
+  // The other reviewer still wants changes, so the task stays where it is.
+  await expect(r.engine.overrule("T34", "claude", "Wrong about tabs")).rejects.toThrow("codex still want changes");
+  expect(chat().filter((l) => l.includes("orchestrator"))).toEqual(["The orchestrator overruled claude on T34."]);
+  expect(chat().join()).not.toContain("Wrong about tabs");
+  expect(answer()).toEqual(["the orchestrator overruled claude: Wrong about tabs"]);
+});
+
+test("a drop says so once in the chat, without the reason", async () => {
+  const { r, chat, answer } = await waitingOnYou();
+  await r.engine.dropTask("T34", "Not needed");
+  expect(chat()).toEqual(["The orchestrator dropped T34."]);
+  expect(answer()).toEqual(["the orchestrator dropped: Not needed"]);
+});
+
+test("a recreate says so once in the chat, without the reason", async () => {
+  const { r, chat, answer } = await waitingOnYou();
+  await r.engine.recreateTask("T34", "Stale branch");
+  expect(chat().filter((l) => l.includes("T34"))).toEqual(["The orchestrator recreated T34 as T35."]);
+  expect(chat().join()).not.toContain("Stale branch");
+  expect(answer()).toEqual(["the orchestrator dropped: recreated as T35: Stale branch"]);
+});
+
+test("added owned paths say so once in the chat, without the reason", async () => {
+  const { r, chat, answer } = await waitingOnYou();
+  await r.engine.addOwnedPaths("T34", ["b.ts"], "It needs b");
+  expect(chat()).toEqual(["The orchestrator added owned paths to T34."]);
+  expect(answer()).toEqual(["the orchestrator added owned paths b.ts: It needs b"]);
+});
+
 /** Runs a first Orbit with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */
 async function reloadedChat(dir: string) {
   const first = supervisor();
