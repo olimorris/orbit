@@ -110,8 +110,8 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 
 ADRs 0026 and 0027. The whole run as rings around the orchestrator, as the third tab. The build brief is `docs/research/orbit.md`.
 
-- Tabs: Chat, Tasks, Orbit. `tab` cycles them, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail. The input stays at the bottom and talks to the orchestrator, as on Chat.
-- Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `tab` leaves Orbit too. `l` does not: on Orbit it moves right.
+- Tabs: Chat, Tasks, Orbit. `tab` cycles them, `shift+tab` cycles them the other way, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail. The input stays at the bottom and talks to the orchestrator, as on Chat.
+- Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `tab` and `shift+tab` leave Orbit too. `l` does not: on Orbit it moves right.
 - One ring for each stage of the repo's lifecycle, from the centre out, first stage to merge, whether or not a task is on it. Two stages of one kind (research and design) get two rings. A ring is drawn in braille, in its kind's colour, dim. Its stage's name sits at 12 o'clock in that colour. A ring with no waiting or running task is dimmer still, for both dots and name. A task on a stage the lifecycle doesn't name goes on the first ring of its kind, else the first build ring.
 - The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the rail already shows them.
 - A task is its mark and ID on its kind's ring: a spinner frame (`⠋ T4`, the shared braille frames) in the stage's colour for a running task, `◆ T3` yellow, `■ T6` red. The spinner turns at its own rate while positions move once a second. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
@@ -296,13 +296,13 @@ Every popup and picker has the same anatomy, top to bottom:
 - **Subtitle.** One line.
 - **Rows.** Numbered. They scroll inside the window when there are too many. The selection band spans the full row. Marks (the current choice) sit in their own fixed column.
 - **Footer.** Fixed. Names the keys. `esc` closes. Names `←`/`→` when there's another page to move to.
-- **Pages.** A window with more than one page uses `←`/`→` to move between pages. `↑`/`↓` move within a page. The `/agents` and `/model` picker is the example: agents ← → models. In the picker, `tab` changes effort.
+- **Pages.** A window with more than one page uses `←`/`→` to move between pages. `↑`/`↓` move within a page. The `/agents` and `/model` picker is the example: agents ← → models. In the picker, `tab` and `shift+tab` change effort.
 
 The window fits 80x24 and clears the area it covers. The fit test and the overflow rule are in [Overflow](#overflow).
 
 Example, the `/model` and `/agents` picker:
 
-- **Models view.** The heading names the current agent. Rows are numbered models. The rest fold under `More models (N)`. An effort line sits below them: `tab` cycles low, medium, high. The footer reads `↑/↓ move · ← agents · enter use · esc cancel`.
+- **Models view.** The heading names the current agent. Rows are numbered models. The rest fold under `More models (N)`. An effort line sits below them: `tab` cycles low, medium, high, and `shift+tab` goes back. The footer reads `↑/↓ move · ← agents · enter use · esc cancel`.
 - **Agents view.** Lists each agent with its model count.
 - Picking an agent opens its models. The switch happens only when a model is picked there.
 

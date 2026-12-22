@@ -631,7 +631,8 @@ export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle,
     for (const [desc, keys] of rows) {
       const fresh = keys.filter((k) => !seen.has(k + "\0" + desc));
       for (const k of fresh) seen.add(k + "\0" + desc);
-      if (fresh.length) out.push([fresh.join("/").replace(/\/ctrl\+/g, "/"), desc]);
+      // Short enough that it widens neither column: ctrl+u/d, and (shift+)tab for both ways round the tabs.
+      if (fresh.length) out.push([fresh.join("/").replace(/\/ctrl\+/g, "/").replace("tab/shift+tab", "(shift+)tab"), desc]);
     }
     return { title, keys: out };
   });
@@ -1561,6 +1562,7 @@ export function App(props: AppProps) {
         }
         m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
       }, desc: "switch screen", group: "Anywhere" },
+      { key: "shift+tab", cmd: () => { m.toggleScreen(narrow(), true); log("tui", "shift+tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
     ] },

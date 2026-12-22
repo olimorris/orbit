@@ -7,6 +7,7 @@ One screen shows the whole run, in your terminal's colours.
 | Key | What it does |
 | --- | --- |
 | `tab` | Go round the tabs: Chat, Tasks, Orbit |
+| `shift+tab` | Go round the tabs the other way: Chat, Orbit, Tasks. In the `/model` and `/agents` picker it changes effort |
 | `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. Any key closes the list |
 | `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
 | `r` | Reject, in Tasks, such as drop or leave it |
@@ -48,7 +49,7 @@ One screen shows the whole run, in your terminal's colours.
 
 ## The orbit
 
-The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
+The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit, and `shift+tab` goes the other way. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
 
 - The centre is `◉`. Queued tasks aren't drawn: the Tasks panel and the header show them.
 - A task is its mark and ID on its kind's ring: a spinner frame (`⠋`) in the stage's colour for a running task, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.

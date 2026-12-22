@@ -299,6 +299,29 @@ test("tab cycles Chat, Tasks, Orbit and types nothing", async () => {
   expect(t.sent).toEqual(["hi"]);
 });
 
+test("shift+tab cycles Chat, Orbit, Tasks from the input and types nothing", async () => {
+  const t = await setup(130);
+  await t.mockInput.typeText("hi");
+  for (const screen of ["orbit", "tasks", "chat"] as const) {
+    t.mockInput.pressTab({ shift: true });
+    await settle(t);
+    expect(t.model.state.screen).toBe(screen);
+  }
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["hi"]);
+});
+
+test("shift+tab opens Tasks on the list in a narrow window, as tab does", async () => {
+  const t = await setup(100);
+  t.mockInput.pressTab({ shift: true });
+  await settle(t);
+  t.mockInput.pressTab({ shift: true });
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.model.state.listed).toBe(true);
+});
+
 test("a newer message about a task replaces the one waiting", async () => {
   const model = createModel();
   model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - blocked", summary: "x" });

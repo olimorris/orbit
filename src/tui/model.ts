@@ -576,11 +576,16 @@ export function createModel(init: Partial<State> = {}) {
     setQuiet(quiet: boolean) { set("quiet", quiet); },
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
-    /** Tab: Chat, Tasks, Orbit and round. Tasks opens reading, on the task waiting longest, so a and r work at once. */
-    toggleScreen(list = false) {
-      if (state.screen === "tasks") openOrbit();
-      else if (state.screen === "orbit") toChat();
-      else toTasks(list);
+    /**
+     * tab: Chat, Tasks, Orbit and round. shift+tab (back) goes the other way. Tasks opens reading, on the task waiting
+     * longest, so a and r work at once.
+     */
+    toggleScreen(list = false, back = false) {
+      const order: Screen[] = ["chat", "tasks", "orbit"];
+      const to = order[(order.indexOf(state.screen) + (back ? 2 : 1)) % order.length];
+      if (to === "orbit") openOrbit();
+      else if (to === "chat") toChat();
+      else { if (state.screen === "orbit") toChat(); toTasks(list); }
     },
     /** A click on a tab. */
     openTab(to: Screen, list = false) {

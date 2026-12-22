@@ -123,7 +123,9 @@ test("orbit prune: no terminal and no --yes removes nothing; --yes removes; noth
 
 test("orbit prune --days sets the age", async () => {
   const { repo } = await repoWith([{ id: "T1", age: 10 }]);
-  expect((await $`bun ${cli} prune --yes`.cwd(repo).quiet().nothrow()).stdout.toString()).toContain("Nothing to prune");
+  // An empty HOME, so your own pruneAfterDays can't change the default this checks.
+  const env = { ...process.env, HOME: mkdtempSync(join(tmpdir(), "orbit-home-")) };
+  expect((await $`bun ${cli} prune --yes`.cwd(repo).env(env).quiet().nothrow()).stdout.toString()).toContain("Nothing to prune");
   await $`bun ${cli} prune --days 5 --yes`.cwd(repo).quiet();
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(false);
 });
