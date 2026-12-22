@@ -185,6 +185,8 @@ At every level, merging stays with code. The orchestrator never merges a held PR
 
 **Where a thread reply goes.** In a task's thread, your reply goes to the spec agent while the task is at spec, and to the orchestrator otherwise, as `orbit reply` does. At `hands-on` there's one more route: a reply while the task is at a build stage goes to its worker, unless the orchestrator has a question open on the task. Orbit's code sends it, so the orchestrator isn't woken. It reads your words in its next updates. A worker mid-turn gets the message when its turn ends, and has to hand in again. A task stopped at build gets a turn for it: if the worker changes no files, the task stays as it was, and if it does, the checks run as usual. The worker's answer appears in the thread. Reviewers and the held-PR message include what you told the worker. A message changes no owned path or criterion.
 
+**Commenting on a line.** To point at one part of a spec or a PR's walkthrough, open it (`v` or `w`) and press `n`. Move to the line with `↑`/`↓` or `j`/`k`, press `enter`, type your note and press `enter` again. It's sent as a reply that quotes the line and says where it's from, so you don't have to describe it. It goes where any reply goes at that point. `esc` steps back one level.
+
 ### What interrupts you
 
 When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `orbit wait` return. The TUI also sends your terminal a notification each time something new needs you (turn it off with `tui.notify`). At `hands-on` and `balanced` every card does that.

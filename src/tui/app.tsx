@@ -21,6 +21,7 @@ import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
+import { commentLabel, commentText, pickId, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, diffKind, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
@@ -839,6 +840,19 @@ export function App(props: AppProps) {
     e.preventDefault();
     void pasteInto(text);
   };
+  /** What was in the input before a comment's note took it, put back after. */
+  let beside: { text: string; pasted: Map<number, Image>; longPastes: string[] } | undefined;
+  // A memo, as this must run only when you start or stop typing a note, and not on every change to the comment.
+  const typingNote = createMemo(() => !!s.comment?.typing);
+  createEffect(on(typingNote, (typing) => {
+    if (!input) return;
+    if (typing) beside = { text: input.plainText, pasted, longPastes };
+    const kept = typing ? undefined : beside;
+    if (!typing) beside = undefined;
+    clearInput();
+    if (kept) { input.setText(kept.text); pasted = kept.pasted; longPastes = kept.longPastes; input.gotoBufferEnd(); }
+    measureInput();
+  }, { defer: true }));
   const send = () => {
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone.
@@ -887,6 +901,19 @@ export function App(props: AppProps) {
       setBang(false);
       log("tui", "shell", { command });
       void (props.onShell ?? runShell)(command).then((r) => { log("tui", "shell_result", { command, code: r.code, tail: shellTail(r.output) }); m.shell(command, r.output, r.code); });
+      return;
+    }
+    const about = s.comment?.typing;
+    if (s.screen === "tasks" && about) {
+      const id = s.thread;
+      if (!id) return;
+      const sent = commentText(about, text);
+      clearInput();
+      setInputLines(1);
+      // The view closes first, so the thread is there to scroll to its end.
+      m.closeComment();
+      sendReply(id, sent, images.length ? images : undefined);
+      threadScroll?.afterLayout(() => threadScroll?.scrollTo(Infinity));
       return;
     }
     if (s.screen === "tasks") {
@@ -995,7 +1022,8 @@ export function App(props: AppProps) {
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
-    props.onDraftReader?.(() => (input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes] } : undefined));
+    // While a comment's note is typed, an empty one leaves the draft it put aside.
+    props.onDraftReader?.(() => (beside?.text && !input?.plainText ? { text: beside.text, cursor: beside.text.length, images: [...beside.pasted.values()], imageNumbers: [...beside.pasted.keys()], longPastes: [...beside.longPastes] } : input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes] } : undefined));
     const d = props.draft;
     if (d && input) {
       input.setText(d.text);
@@ -1241,7 +1269,7 @@ export function App(props: AppProps) {
   createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
-  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking();
+  const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking() && !s.comment;
   // The open question's picker: a task's question in its thread, or the plan question in the chat. at is the highlighted
   // row, and the last row, after the options, is the one you write on.
   type Open = { key: string; where: "thread" | "chat"; taskId?: string; asked: Asked };
@@ -1313,8 +1341,63 @@ export function App(props: AppProps) {
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
   const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
   const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
+  /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
+  const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
+  /** The open view's rows as drawn while picking, and its lines you can comment on. */
+  const pickRows = createMemo(() => {
+    const id = openedTask()?.id;
+    const spec = id && s.specOpen ? latestSpecOf(m, id) : undefined;
+    return spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
+  });
+  const picks = createMemo(() => pickRows().flatMap((r) => (r.pick ? [r.pick] : [])));
+  /** Keeps the picked line on screen, once the layout has settled. */
+  const showPick = () => {
+    const box = scroller();
+    if (!box || !s.comment || s.comment.at < 0) return;
+    box.afterLayout(() => { if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at)); });
+  };
+  /** The height of each table drawn under node, top to bottom. */
+  const tableHeights = (node: Renderable): number[] => (node.constructor.name === "TextTableRenderable" ? [node.height] : node.getChildren().flatMap((c) => tableHeights(c as Renderable)));
+  /** n: the first line in view gets the band. Its rows are drawn first, so it's found after their layout. */
+  const startPicking = () => {
+    if (!s.specOpen && !s.walkOpen) return false;
+    const box = scroller();
+    const was = box?.scrollTop ?? 0;
+    const tables = box ? tableHeights(box.content as unknown as Renderable) : [];
+    m.startComment(s.walkOpen ? walkSteps() : undefined);
+    box?.afterLayout(() => {
+      if (!s.comment || box.isDestroyed) return;
+      // Folded code and tables are other heights now, so scroll on by what that added above the view.
+      const shift = regrown(pickRows(), (i) => {
+        const el = box.content.findDescendantById(rowId(pickRows()[i]!, i));
+        return el && { top: el.y - box.content.y, height: el.height };
+      }, was, tables);
+      if (shift) box.scrollTo(was + shift);
+      const top = box.viewport.y;
+      const found = picks().find((p) => (box.content.findDescendantById(pickId(p.n))?.y ?? -Infinity) >= top);
+      m.pickLine(found?.n ?? Math.max(0, picks().length - 1));
+      showPick();
+    });
+    renderer.requestRender();
+  };
+  const movePick = (dir: 1 | -1) => {
+    if (!s.comment || s.comment.at < 0) return;
+    const at = Math.max(0, Math.min(picks().length - 1, s.comment.at + dir));
+    m.pickLine(at);
+    scroller()?.scrollChildIntoView(pickId(at));
+  };
+  const writeNote = () => {
+    const task = openedTask(), line = picks()[s.comment?.at ?? -1];
+    if (!task || !line) return;
+    log("tui", "comment", { source: line.source }, task.id);
+    m.typeComment(quoted(line, task));
+  };
+  // A note that grows, or a resize, shrinks the view: the picked line stays on it.
+  createEffect(on(() => [typingNote(), inputLines(), dims().width, dims().height], () => showPick(), { defer: true }));
+  // Anything else that ends your typing (a click on the task in the rail) goes back to picking.
+  createEffect(() => { if (s.comment?.typing && !s.replying) m.stopTyping(); });
   // The PR stopped being held while its walkthrough was open, so the thread comes back.
-  createEffect(() => { if (s.walkOpen && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
+  createEffect(() => { if (s.walkOpen && !s.comment?.typing && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
   /** Something is in the thread's place: the dock hides and the thread isn't drawn. */
   const viewing = () => s.breakdown || s.reviewing || s.specOpen || s.walkOpen;
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
@@ -1364,7 +1447,7 @@ export function App(props: AppProps) {
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
   };
-  const reply = () => { if (!s.thread || listing()) return false; m.setReplying(true); };
+  const reply = () => { if (!s.thread || listing() || s.comment?.typing) return false; m.setReplying(true); };
   /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
   const sendReply = (id: string, text: string, images?: Image[]) => {
     props.onReply?.(id, text, images);
@@ -1374,6 +1457,8 @@ export function App(props: AppProps) {
   /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
     const msg = m.current();
+    // In a spec or walkthrough, n picks a line.
+    if (letter === "n" && (s.specOpen || s.walkOpen)) return false;
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
   };
@@ -1493,6 +1578,7 @@ export function App(props: AppProps) {
       { key: "f", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
       { key: "v", cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
       { key: "w", cmd: toggleWalkthrough, desc: "open the walkthrough", group: "Tasks" },
+      { key: "n", cmd: startPicking, desc: "comment on a line", group: "Tasks" },
       { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
       { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
       { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
@@ -1527,7 +1613,16 @@ export function App(props: AppProps) {
       { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
-      { key: "escape", cmd: () => m.setReplying(false) },
+      { key: "escape", cmd: () => (s.comment ? m.stopTyping() : m.setReplying(false)) },
+    ] },
+    // Picking a line to comment on takes the view's keys.
+    { enabled: () => s.screen === "tasks" && !!s.comment && !s.replying, bindings: [
+      { key: "j", cmd: () => movePick(1) },
+      { key: "k", cmd: () => movePick(-1) },
+      { key: "down", cmd: () => movePick(1) },
+      { key: "up", cmd: () => movePick(-1) },
+      { key: "return", cmd: writeNote },
+      { key: "escape", cmd: () => m.stopComment() },
     ] },
     // The Orbit tab's own keys, while the input isn't focused.
     { enabled: () => s.screen === "orbit" && !m.typing(), bindings: [
@@ -1630,7 +1725,7 @@ export function App(props: AppProps) {
   const spinTimer = setInterval(() => { if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
-  const replyLabel = () => (talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
+  const replyLabel = () => (s.comment?.typing && openedTask() ? commentLabel(openedTask()!.id) : talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
@@ -1684,8 +1779,8 @@ export function App(props: AppProps) {
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={threadItemsOf(m, t().id)} width={chatWidth()} /></Show>
-                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} ref={(el) => (specScroll = el)} /></Show>
-                      <Show when={s.walkOpen}><WalkthroughView steps={walkthroughOf(t()) ?? []} width={chatWidth()} ref={(el) => (walkScroll = el)} /></Show>
+                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} at={s.comment?.at} ref={(el) => (specScroll = el)} /></Show>
+                      <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>
                     </>
                   )}
                 </Show>
@@ -1705,7 +1800,7 @@ export function App(props: AppProps) {
               <Show when={!picking()} fallback={
                 <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
               }>
-                <AnswerKeys message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
+                <AnswerKeys comment={s.comment} message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
               </Show>
             </Show>
           </Show>

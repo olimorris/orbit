@@ -12,6 +12,7 @@ import { timed } from "../log.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
+import { NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
@@ -520,12 +521,53 @@ function Page(props: { width: number; ref?: (el: ScrollBoxRenderable) => void; c
   );
 }
 
-/** The latest spec in place of the thread, drawn as the full thread draws it. */
-export function SpecView(props: { model: Model; taskId: string; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+/**
+ * A view while you pick a line to comment on: a row for each line, the picked one on the selection band. It draws them as
+ * the view does, with nothing folded.
+ */
+function PickRows(props: { rows: Row[]; at: number; width: number }) {
+  const gutter = (m: Mark) => marks[m];
+  const draw = (r: Row) => {
+    switch (r.kind) {
+      case "label": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
+      case "note": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
+      case "head": return <text fg={stageColour.plan} attributes={TextAttributes.BOLD} wrapMode="none">{clip(r.text, props.width)}</text>;
+      case "title": return <text id="walk-title" fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="word">{r.text}</text>;
+      case "file": return <text fg={colour.text} wrapMode="none">{clip(r.text, props.width)}</text>;
+      case "raw": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
+      case "prose": return <box paddingLeft={r.indent} flexDirection="column"><Md text={r.text} width={props.width - r.indent} /></box>;
+      case "code": case "diff": return <CodeBlock lines={[r.text]} width={props.width} lang={r.kind === "diff" ? "diff" : undefined} whole />;
+      case "criterion": return <CriterionRow item={r} labelWidth={r.labelWidth} width={props.width} gutter={gutter(r.mark)} />;
+      case "path": return <SpecLine gutter={gutter(r.mark)} text={r.text} fg={colour.text} width={props.width} />;
+      case "check": return <SpecLine gutter={gutter(r.mark)} text={r.text} fg={colour.dim} width={props.width} />;
+    }
+  };
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      <Index each={props.rows}>
+        {(r, i) => (
+          <box id={rowId(r(), i)} flexDirection="column" flexShrink={0} marginTop={r().gap ? 1 : 0}
+            backgroundColor={r().pick && r().pick!.n === props.at ? (colour.band ?? colour.faint) : "transparent"}>
+            {draw(r())}
+          </box>
+        )}
+      </Index>
+    </box>
+  );
+}
+
+/** The latest spec in place of the thread, drawn as the full thread draws it. at is the picked line while you comment. */
+export function SpecView(props: { model: Model; taskId: string; width: number; at?: number; ref?: (el: ScrollBoxRenderable) => void }) {
   const spec = () => latestSpecOf(props.model, props.taskId);
   return (
     <Page width={props.width} ref={props.ref}>
-      <Show when={spec()}>{(sp) => <SpecBlock item={sp()} width={props.width} />}</Show>
+      <Show when={spec()}>
+        {(sp) => (
+          <Show when={props.at !== undefined} fallback={<SpecBlock item={sp()} width={props.width} />}>
+            <box marginTop={1} flexShrink={0}><PickRows rows={specRows(sp())} at={props.at!} width={props.width} /></box>
+          </Show>
+        )}
+      </Show>
     </Page>
   );
 }
@@ -535,9 +577,10 @@ export const walkthroughOf = (task?: Task): WalkthroughStep[] | undefined =>
   task?.stage === "merge" && task.status === "needs-you" && task.walkthrough?.length ? task.walkthrough : undefined;
 
 /** A held PR's walkthrough in place of the thread: each step's number and title, why, then its diff lines by file. */
-export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number; ref?: (el: ScrollBoxRenderable) => void }) {
+export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number; at?: number; ref?: (el: ScrollBoxRenderable) => void }) {
   return (
     <Page width={props.width} ref={props.ref}>
+      <Show when={props.at === undefined} fallback={<PickRows rows={walkRows(props.steps)} at={props.at!} width={props.width} />}>
       <Index each={props.steps}>
         {(step, n) => (
           <box flexDirection="column" flexShrink={0} marginTop={n ? 1 : 0}>
@@ -554,6 +597,7 @@ export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number
           </box>
         )}
       </Index>
+      </Show>
     </Page>
   );
 }
@@ -682,10 +726,7 @@ function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined;
  * sits right under it as the criteria, owned paths and checks do. Markdown would put a blank line between them.
  */
 function SpecProse(props: { text: string; width: number }) {
-  const sections = () => props.text.split(/^(?=#{1,6} )/m).map((s) => {
-    const m = /^#{1,6} (.*)\n?([\s\S]*)$/.exec(s);
-    return m ? { head: m[1]!.trim(), body: m[2]!.trim() } : { head: "", body: s.trim() };
-  });
+  const sections = () => proseSections(props.text);
   return (
     <For each={sections()}>
       {(s) => (
@@ -1080,11 +1121,11 @@ export function answerKeys(props: { message?: Message; task?: Task; autonomy?: A
 }
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
-export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView; writing?: boolean }) {
+export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView; writing?: boolean; comment?: Model["state"]["comment"] }) {
   return (
     <Show when={props.task}>
       <box flexShrink={0} marginTop={1}>
-        <Keys dim keys={answerKeys(props, props.width ?? Infinity)} />
+        <Keys dim keys={props.comment ? (props.comment.typing ? NOTE_KEYS : PICK_KEYS) : answerKeys(props, props.width ?? Infinity)} />
       </box>
     </Show>
   );

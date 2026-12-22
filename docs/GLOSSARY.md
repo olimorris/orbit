@@ -170,6 +170,10 @@ A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots
 The numbered steps a **Worker** hands in with `submit_build`'s `walkthrough`, each a title, why and key diff lines. The user reads it with `w` while the task's PR is held for them.
 _Avoid_: tour, summary
 
+**Line comment**:
+A **Thread** reply about one line of a spec or **Walkthrough**, picked with `n`. Its text says where the line is from and quotes it, then gives your note. It goes where any reply goes.
+_Avoid_: annotation, inline review
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 
