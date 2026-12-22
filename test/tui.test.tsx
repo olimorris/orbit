@@ -322,6 +322,79 @@ test("shift+tab opens Tasks on the list in a narrow window, as tab does", async 
   expect(t.model.state.listed).toBe(true);
 });
 
+test("Tasks opens on the task waiting longest the first time, then on the one you were last on", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  expect(t.model.state.thread).toBe("T3");
+  t.model.openThread("T2");
+  for (const shift of [false, true]) {
+    // Away to Orbit or Chat, and back the same way.
+    t.mockInput.pressTab({ shift });
+    await settle(t);
+    expect(t.model.state.screen).not.toBe("tasks");
+    t.mockInput.pressTab({ shift: !shift });
+    await settle(t);
+    expect(t.model.state.screen).toBe("tasks");
+    expect(t.model.state.thread).toBe("T2");
+  }
+  for (const tab of ["Chat", "Orbit"]) {
+    const click = async (label: string) => {
+      await t.mockMouse.click(t.captureCharFrame().split("\n")[0]!.indexOf(label), 0);
+      await settle(t);
+    };
+    await click(tab);
+    expect(t.model.state.screen).toBe(tab.toLowerCase() as "chat" | "orbit");
+    await click("Tasks");
+    expect(t.model.state.thread).toBe("T2");
+  }
+  expect(t.captureCharFrame()).toContain("T2 ");
+});
+
+test("a task opened from the Orbit tab is the one Tasks goes back to, and a selection there isn't", async () => {
+  const t = await setup(130);
+  await toTasks(t);
+  t.model.openTab("orbit");
+  t.model.selectTask("T2");
+  t.model.openTab("tasks");
+  expect(t.model.state.thread).toBe("T3");
+  t.model.openTab("orbit");
+  t.model.selectTask("T2");
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.thread).toBe("T2");
+  t.model.openTab("chat");
+  t.model.openTab("tasks");
+  expect(t.model.state.thread).toBe("T2");
+});
+
+test("Tasks opens on the task waiting longest when the last one is gone", async () => {
+  const t = await setup(130);
+  t.model.openThread("T2");
+  t.model.openTab("chat");
+  t.model.setTasks(t.model.state.tasks.filter((x) => x.id !== "T2"));
+  t.model.openTab("tasks");
+  expect(t.model.state.thread).toBe("T3");
+});
+
+test("in a narrow window Tasks goes back to the row you were on in the list", async () => {
+  const t = await setup(100);
+  await toTasks(t);
+  t.mockInput.pressKey("j");
+  await settle(t);
+  const row = t.model.state.selectedTask!;
+  expect(row).toBe("T6");
+  t.mockInput.pressTab();
+  await settle(t);
+  t.mockInput.pressTab({ shift: true });
+  await settle(t);
+  expect(t.model.state.listed).toBe(true);
+  expect(t.model.state.selectedTask).toBe(row);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.thread).toBe(row);
+});
+
 test("a newer message about a task replaces the one waiting", async () => {
   const model = createModel();
   model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - blocked", summary: "x" });

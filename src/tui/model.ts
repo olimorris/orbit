@@ -250,8 +250,8 @@ export function createModel(init: Partial<State> = {}) {
   /** The thread you have open now, if the Tasks tab is up. */
   const opened = () => (state.screen === "tasks" ? state.thread : null);
   const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
-  /** Call before the open thread changes: what's in it now counts as seen. */
-  const leave = () => { set("highlight", undefined); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  /** Call before the open thread changes: what's in it now counts as seen. Leaving the list, its row is the task you're on. */
+  const leave = () => { if (state.screen === "tasks" && state.listed && state.selectedTask) set("thread", state.selectedTask); set("highlight", undefined); set("breakdown", false); set("reviewing", false); set("specOpen", false); set("walkOpen", false); set("picking", null); set("comment", null); const id = opened(); if (id && !state.listed) markSeen(id); };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -324,10 +324,10 @@ export function createModel(init: Partial<State> = {}) {
     set("replying", false);
   };
   const toChat = () => { leave(); set("screen", "chat"); set("focus", "input"); };
-  /** Tasks opens reading, on the task waiting longest, so a and r work at once. */
+  /** Tasks opens reading, on the task you were last on, or the first time on the task waiting longest, so a and r work at once. */
   const toTasks = (list: boolean) => {
-    // The thread you had open stays, even if its task is folded away.
-    const first = taskGroups().waiting[0]?.id ?? (state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id);
+    // The task you were last on stays, even if it's folded away. taskOrder starts with the one waiting longest.
+    const first = state.tasks.some((t) => t.id === state.thread) ? state.thread : taskOrder()[0]?.id;
     set("thread", first ?? null);
     set("screen", "tasks");
     set("replying", false);
@@ -579,8 +579,8 @@ export function createModel(init: Partial<State> = {}) {
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
     /**
-     * tab: Chat, Tasks, Orbit and round. shift+tab (back) goes the other way. Tasks opens reading, on the task waiting
-     * longest, so a and r work at once.
+     * tab: Chat, Tasks, Orbit and round. shift+tab (back) goes the other way. Tasks opens reading, on the task you were
+     * last on, or the first time on the task waiting longest, so a and r work at once.
      */
     toggleScreen(list = false, back = false) {
       const order: Screen[] = ["chat", "tasks", "orbit"];
