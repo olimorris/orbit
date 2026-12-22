@@ -50,7 +50,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◆` | Needs you |
 | `■` | Blocked |
 | `▸` | Working, still, in the stage's colour |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, and the orchestrator thinking. One shared timer. The track cell keeps `▸` |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, the orchestrator thinking, and a running tool call, on its row or the fold line. One shared timer. The track cell keeps `▸` |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
 | `✗` | Dropped, failed |
@@ -326,10 +326,10 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 | Prose | Wraps. Bullets and numbered criteria keep a hanging indent |
 | Code blocks in prose | A plan question's blocks, open or answered, show every line and wrap, since you approve what they show. All others never wrap. Each line cut with `…`. Past 8 lines: the first 6, then `… N more lines`, except in the walkthrough view, which shows them all. In the Chat, the newest folded block's line adds ` · ctrl+o open` (cut like the line). `ctrl+o` opens that block in full in the `code` overlay (heading, lines, footer `c copy · esc close`; a tall block scrolls with dim `↑/↓ N more lines`); `c` copies it. Dim, behind a `│` gutter. A block fenced ```` ```diff ```` colours its lines: `+` (not `+++`) in the pass colour (2), `-` (not `---`) in the failed colour (1), `@@`, `---`, `+++`, `diff ` and `index ` lines dim, context in the code colour. The overlay shows the same colours, and `c` copies the plain lines. Any other language stays dim |
 | A tool call | One line: time (`HH:MM`, when the TUI first saw it), a status, then the tool: `15:42 ✓ Read src/tui/tools.ts`. The status is a green `✓`, a red `✗`, or a one-column spinner while it runs. No column is right-aligned. The tool is the title's verb and target, and a shell (`Run`) call is only its command. Only the tool is cut: its paths first, longest first, in the middle, then the middle of the text. The end of a command is never cut |
-| A shell command | Newlines and runs of spaces become one space. A leading `cd <dir> &&` or `cd <dir>;` goes, so only the command after it shows. A heredoc shows its first line and `⏎ +N lines`. Cut in the middle, never at the end |
+| A shell command | Newlines and runs of spaces become one space. A leading `cd <dir> &&` or `cd <dir>;` goes, with or without `Run` in the title, so only the command after it shows. A heredoc shows its first line and `⏎ +N lines`. Cut in the middle, never at the end |
 | A path | In a task's thread, a path inside its worktree (`<repo>/.orbit/state/worktrees/<id>`) shows relative to it (`src/x.ts`), and the worktree itself shows as `.`. Any other absolute path under `$HOME` starts with `~`. A path too long for its row is cut in the middle, keeping the first folder and the file, and as many more leading folders as fit: `src/tui/…/render.tsx`. The chat has no worktree, so it only gets `~` |
 | Reads in a row | Planned: one line, `read 14 files`, the names that fit, `+N`. Until then each read has its own row |
-| A turn's tool calls | Folded: one line, the latest call's tool, ` · `, its status only when it isn't done (`✗` red or `running` dim), then ` · ctrl+t`: `bun test test/prune.test.ts · ctrl+t`, `bun test · running · ctrl+t`. A call that went through has no mark. The tool is cut as a row's is, the status and hint never, and the line never wraps. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
+| A turn's tool calls | Folded: one line in one of three forms, each ending ` · ctrl+t`. While a call runs, a dim spinner and the latest running call: `⠋ bun run typecheck · ctrl+t`. Then a green `✓` and how many calls the turn made: `✓ 6 tool calls · ctrl+t`, `✓ 1 tool call · ctrl+t`. When the latest call failed, a red `✗` and that call: `✗ bun run typecheck · ctrl+t`. Only the mark is coloured, the rest is dim. A call is cut as a row's is, the hint never, and the line never wraps. `ctrl+t` lists the last 12, older ones behind a dim `↑ N earlier`. A thread folds and lists its own calls the same way |
 | Numbers | `950`, `45k`, `1.2M`, `1.2B`, `1T` |
 
 Set `wrapMode="none"` on every one-line element.
