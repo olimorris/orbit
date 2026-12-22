@@ -1009,3 +1009,13 @@ Follows "Session start-up tokens by source" (T127), which found Claude Code's bu
 
 - Orbit runs a packaged adapter from PATH first (ADR 0035). A global install puts a symlink in bin that points into the package folder, so doctor resolves the link and walks up to the package.json named for the package to get the version. `--version` is the fallback.
 - Under `bun run`, PATH starts with Orbit's own `node_modules/.bin`. `pathBin` treats that hit, or a symlink to it, as bundled.
+
+## The model option's real name (T170, 22 Dec 2026)
+
+Live check: `probeAgent("claude")` through the PATH adapter, which is a real `session/new`. Codex wasn't checked.
+
+- The model option is `id: "model"`, `current: "opus"` (the alias, not a full ID). Each choice has `value`, `name` and `description`.
+- Aliases have a version in `name`: `opus` is `Opus 5.5`, `sonnet` is `Sonnet 5.5`, `fable` is `Fable 5.2`, `haiku` is `Haiku 5.5`. The description is a tagline ("For complex work and everyday tasks").
+- `default` has `name: "Default (recommended)"` and the real model in `description` (`Opus 5.5`).
+- Full IDs (`claude-opus-4-8`, `claude-haiku-4-5-20251001`) have names like `Opus 4.8`, `Haiku 4.5`.
+- `liveModelName` in `session.ts` turns these into `opus-5.5`. It reads Claude only and returns undefined for other agents, so the input rule keeps the config's label.
