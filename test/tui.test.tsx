@@ -4624,24 +4624,22 @@ test("the chat stays at the bottom through a resize, and still follows new conte
 
 test("a chat scrolled up keeps the same line at the top through a resize", async () => {
   const t = await setup(100, 30);
-  const long = " and then a good many more words so that this line wraps once the terminal gets narrow";
+  // Fits one row at 100 columns and wraps at 70, so a resize changes the height of every line.
+  const long = " and then a good many more words so this line wraps when narrow";
   for (let i = 0; i < 60; i++) t.model.notice("line " + i + long);
   await settle(t);
   for (let i = 0; i < 4; i++) await t.mockMouse.scroll(20, 5, "up");
   await settle(t);
-  const rows = (f: string) => f.split("\n").map((l) => l.trimEnd());
-  // The first chat row that starts a line, with its number.
-  const first = (f: string) => rows(f).map((l) => l.match(/line (\d+) and then/)?.[1]).find((n) => n !== undefined);
-  const top = first(t.captureCharFrame());
-  expect(top).toBeDefined();
-  expect(top).not.toBe("59");
+  // The chat's first row is the one under the tab bar. A notice shows as "· line N ...".
+  const top = (f: string) => f.split("\n")[1]!.match(/line (\d+) and then/)?.[1];
+  const at = top(t.captureCharFrame());
+  expect(at).toBeDefined();
+  expect(at).not.toBe("59");
   for (const [w, h] of [[70, 24], [100, 30], [70, 24], [100, 30]] as const) {
     t.renderer.resize(w, h);
     await settle(t);
     await settle(t);
-    // The line at the top may be one row of its wrap, so the number found is that line or the next.
-    const at = Number(first(t.captureCharFrame()));
-    expect([Number(top), Number(top) + 1]).toContain(at);
+    expect(top(t.captureCharFrame())).toBe(at);
   }
 });
 
@@ -4693,4 +4691,42 @@ test("a chat scrolled up doesn't move as turns, tool calls and the spinner come 
     await settle(t);
     expect(rows(t.captureCharFrame())).toEqual(read);
   }
+});
+
+test("a chat scrolled up doesn't move when code blocks and diffs above it are drawn or grow", async () => {
+  const t = await setup(100, 24);
+  const code = (i: number) => "reply " + i + "\n\n```ts\n" + Array.from({ length: 6 }, (_, j) => "const a" + j + " = " + i + ";").join("\n") + "\n```\n\n```diff\n@@ -1,2 +1,2 @@\n-old " + i + "\n+new " + i + "\n```\n";
+  for (let i = 0; i < 8; i++) { t.model.setBusy(true); t.model.stream(code(i)); t.model.setBusy(false); t.model.notice("line " + i); }
+  await settle(t);
+  for (let i = 0; i < 5; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 64).trimEnd());
+  const read = rows(t.captureCharFrame());
+  for (let i = 0; i < 4; i++) {
+    t.model.setBusy(true);
+    t.model.stream("new " + i + "\n\n```ts\nlet x = 1;\nlet y = 2;\n```\n");
+    await t.renderOnce();
+    expect(rows(t.captureCharFrame())).toEqual(read);
+    await t.renderOnce();
+    expect(rows(t.captureCharFrame())).toEqual(read);
+    t.model.setBusy(false);
+    await settle(t);
+    expect(rows(t.captureCharFrame())).toEqual(read);
+  }
+});
+
+test("a chat scrolled up with a plan question open stays put when you visit the Tasks tab and come back", async () => {
+  const t = await withPlan();
+  for (let i = 0; i < 40; i++) t.model.notice("row " + i);
+  await settle(t);
+  for (let i = 0; i < 4; i++) await t.mockMouse.scroll(20, 5, "up");
+  await settle(t);
+  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 64).trimEnd()).filter((l) => l.includes("row "));
+  const read = rows(t.captureCharFrame());
+  expect(read).not.toEqual([]);
+  await toTasks(t);
+  t.model.openTab("chat");
+  await settle(t);
+  await settle(t);
+  expect(rows(t.captureCharFrame())).toEqual(read);
 });
