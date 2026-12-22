@@ -3421,18 +3421,54 @@ test("with no skills entries a stage session gets no skills", async () => {
   for (const s of seen) expect(s).toEqual([]);
 });
 
-test.each([
-  ["a held file", { kept: { ref: "stash@{0}", message: "orbit: set aside", files: ["src/b.ts"] } }, ["`src/b.ts`", "stash@{0}", "git diff stash@{0}^1 stash@{0} -- src/b.ts | git apply --3way", "git stash drop stash@{0}"], ["conflict markers"]],
-  ["a roadmap with markers", { marked: ["docs/ROADMAP.md"] }, ["`docs/ROADMAP.md`", "conflict markers", "Resolve them"], ["stash@{0}", "git apply"]],
-  ["both", { kept: { ref: "stash@{1}", message: "orbit: m", files: ["a b.ts", "c.ts"] }, marked: ["docs/ROADMAP.md"] }, ["`a b.ts`", "`c.ts`", "-- 'a b.ts' c.ts | git apply --3way", "`docs/ROADMAP.md`", "Resolve them"], []],
-])("the merge notice names %s", async (_, extra, has, hasNot) => {
-  const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: [] }));
+/** Runs the default postMerge on a merged T9, with the sync coming back as given. */
+async function mergedWith(h: ReturnType<typeof harness>, extra: object) {
+  const task: Task = { id: "T9", title: "b", stage: "merge", status: "done", owned: [] };
+  await h.store.save({ ...task });
   const spy = spyOn(sync, "syncBase").mockImplementation(async () => ({ moved: false, ...extra }) as Awaited<ReturnType<typeof sync.syncBase>>);
   try {
-    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ id: "T9", title: "b", stage: "merge", status: "done", owned: [] }, "main", "abc");
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(task, "main", "abc");
   } finally { spy.mockRestore(); }
-  const notice = h.notices.join("\n");
-  for (const p of has) expect(notice).toContain(p);
-  for (const p of hasNot) expect(notice).not.toContain(p);
+}
+const heldFiles = { kept: { ref: "stash@{0}", sha: "abc123", message: "orbit: set aside", files: ["a b.ts", "c.ts"] } };
+
+test.each([
+  ["held files", heldFiles, true, []],
+  ["a roadmap with markers", { marked: ["docs/ROADMAP.md"] }, false, ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."]],
+  ["both", { ...heldFiles, marked: ["docs/ROADMAP.md"] }, true, ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."]],
+])("after a merge, %s: held files wait on the task, and only markers are a chat notice", async (_, extra, warned, notices) => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await mergedWith(h, extra);
+  expect(h.notices).toEqual(notices.map((n) => expect.stringContaining(n)));
+  for (const n of h.notices) for (const part of ["a b.ts", "stash", "git "]) expect(n).not.toContain(part);
+  expect(h.cards).toHaveLength(warned ? 1 : 0);
+  if (!warned) return;
+  const card = h.cards[0]!;
+  expect(card).toMatchObject({ taskId: "T9", from: "Orbit", actions: ["dismiss"] });
+  expect(card.waits).toBeUndefined();
+  expect(card.summary).toStartWith("`a b.ts`, `c.ts` conflicted");
+  for (const part of ['"orbit: set aside"', "git diff abc123^1 abc123 -- 'a b.ts' c.ts | git apply --3way", "git stash list", "git stash drop 'stash@{n}'"]) expect(card.summary).toContain(part);
+});
+
+test("a held-files warning comes back after a restart and after a question, until you dismiss it", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await mergedWith(h, heldFiles);
+  const summary = h.cards[0]!.summary;
+
+  const next = harness(repo, fakeAgents({ write: [] }));
+  await next.engine.resume();
+  expect(next.cards).toEqual([expect.objectContaining({ taskId: "T9", summary, actions: ["dismiss"] })]);
+
+  await next.engine.askUser("T9", "Keep them?", ["Yes", "No"]);
+  expect(next.cards.at(-1)!.id).toContain("-question-");
+  await next.engine.questionAnswered("T9");
+  expect(next.cards.at(-1)).toMatchObject({ summary, actions: ["dismiss"] });
+
+  await next.engine.decide(next.cards.at(-1)!.id, "approve");
+  expect(next.store.warning("T9")).toBeUndefined();
+  expect((await next.store.load("T9"))!.status).toBe("done");
+  const after = harness(repo, fakeAgents({ write: [] }));
+  await after.engine.resume();
+  expect(after.cards).toEqual([]);
 });

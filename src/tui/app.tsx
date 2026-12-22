@@ -163,7 +163,6 @@ function createMarkdownStyle() {
   }, renderer.nativeScene); made.push(s); return s; });
 }
 
-/** A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6 and counts the rest. */
 const diffFg = (line: string) => { const k = diffKind(line); return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
 
 /** A code block's rows, one span per line when it's a diff, so each line has its colour. Other blocks are plain text. */
@@ -177,11 +176,21 @@ function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number }) 
   );
 }
 
+/**
+ * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
+ * and counts the rest. The exception is a `command` block, one you have to run: it wraps whole, and copies unbroken.
+ */
 function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string }) {
   const rows = createMemo(() => {
     const { rows, more } = codeRows(props.lines, props.width - 2);
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? " · ctrl+o open" : ""), props.width - 2)] : rows;
   });
+  // A border is the gutter here, so it runs down every row the wrapping makes.
+  if (props.lang === "command") return (
+    <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+      <text fg={colour.dim} wrapMode="word">{props.lines.join("\n")}</text>
+    </box>
+  );
   // The gutter is a column of its own that copies as nothing. It stays selectable, so a drag can start on it. The code is
   // one text, since a copy skips an empty one, which would lose the blank lines.
   return (
@@ -194,7 +203,7 @@ function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; 
   );
 }
 
-/** Markdown. Prose wraps in `width`. A fenced code block never wraps: see CodeBlock. */
+/** Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock. */
 export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number }) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs the App's MarkdownStyle");
@@ -1332,7 +1341,7 @@ export function App(props: AppProps) {
   const decide = (choice: Choice) => {
     const msg = m.current();
     if (!msg || msg.answer || isQuestion(msg)) return;
-    if (choice === "again" && !msg.actions?.[2]) return;
+    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1])) return;
     const before = m.waitingTasks();
     // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
     props.onDecide?.(msg.id, choice);

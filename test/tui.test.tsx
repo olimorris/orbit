@@ -17,6 +17,7 @@ const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
+import { heldWarning } from "../src/tasks/engine.ts";
 import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
@@ -889,6 +890,26 @@ test("the header's first line has no band, the ID and title bold in the foregrou
   // The active tab on the row above has the band. The header doesn't, so the two don't run together.
   for (const text of ["T1", "Add login", "1k tokens"]) expect(find(text).bg.toInts()).not.toEqual(ints(colour.band!));
   t.renderer.destroy();
+});
+
+test("a warning on a done task sits under Needs you with dismiss alone, and a removes it", async () => {
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add login", stage: "merge", status: "done", owned: [] });
+  model.message({ id: "T1-warning-a", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 Add login - your edits are in a git stash", summary: "`src/login.ts` conflicted when put back.", actions: ["dismiss"] });
+  model.openThread("T1");
+  const decided: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => { decided.push(choice); recordDecision(model, id, choice); }} />, { width: 130, height: 30 });
+  await settle(t);
+  const f = t.captureCharFrame();
+  for (const text of ["Needs you", "your edits are in a git stash", "src/login.ts", "a dismiss"]) expect(f).toContain(text);
+  expect(f).not.toContain("r reject");
+  t.mockInput.pressKey("r");
+  await settle(t);
+  expect(decided).toEqual([]);
+  t.mockInput.pressKey("a");
+  await settle(t);
+  expect(decided).toEqual(["approve"]);
+  expect(t.captureCharFrame()).not.toContain("a dismiss");
 });
 
 test("! runs a shell command and shows it in the chat's dimmed block, and the orchestrator hears of it with your next message", async () => {
@@ -2832,6 +2853,31 @@ test("copying a code block leaves out the gutter and keeps indentation and blank
 });
 
 const block = (tag: string, n: number) => "```\n" + Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n") + "\n```";
+
+test.each([60, 130])("the warning's restore command is all on screen at %i columns, and copies as one line", async (width) => {
+  const files = Array.from({ length: 8 }, (_, i) => `src/components/settings/panel-${i}.tsx`);
+  const sha = "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39";
+  const summary = heldWarning("main", { ref: "stash@{0}", sha, files, message: "orbit: your changes, set aside to update main (T1 1798000000000)" });
+  const command = `git diff 4f2a9c1e8b7d^1 4f2a9c1e8b7d -- ${files.join(" ")} | git apply --3way`;
+  const model = createModel();
+  model.upsertTask({ id: "T1", title: "Add login", stage: "merge", status: "done", owned: [] });
+  model.message({ id: "T1-warning-a", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 Add login - your edits are in a git stash", summary, actions: ["dismiss"] });
+  model.openThread("T1");
+  const copied: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCopy={(x) => copied.push(x)} />, { width, height: 60 });
+  await settle(t);
+  t.mockInput.pressKey("x");
+  await settle(t);
+  const frame = t.captureCharFrame().split("\n");
+  // The dock's copy is the last one: the thread above it has its own.
+  const top = frame.findLastIndex((l) => l.includes("git diff"));
+  // Wrapped, so the last row may hold only the end of the last word.
+  const bottom = frame.findLastIndex((l) => l.includes("3way"));
+  const left = frame[top]!.indexOf("git diff");
+  await t.mockMouse.drag(left, top, frame[bottom]!.indexOf("3way") + "3way".length, bottom);
+  await settle(t);
+  expect(copied.pop()?.trim()).toBe(command);
+});
 
 test("only the newest folded code block in the chat names ctrl+o, and ctrl+o opens it whole and c copies it", async () => {
   const model = createModel({ quiet: false });

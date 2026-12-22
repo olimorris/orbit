@@ -331,6 +331,24 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
   expect(s.runtime.model.waiting().map((m) => m.id.split("-")[1])).toEqual(["blocked"]);
 });
 
+test("a warning offers dismiss alone, and decide removes it and leaves the task done", async () => {
+  const { dir, s } = await start();
+  const store = new TaskStore(dir);
+  const merged = { id: "T1", title: "Add a", stage: "merge" as const, status: "done" as const, owned: ["src/a.ts"] };
+  await store.save(merged);
+  s.runtime.model.upsertTask(merged);
+  await s.runtime.engine.moves.warn(merged, "`a.ts` is in a stash.");
+  const status = (await remote(dir, "status", [])).out;
+  expect(status).toContain("choices: dismiss\n");
+  const id = status.match(/T1-warning-\w+/)![0];
+  const refused = await remote(dir, "decide", [id, "reject"]);
+  expect(refused.code).toBe(1);
+  expect(refused.out).toContain("offers: dismiss");
+  expect((await remote(dir, "decide", [id, "dismiss"])).out).toContain(`Answered ${id} with "dismiss". T1 is now at merge, done`);
+  expect(store.warning("T1")).toBeUndefined();
+  expect((await store.load("T1"))!.status).toBe("done");
+});
+
 /** A spec agent whose turns the test ends by hand. */
 function gated() {
   const ends: (() => void)[] = [];

@@ -134,6 +134,8 @@ export function spent(t: Pick<Task, "tokens">): number {
   return Object.values(t.tokens ?? {}).reduce((n, x) => n + counted(x), 0);
 }
 
+const WARNING = "warning.md";
+
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
 let saves = 0;
@@ -310,6 +312,18 @@ export class TaskStore {
     const was = JSON.stringify(s);
     change(s);
     if (JSON.stringify(s) !== was) this.replace(id, "step.json", JSON.stringify(s));
+  }
+  /**
+   * The warning on a merged task that waits until you dismiss it, in its warning.md. Missing or unreadable counts as
+   * none. Its own file, so no save of an older copy of the task loses it.
+   */
+  warning(id: string): string | undefined {
+    try { return readFileSync(join(this.dir(id), WARNING), "utf8"); } catch { return undefined; }
+  }
+  /** Saves a task's warning, or with none, removes it. */
+  saveWarning(id: string, text: string | undefined) {
+    if (text === undefined) return rmSync(join(this.dir(id), WARNING), { force: true });
+    this.replace(id, WARNING, text);
   }
   /** What the user told a task's worker directly (ADR 0024), oldest first. Saved before it's sent. */
   workerMessages(id: string): WorkerMessage[] {

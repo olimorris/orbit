@@ -66,10 +66,11 @@ export function status(rt: Runtime): Status {
 /** Which key a typed choice means: the key's label, approve or reject, or a, r or e. */
 export function pickChoice(m: Pick<Message, "actions">, typed: string): Choice | undefined {
   const norm = (s: string) => s.trim().toLowerCase().replace(/[-_\s]+/g, " ");
-  const [yes, no, again] = choicesOf(m).map(norm);
+  const [yes, no, again] = choicesOf(m).map(norm) as [string, string?, string?];
   const t = norm(typed);
   if (t === yes || t === "approve" || t === "a") return "approve";
-  if (t === no || t === "reject" || t === "r") return "reject";
+  // A warning has no second choice.
+  if (no && (t === no || t === "reject" || t === "r")) return "reject";
   if (again && (t === again || t === "e")) return "again";
   return undefined;
 }

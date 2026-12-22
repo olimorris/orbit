@@ -16,14 +16,14 @@ export type PrunePlan = { tasks: { id: string; title: string }[]; worktrees: str
 
 export const isEmpty = (p: PrunePlan) => !p.tasks.length;
 
-/** Done and dropped tasks whose task.json is older than `days`, and that no unfinished task lists in `after`. */
+/** Done and dropped tasks whose task.json is older than `days`, with no open warning, and that no unfinished task lists in `after`. */
 export async function prunePlan(repo: string, days: number, now = Date.now()): Promise<PrunePlan> {
   const store = new TaskStore(repo);
   const all = await store.list();
   const finished = (t: Task) => t.status === "done" || t.status === "dropped";
   const needed = new Set(all.filter((t) => !finished(t)).flatMap((t) => t.after ?? []));
   const old = all.filter((t) => {
-    if (!finished(t) || needed.has(t.id)) return false;
+    if (!finished(t) || needed.has(t.id) || store.warning(t.id) !== undefined) return false;
     try { return now - statSync(join(store.dir(t.id), "task.json")).mtimeMs > days * DAY; } catch { return false; }
   });
   const worktrees: string[] = [];

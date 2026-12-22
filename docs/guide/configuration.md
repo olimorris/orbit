@@ -306,7 +306,7 @@ What they or your checks write outside a task's owned paths stays in the worktre
 
 On a merge, `postMerge` runs first, then `taskDone`.
 
-By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the chat names it and says how to get them back. Orbit says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
+By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the merged task moves to Needs you with a warning. It names the files and the stash and says how to get them back, and it stays until you dismiss it. Orbit says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
 
 Each command runs with `sh -c` in the repo root (`worktreeSetup`: in the worktree), with no input. It gets Orbit's environment plus these, each when it applies:
 

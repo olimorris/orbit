@@ -675,15 +675,31 @@ test("syncBase marks a clashing roadmap and holds another clashing file", async 
 });
 
 test.each([
-  ["conflict", "echo edit >> README.md", ["stash@{0}", "orbit:", "`README.md`", "git diff stash@{0}^1 stash@{0} -- README.md | git apply --3way", "git stash drop"]],
-  ["fit", "echo edit >> mine.txt", ["Updated local main to origin."]],
-])("a merge posts one notice when your changes %s", async (_, setup, parts) => {
+  ["conflict", "echo edit >> README.md", 1],
+  ["fit", "echo edit >> mine.txt", 0],
+])("a merge posts one notice when your changes %s", async (_, setup, warnings) => {
   const { dir } = await behind();
   await $`sh -c ${setup}`.cwd(dir).quiet();
   const h = engineWith(dir, {}, fakeForge().forge);
   await h.engine["postMerge"]({ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] }, "main", "abc");
-  expect(h.notices).toHaveLength(1);
-  for (const part of parts) expect(h.notices[0]).toContain(part);
+  expect(h.notices).toEqual(["Updated local main to origin."]);
+  expect(h.cards).toHaveLength(warnings);
+});
+
+test("the warning's command still brings your edits back after you make another stash", async () => {
+  const { dir } = await behind();
+  await $`echo edit >> README.md`.cwd(dir).quiet();
+  const h = engineWith(dir, {}, fakeForge().forge);
+  await h.engine["postMerge"]({ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] }, "main", "abc");
+  const { summary } = h.cards[0]!;
+  await $`echo other >> mine.txt && git stash push -q -m later`.cwd(dir).quiet();
+  const restore = summary.match(/^git diff .*$/m)![0];
+  await $`sh -c ${restore}`.cwd(dir).quiet().nothrow();
+  expect(await Bun.file(join(dir, "README.md")).text()).toContain("edit");
+  expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\n");
+  // The name the warning gives picks out the right one of the two stashes.
+  const name = summary.match(/stash named "(.*)"/)![1]!;
+  expect((await stashList(dir)).split("\n").filter((l) => l.includes(name))).toEqual([expect.stringMatching(/^stash@\{1\}/)]);
 });
 
 test("syncBase lists renames, and a deleted file isn't one", async () => {
