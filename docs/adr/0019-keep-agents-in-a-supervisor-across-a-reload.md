@@ -98,7 +98,7 @@ The new engine must not start a step again while its agent is still on it. For e
 
 Anything the engine or runtime holds only in memory and needs to carry a step on is saved in files first (0002). That includes the worker's pending feedback, the fix-round and escalation state, and the orchestrator's queued messages and news.
 
-The old part still finishes work of its own before it exits: git commands, checks, opening or merging a PR, hooks. Waiting on CI isn't waited for, as now. It prompts nothing new.
+The old part still finishes work of its own before it exits: git commands, checks, opening or merging a PR, hooks. (Since [0036](0036-stop-checks-on-a-reload.md), a reload stops checks instead of waiting for them.) Waiting on CI isn't waited for, as now. It prompts nothing new.
 
 If the new part exits before `ready`, such as on a syntax error, the supervisor keeps the agents, prints the error and waits: Enter tries again, Ctrl+C quits. Any other exit that isn't 75 or 76 stops everything, as a quit does now.
 

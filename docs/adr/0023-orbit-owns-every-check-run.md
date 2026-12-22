@@ -28,7 +28,7 @@ The pool lives in the reloadable part, next to the code that runs checks, not in
 
 - Easier: the load from checks stays bounded however many workers run, in any repo and with any agent.
 - Harder: with one slot, a task can wait behind another task's slow check, so a run can take longer.
-- Harder: a reload waits for the checks in line as well as the one running.
+- Harder: a reload waits for the checks in line as well as the one running. (Since [0036](0036-stop-checks-on-a-reload.md), it stops them instead.)
 - Easier: after a passing `run_checks` with no change since, the done checks run once, not again at hand-in.
 - Harder: a check that writes files git doesn't ignore changes the tree, so its run is never reused.
 - Harder: runs and their results are in memory, so after a reload the checks run again.

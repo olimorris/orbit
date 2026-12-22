@@ -62,6 +62,8 @@ export type TurnRecord = {
   got?: Handoff;
   /** The turn ended while Orbit was handing over. */
   ended?: { error?: string };
+  /** The turn ended and handed this in, and a handover stopped the checks on it. The next engine only runs them. */
+  kept?: Handoff;
 };
 
 export type SeatRecord = {

@@ -294,6 +294,25 @@ test("stopChecks kills every running check, and a waiting one never starts", asy
   } finally { setCheckSlots(1); }
 });
 
+test("a stopped check is killed with all it started, a waiting one never starts, and none starts after", async () => {
+  const dir = await repo();
+  setCheckSlots(1);
+  const stop = new AbortController();
+  const reason = new Error("reloading");
+  const running = runCheck(dir, "sleep 30 & echo $! > child; wait", undefined, undefined, stop.signal);
+  const waiting = runCheck(dir, "touch waited", undefined, undefined, stop.signal);
+  const results = Promise.allSettled([running, waiting]);
+  while (!(await Bun.file(join(dir, "child")).exists()) || !(await Bun.file(join(dir, "child")).text())) await Bun.sleep(20);
+  stop.abort(reason);
+  expect(await results).toEqual([{ status: "rejected", reason }, { status: "rejected", reason }]);
+  await Bun.sleep(50);
+  expect(alive(Number(await Bun.file(join(dir, "child")).text()))).toBe(false);
+  await expect(runCheck(dir, "touch after", undefined, undefined, stop.signal)).rejects.toBe(reason);
+  expect((await runCheck(dir, "echo free")).output).toBe("free\n");
+  expect(await Bun.file(join(dir, "waited")).exists()).toBe(false);
+  expect(await Bun.file(join(dir, "after")).exists()).toBe(false);
+}, 20_000);
+
 test("removeWorktree leaves one with uncommitted changes, and removes a clean one", async () => {
   const dir = await repo();
   const w = await addWorktree(dir, "T1", "A");

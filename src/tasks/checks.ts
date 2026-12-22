@@ -1,6 +1,8 @@
-// The done checks a worker runs with run_checks (ADR 0023). Kept in memory, so a reload forgets them.
+// The done checks a worker runs with run_checks (ADR 0023). Kept in memory, so a reload forgets them,
+// and stops a run still going.
 
 import * as git from "./git.ts";
+import { Paused } from "./reload.ts";
 
 /**
  * How long one run_checks call holds before it says the checks are still running. Claude Code's MCP tool-call timeout
@@ -18,7 +20,8 @@ type Run = { done: Promise<{ tree: string; ran: CheckResult[] }>; settled: boole
 export class CheckRuns {
   private latest = new Map<string, Run>();
 
-  constructor(private minutes?: number) {}
+  /** stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason. */
+  constructor(private minutes?: number, private stop?: AbortSignal) {}
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
@@ -38,10 +41,10 @@ export class CheckRuns {
 
   /**
    * The latest run's results, when it passed and the worktree's files are still as it found them. It waits for a run in
-   * flight first, so two never run in one worktree.
+   * flight first, so two never run in one worktree. A run a reload stopped is thrown on as Paused.
    */
   async passed(task: string, worktree: string): Promise<{ tree: string; ran: CheckResult[] } | undefined> {
-    const got = await this.latest.get(task)?.done.catch(() => undefined);
+    const got = await this.latest.get(task)?.done.catch((e) => { if (e instanceof Paused) throw e; return undefined; });
     if (!got || !got.ran.every((r) => r.ok)) return undefined;
     return got.tree === (await git.worktreeTree(worktree)) ? got : undefined;
   }
@@ -53,7 +56,7 @@ export class CheckRuns {
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
       const ran: CheckResult[] = [];
-      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes)) });
+      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop)) });
       return { tree, ran };
     })().finally(() => { run.settled = true; });
     // A call that stopped waiting leaves nobody to hear a failure.
