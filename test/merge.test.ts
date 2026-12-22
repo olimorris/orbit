@@ -549,14 +549,14 @@ test("a merge whose first save fails doesn't keep a reload waiting", async () =>
 });
 
 /** A repo on main, one commit behind its origin, which another clone moved on. */
-async function behind() {
+async function behind(extra = "") {
   const dir = await remoteRepo();
   const url = (await $`git remote get-url origin`.cwd(dir).text()).trim();
   // mine.txt is a tracked file the update leaves alone.
-  await $`echo one > mine.txt && git add mine.txt && git commit -qm mine && git push -q origin main`.cwd(dir).quiet();
+  await $`echo one > mine.txt && echo base > other.txt && git add mine.txt other.txt && git commit -qm mine && git push -q origin main`.cwd(dir).quiet();
   const other = await tmp();
   await $`git clone -q ${url} ${other}`.quiet();
-  await $`git config user.email t@t && git config user.name t && mkdir src && echo new > src/a.ts && echo more >> README.md && git add . && git commit -qm landed && git push -q origin main`.cwd(other).quiet();
+  await $`git config user.email t@t && git config user.name t && mkdir src && echo new > src/a.ts && echo more >> README.md && ${{ raw: extra }} git add . && git commit -qm landed && git push -q origin main`.cwd(other).quiet();
   return { dir, tip: (await $`git rev-parse HEAD`.cwd(other).text()).trim() };
 }
 const stashList = (dir: string) => $`git stash list`.cwd(dir).text();
@@ -635,8 +635,47 @@ test.each([
   expect(await stashList(dir)).toContain(r.kept!.message);
 });
 
+test("syncBase puts back clean files and holds the clashing one in the stash", async () => {
+  const { dir, tip } = await behind();
+  await $`echo edit >> mine.txt && echo edit >> README.md`.cwd(dir).quiet();
+  const r = await syncBase(dir, "main", "T1");
+  expect(r).toMatchObject({ moved: true, kept: { ref: "stash@{0}", files: ["README.md"] } });
+  expect((await $`git rev-parse HEAD`.cwd(dir).text()).trim()).toBe(tip);
+  expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\nedit\n");
+  expect(await Bun.file(join(dir, "README.md")).text()).toBe("hi\nmore\n");
+  expect(await stashList(dir)).toContain(r.kept!.message);
+  // The command a notice gives brings back only that file.
+  await $`git diff ${r.kept!.ref}^1 ${r.kept!.ref} -- README.md | git apply --3way`.cwd(dir).quiet().nothrow();
+  expect(await Bun.file(join(dir, "README.md")).text()).toContain("edit");
+});
+
+test("syncBase leaves conflict markers in a roadmap that clashes and drops the stash", async () => {
+  const { dir } = await behind();
+  await $`echo edit >> mine.txt && echo edit >> README.md`.cwd(dir).quiet();
+  const r = await syncBase(dir, "main", "T1", "README.md");
+  expect(r.kept).toBeUndefined();
+  expect(r).toMatchObject({ moved: true, marked: ["README.md"] });
+  const text = await Bun.file(join(dir, "README.md")).text();
+  expect(text).toContain("<<<<<<<");
+  expect(text).toContain("more");
+  expect(text).toContain("edit");
+  expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\nedit\n");
+  expect(await stashList(dir)).toBe("");
+});
+
+test("syncBase marks a clashing roadmap and holds another clashing file", async () => {
+  const { dir } = await behind("echo theirs > other.txt &&");
+  await $`echo edit >> mine.txt && echo edit >> README.md && echo mine > other.txt`.cwd(dir).quiet();
+  const r = await syncBase(dir, "main", "T1", "README.md");
+  expect(r).toMatchObject({ moved: true, marked: ["README.md"], kept: { files: ["other.txt"] } });
+  expect(await Bun.file(join(dir, "README.md")).text()).toContain("<<<<<<<");
+  expect(await Bun.file(join(dir, "other.txt")).text()).toBe("theirs\n");
+  expect(await Bun.file(join(dir, "mine.txt")).text()).toBe("one\nedit\n");
+  expect(await stashList(dir)).toContain(r.kept!.message);
+});
+
 test.each([
-  ["conflict", "echo edit >> README.md", ["stash@{0}", "orbit:", "git stash pop", "git stash drop"]],
+  ["conflict", "echo edit >> README.md", ["stash@{0}", "orbit:", "`README.md`", "git diff stash@{0}^1 stash@{0} -- README.md | git apply --3way", "git stash drop"]],
   ["fit", "echo edit >> mine.txt", ["Updated local main to origin."]],
 ])("a merge posts one notice when your changes %s", async (_, setup, parts) => {
   const { dir } = await behind();

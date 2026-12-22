@@ -619,12 +619,19 @@ export async function stashTracked(cwd: string, message: string): Promise<{ sha?
 }
 
 /**
- * Puts a stash back, staged changes still staged, and drops it. When it conflicts, the files are left as the branch
- * has them and the stash is kept: its current stash@{n} is returned.
+ * Puts a stash back, staged changes still staged, and drops it. When some files clash, the others still come back and
+ * each clashing file is left as the branch has it, so no conflict markers reach a config file or Orbit's own source.
+ * They stay in the stash: its current stash@{n} and the held files are returned. The roadmap is the exception: it
+ * keeps conflict markers, so both versions are in the file, and nothing is held back for it (it's returned as marked).
  */
-export async function restoreStash(cwd: string, sha: string): Promise<{ kept?: string }> {
+export async function restoreStash(cwd: string, sha: string, roadmap?: string): Promise<{ kept?: string; files?: string[]; marked?: string[] }> {
   const apply = (flags: string[]) => logged(cwd, `git stash apply ${[...flags, sha].join(" ")}`, $`git stash apply -q ${flags} ${sha}`.cwd(cwd).quiet().nothrow());
   const ref = async () => (await stashes(cwd)).find((s) => s.sha === sha)?.ref;
+  const drop = async () => {
+    const now = await ref();
+    if (now) await logged(cwd, `git stash drop ${now}`, $`git stash drop -q ${now}`.cwd(cwd).quiet().nothrow());
+  };
+  const reset = () => logged(cwd, "git reset --merge", $`git reset -q --merge`.cwd(cwd).quiet().nothrow());
   let r = await apply(["--index"]);
   let unmerged = await conflicted(cwd);
   // --index gives up, changing nothing, when the staged patch no longer fits. The files can still merge.
@@ -633,15 +640,43 @@ export async function restoreStash(cwd: string, sha: string): Promise<{ kept?: s
     r = await apply([]);
     unmerged = await conflicted(cwd);
   }
-  if (r.exitCode !== 0) {
-    // Conflict markers would break a config file, or Orbit's own source on reload.
-    if (unmerged.length) await logged(cwd, "git reset --merge", $`git reset -q --merge`.cwd(cwd).quiet().nothrow());
-    return { kept: (await ref()) ?? sha };
+  if (r.exitCode === 0) {
+    if (refit) await stageAgain(cwd, sha);
+    await drop();
+    return {};
   }
-  if (refit) await stageAgain(cwd, sha);
-  const now = await ref();
-  if (now) await logged(cwd, `git stash drop ${now}`, $`git stash drop -q ${now}`.cwd(cwd).quiet().nothrow());
-  return {};
+  if (unmerged.length) await reset();
+
+  // Some files clash: put back the ones that don't, file by file.
+  const merge = await logged(cwd, `git merge-tree --write-tree --name-only --merge-base=${sha}^1 HEAD ${sha}`,
+    $`git merge-tree --write-tree --name-only ${`--merge-base=${sha}^1`} HEAD ${sha}`.cwd(cwd).quiet().nothrow());
+  const [tree = "", ...rest] = merge.stdout.toString().split("\n");
+  const clash = new Set(rest.slice(0, Math.max(0, rest.indexOf(""))));
+  const changed = (await $`git diff --name-only --no-renames ${`${sha}^1`} ${sha}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean);
+  const staged = new Set((await $`git diff --name-only --no-renames ${`${sha}^1`} ${`${sha}^2`}`.cwd(cwd).quiet().nothrow().text()).split("\n").filter(Boolean));
+  const road = roadmap?.replace(/^\.\//, "");
+  const held: string[] = [];
+  const marked: string[] = [];
+  if (!tree || (merge.exitCode !== 0 && merge.exitCode !== 1)) return { kept: (await ref()) ?? sha, files: changed };
+  for (const f of changed) {
+    if (clash.has(f)) {
+      if (f === road) {
+        const blob = await $`git show ${`${tree}:${f}`}`.cwd(cwd).quiet().nothrow();
+        if (blob.exitCode === 0) { await Bun.write(join(cwd, f), blob.stdout); marked.push(f); continue; }
+      }
+      held.push(f);
+      continue;
+    }
+    const there = await $`git cat-file -e ${`${tree}:${f}`}`.cwd(cwd).quiet().nothrow();
+    if (there.exitCode === 0) await logged(cwd, `git checkout ${tree} -- ${f}`, $`git checkout ${tree} -- ${f}`.cwd(cwd).quiet().nothrow());
+    else await logged(cwd, `git rm -f ${f}`, $`git rm -q -f --ignore-unmatch -- ${f}`.cwd(cwd).quiet().nothrow());
+    if (!staged.has(f)) await $`git reset -q -- ${f}`.cwd(cwd).quiet().nothrow();
+  }
+  if (!held.length) {
+    await drop();
+    return marked.length ? { marked } : {};
+  }
+  return { kept: (await ref()) ?? sha, files: held, ...(marked.length ? { marked } : {}) };
 }
 
 /** Rebuilds the index from what the stash had staged, merged with HEAD. Left unstaged when that conflicts. */

@@ -3400,3 +3400,19 @@ test("with no skills entries a stage session gets no skills", async () => {
   expect(seen.length).toBeGreaterThan(2);
   for (const s of seen) expect(s).toEqual([]);
 });
+
+test.each([
+  ["a held file", { kept: { ref: "stash@{0}", message: "orbit: set aside", files: ["src/b.ts"] } }, ["`src/b.ts`", "stash@{0}", "git diff stash@{0}^1 stash@{0} -- src/b.ts | git apply --3way", "git stash drop stash@{0}"], ["conflict markers"]],
+  ["a roadmap with markers", { marked: ["docs/ROADMAP.md"] }, ["`docs/ROADMAP.md`", "conflict markers", "Resolve them"], ["stash@{0}", "git apply"]],
+  ["both", { kept: { ref: "stash@{1}", message: "orbit: m", files: ["a b.ts", "c.ts"] }, marked: ["docs/ROADMAP.md"] }, ["`a b.ts`", "`c.ts`", "-- 'a b.ts' c.ts | git apply --3way", "`docs/ROADMAP.md`", "Resolve them"], []],
+])("the merge notice names %s", async (_, extra, has, hasNot) => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const spy = spyOn(sync, "syncBase").mockImplementation(async () => ({ moved: false, ...extra }) as Awaited<ReturnType<typeof sync.syncBase>>);
+  try {
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ id: "T9", title: "b", stage: "merge", status: "done", owned: [] }, "main", "abc");
+  } finally { spy.mockRestore(); }
+  const notice = h.notices.join("\n");
+  for (const p of has) expect(notice).toContain(p);
+  for (const p of hasNot) expect(notice).not.toContain(p);
+});

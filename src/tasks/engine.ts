@@ -147,6 +147,9 @@ type CheckRun = { ok: boolean; output: string };
 /** How a worker reads a check's result, from run_checks or after a hand-in. */
 const checkText = (r: CheckResult) => `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}`;
 
+/** A file name safe to paste into a shell. */
+const shellWord = (f: string) => (/^[\w@%+=:,./-]+$/.test(f) ? f : `'${f.replace(/'/g, `'\\''`)}'`);
+
 /** A task or the run hit its token budget. */
 export class BudgetError extends Error {}
 /** worktreeSetup failed. */
@@ -2988,13 +2991,22 @@ export class Engine {
       return false;
     }
     return this.serial(task, async () => {
-      const r = await syncBase(this.repo, base, task.id);
+      const roadmap = await loadSettings(this.repo).then((s) => s.roadmap, () => undefined);
+      const r = await syncBase(this.repo, base, task.id, roadmap);
       if (r.moved) recordSynced(this.repo, (await git.headSha(this.repo))!, task.id);
-      if (r.kept) {
-        const { ref, message } = r.kept;
-        this.on.notice(`${r.moved ? `Updated local ${base} to origin, but your` : "Your"} uncommitted changes conflicted when put back. `
-          + `They're safe in ${ref}, "${message}". Run \`git stash pop ${ref}\`, resolve the conflicts, then \`git stash drop ${ref}\`. `
-          + `If you don't want them, just drop it.`, "bad");
+      if (r.kept || r.marked?.length) {
+        const lead = r.moved ? `Updated local ${base} to origin, but your` : "Your";
+        const parts: string[] = [];
+        if (r.kept) {
+          const { ref, message, files } = r.kept;
+          const list = files.map((f) => `\`${f}\``).join(", ");
+          parts.push(`${list} conflicted when put back, so ${files.length === 1 ? "it was" : "they were"} left as ${base} has ${files.length === 1 ? "it" : "them"}. `
+            + `${files.length === 1 ? "It's" : "They're"} safe in ${ref}, "${message}". `
+            + `To get ${files.length === 1 ? "it" : "them"} back, run \`git diff ${ref}^1 ${ref} -- ${files.map(shellWord).join(" ")} | git apply --3way\`, resolve any conflicts, then \`git stash drop ${ref}\`. `
+            + `If you don't want ${files.length === 1 ? "it" : "them"}, just drop the stash.`);
+        }
+        if (r.marked?.length) parts.push(`${r.marked.map((f) => `\`${f}\``).join(", ")} has conflict markers with both versions. Resolve them.`);
+        this.on.notice(`${lead} uncommitted changes didn't all fit. ${parts.join(" ")}`, "bad");
       } else if (r.moved) this.on.notice(`Updated local ${base} to origin.`);
       if (!r.moved && r.skipped) this.on.notice(`${task.id} merged, but local ${base} wasn't updated: ${notSynced(r.skipped, base)}`, "bad");
       if (!r.moved) return false;
