@@ -262,7 +262,7 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 `n` in the spec or walkthrough view starts picking. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the view scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends and closes the view, and the thread shows the comment at its end. `esc` steps back one level: typing, picking, view, thread. A half-written reply in the input waits while you write the note.
 
 - **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. The label line, removed (`-`) lines and checks can't be picked.
-- While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did.
+- While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did, and the line at the top of the view stays there.
 - The key row has only `↑/↓ move   enter comment   esc back` while picking and `enter send   esc back` while typing. The view's other keys do nothing while picking.
 - While typing, the input rule reads ` comment on T3 `.
 - The comment is sent as plain reply text: `On <where>:`, the line quoted with `> `, a blank line, then the note. A diff line's `<where>` ends in `file:line`, or the file alone when the line can't be placed.
@@ -299,7 +299,7 @@ Example, the `/model` and `/agents` picker:
 
 One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.
 
-`i` names who a reply goes to: `i reply to the spec agent` at spec, `i reply to the orchestrator` otherwise, and `i reply to the worker` at `autonomy: hands-on` while the task is at a build stage with no open orchestrator question. An open question's key row has its picker keys instead, and `i` there moves to `Write your own…`. Picking a line and typing its note have their own rows (see Commenting on a line). The reply still goes to the orchestrator. Other rows shorten to `i reply` as before. One helper (`recipientOf`, `src/tui/recipient.ts`) decides the recipient for this row and the input rule.
+`i` names who a reply goes to: `i reply to the spec agent` at spec, `i reply to the orchestrator` otherwise, and `i reply to the worker` at `autonomy: hands-on` while the task is at a build stage with no open orchestrator question. An open question's key row has its picker keys instead, and `i` there moves to `Write your own…`. The reply still goes to the orchestrator. Other rows shorten to `i reply` as before. One helper (`recipientOf`, `src/tui/recipient.ts`) decides the recipient for this row and the input rule. Picking a line and typing its note have their own rows (see Commenting on a line).
 
 ### Input
 

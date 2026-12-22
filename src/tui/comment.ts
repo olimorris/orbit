@@ -1,5 +1,6 @@
 // Commenting on one line of a spec or walkthrough: the rows each view draws while you pick, and the text that's sent.
 import { log } from "../log.ts";
+import { FOLD_AFTER, mdBlocks, trimmedCode } from "./tools.ts";
 import type { WalkthroughBlock, WalkthroughStep } from "../tasks/walkthrough.ts";
 import type { SpecItem } from "./thread.tsx";
 
@@ -17,7 +18,8 @@ export type Pickable = {
 export type Mark = "added" | "removed" | "none";
 
 /** One row of a view while you pick. gap: a blank row above it. A row with no pick can't be commented on. */
-export type Row = { gap?: boolean; pick?: Pickable } & (
+/** folds: a folded block's first row, and how many rows longer it is whole. table: a table's first row, and its rows. */
+export type Row = { gap?: boolean; pick?: Pickable; folds?: number; table?: number } & (
   | { kind: "label" | "note" | "head" | "title" | "file" | "diff" | "code"; text: string }
   /** A line of prose, drawn as Markdown, indented as written. */
   | { kind: "prose"; text: string; indent: number }
@@ -34,29 +36,54 @@ function numbered(rows: Draft[]): Row[] {
   return rows.map(({ from, ...r }) => (from ? { ...r, pick: { ...from, n: n++ } } : r) as Row);
 }
 
+/** A spec's prose at its headings, which Orbit draws itself. head is empty before the first one. */
+export const proseSections = (text: string) => text.split(/^(?=#{1,6} )/m).map((s) => {
+  const m = /^#{1,6} (.*)\n?([\s\S]*)$/.exec(s);
+  return m ? { line: s.split("\n")[0]!.trimEnd(), head: m[1]!.trim(), body: m[2]!.trim() } : { line: "", head: "", body: s.trim() };
+});
+
+/** The line under a table's header. */
+const DIVIDER = /^\s*\|[\s:|-]+\|\s*$/;
+
+/** The rows a folded code block shows: its first 6 lines and the count of the rest. */
+export const FOLDED_ROWS = 7;
+
 /**
- * Markdown as rows, a source line each. A blank line is a gap, and a fenced block's lines are code rows with the fences
- * left out. section is told each heading, and gives where a line is from.
+ * Markdown as rows, a source line each, spaced as Markdown draws it. A code block's lines are code rows, all of them.
+ * folds on a block's first row says how many rows longer it is than the folded one.
  */
-function proseRows(text: string, source: () => string, section?: (heading: string) => void): Draft[] {
+function proseRows(text: string, source: string): Draft[] {
   const out: Draft[] = [];
-  let fenced = false, gap = false;
-  for (const line of text.split("\n")) {
-    const fence = /^\s*(```|~~~)/.test(line);
-    if (fence) { fenced = !fenced; gap = out.length > 0; continue; }
-    const quote = line.trimEnd();
-    if (!fenced && !quote) { gap = out.length > 0; continue; }
-    const head = fenced ? undefined : /^#{1,6} (.*)$/.exec(quote)?.[1]?.trim();
-    if (head !== undefined) section?.(head);
-    const from = quote ? { source: source(), quote } : undefined;
-    const indent = quote.length - quote.trimStart().length;
-    if (head !== undefined) out.push({ kind: "head", text: head, from });
-    else if (fenced) out.push({ kind: "code", text: line, gap, from });
-    // A table's divider says nothing, so it can't be picked.
-    else if (/^\s*\|[\s:|-]+\|\s*$/.test(quote)) out.push({ kind: "raw", text: quote, gap });
-    else out.push({ kind: "prose", text: quote.trimStart(), indent, gap, from });
-    gap = false;
-  }
+  const pickable = (quote: string) => (quote ? { source, quote } : undefined);
+  mdBlocks(text).forEach((block, i) => {
+    let gap = i > 0;
+    if (block.kind === "code") {
+      const lines = trimmedCode(block.lines);
+      lines.forEach((line, k) => out.push({ kind: "code", text: line, gap: k === 0 && gap, from: pickable(line.trimEnd()), ...(k === 0 && lines.length > FOLD_AFTER ? { folds: lines.length - FOLDED_ROWS } : {}) }));
+      return;
+    }
+    // A fence indented under a list item isn't a block of its own, so it's handled here.
+    let fenced = false, written = false;
+    /** The first row of the table being read. Markdown ends one at a blank line. */
+    let table: Draft | undefined;
+    const lines = block.text.split("\n");
+    for (const [k, line] of lines.entries()) {
+      if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; table = undefined; continue; }
+      const quote = line.trimEnd();
+      if (!fenced && !quote) { gap ||= written; table = undefined; continue; }
+      const head = fenced ? undefined : /^#{1,6} (.*)$/.exec(quote)?.[1]?.trim();
+      const from = pickable(quote);
+      if (head !== undefined) out.push({ kind: "head", text: head, gap, from });
+      else if (fenced) out.push({ kind: "code", text: line, gap, from });
+      // A table's divider says nothing, so it can't be picked.
+      else if (DIVIDER.test(quote)) out.push({ kind: "raw", text: quote, gap });
+      else out.push({ kind: "prose", text: quote.trimStart(), indent: quote.length - quote.trimStart().length, gap, from });
+      if (table) table.table!++;
+      else if (!fenced && head === undefined && DIVIDER.test(lines[k + 1]?.trimEnd() ?? "")) (table = out.at(-1)!).table = 1;
+      gap = false;
+      written = true;
+    }
+  });
   return out;
 }
 
@@ -71,7 +98,16 @@ export function specRows(item: SpecItem): Row[] {
   const rows: Draft[] = [{ kind: "label", text: item.label }];
   let at = 0;
   for (const b of item.spec.blocks) {
-    if (b.kind === "prose") { rows.push(...proseRows(b.text, source, (h) => (section = h))); continue; }
+    if (b.kind === "prose") {
+      for (const p of proseSections(b.text)) {
+        if (p.head) {
+          section = p.head;
+          rows.push({ kind: "head", text: p.head, from: { source: source(), quote: p.line } });
+        }
+        rows.push(...proseRows(p.body, source()));
+      }
+      continue;
+    }
     for (const c of b.items) {
       rows.push({ kind: "criterion", label: c.label, text: c.text, labelWidth, mark: added.has(at) ? "added" : "none", from: { source: source(), quote: `${c.label} ${c.text}` } });
       at++;
@@ -98,7 +134,7 @@ export function walkRows(steps: WalkthroughStep[]): Row[] {
     const source = `the walkthrough, step ${i + 1}`;
     const title = `${i + 1}. ${step.title}`;
     rows.push({ kind: "title", text: title, gap: i > 0, from: { source, quote: title } });
-    rows.push(...proseRows(step.why, () => source));
+    rows.push(...proseRows(step.why, source));
     for (const block of step.blocks) {
       rows.push({ kind: "file", text: block.path, gap: true, from: { source, quote: block.path } });
       block.lines.forEach((text, index) => rows.push({ kind: "diff", text, from: { source, quote: text, diff: { block, index } } }));
@@ -136,10 +172,16 @@ export function lineNumber(block: string[], index: number, diff: string): number
   // A deleted file, or lines only removed: the removed lines are all there is to match.
   const wanted = kept.length ? kept : own;
   const side = kept.length ? all.filter((l) => l.mark !== "-") : all;
-  /** The removed lines just above this new line of the diff. */
+  /** Where the change that adds this line starts to add. A ref can start partway through, so this may be above it. */
+  const firstAdded = (line: Line) => {
+    let i = all.indexOf(line);
+    while (line.mark === "+" && all[i - 1]?.mark === "+") i--;
+    return i;
+  };
+  /** The removed lines of the change this new line is in, or just above it. */
   const above = (line: Line) => {
     const out: string[] = [];
-    for (let i = all.indexOf(line) - 1; i >= 0 && all[i]!.mark === "-"; i--) out.push(all[i]!.text);
+    for (let i = firstAdded(line) - 1; i >= 0 && all[i]!.mark === "-"; i--) out.push(all[i]!.text);
     return out;
   };
   const starts = (marks: boolean) => side.flatMap((_, from) => {
@@ -159,7 +201,10 @@ export function lineNumber(block: string[], index: number, diff: string): number
   if (!found.length) found = starts(false);
   if (found.length !== 1) return undefined;
   const k = wanted.findIndex((w) => w.i >= index);
-  if (k >= 0) return side[found[0]! + k]!.at;
+  if (k >= 0) {
+    const line = side[found[0]! + k]!;
+    return own[index]!.mark === "-" ? all[firstAdded(line)]!.at : line.at;
+  }
   // A removed line at the block's end sits after its last new line.
   return side[found[0]! + wanted.length - 1]!.at + 1;
 }
@@ -196,3 +241,24 @@ export const NOTE_KEYS: [string, string][] = [["enter", "send"], ["esc", "back"]
 
 /** A pickable row's element, to scroll to. */
 export const pickId = (n: number) => "pick-" + n;
+
+/** The element of a row. */
+export const rowId = (row: Row, index: number) => (row.pick ? pickId(row.pick.n) : "row-" + index);
+
+/**
+ * How far to scroll on so the line at the top stays there once the rows replace what was drawn, where folded code and
+ * tables were other heights. top is the old scroll position, at is where each row is now, by index, and tables holds the
+ * height each table had. Only what ended above the view moves it.
+ */
+export function regrown(rows: Row[], at: (index: number) => { top: number; height: number } | undefined, top: number, tables: number[]): number {
+  let shift = 0, table = 0;
+  rows.forEach((r, i) => {
+    if (!r.folds && !r.table) return;
+    const was = r.table ? tables[table++] : FOLDED_ROWS;
+    const first = at(i), last = r.table ? at(i + r.table - 1) : undefined;
+    if (was === undefined || !first || first.top - shift + was > top) return;
+    shift += r.table ? (last ? last.top + last.height - first.top - was : 0) : r.folds!;
+  });
+  return shift;
+}
+

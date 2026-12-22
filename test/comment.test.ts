@@ -6,7 +6,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { commentText, lineNumber, quoted, specRows, walkRows, type Row } from "../src/tui/comment.ts";
 import { diffSpec, parseSpec } from "../src/tui/spec.ts";
 import type { SpecItem } from "../src/tui/thread.tsx";
-import type { WalkthroughStep } from "../src/tasks/walkthrough.ts";
+import { pickLines, type WalkthroughStep } from "../src/tasks/walkthrough.ts";
 
 const before = parseSpec("## Acceptance criteria\n1. Old one.\n\n## Owned paths\n- `src/old.ts`\n");
 const spec = parseSpec([
@@ -73,6 +73,14 @@ test("a diff line's number is found in the file's diff, and a removed line takes
   expect(lineNumber(["-b", "-c"], 1, diff(["-a", "-b", "-c"], "deleted file mode 100644\n"))).toBe(3);
   // A line that reads as context in the block and as added in the diff, as after a rebase.
   expect(lineNumber([" b"], 0, diff([" a", "+b"]))).toBe(2);
+});
+
+test("a ref that starts partway through a rewrite still places its lines", () => {
+  const whole = diff([" one", "-a", "+x", "+y", " two"]);
+  // What a walkthrough saves for a ref to y's line alone: every removed line, then only the added lines in range.
+  const part = pickLines(whole, 3, 3)!;
+  expect(part).toEqual(["-a", "+y"]);
+  expect(part.map((_, i) => lineNumber(part, i, whole))).toEqual([2, 3]);
 });
 
 test("a diff line that's in the file twice, or not at all, has no number", () => {

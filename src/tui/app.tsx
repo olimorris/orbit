@@ -21,7 +21,7 @@ import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
-import { commentLabel, commentText, pickId, quoted, specRows, walkRows } from "./comment.ts";
+import { commentLabel, commentText, pickId, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, codeRows, diffKind, toolLine, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
@@ -1343,26 +1343,36 @@ export function App(props: AppProps) {
   const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
   /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
   const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
-  /** The open view's lines you can comment on. */
-  const picks = createMemo(() => {
+  /** The open view's rows as drawn while picking, and its lines you can comment on. */
+  const pickRows = createMemo(() => {
     const id = openedTask()?.id;
     const spec = id && s.specOpen ? latestSpecOf(m, id) : undefined;
-    const rows = spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
-    return rows.flatMap((r) => (r.pick ? [r.pick] : []));
+    return spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
   });
+  const picks = createMemo(() => pickRows().flatMap((r) => (r.pick ? [r.pick] : [])));
   /** Keeps the picked line on screen, once the layout has settled. */
   const showPick = () => {
     const box = scroller();
     if (!box || !s.comment || s.comment.at < 0) return;
     box.afterLayout(() => { if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at)); });
   };
+  /** The height of each table drawn under node, top to bottom. */
+  const tableHeights = (node: Renderable): number[] => (node.constructor.name === "TextTableRenderable" ? [node.height] : node.getChildren().flatMap((c) => tableHeights(c as Renderable)));
   /** n: the first line in view gets the band. Its rows are drawn first, so it's found after their layout. */
   const startPicking = () => {
     if (!s.specOpen && !s.walkOpen) return false;
-    m.startComment(s.walkOpen ? walkSteps() : undefined);
     const box = scroller();
+    const was = box?.scrollTop ?? 0;
+    const tables = box ? tableHeights(box.content as unknown as Renderable) : [];
+    m.startComment(s.walkOpen ? walkSteps() : undefined);
     box?.afterLayout(() => {
       if (!s.comment || box.isDestroyed) return;
+      // Folded code and tables are other heights now, so scroll on by what that added above the view.
+      const shift = regrown(pickRows(), (i) => {
+        const el = box.content.findDescendantById(rowId(pickRows()[i]!, i));
+        return el && { top: el.y - box.content.y, height: el.height };
+      }, was, tables);
+      if (shift) box.scrollTo(was + shift);
       const top = box.viewport.y;
       const found = picks().find((p) => (box.content.findDescendantById(pickId(p.n))?.y ?? -Infinity) >= top);
       m.pickLine(found?.n ?? Math.max(0, picks().length - 1));

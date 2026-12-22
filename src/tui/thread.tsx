@@ -12,7 +12,7 @@ import { timed } from "../log.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
-import { NOTE_KEYS, PICK_KEYS, pickId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
+import { NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
 import { isQuestion, resultLabel } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
@@ -545,8 +545,8 @@ function PickRows(props: { rows: Row[]; at: number; width: number }) {
   return (
     <box flexDirection="column" flexShrink={0}>
       <Index each={props.rows}>
-        {(r) => (
-          <box id={r().pick ? pickId(r().pick!.n) : undefined} flexDirection="column" flexShrink={0} marginTop={r().gap ? 1 : 0}
+        {(r, i) => (
+          <box id={rowId(r(), i)} flexDirection="column" flexShrink={0} marginTop={r().gap ? 1 : 0}
             backgroundColor={r().pick && r().pick!.n === props.at ? (colour.band ?? colour.faint) : "transparent"}>
             {draw(r())}
           </box>
@@ -726,10 +726,7 @@ function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined;
  * sits right under it as the criteria, owned paths and checks do. Markdown would put a blank line between them.
  */
 function SpecProse(props: { text: string; width: number }) {
-  const sections = () => props.text.split(/^(?=#{1,6} )/m).map((s) => {
-    const m = /^#{1,6} (.*)\n?([\s\S]*)$/.exec(s);
-    return m ? { head: m[1]!.trim(), body: m[2]!.trim() } : { head: "", body: s.trim() };
-  });
+  const sections = () => proseSections(props.text);
   return (
     <For each={sections()}>
       {(s) => (

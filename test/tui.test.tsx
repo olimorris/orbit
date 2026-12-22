@@ -5043,3 +5043,20 @@ test("a comment on a spec at its spec stage is one reply for the spec agent", as
   await settle(t);
   expect(t.replies).toEqual(["T7: On Spec v1, What to build:\n> Remove the drawer.\n\nKeep the keys."]);
 });
+
+test("n keeps your place in a spec with a table and folded code above the view", async () => {
+  const t = await commenting("T3", "v", 80, 24);
+  const code = Array.from({ length: 20 }, (_, i) => "step " + i).join("\n");
+  const list = Array.from({ length: 30 }, (_, i) => "- item " + i).join("\n\n");
+  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: `## What to build\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n\`\`\`\n${code}\n\`\`\`\n\n## Notes\n\n${list}\n` });
+  await settle(t);
+  // The view's rows, without the header above it and the count of lines below it.
+  const view = () => t.captureCharFrame().split("\n").slice(4, 18).map((l) => l.trimEnd());
+  await t.press("\x04", "\x04", "\x04");
+  const before = view();
+  expect(before.join("\n")).toContain("item ");
+  await t.press("n");
+  await settle(t);
+  expect(view()).toEqual(before);
+  expect(t.band()).toEqual([before[0]!.trim()]);
+});
