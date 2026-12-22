@@ -88,8 +88,11 @@ export type Listener = {
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Orbit's own source, so it should reload, as /reload does. */
   reload?(): void;
-  /** The orchestrator or Orbit dealt with a task, so anything waiting on you about it is answered. The orchestrator did, unless `by` says Orbit. */
-  answered?(taskId: string, text: string, by?: "orbit"): void;
+  /**
+   * The orchestrator or Orbit dealt with a task, so anything waiting on you about it is answered. The orchestrator did,
+   * unless `by` says Orbit. `text` goes in the thread. The chat says `chat` instead, or nothing when a notice already does.
+   */
+  answered?(taskId: string, text: string, by?: "orbit", chat?: string | false): void;
   /**
    * Something the orchestrator should know. With wake, Orbit starts a turn so it hears now, like after a task
    * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
@@ -815,7 +818,8 @@ export class Engine {
     await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     if (delegated) await this.recordDecided(task, "send_back", `Sent it back to the worker with the note: ${note.trim()}`, note);
-    this.on.answered?.(id, "sent back: " + note);
+    // The queue's notice tells the chat. The note is for the worker, so only the thread has it.
+    this.on.answered?.(id, "sent back: " + note, undefined, false);
     this.forgetRetries(id);
     this.feedback.set(id, note);
     this.store.patchState(id, (s) => { s.note = note; });
@@ -920,6 +924,7 @@ export class Engine {
     const delegated = await this.delegates(task);
     const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
+    const chat = `The orchestrator added ${added.length ? "" : "no new "}owned paths to ${id}.`;
     // Reviewers judge against spec.md, so the paths and the reason go there.
     if (added.length) await this.editSpec(id, (spec) => addAddedPaths(spec, added, reason));
     const hadQuestion = !!task.question;
@@ -929,9 +934,9 @@ export class Engine {
     await this.choice(task, "add_owned_paths", reason, { paths: added });
     if (delegated) await this.recordDecided(task, "add_owned_paths", added.length ? `Added owned paths ${added.join(", ")}` : "Widened owned paths, but it already had them", reason);
     // A task waiting on the user keeps its message, since widening paths doesn't answer it.
-    if (task.status === "blocked") this.on.answered?.(id, text);
+    if (task.status === "blocked") this.on.answered?.(id, text, undefined, chat);
     else if (hadQuestion) {
-      this.on.answered?.(id, text);
+      this.on.answered?.(id, text, undefined, chat);
       await this.moves.restore(task);
     } else this.threadLine(task, `The orchestrator ${text}`);
     return task;
@@ -1033,7 +1038,7 @@ export class Engine {
     const left = verdicts.filter((x) => x.verdict === "changes" && !(x.reviewer in overruledReviewers));
     await this.choice(task, "overrule", reason, { reviewer });
     if (delegated) await this.recordDecided(task, "overrule", `Overruled ${reviewer}`, reason);
-    this.on.answered?.(id, `overruled ${reviewer}: ${reason}`);
+    this.on.answered?.(id, `overruled ${reviewer}: ${reason}`, undefined, `The orchestrator overruled ${reviewer} on ${id}.`);
     const held = Object.entries(overruledReviewers).filter(([r]) => verdicts.some((x) => x.reviewer === r)).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
     await this.saveReview(task, stage.name, { held });
     await this.moves.update(task, { overruledReviewers, status: "needs-you", question: undefined });
@@ -1128,7 +1133,7 @@ export class Engine {
   }
 
   /** The orchestrator's move: stop a task for good. Its local branch stays. */
-  async dropTask(id: string, reason: string): Promise<Task> {
+  async dropTask(id: string, reason: string, notice = `The orchestrator dropped ${id}.`): Promise<Task> {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (!allows(task, "drop_task")) throw new Error(`${id} is already ${task.status}.`);
@@ -1136,7 +1141,8 @@ export class Engine {
     await this.choice(task, "drop", reason);
     if (delegated) await this.recordDecided(task, "drop_task", "Dropped the task", reason);
     // The orchestrator made this move itself, so it needs no news of it.
-    await this.moves.drop(task, "The orchestrator dropped it: " + reason, { answered: "dropped: " + reason, notice: `The orchestrator dropped ${id}: ${reason}` });
+    this.on.answered?.(id, "dropped: " + reason, undefined, false);
+    await this.moves.drop(task, "The orchestrator dropped it: " + reason, { notice });
     return task;
   }
 
@@ -1169,11 +1175,12 @@ export class Engine {
       await this.moves.update(t, { after: [...new Set(t.after.map((a) => (a === id ? copy.id : a)))], status: t.status });
       waiting.push(t.id);
     }
-    if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`);
+    const chat = `The orchestrator recreated ${id} as ${copy.id}.`;
+    if (old.status !== "dropped") await this.dropTask(id, `recreated as ${copy.id}: ${reason}`, chat);
     // Dropping it closes a question. One that was already dropped has to be closed here.
     else if (old.question) {
       await this.moves.update(old, { question: undefined });
-      this.on.answered?.(id, `recreated as ${copy.id}: ${reason}`);
+      this.on.answered?.(id, `recreated as ${copy.id}: ${reason}`, undefined, chat);
     }
     return { old, copy, waiting };
   }

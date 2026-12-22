@@ -694,13 +694,16 @@ export function createModel(init: Partial<State> = {}) {
       set("threads", threads);
       set("messages", (xs) => [...answered.sort((a, b) => a.at - b.at), ...xs]);
     },
-    /** The orchestrator dealt with a task, so anything still waiting about it is answered. A warning is only yours to dismiss. */
-    handled(taskId: string, text: string) {
+    /**
+     * The orchestrator dealt with a task, so anything still waiting about it is answered. A warning is only yours to
+     * dismiss. The thread gets `text`. The chat gets `chat` in place of the message's title and `text`, or nothing when false.
+     */
+    handled(taskId: string, text: string, chat?: string | false) {
       state.messages.forEach((x, i) => {
         if (x.taskId !== taskId || x.answer || cardKind(x.id) === "warning") return;
         set("messages", i, "answer", { kind: "handled", text });
         addThread(taskId, { kind: "answer", id: x.id, answer: { kind: "handled", text } });
-        record("handled", `${x.title} - ${text}`);
+        if (chat !== false) record("handled", chat ?? `${x.title} - ${text}`);
       });
     },
     setTasks(tasks: Task[]) { set("tasks", tasks); },

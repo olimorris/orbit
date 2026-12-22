@@ -587,7 +587,7 @@ export async function startRuntime(opts: {
     thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
     said: (id, text) => { chunks.flush(); model.addThread(id, { kind: "say", from: "worker", text }); },
-    answered: (taskId, text, by) => model.handled(taskId, by ? text : "the orchestrator " + text),
+    answered: (taskId, text, by, chat) => model.handled(taskId, by ? text : "the orchestrator " + text, chat),
     feed: (id, item) => { if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text })); else { chunks.flush(); model.feed(id, item); } },
     notice: (text, tone) => { chunks.flush(); model.notice(text, tone); },
     reload: () => { reloadWanted = true; reloader?.(); },
