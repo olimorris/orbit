@@ -81,14 +81,27 @@ function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> 
 const agentName = (r: AgentRef, live?: string) => { if (live) r = { ...r, model: live }; return agentLabel(r); };
 const agentLabel = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
 
-/** The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. */
-export function taskAgent(t: Pick<Task, "stage" | "lifecycleName">, workflow: Workflow, settings: Settings): string | undefined {
+/**
+ * The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. A seat whose
+ * session has opened shows the model it really runs (`task.live`), else the config's label.
+ */
+export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pick<Task, "live" | "step">>, workflow: Workflow, settings: Settings): string | undefined {
   if (t.stage === "plan") return agentName(settings.orchestrator);
   const own = taskLifecycle(workflow, t.lifecycleName);
   if (!own) return undefined;
-  return t.stage === "spec" ? agentName(own.spec)
-    : t.stage === "build" ? agentName(own.implement)
-    : t.stage === "review" ? own.reviewers.map((r) => agentName(r)).join(", ")
+  const seat = (r: AgentRef, labels: string[]) => {
+    const live = labels.map((l) => t.live?.[l]).find((l) => l && l.agent === r.agent);
+    return agentName(r, live?.name);
+  };
+  const ref = (r: AgentRef) => (r.model ? `${r.agent}/${r.model}` : r.agent);
+  return t.stage === "spec" ? seat(own.spec, ["spec agent"])
+    : t.stage === "build" ? seat(own.implement, ["worker"])
+    : t.stage === "review" ? own.reviewers.map((r, i) => {
+      const n = ref(r);
+      const earlier = own.reviewers.slice(0, i).filter((o) => ref(o) === n).length;
+      const name = earlier ? `${n}#${earlier + 1}` : n;
+      return seat(r, [name, ...(t.step ? [`${t.step}:${name}`] : [])]);
+    }).join(", ")
     : undefined;
 }
 

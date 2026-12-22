@@ -183,3 +183,17 @@ test("the thread header names the agents of the task's lifecycle, and none once 
   expect(header("chore")).toEqual([undefined, undefined, undefined]);
   expect(header(undefined)).toEqual([undefined, undefined, undefined]);
 });
+
+test("the thread header shows the model a stage session really runs, per seat, and falls back without one", () => {
+  const live = { worker: { agent: "claude", name: "sonnet-5.5" }, "claude/big-review": { agent: "claude", name: "opus-5.5" } };
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", live }, differ, defaultSettings)).toBe("claude (sonnet-5.5)");
+  // Before the session started, or with no usable name: today's label.
+  expect(taskAgent({ stage: "build", lifecycleName: "feature" }, differ, defaultSettings)).toBe("claude (big-build)");
+  expect(taskAgent({ stage: "spec", lifecycleName: "feature", live }, differ, defaultSettings)).toBe("claude (big-spec)");
+  // A different agent ran the seat (a fallback): its name isn't used.
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", live: { worker: { agent: "codex", name: "x-1" } } }, differ, defaultSettings)).toBe("claude (big-build)");
+  // Each reviewer falls back on its own.
+  const two: Workflow = { ...differ, lifecycles: { feature: { when: "x", stages: differ.lifecycles!.feature!.stages.map((st): Stage => st.kind === "review" ? { ...st, reviewers: [{ agent: "claude", model: "a" }, { agent: "claude", model: "b" }] } : st) } } };
+  const header = taskAgent({ stage: "review", lifecycleName: "feature", live: { "claude/a": { agent: "claude", name: "opus-5.5" } } }, two, defaultSettings);
+  expect(header).toBe("claude (opus-5.5), claude (b)");
+});
