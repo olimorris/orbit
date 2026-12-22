@@ -1,4 +1,4 @@
-import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type Accessor } from "solid-js";
+import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
 import { CliRenderEvents, SyntaxStyle, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
@@ -11,6 +11,7 @@ import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { fonts } from "@opentui/core";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
+import { layoutOf, visibleRange, wrappedRows } from "./chat-window.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
@@ -1070,6 +1071,69 @@ export function App(props: AppProps) {
   createEffect(() => { if (!narrow() && s.listed) m.unlist(); });
   const showPanel = () => rail() > 0 && s.screen !== "orbit";
   const chatWidth = () => dims().width - (showPanel() ? rail() : 0) - 2;
+  // Only the sections near the viewport are mounted (T160). Each one's height is measured when it is drawn and kept, and
+  // a section that isn't drawn gets a blank box of that height, or of an estimate from its text, so the scroll length
+  // and position hold. Heights are lines, and a section's include the blank line above it.
+  let measured: (number | undefined)[] = [];
+  let measuredFor = "";
+  const estimates = new WeakMap<ChatSection, number>();
+  const [measureTick, setMeasureTick] = createSignal(0);
+  const estimate = (sec: ChatSection, width: number) => {
+    let h = estimates.get(sec);
+    if (h === undefined) {
+      let rows = 2;
+      untrack(() => { for (const e of sec.entries) { const it = s.items[e.at] as { text?: string; output?: string } | undefined; rows += e.folded || e.earlier ? 1 : wrappedRows((it?.text ?? "") + (it?.output ? "\n" + shellTail(it.output) : ""), width) + (e.kind === "orchestrator" ? 1 : 0); } });
+      h = rows;
+      estimates.set(sec, h);
+    }
+    return h;
+  };
+  /** Each section's height as the scroll length counts it: measured, else estimated. */
+  const heights = createMemo(() => {
+    measureTick();
+    const all = sections();
+    const width = chatWidth() - 2;
+    const key = width + ":" + s.showTools;
+    if (key !== measuredFor) { measuredFor = key; measured = []; }
+    return all.map((sec, i) => measured[i] ?? estimate(sec, width));
+  });
+  const chatLayout = createMemo(() => layoutOf(heights()));
+  const [scrolled, setScrolled] = createSignal({ top: Infinity, view: 40 });
+  /** The chat's scroll position, read when it moves. At the bottom, following, the top is Infinity: the window is the tail. */
+  const syncScroll = () => {
+    const box = chat;
+    if (!box || box.isDestroyed) return;
+    const view = box.height || dims().height;
+    const atEnd = box.scrollTop + view >= box.scrollHeight - 1;
+    const top = atEnd ? Infinity : box.scrollTop;
+    setScrolled((was) => (was.top === top && was.view === view ? was : { top, view }));
+  };
+  const mounted = createMemo(() => visibleRange(chatLayout(), heights(), scrolled().top, Math.max(scrolled().view, dims().height), Math.max(scrolled().view, dims().height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
+  /** The sections drawn, by index. The ones before and after are two blank boxes of their height, not a box each. */
+  const mountedIndexes = createMemo(() => { const { from, to } = mounted(); return Array.from({ length: to - from }, (_, k) => from + k); });
+  const rowsAbove = createMemo(() => chatLayout().tops[mounted().from] ?? 0);
+  const rowsBelow = createMemo(() => { const { to } = mounted(); const l = chatLayout(); return to >= l.tops.length ? 0 : l.total - l.tops[to]!; });
+  /** A section drawn above the viewport that comes out another height than counted moves everything below it: scroll by the same, so what you read stays put. */
+  let shift = 0;
+  const measure = (i: number, box: { height: number; isDestroyed?: boolean }) => {
+    if (box.isDestroyed) return;
+    const h = box.height + 1;
+    const was = untrack(heights)[i];
+    if (was === undefined || was === h) return;
+    const top = scrolled().top;
+    const above = top !== Infinity && untrack(chatLayout).tops[i]! + was <= top;
+    measured[i] = h;
+    setMeasureTick((n) => n + 1);
+    if (above && chat && !chat.isDestroyed) {
+      shift += h - was;
+      queueMicrotask(() => {
+        if (!shift || !chat || chat.isDestroyed) return;
+        const by = shift;
+        shift = 0;
+        chat.scrollTo(chat.scrollTop + by);
+      });
+    }
+  };
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
@@ -1583,19 +1647,24 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           }>
-            <scrollbox ref={(el: ScrollBoxRenderable) => (chat = el)} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", syncScroll); el.onSizeChange = syncScroll; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
-              <Index each={sections()}>
-                {(sec, i) => (
-                  <box flexDirection="column" flexShrink={0} marginTop={1}>
-                    <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
-                    <box paddingLeft={2} flexDirection="column">
-                      <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} />}</Index>
-                      <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
+              <box flexShrink={0} height={rowsAbove()} />
+              <For each={mountedIndexes()}>
+                {(i) => {
+                  const sec = createMemo(() => sections()[i]!);
+                  return (
+                    <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: { height: number; isDestroyed?: boolean; onSizeChange?: () => void }) => { el.onSizeChange = () => measure(i, el); }}>
+                      <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
+                      <box paddingLeft={2} flexDirection="column">
+                        <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} />}</Index>
+                        <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
+                      </box>
                     </box>
-                  </box>
-                )}
-              </Index>
+                  );
+                }}
+              </For>
+              <box flexShrink={0} height={rowsBelow()} />
             </scrollbox>
           </Show>
           </box>
