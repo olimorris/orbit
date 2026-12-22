@@ -23,6 +23,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "reload", desc: "start again on the code on disk; tasks carry on" },
   { name: "restart", desc: "restart Orbit in full once turns end; cancel stops" },
   { name: "new", desc: "start a fresh orchestrator conversation" },
+  { name: "clear", desc: "empty the chat and start a fresh conversation" },
   { name: "model", desc: "pick the orchestrator's model and effort" },
   { name: "agents", desc: "pick the orchestrator's agent" },
   { name: "resume", desc: "pick a past orchestrator conversation to resume" },

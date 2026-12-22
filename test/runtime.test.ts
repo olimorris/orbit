@@ -748,6 +748,28 @@ test("/new forgets the saved session, so a restart doesn't resume the old conver
   expect(existsSync(saved)).toBe(false);
 });
 
+test("/clear does what /new does, and a refusal names /clear", async () => {
+  const acp = { id: "acp-1" };
+  const sup = supervisor([], [], acp);
+  const r = await start(await repo(), sup);
+  void r.say("hello one");
+  await until(() => sup.prompts.length === 1);
+  r.newCommand("clear");
+  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("busy") });
+  sup.end();
+  await r.idle();
+  acp.id = "acp-2";
+  r.newCommand("clear");
+  await r.ready;
+  expect(sup.starts).toHaveLength(2);
+  expect(texts(r)).not.toContain("hello one");
+  r.resumeCommand();
+  expect(picker(r)!.chats.map((c) => c.first)).toEqual(["hello one"]);
+  await r.reload();
+  r.newCommand("clear");
+  expect(r.model.state.items.at(-1)).toMatchObject({ text: "Orbit is reloading. Run /clear once it's back." });
+});
+
 /** A runtime with a first conversation "hello one" saved under acp-1, then /new into acp-2 with "hello two". */
 async function twoChats() {
   const dir = await repo();
