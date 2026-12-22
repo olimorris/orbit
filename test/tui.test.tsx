@@ -3258,7 +3258,7 @@ test("i, j, k and q never answer a question: j and k move, i writes, and enter p
   // Esc left the row for the last option, whose letter may not answer by itself. Enter picks it.
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.replies).toEqual(["T1: q"]);
+  expect(t.replies).toEqual(["T1: q) option q"]);
   t.renderer.destroy();
 });
 
