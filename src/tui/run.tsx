@@ -109,7 +109,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     // The arguments aren't logged: a server's URL or args can hold secrets.
     log("tui", "slash", { name });
     if (name === "mcp") return rt.mcpCommand(args);
-    if (name === "new") return rt.newCommand();
+    if (name === "new" || name === "clear") return rt.newCommand(name);
     if (name === "model") return rt.modelCommand();
     if (name === "agents") return rt.agentsCommand();
     if (name === "resume") return rt.resumeCommand();

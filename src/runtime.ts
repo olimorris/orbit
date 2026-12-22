@@ -923,11 +923,11 @@ export async function startRuntime(opts: {
     });
   };
 
-  /** /new: a fresh orchestrator session, with the prompt and tools of the code now running. */
-  const newCommand = () => {
+  /** /new, or /clear: a fresh orchestrator session, with the prompt and tools of the code now running. */
+  const newCommand = (name: "new" | "clear" = "new") => {
     const refuse = (why: string) => note(why, "bad");
     if (opts.demo) return refuse("The demo can't start a new conversation.");
-    if (reloading) return refuse("Orbit is reloading. Run /new once it's back.");
+    if (reloading) return refuse(`Orbit is reloading. Run /${name} once it's back.`);
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
     leaveChat();
