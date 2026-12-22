@@ -86,7 +86,7 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 
 The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with its time. Your `!` commands sit under `YOU`. Orbit's notices and the record of each answer you gave sit under `ORBIT`.
 
-A new plan question scrolls into view with all its options, and stays there while it's open, even as more output arrives. It takes focus for its picker. A draft you'd typed is left alone, and the picker takes keys once the input is empty. Once you answer, the chat follows the latest output again.
+A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
 
 Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
 

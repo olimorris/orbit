@@ -82,6 +82,8 @@ export type Listener = {
   feed(taskId: string, item: FeedItem): void;
   /** The orchestrator's question about the plan, with no task: it waits in the chat until you answer it. */
   plan?(question: PlanQuestion): void;
+  /** The orchestrator closed its plan question with no answer from you. reason is what you're told. */
+  planClosed?(reason: string): void;
   /** tone marks an outcome in the chat: good (passed review, merged) or bad (blocked, failed). */
   notice(text: string, tone?: "good" | "bad"): void;
   /** A merge changed the running Orbit's own source, so it should reload, as /reload does. */
@@ -1079,7 +1081,7 @@ export class Engine {
    */
   askPlan(question: string, options: string[]): void {
     const open = this.store.planQuestion();
-    if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer.`);
+    if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`);
     const q = { id: `plan-question-${Date.now().toString(36)}`, text: questionText(question, options), at: Date.now() };
     this.store.savePlanQuestion(q);
     log("engine", "choice", { move: "ask_user", text: question });
@@ -1090,6 +1092,16 @@ export class Engine {
   planAnswered(): PlanQuestion | undefined {
     const q = this.store.planQuestion();
     if (q) this.store.savePlanQuestion(undefined);
+    return q;
+  }
+
+  /** The orchestrator's move: close its plan question with no answer from the user. Returns it. */
+  closePlan(reason: string): PlanQuestion {
+    if (!reason.trim()) throw new Error("reason can't be empty. Say why in a short sentence the user will see.");
+    const q = this.planAnswered();
+    if (!q) throw new Error("There's no open plan question to close.");
+    log("engine", "choice", { move: "close_question", text: reason });
+    this.on.planClosed?.(reason);
     return q;
   }
 

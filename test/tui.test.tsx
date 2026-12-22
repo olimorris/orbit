@@ -3621,7 +3621,7 @@ test("a plan question shows whole in the chat, waiting on you, and not in the Ta
   const frame = wide.captureCharFrame();
   expect(frame).toContain("◆ Plan question");
   for (const line of planText.split("\n")) expect(frame).toContain(line);
-  expect(frame).toContain("─ answer the plan question ─");
+  expect(frame).toContain("─ plan question open ─");
   expect(frame).toContain("Tasks ◆ 1");
   expect(frame).toContain("◆ Needs you  1");
   expect(frame).not.toContain("◆ Plan T");
@@ -3630,7 +3630,7 @@ test("a plan question shows whole in the chat, waiting on you, and not in the Ta
   expect(frame.split("Ship export").length).toBe(2);
   await toTasks(wide);
   expect(wide.captureCharFrame()).not.toContain("Ship export");
-  expect(wide.captureCharFrame()).not.toContain("answer the plan question");
+  expect(wide.captureCharFrame()).not.toContain("plan question open");
 
   const narrow = await withPlan(70);
   expect(narrow.captureCharFrame()).toContain("Tasks ◆ 1");
@@ -3640,17 +3640,11 @@ test("a plan question shows whole in the chat, waiting on you, and not in the Ta
 test("what you send in the chat answers the plan question, and shows under it", async () => {
   for (const answer of ["b", "Ship it as two, but keep the old flag"]) {
     const t = await withPlan();
-    // An option's letter answers at once. Words typed in the input wait for enter.
-    if (answer.length > 1) {
-      await t.mockInput.typeText(answer);
-      await settle(t);
-      expect(t.sent).toEqual([]);
-    } else {
-      t.mockInput.pressKey("b");
-      await settle(t);
-      expect(t.sent).toEqual([answer]);
-    }
-    if (answer.length > 1) t.mockInput.pressEnter();
+    // What you type, a letter too, waits for enter.
+    await t.mockInput.typeText(answer);
+    await settle(t);
+    expect(t.sent).toEqual([]);
+    t.mockInput.pressEnter();
     await settle(t);
     expect(t.sent).toEqual([answer]);
     expect(t.model.state.plan).toBeUndefined();
@@ -3658,7 +3652,7 @@ test("what you send in the chat answers the plan question, and shows under it", 
     expect(after.indexOf(answer, after.indexOf("b) two features") + 15)).toBeGreaterThan(0);
     expect(after).toContain("Plan question");
     expect(after).not.toContain("◆ Plan question");
-    expect(after).not.toContain("answer the plan question");
+    expect(after).not.toContain("plan question open");
   }
 });
 

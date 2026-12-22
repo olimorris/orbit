@@ -191,11 +191,11 @@ test("the plan question shows the same picker, and the first highlight is the re
   expect(f).toContain("a) one feature");
   expect(f).toContain("› b) two features  (recommended)");
   expect(f).toContain("Write your own…");
-  expect(f).toContain("─ answer the plan question ─");
-  await t.press("k");
+  expect(f).toContain("─ plan question open ─");
+  await t.press("ARROW_UP");
   expect(marked(f).length).toBe(1);
   expect(marked(t.captureCharFrame())[0]).toStartWith("› a) one feature");
-  await t.press("j");
+  await t.press("ARROW_DOWN");
   await t.press("ARROW_DOWN");
   expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
   await t.press("ARROW_DOWN");
@@ -203,9 +203,9 @@ test("the plan question shows the same picker, and the first highlight is the re
   expect(t.sent).toEqual([]);
 });
 
-test("the plan question: enter sends the letter and text, and a letter sends it at once", async () => {
+test("the plan question: enter sends the highlighted letter and text", async () => {
   const byEnter = await chat();
-  await byEnter.press("k");
+  await byEnter.press("ARROW_UP");
   byEnter.mockInput.pressEnter();
   await settle(byEnter);
   expect(byEnter.sent).toEqual(["a) one feature"]);
@@ -215,9 +215,38 @@ test("the plan question: enter sends the letter and text, and a letter sends it 
   expect(after).not.toContain("◆ Plan question");
   expect(after).not.toContain("Write your own…");
 
-  const byLetter = await chat();
-  await byLetter.press("b");
-  expect(byLetter.sent).toEqual(["b"]);
+});
+
+test("the plan question: every letter types into the input, j and k included, and enter sends the line", async () => {
+  const sentence = await chat();
+  await sentence.type("jk add dark mode");
+  expect(sentence.sent).toEqual([]);
+  expect(marked(sentence.captureCharFrame())).toEqual([]);
+  sentence.mockInput.pressEnter();
+  await settle(sentence);
+  expect(sentence.sent).toEqual(["jk add dark mode"]);
+
+  const letter = await chat();
+  await letter.press("b");
+  expect(letter.sent).toEqual([]);
+  letter.mockInput.pressEnter();
+  await settle(letter);
+  expect(letter.sent).toEqual(["b"]);
+});
+
+test("the plan question: the picker's answers say they're picked, and typed lines don't", async () => {
+  const model = createModel();
+  model.setPlan({ id: "plan-question-a", text: planText, at: Date.now() });
+  const sent: [string, boolean | undefined][] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(text, _images, picked) => { sent.push([text, picked]); }} onQuit={() => {}} />, { width: 130, height: 30 });
+  open.push(t);
+  await settle(t);
+  await t.mockInput.typeText("hello");
+  t.mockInput.pressEnter();
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(sent).toEqual([["hello", undefined], ["b) two features", true]]);
 });
 
 test("the plan question: you write your own on its last row", async () => {
@@ -265,6 +294,31 @@ test("a new plan question scrolls into view with every option", async () => {
   t.model.setPlan(planQ);
   await settle(t);
   expect(showsQuestion(t.captureCharFrame())).toBe(true);
+});
+
+test("after a message that leaves the question open, the chat follows the reply, on this tab and after coming back", async () => {
+  const model = createModel();
+  model.stream(Array.from({ length: 60 }, (_, i) => `earlier line ${i}`).join("\n\n"));
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { model.say(text); }} onQuit={() => {}} />, { width: 130, height: 24 });
+  open.push(t);
+  await settle(t);
+  model.setPlan(planQ);
+  await settle(t);
+  await t.mockInput.typeText("what about dark mode");
+  t.mockInput.pressEnter();
+  await settle(t);
+  model.stream(Array.from({ length: 30 }, (_, i) => `later line ${i}`).join("\n\n"));
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("later line 29");
+  expect(model.state.plan).toBeDefined();
+  t.mockInput.pressTab();
+  await settle(t);
+  model.toggleScreen();
+  model.toggleScreen();
+  await settle(t);
+  model.stream("\n\nthe very latest line");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("the very latest line");
 });
 
 test("output after the question doesn't push it off screen", async () => {
@@ -332,6 +386,8 @@ test("a plan question's diff shows every line, open and answered, in its colours
   expect(t.captureCharFrame()).toContain("◆ Plan question");
   check();
   await t.press("b");
+  t.mockInput.pressEnter();
+  await settle(t);
   expect(t.model.state.plan).toBeUndefined();
   expect(t.captureCharFrame()).not.toContain("◆ Plan question");
   check();
@@ -359,5 +415,7 @@ test("a plan question's diff taller than the chat scrolls to its end, and still 
   expect(f).toContain("+key59:");
   expect(f).toContain("b) no");
   await t.press("b");
+  t.mockInput.pressEnter();
+  await settle(t);
   expect(t.sent).toEqual(["b"]);
 });

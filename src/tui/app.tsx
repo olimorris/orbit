@@ -38,7 +38,8 @@ export { RAIL_WIDTH, CHAT_MIN_COLUMNS, railWidth } from "./panel.tsx";
 export type AppProps = {
   model: Model;
   /** A message in the chat. images are the ones pasted into it, in the order their [Image N] placeholders appear in text. */
-  onSubmit: (text: string, images?: Image[]) => void;
+  /** A chat message. picked: it came from the plan question's picker, so it answers the question. */
+  onSubmit: (text: string, images?: Image[], picked?: boolean) => void;
   /** Reads the image a paste stands for, from the file it names or the system clipboard. Tests replace it. */
   pasteImage?: (pasted: string) => Promise<Image | undefined>;
   onQuit: () => void;
@@ -1246,7 +1247,13 @@ export function App(props: AppProps) {
   let chat: ScrollBoxRenderable | undefined;
   // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
   const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
-  createEffect(on(sentCount, () => chat?.scrollTo(Infinity), { defer: true }));
+  // The open plan question you've sent a message past. The chat follows output again, so the reply shows.
+  let followed: string | undefined;
+  createEffect(on(sentCount, () => {
+    if (!chat) return;
+    if (s.plan) { followed = s.plan.id; chat.stickyScroll = true; }
+    chat.scrollTo(Infinity);
+  }, { defer: true }));
   // A resize rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
   // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows.
   createEffect(on(() => [dims().width, dims().height], () => {
@@ -1307,8 +1314,8 @@ export function App(props: AppProps) {
     wasShown = shown;
     return shown;
   };
-  // A new plan question scrolls into view and takes focus. While it's open the chat stops following, so later output
-  // can't push it off screen. Answered, the chat sticks to the bottom again.
+  // A new plan question scrolls into view and takes focus. Until you send something, the chat stops following, so later
+  // output can't push it off screen. Closed, the chat sticks to the bottom again.
   let openPlan: string | undefined;
   createEffect(on(() => (asked()?.where === "chat" ? asked()!.key : undefined), (key) => {
     const box = chat;
@@ -1319,7 +1326,7 @@ export function App(props: AppProps) {
     if (key) openPlan = key;
     else if (answered) openPlan = undefined;
     if (!key) { box.stickyScroll = true; if (answered) box.scrollTo(Infinity); return; }
-    box.stickyScroll = false;
+    box.stickyScroll = key === followed;
     if (again) return;
     box.scrollTo(Infinity);
     box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
@@ -1505,7 +1512,7 @@ export function App(props: AppProps) {
     const a = asked();
     if (!a) return;
     if (a.where === "thread") sendReply(a.taskId!, text);
-    else { log("tui", "send", { text }); props.onSubmit(text); }
+    else { log("tui", "send", { text }); props.onSubmit(text, undefined, true); }
   };
   /** A key at the picker. True when it was the picker's, so no one else gets it. */
   const pickerKey = (e: { name: string; sequence?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean; option?: boolean }) => {
@@ -1526,10 +1533,12 @@ export function App(props: AppProps) {
       else return false;
       return true;
     }
+    if (name === "return" || name === "enter") { answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`); return true; }
+    // In the chat every letter types into the input, so a message can start with any of them.
+    if (a.where === "chat") return false;
     if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
     if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
-    if (name === "return" || name === "enter") { answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`); return true; }
-    if (name === "i" && a.where === "thread") { setPickAt(last); return true; }
+    if (name === "i") { setPickAt(last); return true; }
     if (/^[a-z]$/.test(name) && !e.shift && !NEVER_ANSWER.includes(name) && a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
     return false;
   };
@@ -1739,7 +1748,7 @@ export function App(props: AppProps) {
       }
       ctx.consume();
     }, { priority: 120 }),
-    // An open question's picker takes its keys before the rest: the arrows, j and k, enter, the option letters, and every key on the row you write on.
+    // An open question's picker takes its keys before the rest: the arrows, enter, and every key on the row you write on. In a thread, j and k and the option letters too.
     keymap.intercept("key", (ctx) => { if (pickerKey(ctx.event)) ctx.consume(); }, { priority: 90 }),
     keymap.intercept("key", (ctx) => {
       if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
@@ -1765,7 +1774,7 @@ export function App(props: AppProps) {
   const spinTimer = setInterval(() => { if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
-  const replyLabel = () => (s.comment?.typing && openedTask() ? commentLabel(openedTask()!.id) : talking() ? (s.plan && !bang() ? " answer the plan question " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
+  const replyLabel = () => (s.comment?.typing && openedTask() ? commentLabel(openedTask()!.id) : talking() ? (s.plan && !bang() ? " plan question open " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
   // Past one line, the rule says how many lines the input has.
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */

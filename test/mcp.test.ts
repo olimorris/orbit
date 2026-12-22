@@ -67,7 +67,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "close_question", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -349,6 +349,28 @@ test("update_roadmap keeps Orbit's status lines for done and dropped tasks", asy
   expect(text).toBe("# Roadmap\n\n## Plan\n\n- **T3 - Three.** Later.\n\n## Done\n\n- **T1 - One.** PR #7.\n- **T2 - Two.** Dropped: Not needed.\n");
 });
 
+test("close_question closes the plan question and leaves a waiting config change unwritten", async () => {
+  const { rpc, store } = await setup();
+  const call = async (name: string, args: object) => (await rpc("tools/call", { name, arguments: args })).result;
+  const tool = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "close_question");
+  expect(tool.inputSchema.required).toEqual(["reason"]);
+
+  const none = await call("close_question", { reason: "Stale." });
+  expect(none.isError).toBe(true);
+  expect(none.content[0].text).toContain("no open plan question");
+
+  expect((await call("update_config", { file: ".orbit/config.json", content: "{}\n" })).isError).toBeUndefined();
+  const closed = await call("close_question", { reason: "You asked for something else." });
+  expect(closed.content[0].text).toBe("Closed the plan question. Orbit left .orbit/config.json as it was.");
+  expect(store.planQuestion()).toBeUndefined();
+  expect(await Bun.file(join(store.repo, ".orbit/state/config-change.json")).exists()).toBe(false);
+  expect(await Bun.file(join(store.repo, ".orbit/config.json")).exists()).toBe(false);
+
+  expect((await call("update_config", { file: ".orbit/config.json", content: "{}\n" })).isError).toBeUndefined();
+  await call("close_question", { reason: "Again." });
+  expect((await call("ask_user", { question: "One PR or two?", options: ["one", "two"] })).isError).toBeUndefined();
+});
+
 test("ask_user with no id opens one plan question, and with an id asks about that task", async () => {
   const { rpc, store } = await setup();
   const ask = async (extra: object) => (await rpc("tools/call", { name: "ask_user", arguments: { question: "One PR or two?", options: ["one", "two"], ...extra } })).result;
@@ -371,6 +393,8 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   const again = await ask({ question: "And the name?" });
   expect(again.isError).toBe(true);
   expect(again.content[0].text).toContain("One PR or two?");
+
+  expect(again.content[0].text).toContain("close_question");
 
   // A task's own question isn't held up by the plan's.
   await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"] });

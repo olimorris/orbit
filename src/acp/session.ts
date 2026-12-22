@@ -238,7 +238,7 @@ type PermissionParams = {
 
 /** A call to one of Orbit's own MCP tools (hand-in, report_blocked, report_progress, knowledge). Agents name them differently, such as mcp__orbit__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
 // The whole title must be the tool's name, so a shell command that merely mentions one ("echo orbit: submit_spec") never passes.
-const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|drop_task|recreate_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
+const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
 
 /** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Orbit's own tools. */
 export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
