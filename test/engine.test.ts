@@ -3083,7 +3083,7 @@ test("with no review stage, a built task goes to merge and its PR is held for yo
   expect(t.gate!.reasons.map((r) => r.why)).toContain("no-review");
   expect(h.said).toEqual(["worker"]);
   expect(h.merged).toEqual([]);
-  await until(() => h.updates.some((u) => u.includes("T1 had no review and its draft PR is open")));
+  await until(() => h.updates.some((u) => u.includes("T1 had no review and its PR is open")));
 });
 
 test("a review stage past its maxReviews doesn't judge again, holds the PR, and the next stage still runs", async () => {

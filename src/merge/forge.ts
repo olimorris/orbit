@@ -27,6 +27,11 @@ export type Forge = {
   required(cwd: string, base: string): Promise<string[] | undefined>;
   /** Whether the repo allows squash merges. Undefined when it can't be read. A forge without it can't be asked. */
   squashAllowed?(cwd: string): Promise<boolean | undefined>;
+  /**
+   * Marks a draft PR ready for review. Returns why it failed, or undefined once it's ready, also when it wasn't a draft.
+   * A forge without it leaves a held PR as a draft.
+   */
+  ready?(cwd: string, pr: string): Promise<string | undefined>;
   /** Takes the PR out of draft and merges it, only if its head is still `sha`. Returns why it failed, or undefined once merged. */
   merge(cwd: string, pr: string, sha: string): Promise<string | undefined>;
   /**
@@ -95,6 +100,14 @@ async function requiredChecks(cwd: string, base: string): Promise<string[] | und
 async function mergeMethod(cwd: string): Promise<"squash" | "merge" | "rebase"> {
   const a = await ghJson(cwd, ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]);
   return a?.squashMergeAllowed ? "squash" : a?.mergeCommitAllowed ? "merge" : a?.rebaseMergeAllowed ? "rebase" : "squash";
+}
+
+/** Takes the PR out of draft. One that isn't a draft counts as done. */
+async function markReady(cwd: string, pr: string): Promise<string | undefined> {
+  const r = await gh(cwd, ["pr", "ready", pr]);
+  const error = r.stderr.toString().trim();
+  if (r.exitCode === 0 || /not a draft|already/i.test(error)) return undefined;
+  return error.split("\n")[0] || "gh pr ready failed";
 }
 
 const LOG_LIMIT = 6000;
@@ -182,9 +195,10 @@ export const ghForge: Forge = {
     const r = await gh(cwd, ["pr", "edit", pr, "--body-file", "-"], body);
     return r.exitCode === 0 ? undefined : r.stderr.toString().trim().split("\n")[0] || `gh pr edit exited with ${r.exitCode}`;
   },
+  ready: markReady,
   async merge(cwd, pr, sha) {
-    const ready = await gh(cwd, ["pr", "ready", pr]);
-    if (ready.exitCode !== 0 && !/not a draft|already/i.test(ready.stderr.toString())) return ready.stderr.toString().trim().split("\n")[0] || "gh pr ready failed";
+    const error = await markReady(cwd, pr);
+    if (error) return error;
     // A push after the checks ran would otherwise merge code nobody checked.
     const r = await gh(cwd, ["pr", "merge", pr, `--${await mergeMethod(cwd)}`, "--match-head-commit", sha]);
     return r.exitCode === 0 ? undefined : (r.stderr.toString() || r.stdout.toString()).trim().split("\n")[0] || `gh pr merge exited with ${r.exitCode}`;

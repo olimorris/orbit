@@ -387,7 +387,7 @@ export class MergeStage {
   }
 
   /**
-   * Runs the merge gate on the task's draft PR. Orbit's code merges it when the gate allows. Otherwise the PR waits
+   * Runs the merge gate on the task's PR. Orbit's code merges it when the gate allows. Otherwise the PR waits
    * on you, with a message in the task's thread naming each rule that held it. `byUser` skips the gate: you said merge it.
    * A PR that conflicts with its base is rebased and tried once more.
    */
@@ -494,10 +494,18 @@ export class MergeStage {
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}) };
     const walkthrough = await currentWalkthrough(this.d.store, task, async () => result.head ?? (await this.d.forge.view(this.d.repo, task.pr!))?.sha);
     if (walkthrough || task.walkthrough) await this.d.moves.update(task, { walkthrough });
+    await this.markReady(task);
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
-    const news = `${await this.outcome(task)} and its draft PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
+    const news = `${await this.outcome(task)} and its PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
     await this.d.moves.hold(task, { note: trim(why, 200), gate, text, news });
+  }
+
+  /** Marks a held PR ready for review, so it doesn't look unfinished on GitHub. A failure is only logged: the PR is held either way. */
+  private async markReady(task: Task) {
+    let error: string | undefined;
+    try { error = await this.d.forge.ready?.(this.d.repo, task.pr!); } catch (e) { error = message(e); }
+    if (error) log("engine", "pr_ready_failed", { pr: task.pr, error }, task.id);
   }
 
   /** The held PR's commits no reviewer saw. Undefined with no reviewed commit on record, or when git can't tell. */
