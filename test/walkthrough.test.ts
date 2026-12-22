@@ -106,6 +106,33 @@ test("a clean rebase leaves the change the same, and whitespace doesn't", async 
   expect(await changeOf(repo, "main", "HEAD")).not.toBe(made!);
 });
 
+test("a file a rebase changes after the hand-in loses its refs, not shows other lines", async () => {
+  const repo = await tmp();
+  const write = (name: string, lines: string[]) => Bun.write(join(repo, name), lines.join("\n") + "\n");
+  const text = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+  await sh(repo, "git init -q -b main && git config user.email t@t && git config user.name t");
+  await write("src.txt", text);
+  await write("own.txt", ["x"]);
+  await sh(repo, `${save("init")} && git checkout -qb task`);
+  // The task's two commits: the first will conflict, the second adds lines above what the first changed.
+  await write("src.txt", text.map((l) => (l === "h" ? "H" : l)));
+  await write("own.txt", ["X"]);
+  await sh(repo, save("first"));
+  await write("src.txt", ["new", "newer", ...text.map((l) => (l === "h" ? "H" : l))]);
+  await sh(repo, `${save("second")} && git checkout -q main`);
+  await write("src.txt", text.map((l) => (l === "h" ? "theirs" : l)));
+  await sh(repo, `${save("theirs")} && git checkout -q task && ! git rebase -q main`);
+
+  // The worker resolves the first commit's conflict and hands in, numbering lines as they are now.
+  await write("src.txt", text.map((l) => (l === "h" ? "H" : l)));
+  const store = new TaskStore(await tmp());
+  const task: Task = { id: "T1", title: "x", stage: "merge", status: "working", owned: [], worktree: repo, base: (await sh(repo, "git rev-parse main")).trim() };
+  await takeWalkthrough(store, task, { walkthrough: [{ title: "Shout", why: "Louder.", refs: ["src.txt:8-10", "own.txt:1"] }] });
+  await sh(repo, "git add -A && GIT_EDITOR=true git rebase --continue");
+  await buildWalkthrough(store, task);
+  expect(JSON.parse((await store.read("T1", SAVED))!).steps).toEqual([{ title: "Shout", why: "Louder.", blocks: [{ path: "own.txt", lines: ["-x", "+X"] }] }]);
+});
+
 // The whole path: the worker hands in refs, Orbit commits, opens the PR and holds or merges it.
 async function engineRun(maxRisk: "none" | "high", walkthroughs: unknown[]) {
   const repo = await tmp(), bare = await tmp();

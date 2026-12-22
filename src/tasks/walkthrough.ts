@@ -122,7 +122,8 @@ export async function changeOf(cwd: string, from: string, to: string): Promise<s
 
 /**
  * After a commit: takes each waiting ref's lines from the task's diff and saves the steps in place of any saved before.
- * A ref that names no changed line is left out, and its step keeps its words. It never throws.
+ * A ref that names no changed line, or a file that isn't as it was handed in, is left out, and its step keeps its words.
+ * It never throws.
  */
 export async function buildWalkthrough(store: TaskStore, task: Task): Promise<void> {
   try {
@@ -137,6 +138,8 @@ export async function buildWalkthrough(store: TaskStore, task: Task): Promise<vo
       const at = parseRef(ref);
       const path = at?.path.replace(wt + "/", "").replace(/^\.\//, "");
       if (!at || !path || !files.has(path)) return undefined;
+      // The numbers are from the file as handed in. A later commit, such as one a rebase replays, moves them.
+      if ((await $`git diff --quiet ${waiting.tree} HEAD -- ${`:(literal)${path}`}`.cwd(wt).quiet().nothrow()).exitCode !== 0) return undefined;
       const diff = await gitDiff(wt, ["-U1000000", `${base}...HEAD`, "--", `:(literal)${path}`]);
       const lines = diff && pickLines(diff.toString(), at.from, at.to);
       return lines?.length ? { path, lines } : undefined;

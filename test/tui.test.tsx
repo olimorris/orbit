@@ -4843,3 +4843,17 @@ test("w does nothing with no walkthrough, and the view closes when the PR stops 
   expect(t.model.state.walkOpen).toBe(false);
   expect(t.captureCharFrame()).not.toContain("w walkthrough");
 });
+
+test("a walkthrough's removed -- line is red and its added ++ line green, not dim like a file header", async () => {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const t = await setup(130, 40);
+  const task = t.model.state.tasks.find((x) => x.id === "T9")!;
+  t.model.upsertTask({ ...task, walkthrough: [{ title: "Count", why: "Up.", blocks: [{ path: "a.sql", lines: ["--- old comment", "+++i;"] }] }] });
+  t.model.openThread("T9");
+  await settle(t);
+  t.mockInput.pressKey("w");
+  await settle(t);
+  const fg = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes(text))!.fg.toInts();
+  expect(fg("--- old comment")).toEqual(RGBA.fromHex(colour.blocked).toInts());
+  expect(fg("+++i;")).toEqual(RGBA.fromHex(stageColour.merge).toInts());
+});
