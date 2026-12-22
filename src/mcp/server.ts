@@ -271,13 +271,19 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string):
     },
     {
       name: "list_tasks",
-      description: "List every task with its stage, status, dependencies, branch, PR and any note on why it's waiting. A task that isn't done or dropped also lists the moves it allows now and its send-backs left.",
-      properties: {},
-      async run() {
-        const tasks = await store.list();
-        return tasks.length
-          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && t.status !== "done" && t.status !== "dropped" ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${t.status === "done" || t.status === "dropped" ? "" : movesText(t)}`).join("\n")
-          : "No tasks yet.";
+      description: "List open tasks with their stage, status, dependencies, branch, PR, any note on why they're waiting, the moves they allow now and their send-backs left. Done and dropped tasks are left out, and a last line says how many. Pass all: true to list every task.",
+      properties: { all: { type: "boolean", description: "True to include done and dropped tasks" } },
+      async run(args) {
+        const every = await store.list();
+        if (!every.length) return "No tasks yet.";
+        const over = (t: (typeof every)[number]) => t.status === "done" || t.status === "dropped";
+        const tasks = args.all === true ? every : every.filter((t) => !over(t));
+        const left = every.length - tasks.length;
+        const lines = tasks.length
+          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && !over(t) ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${over(t) ? "" : movesText(t)}`)
+          : ["No open tasks."];
+        if (left) lines.push(`Left out ${left} done or dropped ${left === 1 ? "task" : "tasks"}. Call list_tasks with all: true to see ${left === 1 ? "it" : "them"}.`);
+        return lines.join("\n");
       },
     },
   ];
