@@ -5696,9 +5696,12 @@ test("a frame that fails once is logged and drawn again with no key press, and O
   setGrow(true);
   // Nothing here asks for a frame: the renderer's own schedule and the handler do it all.
   const until = Date.now() + 5000;
-  while (!t.captureCharFrame().includes("after") && Date.now() < until) await Bun.sleep(20);
+  // The screen can't be read while the renderer is writing a frame (OutputBusy), so read it again.
+  const read = () => { try { return t.captureCharFrame(); } catch (e) { if (String(e).includes("OutputBusy")) return ""; throw e; } };
+  let frame = read();
+  while (!frame.includes("after") && Date.now() < until) { await Bun.sleep(20); frame = read(); }
   expect(failed).toBeGreaterThan(0);
-  expect(t.captureCharFrame()).toContain("after");
+  expect(frame).toContain("after");
   expect(t.renderer.console.visible).toBe(false);
   const [line] = await t.lines();
   expect(line).toMatchObject({ src: "tui", event: "error", where: "render" });
