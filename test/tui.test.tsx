@@ -2697,7 +2697,7 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
 });
 
 // The dock: the open ask and its evidence, built from what the task record and thread hold.
-import { dockOf, liveParts, midCut, onStep, shrunkAt, specDiff } from "../src/tui/dock.ts";
+import { dockOf, liveParts, liveText, midCut, onStep, shrunkAt, specDiff } from "../src/tui/dock.ts";
 
 const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Orbit", title, summary, at: 1 });
 const base = { id: "T1", title: "Add a", stage: "review" as const, status: "needs-you" as const, owned: ["src/a.ts"] };
@@ -2760,6 +2760,39 @@ test("the live line has the round and time on the step, with the step only when 
   expect([onStep(8000), onStep(192_000), onStep(3_900_000)]).toEqual(["8s", "3m12s", "1h05m"]);
   expect(midCut("src/tui/deeply/nested/render.tsx", 20)).toBe("src/…/render.tsx");
   expect(midCut("src/a.ts", 20)).toBe("src/a.ts");
+});
+
+test("the live line starts with the agent, which is cut before the round and time", () => {
+  const task = { ...base, stage: "review" as const, status: "working" as const, stepAt: 1000 };
+  const line = (width: number, agent?: string) => liveText(task, 23_000, agent, width);
+  expect(line(80, "claude (opus-5.6)")).toBe("claude (opus-5.6) · round 1 · 22s");
+  expect(line(80, "claude (opus-5.6), codex (gpt-6.2)")).toBe("claude (opus-5.6), codex (gpt-6.2) · round 1 · 22s");
+  expect(liveText({ ...task, step: "research", rounds: 1 }, 193_000, "claude (opus-5.6)", 80)).toBe("claude (opus-5.6) · research · round 2 · 3m12s");
+  expect(line(26, "claude (opus-5.6)")).toBe("claude (o… · round 1 · 22s");
+  expect(line(17, "claude (opus-5.6)")).toBe("round 1 · 22s");
+  expect(line(10, "claude (opus-5.6)")).toBe("round 1 ·…");
+  expect(line(80)).toBe("round 1 · 22s");
+});
+
+test("the agent is on the live line while it shows, and on the header's ladder otherwise", async () => {
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  const agent = "claude (opus-5.6), codex (gpt-6.2)";
+  const t = await render(() => <App model={model} agentFor={() => agent} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  try {
+    const rows = () => t.captureCharFrame().split("\n");
+    const named = () => rows().filter((r) => r.includes(agent));
+    model.openThread("T4");
+    await until(t, "▸ " + agent + " · round 2");
+    expect(named()).toHaveLength(1);
+    expect(rows().find((r) => r.includes("── "))).not.toContain("claude");
+    // An open ask: no live line, so the ladder names it.
+    model.openThread("T6");
+    await until(t, "┃ rounds");
+    expect(named()).toHaveLength(1);
+    expect(named()[0]).toContain("── ");
+  } finally { t.renderer.destroy(); }
 });
 
 /** Renders until the frame has the text, so a loaded machine can't beat the first render. */
