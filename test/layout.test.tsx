@@ -195,10 +195,10 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         // Each stage round is a section: its heading in capitals, with what it handed in.
         const f = lines.join("\n");
         // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
-        expect(f).toMatch(/BUILD  \d\d:\d\d · implement · round 2 · 3\.4M tokens/);
-        expect(f).toMatch(/REVIEW  \d\d:\d\d · \d reviewers/);
-        // Nothing follows a heading: no rule to the edge.
-        for (const l of lines.filter((l) => /(BUILD|REVIEW)  \d\d:\d\d/.test(l))) expect(l.split("│")[0]).not.toContain("─");
+        expect(f).toMatch(/^[^│]*── build · round 2 · implement ─+ 3\.4M tokens · \d\d:\d\d ──/m);
+        expect(f).toMatch(/── review(?: · round \d+)? · \d reviewers ─/);
+        // A divider ends at its time.
+        for (const l of lines.filter((l) => /── (build|review) ·/.test(l))) expect(l.split("│")[0]!.trimEnd()).toMatch(/\d\d:\d\d ──$/);
         // A review leads with its verdict, then who gave it.
         expect(f).toMatch(/✓ claude\S* · pass/);
       }
@@ -318,8 +318,8 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         const ladder = f.split("\n")[2]!.split("│")[0]!;
         expect(ladder.match(/[✓◆○]/g)!.length).toBeGreaterThanOrEqual(8);
         expect(ladder).toContain("◆ security");
-        expect(f).toMatch(/ACCESSIBILITY-NOTES  \d\d:\d\d/);
-        expect(f).toMatch(/SECURITY  \d\d:\d\d · codex/);
+        expect(f).toMatch(/── accessibility-notes .*\d\d:\d\d ──/);
+        expect(f).toMatch(/── security · codex/);
       }
       if (name === "written cost") {
         const f = t.captureCharFrame();

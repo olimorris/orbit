@@ -111,18 +111,18 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(f).toContain("✓ spec ── ✓ build ── ◆ review ── ○ merge");
   // The thread holds the brief, both spec drafts, your reply and the moves, then the message waiting on you.
   expect(f).toContain("Brief from the orchestrator");
-  expect(f).toMatch(/YOU[^\n]*\n[^\n]*Also cover the case where initialize fails\./);
+  expect(f).toMatch(/You  \d\d:\d\d[^\n]*\n[^\n]*Also cover the case where initialize fails\./);
   expect(f).not.toContain("› Also cover");
   // Answered messages are one line with the answer and time. A stage move starts a section: its heading in capitals.
   expect(f).toMatch(/✓ You approved the spec  \d\d:\d\d/);
   expect(f).not.toContain("approve the revised spec");
-  expect(f.split("\n").find((l) => /BUILD  \d\d:\d\d/.test(l))!.split("│")[0]).not.toContain("─");
+  expect(f.split("\n").find((l) => /^ *── build .*\d\d:\d\d ──/.test(l))).toBeDefined();
   expect(f).not.toContain("Moved to");
   // The message waiting on you is last, set apart as "Needs you", with the time.
   expect(f).toMatch(/Needs you · From Reviewers · \d\d:\d\d · review/);
   expect(f).toContain("Both reviewers pass.");
   // You last had T3 open half an hour ago: the review round is new, so its lines have a bar in the margin.
-  const stageLine = f.search(/^ REVIEW  \d\d:\d\d/m);
+  const stageLine = f.search(/^ ── review .*\d\d:\d\d ──/m);
   expect(stageLine).toBeGreaterThan(0);
   expect(f.slice(stageLine)).toMatch(/^ │ ✓ claude/m);
   expect(f.slice(0, stageLine)).not.toMatch(/^ │ /m);
@@ -216,7 +216,7 @@ test("i writes a reply, which goes to the orchestrator, and the chat gets one li
   expect(t.model.taskGroups().waiting.map((x) => x.id)).toContain("T3");
   expect(t.model.state.threads["T3"]!.at(-1)).toMatchObject({ kind: "say", from: "you", text: "fix the leak first" });
   const f = t.captureCharFrame();
-  expect(f).toMatch(/YOU[^\n]*\n[^\n]*fix the leak first/);
+  expect(f).toMatch(/You  \d\d:\d\d[^\n]*\n[^\n]*fix the leak first/);
   expect(f).not.toContain("› fix the leak first");
   expect(f).toContain("Needs you · From Reviewers");
   expect(f).toContain("a approve   r reject");
@@ -490,6 +490,7 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
       else for (let i = 0; i < 10; i++) await t.mockMouse.scroll(20, 8, "up");
       return shown();
     };
+    askAgain(t.model);
     for (let i = 0; i < 60; i++) add("line " + i);
     t.model.loadSeen({ T3: Date.now() + 1000 });
     await toTasks(t);
@@ -523,7 +524,8 @@ test("background steps share one block, apart from what you read", async () => {
 });
 
 test("? lists the keys for the screen you're on, and any key closes it", async () => {
-  const t = await setup(130);
+  // Tall, so the list's blank cells don't show the thread's text behind them.
+  const t = await setup(130, 80);
   await t.renderOnce();
   expect(t.captureCharFrame().split("\n")[0]).toContain("? keys");
   t.mockInput.pressKey("?");
@@ -624,7 +626,7 @@ test("every line of your multi-line message lines up under the first, in the cha
   const check = () => {
     const f = t.captureCharFrame();
     const [first, second, third] = columns(f, ["first", "second", "third"]);
-    // Under YOU, indented like every section.
+    // Under You, indented like every section.
     expect(f).toMatch(/^ {3}first/m);
     expect([second, third]).toEqual([first, first]);
   };
@@ -641,7 +643,7 @@ test("every line of your multi-line message lines up under the first, in the cha
   await settle(thread);
   const f = thread.captureCharFrame();
   const [alpha, bravo, charlie] = columns(f, ["alpha", "bravo", "charlie"]);
-  expect(f).toContain("YOU");
+  expect(f).toMatch(/You  \d\d:\d\d/);
   expect(f).not.toContain("› alpha");
   expect([bravo, charlie]).toEqual([alpha, alpha]);
 });
@@ -1555,10 +1557,14 @@ test("pressing a opens the next waiting task's thread", async () => {
   expect(t.model.state.thread).toBe(others[0]!);
 });
 
+/** A new message in T3, so orchestrator words added next are its reply and stay at the end, not an older one's. */
+const askAgain = (model: ReturnType<typeof createModel>) => model.addThread("T3", { kind: "say", from: "you", text: "go on" });
+
 /** A frame with the spinner frozen, so a tick between two captures is no difference. */
 
 test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   const t = await setup(130);
+  askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   // Nothing new in T3, so it opens at the bottom.
   t.model.loadSeen({ T3: Date.now() + 1000 });
@@ -1582,6 +1588,7 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
 
 const longThread = async (kitty = false) => {
   const t = await setup(130, 30, kitty);
+  askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   t.model.loadSeen({ T3: Date.now() + 1000 });
   await toTasks(t);
@@ -2315,10 +2322,10 @@ test("results and progress lines show under their round's stage heading", async 
     await t.renderOnce();
     const frame = t.captureCharFrame();
     t.renderer.destroy();
-    // The build's summary needs no label under BUILD. The review's verdict is in its heading, with its summary under it.
+    // The build's summary needs no label under its divider. The review's verdict is in its heading, with its summary under it.
     expect(frame).not.toContain("Build summary");
     expect(frame).toMatch(/^ {3}Added the hook\./m);
-    expect(frame).toMatch(/^ REVIEW  \d\d:\d\d · codex ✗ changes · medium risk/m);
+    expect(frame).toMatch(/^ ── review · codex ✗ changes · medium risk ─+ \d\d:\d\d ──/m);
     expect(frame).not.toMatch(/^ {3}✗ codex/m);
     expect(frame).toMatch(/^ {3}Close\./m);
     expect(frame).not.toContain("**");
@@ -2879,6 +2886,7 @@ test("a spec message's card leaves its body out when the thread holds a spec ver
 
 test("a scrolled thread names its section and lines at the top and counts the lines below, and neither shows at the bottom", async () => {
   const t = await setup(130, 40);
+  askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   t.model.loadSeen({ T3: Date.now() + 1000 });
   await toTasks(t);
@@ -3923,12 +3931,12 @@ test("a written stage's heading is its name in its kind's colour, and counts its
   await Bun.sleep(50);
   await t.renderOnce();
   const f = t.captureCharFrame();
-  expect(f).toMatch(/THREAT-MODEL  \d\d:\d\d/);
+  expect(f).toMatch(/── threat-model .*\d\d:\d\d ──/);
   // Research has its own heading, so the build's doesn't count its tokens again.
-  expect(f).toMatch(/BUILD  \d\d:\d\d · 2k tokens/);
-  expect(f).toMatch(/SECURITY  \d\d:\d\d · codex ✓ pass · low risk · 2k tokens/);
+  expect(f).toMatch(/── build ─+ 2k tokens · \d\d:\d\d ──/);
+  expect(f).toMatch(/── security · codex ✓ pass · low risk ─+ 2k tokens · \d\d:\d\d ──/);
   const spans = t.captureSpans().lines.flatMap((l) => l.spans);
-  for (const [name, kind] of [["THREAT-MODEL", "report"], ["BUILD", "build"], ["SECURITY", "review"]] as const)
+  for (const [name, kind] of [["threat-model", "report"], ["build", "build"], ["security", "review"]] as const)
     expect(spans.find((s) => s.text.trim() === name)!.fg.toInts()).toEqual(RGBA.fromHex(stageColour[kind]).toInts());
 });
 
@@ -4046,7 +4054,7 @@ test("recipientOf picks one recipient for the rule and the key row", () => {
   expect(recipientOf({ ...task, stage: "spec" }, "hands-on", true)).toBe("spec agent");
 });
 
-test("a worker's reply is its own WORKER item in the build colour, and quiet keeps it", async () => {
+test("a worker's reply is its own Worker item in the build colour, and quiet keeps it", async () => {
   const { stageColour } = await import("../src/tui/theme.ts");
   const events: ThreadEvent[] = [
     { kind: "brief", at: 1, text: "Build it" },
@@ -4066,12 +4074,12 @@ test("a worker's reply is its own WORKER item in the build colour, and quiet kee
   for (const e of events.slice(2)) t.model.addThread("T3", e as never);
   await settle(t);
   const spans = t.captureSpans().lines.flatMap((l) => l.spans);
-  const label = spans.find((s) => s.text.includes("WORKER"));
+  const label = spans.find((s) => s.text.includes("Worker"));
   expect(label).toBeDefined();
   expect(label!.fg.toInts()).toEqual(RGBA.fromHex(stageColour.build).toInts());
   const f = t.captureCharFrame();
   expect(f).toContain("Done, it's a map now.");
-  expect(f).not.toContain("ORCHESTRATOR");
+  expect(f).not.toContain("Orchestrator");
   expect(f).toContain("use a map");
   t.renderer.destroy();
 });
@@ -4102,7 +4110,7 @@ test("a folded review with one reviewer is a heading, a 2-line summary and the h
   const long = "Meets the spec and nothing else, which is why this summary runs on for a good while so that it wraps. ".repeat(4);
   const { t } = await reviewThread([{ reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText(long, "src/a.ts:1 one.", "src/b.ts:2 two.", "three.") }]);
   const lines = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-  const at = lines.findIndex((l) => /REVIEW  \d\d:\d\d · claude\/opus ✓ approve · medium risk · 3 notes/.test(l));
+  const at = lines.findIndex((l) => /── review · claude\/opus ✓ approve · medium risk · 3 notes ─+ \d\d:\d\d ──/.test(l));
   expect(at).toBeGreaterThan(-1);
   expect(lines[at + 1]).toBe("");
   expect(lines[at + 2]).toMatch(/^ {3}Meets the spec/);
@@ -4117,10 +4125,10 @@ test("a folded review with one reviewer is a heading, a 2-line summary and the h
 
 test("a review's heading says 1 note, and no notes when there are none", async () => {
   const one = await reviewThread([{ reviewer: "codex", verdict: "changes", risk: "low", text: reviewText("Close.", "src/a.ts:1 one.") }]);
-  expect(one.t.captureCharFrame()).toMatch(/codex ✗ changes · low risk · 1 note {2,}/);
+  expect(one.t.captureCharFrame()).toMatch(/codex ✗ changes · low risk · 1 note ─{2,}/);
   one.t.renderer.destroy();
   const none = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }]);
-  expect(none.t.captureCharFrame()).toMatch(/codex ✓ pass · low risk\s{2,}/);
+  expect(none.t.captureCharFrame()).toMatch(/codex ✓ pass · low risk ─{2,}/);
   expect(none.t.captureCharFrame()).not.toContain("note");
   none.t.renderer.destroy();
 });
@@ -4131,7 +4139,7 @@ test("a folded review with several reviewers has a line each and one hint", asyn
     { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: "Not yet." },
   ]);
   const f = t.captureCharFrame();
-  expect(f).toMatch(/REVIEW  \d\d:\d\d · 2 reviewers/);
+  expect(f).toMatch(/── review · 2 reviewers ─/);
   expect(f).toMatch(/^ {3}✓ claude\/opus · approve · medium risk · 2 notes/m);
   expect(f).toMatch(/^ {3}✗ codex\/gpt · changes · low risk *$/m);
   expect(f.match(/o open the review/g)?.length).toBe(1);
@@ -4152,7 +4160,7 @@ test("o opens the latest review in full in place of the thread, and esc closes i
   expect(f).toMatch(/src\/a\.ts:12-14 +the first note/);
   expect(f).toMatch(/^ {12,}no place for this one/m);
   expect(f).toMatch(/✗ codex\/gpt · changes · low risk · 1 note/);
-  expect(f).not.toContain("REVIEW  ");
+  expect(f).not.toContain("── review");
   expect(f).not.toContain("o open the review");
   t.mockInput.pressEscape();
   await Bun.sleep(50);
@@ -4205,21 +4213,21 @@ async function convo(width: number, height = 40) {
 }
 
 for (const width of [130, 80]) {
-  test(`a thread's conversation is drawn as the chat's, at ${width} columns`, async () => {
+  test(`a thread's speakers are plain names with the time, at ${width} columns`, async () => {
     const { stageColour } = await import("../src/tui/theme.ts");
     const t = await convo(width);
     const f = t.captureCharFrame();
-    expect(f).toMatch(/YOU[^\n]*\n[^\n]*use a map/);
+    expect(f).toMatch(/You  \d\d:\d\d[^\n]*\n[^\n]*use a map/);
     expect(f).not.toContain("› use a map");
-    expect(f.match(/ORCHESTRATOR/g)).toHaveLength(1);
+    expect(f.match(/Orchestrator  \d\d:\d\d/g)).toHaveLength(1);
     expect(f).toContain("Second orchestrator line.");
-    expect(f).toContain("WORKER");
+    expect(f).toMatch(/Worker  \d\d:\d\d/);
     expect(f).toContain("Done, it's a map now.");
     const spans = t.captureSpans().lines.flatMap((l) => l.spans);
     const fg = (name: string) => spans.find((s) => s.text.includes(name))!.fg.toInts();
-    expect(fg("YOU")).toEqual(RGBA.fromHex(stageColour.spec).toInts());
-    expect(fg("ORCHESTRATOR")).toEqual(RGBA.fromHex(stageColour.review).toInts());
-    expect(fg("WORKER")).toEqual(RGBA.fromHex(stageColour.build).toInts());
+    expect(fg("You")).toEqual(RGBA.fromHex(stageColour.spec).toInts());
+    expect(fg("Orchestrator")).toEqual(RGBA.fromHex(stageColour.review).toInts());
+    expect(fg("Worker")).toEqual(RGBA.fromHex(stageColour.build).toInts());
     t.renderer.destroy();
   });
 
@@ -4509,7 +4517,7 @@ test("a speaker's run keeps one heading across the unread marker, and the lines 
   const f = t.captureCharFrame();
   expect(f).toContain("Seen before.");
   expect(f).toContain("Unread after.");
-  expect(f.match(/ORCHESTRATOR/g)).toHaveLength(1);
+  expect(f.match(/Orchestrator  \d\d:\d\d/g)).toHaveLength(1);
   t.renderer.destroy();
 });
 
@@ -5351,7 +5359,7 @@ test("enter takes a note with the line still picked, and enter again sends one r
   expect(t.model.state.specOpen).toBe(false);
   expect(t.model.state.comment).toBeNull();
   const f = t.captureCharFrame();
-  expect(f).toMatch(/YOU\s[^]*On Spec v2, Acceptance criteria:[^]*> 2\. `close` stops[^]*Name the error\./);
+  expect(f).toMatch(/You\s[^]*On Spec v2, Acceptance criteria:[^]*> 2\. `close` stops[^]*Name the error\./);
   expect(f).not.toContain("comment on T3");
 });
 
@@ -5487,7 +5495,7 @@ async function highlightThread(width = 100, height = 40, quiet = false) {
   };
   const frame = () => t.captureCharFrame();
   /** The line that has the `›`, outside the picker. */
-  const marked = () => frame().split("\n").filter((l) => /^\s*› (Spec|REVIEW|✓|✗)/.test(l)).map((l) => l.split("│")[0]!.trim());
+  const marked = () => frame().split("\n").filter((l) => /^\s*› (Spec|── review|✓|✗)/.test(l)).map((l) => l.split("│")[0]!.trim());
   return { t, model, press, frame, marked, sent };
 }
 
@@ -5497,13 +5505,13 @@ for (const quiet of [true, false]) {
     try {
       expect(marked()).toEqual([]);
       await press("space");
-      expect(marked()).toEqual([expect.stringMatching(/^› REVIEW  \d\d:\d\d · 2 reviewers · round 2/)]);
+      expect(marked()).toEqual([expect.stringMatching(/^› ── review · round 2 · 2 reviewers ─/)]);
       expect(frame()).toMatch(/↑\/↓ move +space open +esc back/);
       await press("j");
       expect(model.state.thread).toBe("T1");
-      expect(marked()[0]).toMatch(/^› REVIEW .*round 2/);
+      expect(marked()[0]).toMatch(/^› ── review · round 2/);
       await press("k");
-      expect(marked()).toEqual([expect.stringMatching(/^› REVIEW  \d\d:\d\d · claude\/opus ✗ changes/)]);
+      expect(marked()).toEqual([expect.stringMatching(/^› ── review · claude\/opus ✗ changes/)]);
       await press("up");
       expect(marked()[0]).toMatch(/^› Spec v2/);
       await press("k");
@@ -5613,7 +5621,7 @@ test("with a question open, space starts the highlight except on the row you wri
     await press("space");
     expect(marked()).toHaveLength(1);
     await press("k");
-    expect(marked()[0]).toMatch(/^› REVIEW .*claude\/opus ✗/);
+    expect(marked()[0]).toMatch(/^› ── review .*claude\/opus ✗/);
     await press("enter");
     expect(sent).toEqual([]);
     // esc gives the keys back to the picker.
@@ -6752,4 +6760,28 @@ test("a merged run of notices shows ↗ #N too, and its number opens the PR", as
     await settle(t);
     expect(opened).toEqual([pr]);
   } finally { t.renderer.destroy(); }
+});
+
+test("a moved reply streams above the divider, without being last, and only new lines have the bar", async () => {
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "working", owned: [] });
+  model.addThread("T3", { kind: "say", from: "you", text: "did it pass?", at: 1 });
+  model.addThread("T3", { kind: "move", stage: "build", text: "Moved to build", at: 2 });
+  model.addThread("T3", { kind: "progress", stage: "build", role: "implement", text: "read already", at: 3 });
+  model.loadSeen({ T3: 4 });
+  model.openThread("T3");
+  model.setBusy(true);
+  model.threadStream("T3", "Yes, it passed.");
+  const last = () => threadItems(model.state.threads.T3!, model.state.messages, [], 4);
+  expect(last().find((i) => i.kind === "orchestrator")!.tail).toBe(true);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 40 });
+  await settle(t);
+  const lines = t.captureCharFrame().split("\n").map((l) => l.split("│  ")[0]!);
+  const at = (text: string) => lines.findIndex((l) => l.includes(text));
+  expect(at("Yes, it passed.")).toBeGreaterThan(at("did it pass?"));
+  expect(at("Yes, it passed.")).toBeLessThan(at("── build"));
+  expect(lines[at("Yes, it passed.")]).toMatch(/^ │ /);
+  expect(lines[at("read already")]).not.toContain("│");
+  t.renderer.destroy();
 });

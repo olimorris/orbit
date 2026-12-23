@@ -1,6 +1,6 @@
 # Tasks and threads
 
-The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move. Each stage is a section under its own heading, and each review leads with its verdict. Lines that are new since you last looked carry a yellow bar in the margin.
+The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task has a thread. It shows each version of the spec with what changed since the one before, even when specs advance on their own, and holds every message that needs you, your answers and each stage move. Each stage is a section under its own thin divider, such as `── build · round 2 ───── 89k tokens · 22:09 ──`, and each review leads with its verdict. Your messages and the replies sit under plain names, `You`, `Orchestrator` and `Worker`, with the time. A reply shows with your question, above the divider, even when a stage started before it arrived. Lines that are new since you last looked carry a yellow bar in the margin.
 
 A thread's header is the task's title, then its ladder of stages. A task that isn't working adds a line saying where it stands (`✓ Done · merged as PR #109`, `◌ Queued after T3`). A working task has none: the ladder shows its stage.
 
@@ -23,8 +23,8 @@ Press `space` in a thread. A `›` marks the newest spec or review:
 ```
   Spec v1 · 12 criteria · 4 paths · replaced
   Spec v2 · 14 criteria · 4 paths · v to read
-  REVIEW  17:09 · claude/opus ✗ changes
-› REVIEW  17:31 · claude/opus ✓ approve
+── review · claude/opus ✗ changes ────────────── 17:09 ──
+› ── review · round 2 · claude/opus ✓ approve ── 17:31 ──
 ```
 
 `↑`/`↓` or `j`/`k` now move between the specs and reviews only, not between tasks. `space` opens the marked one, so a double tap opens the newest. A spec opens at that version with what changed since the one before. An older one says it was replaced, and so does a comment you make on it. A review opens with every reviewer of that round.
