@@ -19,7 +19,7 @@ hero:
 
 ## What Orbit is
 
-Orbit runs coding agents on your repo and shows them in one terminal screen. One agent writes the code. Another reviews it. Code decides whether it merges. Claude and Codex are the agents that can run a role today.
+Orbit runs coding agents on your repo and shows them in one terminal screen. One agent writes the code. Another reviews it. Code decides whether it merges. Claude and Codex can run any role, and Antigravity can run as a reviewer only.
 
 A task goes through `spec -> build -> review -> merge` by default:
 
