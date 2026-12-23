@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { midCut } from "./dock.ts";
+import { icons, iconWidth, widest } from "./icons.ts";
 
 /** Shortens s to n columns with an ellipsis. */
 const graphemes = new Intl.Segmenter();
@@ -135,14 +136,16 @@ export type ToolLine = { time: string; state: ToolState; text: string };
 /** One tool call as one line of `width` columns: time, status mark, then the tool. Only the tool is cut. */
 export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): ToolLine {
   const time = item.at === undefined ? "" : clock(item.at) + " ";
-  return { time, state: toolState(item.status), text: fitText(toolText(item.title, opts), width - time.length - 2) };
+  const state = toolState(item.status);
+  // A running call's spinner is padded to the done and dropped icons, so rows line up.
+  return { time, state, text: fitText(toolText(item.title, opts), width - time.length - widest("done", "dropped") - 1) };
 }
 
 export type Span = { text: string; tone?: "ok" | "fail" };
 
 /**
- * The fold line, which never wraps. While a call runs: the spinner frame `spin` and the latest running call. Then `✓`
- * and how many calls there were, or `✗` and the latest call when that one failed. Each ends ` · ctrl+t`.
+ * The fold line, which never wraps. While a call runs: the spinner frame `spin` and the latest running call. Then the done icon
+ * and how many calls there were, or the dropped one and the latest call when that one failed. Each ends ` · ctrl+t`.
  */
 export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts & { spin?: string } = {}): Span[] {
   const hint: Span = { text: " · ctrl+t" };
@@ -150,13 +153,14 @@ export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts & { sp
   const shown = running ?? tools[tools.length - 1];
   if (!shown) return [hint];
   const state = toolState(shown.status);
-  const mark: Span = state === "ok" ? { text: "✓", tone: "ok" } : state === "fail" ? { text: "✗", tone: "fail" } : { text: opts.spin ?? "⠋" };
+  const mark: Span = state === "ok" ? { text: icons.done, tone: "ok" } : state === "fail" ? { text: icons.dropped, tone: "fail" } : { text: opts.spin ?? "⠋" };
+  const markWidth = iconWidth(mark.text);
   const body = state === "ok" ? `${tools.length} tool call${tools.length === 1 ? "" : "s"}` : toolText(shown.title, opts);
   const hintWidth = Bun.stringWidth(hint.text);
   if (width < hintWidth) return [{ text: clip(`${mark.text} ${body}${hint.text}`, width) }];
   // Too narrow for the text: the hint stays whole, and the text goes before the mark does.
-  const room = width - hintWidth - 2;
-  if (room < 1) return width > hintWidth ? [mark, hint] : [hint];
+  const room = width - hintWidth - markWidth - 1;
+  if (room < 1) return width >= hintWidth + markWidth ? [mark, hint] : [hint];
   // A call is cut as its row is. The count, and a call with little room, are cut at the end.
   const text = state === "ok" || room < 4 ? clip(body, room) : fitText(body, room);
   return [mark, { text: " " + text }, hint];
@@ -184,9 +188,11 @@ export function foldedCode(lines: string[]): string[] | undefined {
   return all.length > FOLD_AFTER ? all : undefined;
 }
 
-/** Puts "🔗 " before each Markdown link's text, like the rail's PR link. Inline code, images and a link already marked are left as they are. Fenced code never gets here. */
+/** Puts the link icon and a space before each Markdown link, like the rail's PR link. It goes outside the link, so only the link's text is underlined. Inline code, images and a link already marked are left as they are. Fenced code never gets here. */
 export function markLinks(text: string): string {
-  return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(/(?<!!)\[(?!🔗)([^\]\n]+)\]\(/g, "[🔗 $1]("))).join("");
+  const mark = icons.link + " ";
+  const link = new RegExp(`(?<!!|${escape(mark)})\\[(?!${escape(mark)})(?=[^\\]\\n]+\\]\\()`, "g");
+  return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(link, () => mark + "["))).join("");
 }
 
 /** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */

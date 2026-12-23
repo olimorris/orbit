@@ -5,8 +5,13 @@ import { currentKind, stageAt, stagesOf } from "./stages.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
 import { clip } from "./app.tsx";
 import { openInBrowser } from "./browser.ts";
+import { icons, padIcon, stateWidth } from "./icons.ts";
 
-export const mark: Record<TaskStatus, string> = { queued: "◌", working: "▸", "needs-you": "◆", blocked: "■", done: "✓", dropped: "✗" };
+/** Each status's icon, read when it's drawn. */
+export const mark: Readonly<Record<TaskStatus, string>> = {
+  get queued() { return icons.queued; }, get working() { return icons.working; }, get "needs-you"() { return icons.needsYou; },
+  get blocked() { return icons.blocked; }, get done() { return icons.done; }, get dropped() { return icons.dropped; },
+};
 export const markColour = (t: Task) =>
   t.halted && t.status === "blocked" ? colour.dim
   : t.status === "needs-you" ? colour.needsYou
@@ -18,7 +23,7 @@ export const markColour = (t: Task) =>
 /** A task's mark: its status, except a task the halt stopped, which waits like a queued one. */
 export const statusMark = (t: Task) => (t.halted && t.status === "blocked" ? mark.queued : mark[t.status]);
 
-/** A task waiting on you shows ◆, or ■ when blocked, whatever it's doing: the ask is what you need to see. */
+/** A task waiting on you shows the needs-you icon, or the blocked one when blocked, whatever it's doing: the ask is what you need to see. */
 export const askMark = (t: Task) => (t.status === "blocked" ? mark.blocked : mark["needs-you"]);
 export const askColour = (t: Task) => (t.status === "blocked" ? colour.blocked : colour.needsYou);
 
@@ -106,10 +111,12 @@ export function railLayout(groups: Groups, showDone: boolean, selected: string |
 }
 
 /** A cell per stage of the task's: ━ for the stages passed, the task's mark at its stage, ○ for the stages to come. */
-export function track(t: Task, markOf: string): string {
+export function trackCells(t: Task, markOf: string): string[] {
   const at = stageAt(t);
-  return stagesOf(t).map((_, i) => (i < at ? "━" : i === at ? markOf : "○")).join("");
+  return stagesOf(t).map((_, i) => (i < at ? "━" : i === at ? markOf : "○"));
 }
+
+export const track = (t: Task, markOf: string) => trackCells(t, markOf).join("");
 
 /** What a message wants, short: its title without the "ID title - " in front. */
 export function askOf(task: Task, message: Message): string {
@@ -163,7 +170,11 @@ export function Rail(props: {
     const markOf = () => (asked() ? askMark(p.t) : statusMark(p.t));
     const leadOf = () => (!asked() && p.t.status === "working" && props.spinner ? props.spinner : markOf());
     const markFg = () => (asked() ? askColour(p.t) : markColour(p.t));
-    const titleWidth = () => Math.max(1, props.width - 4 - stagesOf(p.t).length - idWidth());
+    // The lead is as wide as the widest state icon, so IDs line up across rows, a spinner's too.
+    const lead = stateWidth();
+    // The lines under the first one start under the ID.
+    const indent = " ".repeat(lead + 1);
+    const titleWidth = () => Math.max(1, props.width - 3 - lead - Bun.stringWidth(track(p.t, markOf())) - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     // "Lifecycles 5: turn on lifecycles" splits at the first ": " into "Lifecycles 5" and "Turn on lifecycles".
     const split = () => {
@@ -174,12 +185,12 @@ export function Rail(props: {
       return { prefix: rest ? t.slice(0, at) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
     };
     const second = () => secondOf(p.t);
-    // A stage line or an ask line ends in " · 🔗 #N". The text before it is cut first. The 🔗 is two cells wide.
+    // A stage line or an ask line ends in the link icon and "#N". The text before it is cut first.
     const secondParts = (s: string) => {
       const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
-      const room = props.width - 2;
+      const room = props.width - indent.length;
       if (!n) return { head: clip(s, room), link: "", number: "" };
-      const link = " · 🔗 ";
+      const link = " · " + icons.link + " ";
       const number = "#" + n;
       const tail = Bun.stringWidth(link + number);
       if (tail >= room) return { head: "", link: "", number: clip(link + number, room) };
@@ -190,7 +201,7 @@ export function Rail(props: {
       const url = p.t.pr;
       const parts = secondParts(second() ?? "");
       if (e.button !== 0 || !url || !e.target || !parts.number) return;
-      const line = "  " + parts.head + parts.link + parts.number;
+      const line = indent + parts.head + parts.link + parts.number;
       const column = e.x - e.target.x;
       const end = Bun.stringWidth(line);
       if (column < end - parts.number.length || column >= end) return;
@@ -198,7 +209,7 @@ export function Rail(props: {
       e.stopPropagation();
       (props.onOpenUrl ?? openInBrowser)(url);
     };
-    const cells = () => [...track(p.t, markOf())];
+    const cells = () => trackCells(p.t, markOf());
     const cellColour = (i: number) => {
       const at = stageAt(p.t);
       return i < at ? stageColour[stagesOf(p.t)[i]!.kind] : i === at ? markFg() : colour.faint;
@@ -206,20 +217,20 @@ export function Rail(props: {
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
         <text wrapMode="none">
-          <span style={{ fg: markFg(), bg: bg() }}>{leadOf() + " "}</span>
+          <span style={{ fg: markFg(), bg: bg() }}>{padIcon(leadOf(), lead) + " "}</span>
           <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
           <span style={{ bg: bg() }}>{" "}</span>
           <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(split().prefix, titleWidth()), titleWidth())}</span>
           <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth("  " + clip(split().rest, props.width - 2), on() ? props.width : 0)}</text>
+        <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth(indent + clip(split().rest, props.width - indent.length), on() ? props.width : 0)}</text>
         <Show when={second()}>{(s) => {
           const parts = () => secondParts(s());
-          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth("  " + parts().head + parts().link + parts().number))) : "");
+          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth(indent + parts().head + parts().link + parts().number))) : "");
           return (
             <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>
-              {"  " + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span>{pad()}
+              {indent + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span>{pad()}
             </text>
           );
         }}</Show>
@@ -254,7 +265,7 @@ export function Rail(props: {
     <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} onSizeChange={() => { if (list) setHeight(list.height); }} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
       <Show when={g().waiting.length}>
-        <Header title="◆ Needs you" count={g().waiting.length} colour={colour.needsYou} first />
+        <Header title={icons.needsYou + " Needs you"} count={g().waiting.length} colour={colour.needsYou} first />
         <For each={l().waiting}>{(t) => <Row t={t} />}</For>
       </Show>
       <Show when={g().running.length}>

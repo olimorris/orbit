@@ -6,6 +6,7 @@ import { agentList, DEFAULT_AGENT, isAgent, type AgentKind } from "../acp/agents
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
+import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, testGlobs, isAutonomy, type Advance, type Level } from "./autonomy.ts";
 
@@ -441,6 +442,28 @@ export function tuiNotify(home = homedir()): boolean {
   try { return mySettings(home).tui?.notify !== false; } catch { return true; }
 }
 
+const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
+
+/** tui.icons from the personal config only: the entries that name an icon and can be drawn. checkConfig reports the rest. */
+export function tuiIcons(home = homedir()): Partial<Icons> {
+  try {
+    const raw = mySettings(home).tui?.icons;
+    if (!isMap(raw)) return {};
+    return Object.fromEntries(Object.entries(raw).filter(([name, v]) => isIconName(name) && isIcon(v)));
+  } catch { return {}; }
+}
+
+/** What's wrong with tui.icons, each as one plain line. */
+function iconProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  const names = Object.keys(DEFAULT_ICONS).join(", ");
+  if (!isMap(raw)) return [`tui.icons is ${JSON.stringify(raw)}. It must be an object with any of ${names}, so the default icons are used.`];
+  return Object.entries(raw).flatMap(([name, v]) => {
+    if (!isIconName(name)) return [`tui.icons.${name} isn't an icon name, so it's skipped. The names are ${names}.`];
+    return isIcon(v) ? [] : [`tui.icons.${name} is ${JSON.stringify(v)}. It must be text one or two cells wide, so the default ${DEFAULT_ICONS[name]} is used.`];
+  });
+}
+
 /** pruneAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
 export function pruneAfterDays(home = homedir()): number {
   const v = mySettings(home).pruneAfterDays;
@@ -725,7 +748,9 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
       });
     }
     for (const why of readSkills(c).problems) skip(shown, why);
-      }
+    // Personal only, so the team's file is never read for it.
+    if (shown.startsWith("~")) for (const why of iconProblems(c.tui?.icons)) skip(shown, why);
+  }
   return found;
 }
 

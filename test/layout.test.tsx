@@ -6,6 +6,7 @@ import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { heavyTasks, loadHeavyDemo } from "../src/tui/demo.ts";
 import { fitIds } from "../src/tui/panel.tsx";
+import { setIcons } from "../src/tui/icons.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
 
 // A heavy run at every width: the heavy demo, with 32 tasks, long titles, a full Tasks tab and tokens in the millions.
@@ -134,32 +135,38 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "typing a comment": { setup: (m) => m.openThread("T17"), press: ["w", "n", "RETURN"] },
 };
 
+/** A view of the heavy run, drawn and ready to read. */
+async function draw(v: (typeof views)[string], width: number) {
+  const model = heavy();
+  v.setup?.(model);
+  const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
+  open.push(t);
+  await t.renderOnce();
+  // A later key waits for what the one before it opened to be drawn.
+  for (const [i, key] of [v.press ?? []].flat().entries()) {
+    if (i) { await Bun.sleep(10); await t.renderOnce(); }
+    t.mockInput.pressKey(key);
+  }
+  await Bun.sleep(10);
+  await t.renderOnce();
+  // A thread's sections measure their text a render later, and the thread sticks to the bottom only after that.
+  await Bun.sleep(10);
+  await t.renderOnce();
+  // The scroll lines read the scrollbox on a timer, so they catch up after a pause.
+  if (v.scroll) {
+    for (let i = 0; i < v.scroll; i++) { await t.mockMouse.scroll(20, 12, "up"); await t.renderOnce(); }
+    await Bun.sleep(150);
+    await t.renderOnce();
+    await Bun.sleep(10);
+    await t.renderOnce();
+  }
+  return { t, model };
+}
+
 for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
   for (const [name, v] of Object.entries(views)) {
     test(`${name} at ${width} columns has no wrapped one-line element`, async () => {
-      const model = heavy();
-      v.setup?.(model);
-      const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
-      open.push(t);
-      await t.renderOnce();
-      // A later key waits for what the one before it opened to be drawn.
-      for (const [i, key] of [v.press ?? []].flat().entries()) {
-        if (i) { await Bun.sleep(10); await t.renderOnce(); }
-        t.mockInput.pressKey(key);
-      }
-      await Bun.sleep(10);
-      await t.renderOnce();
-      // A thread's sections measure their text a render later, and the thread sticks to the bottom only after that.
-      await Bun.sleep(10);
-      await t.renderOnce();
-      // The scroll lines read the scrollbox on a timer, so they catch up after a pause.
-      if (v.scroll) {
-        for (let i = 0; i < v.scroll; i++) { await t.mockMouse.scroll(20, 12, "up"); await t.renderOnce(); }
-        await Bun.sleep(150);
-        await t.renderOnce();
-        await Bun.sleep(10);
-        await t.renderOnce();
-      }
+      const { t, model } = await draw(v, width);
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
       // Quiet leaves out tool calls and progress lines. Full has them.
       if (name.startsWith("quiet")) expect(t.captureCharFrame()).not.toMatch(/ctrl\+t|Edit src\/tui\/deeply|track width was read/);
@@ -525,6 +532,19 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
       await press("RETURN");
       expect(replies).toHaveLength(1);
       expect(replies[0]).toContain("a long note");
+    });
+  }
+}
+
+// tui.icons may be two cells wide, so every view is drawn again with each icon that wide.
+for (const width of [60, 100, 130]) {
+  for (const [name, v] of Object.entries(views)) {
+    test(`${name} at ${width} columns has no wrapped one-line element with two-cell icons`, async () => {
+      setIcons({ link: "🌐", needsYou: "🔔", blocked: "⛔", working: "🚧", queued: "💤", done: "✅", dropped: "❌" });
+      try {
+        const { t } = await draw(v, width);
+        expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+      } finally { setIcons(); }
     });
   }
 }

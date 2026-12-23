@@ -3,6 +3,7 @@ import { cardKind } from "../tasks/moves.ts";
 import { reasonText } from "../merge/gate.ts";
 import { isQuestion } from "../tasks/thread.ts";
 import { clip } from "./tools.ts";
+import { icons, padIcon, widest } from "./icons.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
 import type { LifecycleView } from "./stages.ts";
 
@@ -79,7 +80,9 @@ function reviewRows(task: Task, events: ThreadEvent[]): DockRow[] {
   const col = Math.min(REVIEWER_WIDTH, Math.max(0, ...verdicts.map((v) => Bun.stringWidth(v.reviewer))));
   const said = (v: (typeof verdicts)[number]) => [v.verdict, RISKS.includes(v.risk) && v.risk + " risk"].filter(Boolean).join(" · ");
   const reviews = list("reviews", verdicts.map((v) => { const who = clip(v.reviewer, col); return who + " ".repeat(col - Bun.stringWidth(who)) + "  " + said(v); }), "text");
-  verdicts.slice(0, LIST_MAX).forEach((v, i) => (reviews[i]!.mark = passes(v.verdict) ? { text: "✓", tone: "pass" } : { text: "✗", tone: "fail" }));
+  // Both icons take the wider one's room, so the reviewers stay in a column.
+  const mark = (icon: string) => padIcon(icon, widest("done", "dropped"));
+  verdicts.slice(0, LIST_MAX).forEach((v, i) => (reviews[i]!.mark = passes(v.verdict) ? { text: mark(icons.done), tone: "pass" } : { text: mark(icons.dropped), tone: "fail" }));
   rows.push(...reviews);
   // The reviewers' rows carry the risk, and the lead says when it holds the PR. With no reviews, the task's own risk is the row.
   if (!verdicts.length && task.risk) rows.push({ label: "risk", text: task.risk, tone: task.risk === "high" ? "fail" : "text" });
