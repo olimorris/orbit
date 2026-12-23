@@ -116,7 +116,7 @@ That's a factory, and you're its owner. The orchestrator is your floor manager. 
 - **A worker** builds it in its own git worktree. It can only edit its owned paths.
 - **Reviewers** judge the change side by side. What they find goes back to a worker.
 - **Code** runs your checks. A stage passes only when they do.
-- **The merge gate** is code too. It merges a PR only when your merge policy allows it. Otherwise the PR waits for you. A PR opens as a draft, and Orbit marks it ready for review on GitHub when it waits for you. By default, you merge every PR.
+- **The merge gate** is code too. It merges a PR only when your merge policy allows it. Otherwise the PR waits for you. A PR opens as a draft, and Orbit marks it ready for review on GitHub when it waits for you. If you merge it on GitHub, its task shows as done within about a minute while Orbit is open. By default, you merge every PR.
 
 Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. Add research, design or stages of your own in [`workflow.yaml`](docs/guide/configuration.md#your-own-lifecycle). Name [several lifecycles](docs/guide/configuration.md#several-lifecycles) in one repo, such as `bugfix` and `feature`. Each task runs one.
 

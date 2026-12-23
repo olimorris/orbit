@@ -48,7 +48,7 @@ export type MergeWork = {
  * What the merge stage registers with the reload: the task's flow reaching merge, a PR opening or rebasing, and the
  * tidy after a merge. A reload waits for the last two, not for CI.
  */
-export type MergeReload = Pick<Reload, "begin" | "around" | "atMerge" | "draining" | "stopIfDraining" | "paused">;
+export type MergeReload = Pick<Reload, "begin" | "around" | "atMerge" | "draining" | "closing" | "stopIfDraining" | "paused">;
 
 export type MergeDeps = {
   repo: string;
@@ -64,6 +64,15 @@ export type MergeDeps = {
   work: MergeWork;
   reload: MergeReload;
 };
+
+/** How often the waiting PRs' states are asked for. */
+export const STATE_CHECK_EVERY_MS = 60_000;
+
+/** A task with a PR that waits at merge. A halted one isn't waiting: it carries on when the halt is lifted. */
+const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted));
+
+/** After this many failed finishes, a merged PR's task waits for your retry. Each try runs your taskDone hooks and wakes the orchestrator. */
+const MAX_FINISHES = 2;
 
 const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -87,8 +96,16 @@ export class MergeStage {
   private merging: Promise<unknown> = Promise.resolve();
   /** Each held PR's base branch, with origin's sha for it at the last check. */
   private bases = new Map<string, string>();
-  /** Held tasks a check is about to rebase, so two checks can't take the same one. */
+  /** Waiting tasks a check or your approval has in hand, so two can't take the same one. */
   private claimed = new Set<string>();
+  /** Tasks whose merged PR has been finished, so it's done once. */
+  private finished = new Set<string>();
+  /** How often finishing a task's merged PR has failed. */
+  private failedFinishes = new Map<string, number>();
+  /** Tasks being finished together. The one check of the held PRs comes after all of them. */
+  private batched = new Set<string>();
+  /** Batches of merged PRs are finished one at a time. */
+  private finishing: Promise<unknown> = Promise.resolve();
   /** Orbit's own merges being tidied up. They check the held PRs themselves. */
   private tidying = 0;
   /** Main-fix tasks are found or created one at a time. */
@@ -118,6 +135,59 @@ export class MergeStage {
     }, every);
     timer.unref?.();
     return () => { stopped = true; clearInterval(timer); };
+  }
+
+  /**
+   * Now, and then every `every` ms, finishes each waiting task whose PR was merged on GitHub. Returns how to stop.
+   * allowed: false while nothing may start.
+   */
+  watchStates(every: number, allowed: () => boolean): () => void {
+    let busy = false, stopped = false;
+    const check = async () => {
+      if (busy || stopped || this.tidying || this.d.reload.draining || !allowed()) return;
+      busy = true;
+      try {
+        const merged = await this.finishMerged();
+        if (merged && !stopped) void this.rebaseHeld({ merged }, true).catch((e) => logError("engine", "rebase_held", e));
+      } catch (e) { logError("engine", "check_states", e); } finally { busy = false; }
+    };
+    const timer = setInterval(check, every);
+    timer.unref?.();
+    void check();
+    return () => { stopped = true; clearInterval(timer); };
+  }
+
+  /** Finishes every waiting task whose PR is merged, after any batch already under way. Returns the first it finished. */
+  private finishMerged(): Promise<Task | undefined> {
+    const next = this.finishing.then(() => this.finishBatch());
+    this.finishing = next.catch(() => {});
+    return next;
+  }
+
+  private async finishBatch(): Promise<Task | undefined> {
+    const { forge, repo, store, reload } = this.d;
+    if (!forge.states) return undefined;
+    const waiting = (await store.list()).filter((t) => waitsAtMerge(t) && (this.failedFinishes.get(t.id) ?? 0) < MAX_FINISHES);
+    if (!waiting.length) return undefined;
+    const states = await forge.states(repo, waiting.map((t) => t.pr!));
+    let first: Task | undefined;
+    for (const { id, pr } of waiting) {
+      if (states?.get(pr!) !== "MERGED" || reload.draining || reload.closing || this.claimed.has(id)) continue;
+      this.claimed.add(id);
+      this.batched.add(id);
+      try {
+        const task = await store.load(id);
+        // Someone may have acted on it during the call.
+        if (!task || !waitsAtMerge(task)) continue;
+        // A reload waits for this, so it can't stop Orbit between the task being done and its cleanup.
+        await reload.around("tidy", id, () => this.guard(task, "merged_outside", (m) => "Couldn't finish the merged PR. " + m, () => this.gate(task, "")));
+        if (this.finished.has(id)) first ??= task;
+      } finally {
+        this.claimed.delete(id);
+        this.batched.delete(id);
+      }
+    }
+    return first;
   }
 
   /** The tasks whose PR is held for you, with what a rebase needs. */
@@ -198,6 +268,8 @@ export class MergeStage {
   /** given: the verdicts the caller has. Without them, every review stage's latest. */
   private async deliver(task: Task, given?: Verdict[], joined?: Joined) {
     const { reload, work, moves, rebase } = this.d;
+    // A check found its PR merged and is finishing it, such as just as you retried it.
+    if (this.claimed.has(task.id) || this.finished.has(task.id)) return;
     const opened = reload.begin("opening", task.id);
     reload.atMerge(task.id);
     try {
@@ -275,8 +347,8 @@ export class MergeStage {
   }
 
   private async approved(task: Task) {
-    // A held-PR check is already running the gate for this task: it finishes it, so this approval doesn't run it twice.
-    if (this.claimed.has(task.id)) return;
+    // A held-PR check is already running the gate for this task, or has finished it, so this approval doesn't run it twice.
+    if (this.claimed.has(task.id) || this.finished.has(task.id)) return;
     this.claimed.add(task.id);
     try {
       await this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
@@ -476,11 +548,24 @@ export class MergeStage {
     }
   }
 
+  /** Finishes a task whose PR is merged, once. One that fails part way can be finished again, by a retry or the next state check. */
   private async merged(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean, outside = false) {
+    if (this.finished.has(task.id)) return;
+    this.finished.add(task.id);
+    try { await this.finish(task, result, reviewed, byUser, outside); } catch (e) {
+      this.finished.delete(task.id);
+      this.failedFinishes.set(task.id, (this.failedFinishes.get(task.id) ?? 0) + 1);
+      throw e;
+    }
+  }
+
+  private async finish(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean, outside: boolean) {
+    // Its cards are about a PR that waited, so they're closed. A merge of Orbit's own has closed them already.
+    if (outside) this.d.on.answered?.(task.id, "The PR was merged outside Orbit.", "orbit");
     const news = outside
       ? `${await this.outcome(task)} and its PR was merged outside Orbit: ${task.pr}`
       : `${await this.outcome(task)} and Orbit merged its PR: ${task.pr}${reviewed}`;
-    await this.d.moves.done(task, outside ? "The PR was merged outside Orbit." : byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: outside ? `${task.id} done: its PR was merged outside Orbit: ${task.pr}` : `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined, walkthrough: undefined });
+    await this.d.moves.done(task, outside ? "The PR was merged outside Orbit." : byUser ? "Merged by Orbit, as you approved." : "Merged by Orbit: the merge gate passed.", { notice: outside ? `${task.id} done: its PR was merged outside Orbit: ${task.pr}` : `${task.id} merged: ${task.pr}`, tone: "good", news }, { gate: undefined, walkthrough: undefined, question: undefined });
     // A reload waits for all of this, so it can't stop Orbit part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
       this.tidying++;
@@ -489,7 +574,8 @@ export class MergeStage {
         // This merge's move of the base is checked here, not again by the timer.
         await this.movedBases().catch((e) => logError("engine", "check_bases", e, task.id));
       } finally { this.tidying--; }
-      await this.rebaseHeld({ merged: task });
+      // One of a batch leaves the held PRs until the whole batch is finished.
+      if (!this.batched.has(task.id)) await this.rebaseHeld({ merged: task });
     });
   }
 
@@ -604,23 +690,32 @@ export class MergeStage {
    * After a merge, or origin moving a base some other way, rebases each held PR that GitHub says now conflicts. The
    * worker resolves the conflicts, and the PR goes back through the gate. A PR that doesn't conflict, or whose answer is
    * still UNKNOWN after the wait, is left as it is. So is one whose branch on origin has commits the task's lacks.
-   * moved: only the PRs on these bases, each with what's now at its tip.
+   * Every merged PR is finished first. finished: that's already been done.
+   * moved: only the PRs on these bases, each with what's now at its tip. When that finishes a merged PR, every held PR is
+   * checked, since its merge may have moved another base.
    */
-  private async rebaseHeld(cause: { merged: Task } | { moved: Map<string, string> }) {
+  private async rebaseHeld(cause: { merged: Task } | { moved: Map<string, string> }, finished = false) {
     const { store, moves } = this.d;
-    const merged = "merged" in cause ? cause.merged : undefined;
+    const moved = "moved" in cause ? cause.moved : undefined;
+    let merged = "merged" in cause ? cause.merged : undefined;
     let tasks: Task[];
+    if (!finished) {
+      try {
+        const first = await this.finishMerged();
+        merged ??= first;
+      } catch (e) { logError("engine", "check_states", e, merged?.id); }
+    }
     try { tasks = await this.heldTasks(); } catch (e) { return logError("engine", "rebase_held", e, merged?.id); }
     for (const held of tasks) {
       if (held.id === merged?.id) continue;
       try {
         if (this.d.reload.draining) return;
-        const on = "moved" in cause ? await this.baseOf(held) : "";
-        const tip = "moved" in cause ? cause.moved.get(on) : undefined;
+        const on = moved ? await this.baseOf(held) : "";
+        const tip = moved?.get(on);
         if (!merged && !tip) continue;
         const view = await this.mergeableView(held.pr!);
         // GitHub didn't answer, so the next check asks again.
-        if (!view && !merged) this.bases.set(on, "");
+        if (!view && tip) this.bases.set(on, "");
         if (view?.state === "MERGED") {
           const t = (await store.load(held.id)) ?? held;
           if (t.stage !== "merge" || t.status !== "needs-you" || this.claimed.has(t.id)) continue;
@@ -632,7 +727,7 @@ export class MergeStage {
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
         if (task.stage !== "merge" || task.status !== "needs-you" || this.claimed.has(task.id)) continue;
-        const after = merged ? "another merge" : `origin/${on} moved`;
+        const after = tip ? `origin/${on} moved` : "another merge";
         this.claimed.add(task.id);
         try {
           if (!(await this.d.rebase.originKept(task))) continue;
@@ -643,7 +738,7 @@ export class MergeStage {
         const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
         if (!r) continue;
         if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
-        const why = merged ? `${merged.id}'s merge made this PR conflict with its base.` : `origin/${on} moved to ${tip}, so this PR conflicted with its base.`;
+        const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
         this.line(task, `${why} Orbit rebased it and pushed it.`);
         await moves.update(task, { gate: undefined });
         await this.gate(task, "", task.approved, r.head, true);
@@ -659,7 +754,7 @@ export class MergeStage {
     const { forge, repo } = this.d;
     const wait = this.d.checkWait ?? { total: 30_000, every: 2_000 };
     let view = await forge.view(repo, pr).catch(() => undefined);
-    for (let waited = 0; view && view.mergeable === "UNKNOWN" && waited < wait.total; waited += wait.every) {
+    for (let waited = 0; view && view.state !== "MERGED" && view.mergeable === "UNKNOWN" && waited < wait.total; waited += wait.every) {
       await new Promise((r) => setTimeout(r, wait.every));
       view = (await forge.view(repo, pr).catch(() => undefined)) ?? view;
     }

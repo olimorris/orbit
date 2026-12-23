@@ -799,6 +799,24 @@ test("resume finishes a task at merge whose PR is already merged, and starts the
   await h.reach("T2", "queued");
 });
 
+test("resume checks the waiting PRs' states at once, and closes the card of a task it finishes", async () => {
+  const repo = await tempRepo();
+  const pr = "https://example.test/pr/1";
+  let asked = 0;
+  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }), states: async (_c, prs) => { asked++; return new Map(prs.map((p) => [p, "MERGED"])); } };
+  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, forge);
+  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["src"], pr, prBase: "main" });
+  // Not before resume(), which restores the card from what it reads.
+  await Bun.sleep(50);
+  expect(asked).toBe(0);
+  await h.engine.resume();
+  // The interval is a minute, so only the first check can finish it in time.
+  await h.reach("T1", "done");
+  expect(asked).toBe(1);
+  expect(h.answered).toContain("T1 The PR was merged outside Orbit.");
+  h.engine.closeAll();
+});
+
 /** fakeAgents, where the sessions of one role fail their first `times` prompts with an outside error. */
 function failing(role: "spec" | "implement" | "review", times: number, o: { error?: string; prompts?: string[]; verdicts?: ("approve" | "changes")[]; after?: number } = {}): StartAgent {
   let seen = 0;

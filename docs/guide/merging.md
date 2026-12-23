@@ -46,6 +46,10 @@ If the check still fails, Orbit looks at the same check on the latest commit of 
 
 The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Orbit updates the open PR.
 
+## Merging on GitHub
+
+You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about a minute. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
+
 ## Pull request description
 
 If your repo has a pull request template, the PR opens with it, filled in by the worker. Under it, Orbit adds the tasks it builds on, the review verdicts and any screenshots. When the template has its own `## Screenshots` section, the screenshots go there. The spec is left out.
