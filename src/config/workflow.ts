@@ -80,7 +80,7 @@ export type RoleServer = McpServer & { roles?: McpRole[] };
 
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
+  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   workers: { max: number };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
@@ -608,7 +608,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) } as Record<string, any>);
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, useRelevantSkills: orchestrator.useRelevantSkills === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
@@ -786,6 +786,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(shown, "orchestrator", c.orchestrator?.agent);
     const own = c.orchestrator?.agentMcpServers;
     if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
+    const picks = c.orchestrator?.useRelevantSkills;
+    if (picks !== undefined && picks !== null && typeof picks !== "boolean") skip(shown, "orchestrator.useRelevantSkills isn't true or false, so it's off.");
     const at = c.orchestrator?.compactAt;
     if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAt is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAt} applies.`);
     for (const key of ["orchestrator.mcpServers", "mcpServers"]) {

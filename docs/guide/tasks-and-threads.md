@@ -8,7 +8,7 @@ Threads show **quiet** by default: a folded spec, one line per stage and no tool
 
 ## A task's skills
 
-Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. It can also pick one itself when it clearly fits. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:
+Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. With `orchestrator.useRelevantSkills` on, it can also pick one itself when it clearly fits. It's off by default. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:
 
 ```
 Skills: pdf (worker), code-review (reviewer)

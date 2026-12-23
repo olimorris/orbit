@@ -101,6 +101,7 @@ test("a value set in neither file shows the default", async () => {
   expect(at("Other settings", "checks.minutes")).toBe("15 | the default");
   expect(at("Other settings", "budget.run")).toBe("no limit | the default");
   expect(at("Other settings", "agent MCP servers")).toBe("off | the default");
+  expect(at("Other settings", "use relevant skills")).toBe("off | the default");
   expect(at("Commit format", "format")).toBe("{type}({scope}): {subject} | the default");
 });
 

@@ -24,7 +24,7 @@ Stage agents start with only the skills the config gives their role. So when the
 ## Consequences
 
 - The user can ask for a skill in the chat, with no config change.
-- The orchestrator may also pick skills itself. Its prompt keeps that to ones that clearly fit.
+- The orchestrator may also pick skills itself, only when `orchestrator.useRelevantSkills` is on. It's off by default, because each skill costs tokens. Its prompt then keeps that to ones that clearly fit. Skills the user names are passed on either way.
 - Orbit can't check a plain name for an agent that keeps all its skills, so a typo there reaches the agent.
 - A skill built into Claude Code is refused, because it's in neither folder.
 - A task's skills can't change once it's created.
