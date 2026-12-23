@@ -74,7 +74,7 @@ On Chat, `esc` leaves the input, so you can read back with `j` and `k`. Your dra
 
 - `j` scrolls down and `k` up, a few lines each. `ctrl+u`/`ctrl+d`, `PgUp`/`PgDn`, `Home`/`End` and `cmd+up`/`cmd+down` scroll too, even with a draft.
 - `i`, `enter` or a click on the input goes back to typing. With `i` and `enter` the cursor is where it was. That press types and sends nothing.
-- While the `/` list shows, the first `esc` only closes it. Edit the text to open it again. The next `esc` leaves the input.
+- While the `/` list shows, the first `esc` only closes it. `enter` then sends the line as typed, and runs a command only when you typed its whole name. Edit the text to open the list again. The next `esc` leaves the input.
 - An open plan question's picker takes no keys until you go back to the input. A new plan question puts you back in it.
 
 ## Header and narrow terminals

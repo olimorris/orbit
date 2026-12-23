@@ -6125,6 +6125,38 @@ test("esc closes the / list first, keeping the text, and the next one leaves the
   expect(t.textarea().plainText).toBe("/res");
 });
 
+test("enter after esc closes the / list sends the line as typed, and runs only a command typed in full", async () => {
+  const model = createModel();
+  model.setCommands([{ name: "review", desc: "review the code" }]);
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 24 });
+  await t.renderOnce();
+  /** Types a line whose list shows, closes the list with esc, moves the cursor to the start if asked, then sends. */
+  const closeAndSend = async (text: string, listed: string, toStart = false) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+    expect(t.captureCharFrame()).toContain(listed);
+    t.mockInput.pressEscape();
+    await settle(t);
+    await settle(t);
+    expect(t.captureCharFrame()).not.toContain(listed);
+    if (toStart) for (const _ of text) t.mockInput.pressArrow("left");
+    await settle(t);
+    t.mockInput.pressEnter();
+    await settle(t);
+    return { sent: sent.splice(0), commands: commands.splice(0) };
+  };
+  const review = "review the code";
+  expect(await closeAndSend("please run /review", review)).toEqual({ sent: ["please run /review"], commands: [] });
+  expect(await closeAndSend("please run /rev", review)).toEqual({ sent: ["please run /rev"], commands: [] });
+  expect(await closeAndSend("please run /review", review, true)).toEqual({ sent: ["please run /review"], commands: [] });
+  expect(await closeAndSend("/re", "/restart")).toEqual({ sent: ["/re"], commands: [] });
+  expect(await closeAndSend("/rev", review)).toEqual({ sent: ["/rev"], commands: [] });
+  expect(await closeAndSend("/review", review)).toEqual({ sent: ["/review"], commands: [] });
+  expect(await closeAndSend("/halt", "stop every agent and merging, ")).toEqual({ sent: [], commands: ["halt"] });
+});
+
 test("esc in the key list closes it and doesn't leave the input", async () => {
   const t = await longChat();
   await t.press("?");

@@ -885,10 +885,10 @@ export function App(props: AppProps) {
   }, { defer: true }));
   const send = () => {
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
-    // is right. The line then goes as a message. A ! shell line is left alone.
+    // is right. The line then goes as a message. A ! shell line is left alone, and so is a word whose list esc closed.
     let raw = input?.plainText ?? "";
-    const mid = talking() && !dismissed() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
-    const pick = mid ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
+    const mid = talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
+    const pick = mid && !dismissed() ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
     if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
     const typed = raw.trim();
     if (!typed) return;
@@ -900,7 +900,10 @@ export function App(props: AppProps) {
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
     const restartCancel = talking() && /^\/restart\s+cancel$/.test(text);
-    const matches = talking() && mcpArgs === undefined && !restartCancel && !mid ? slashMatches(text, s.commands) : [];
+    // Read from the line's start, so a /word further along never runs in place of the message. With the list closed by
+    // esc, only a command typed in full runs.
+    const whole = talking() && mcpArgs === undefined && !restartCancel && !mid ? slashMatches(text, s.commands, 0) : [];
+    const matches = dismissed() ? whole.filter((c) => agentCommand(text, [c])) : whole;
     const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
