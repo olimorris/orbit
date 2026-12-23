@@ -58,6 +58,11 @@ const reviewNitsRule: Record<ReviewNits, string> = {
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
+/** Whether the orchestrator picks skills for a task itself (orchestrator.useRelevantSkills). */
+const relevantSkillsRule = (on: boolean) => on
+  ? "Pick one yourself, unasked, only when it clearly fits this task's work. Most tasks need few or none, because each skill costs tokens."
+  : "Pass on only the skills the user names. Don't pick any yourself, however well one fits.";
+
 /** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Orbit's own repo. */
 async function fitRepo(text: string, cwd: string, shared: string[]) {
   // Orbit's own repo is the one whose package.json has Orbit's package name.
@@ -128,6 +133,7 @@ export async function fillOrchestratorPrompt(text: string, cwd: string, workflow
     .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
     .replace("{{small-tasks}}\n", () => smallTasksSection(workflow, template))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
+    .replaceAll("{{relevant-skills}}", () => relevantSkillsRule(settings.orchestrator.useRelevantSkills === true))
     .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);

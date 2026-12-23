@@ -48,6 +48,7 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.mcpServers` | A list of MCP servers for the orchestrator only | None |
 | `orchestrator.agentMcpServers` | `true` or `false` | `false` |
 | `skills` | A list of `{ name, roles? }` | None: stage agents get no skills, the orchestrator all |
+| `orchestrator.useRelevantSkills` | `true` or `false` | `false` |
 | `orchestrator.compactAt` | A whole number of tokens, 0 or more. `0` turns it off | `120000` |
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
@@ -238,7 +239,7 @@ An unknown action, a key that isn't allowed or a clash is skipped: the default i
 - Codex can only keep all skills or none. A skills entry for a role on Codex stops that session starting. `orbit doctor` has a Skills line for each agent.
 - An entry with no name, or `roles` that isn't a list, is skipped with a warning. An unknown role is ignored with one.
 
-To use a skill for one task, you don't need the config. Tell the orchestrator, such as "use the pdf skill for this", and it gives the skill to that task:
+To use a skill for one task, you don't need the config. Tell the orchestrator, such as "use the pdf skill for this", and it gives the skill to that task. A skill you name is always passed on. The orchestrator also picks skills that clearly fit a task only when `orchestrator.useRelevantSkills` is `true`. It's off by default, because each skill costs tokens. Set it in either `config.json`, and your personal file wins. A change shows after `/reload` or a restart.
 
 - The worker gets it, unless the orchestrator names other roles: `spec`, `report`, `worker` or `reviewer`. It adds to what `skills` gives the role.
 - The skill must be in `~/.claude/skills` or the repo's `.claude/skills`. Orbit refuses any other name when Claude can run the role, and refuses a plugin's skill for every agent. No task is created, and the orchestrator is told why. A worker runs in its own worktree, so a skill in the repo must be committed and pushed.
@@ -413,7 +414,7 @@ Orbit won't launch when `commits` is any other word, a `format` has a placeholde
 
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
-Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), a bad `skills` entry, an `orchestrator.agentMcpServers` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), a bad `skills` entry, an `orchestrator.agentMcpServers` or `orchestrator.useRelevantSkills` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
 
 ## Instructions
 

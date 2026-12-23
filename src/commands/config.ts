@@ -177,6 +177,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     const other: Row[] = [
       row("keep awake", settings.keepAwake, fromFiles((c) => c.keepAwake, settings.keepAwake)),
       row("agent MCP servers", settings.orchestrator.agentMcpServers === true, fromFiles((c) => obj(c.orchestrator).agentMcpServers, settings.orchestrator.agentMcpServers === true)),
+      row("use relevant skills", settings.orchestrator.useRelevantSkills === true, fromFiles((c) => obj(c.orchestrator).useRelevantSkills, settings.orchestrator.useRelevantSkills === true)),
     ];
     const jsonOf = (s: unknown) => JSON.stringify(s);
     for (const s of settings.orchestrator.mcpServers ?? []) {

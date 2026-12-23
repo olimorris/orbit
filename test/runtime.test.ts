@@ -1115,6 +1115,24 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   expect(off).not.toContain("{{small-tasks}}");
 });
 
+test("the orchestrator picks relevant skills only with useRelevantSkills on, and always passes on named ones", async () => {
+  const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
+  const { defaultSettings, defaultWorkflow } = await import("../src/config/workflow.ts");
+  const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-rt-"));
+  const fill = (useRelevantSkills?: boolean) => fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, { ...defaultSettings, orchestrator: { ...defaultSettings.orchestrator, useRelevantSkills } });
+  for (const off of [await fill(), await fill(false)]) {
+    expect(off).toContain("Pass on every skill the user names");
+    expect(off).toContain("Don't pick any yourself");
+    expect(off).not.toContain("Pick one yourself");
+    expect(off).not.toContain("{{relevant-skills}}");
+  }
+  const on = await fill(true);
+  expect(on).toContain("Pass on every skill the user names");
+  expect(on).toContain("Pick one yourself, unasked, only when it clearly fits");
+  expect(on).not.toContain("Don't pick any yourself");
+});
+
 test("news of a dropped task wakes nobody, and rides in the next prompt after a message", async () => {
   const { r, a } = await replying("balanced");
   await r.engine.decide("T1-blocked-x0", "reject");

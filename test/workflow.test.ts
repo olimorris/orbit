@@ -680,6 +680,20 @@ test("a personal budget layers over the team's", async () => {
   expect((await loadSettings(repo, home)).budget).toEqual({ task: 3, run: 2 });
 });
 
+test("orchestrator.useRelevantSkills is off by default, loads from either file with the personal one winning, and a bad value is off and skipped", async () => {
+  const at = async (files: { team?: object; mine?: object }) => {
+    const { repo, home } = await setup(files);
+    return { on: (await loadSettings(repo, home)).orchestrator.useRelevantSkills ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
+  };
+  const set = (useRelevantSkills: unknown) => ({ orchestrator: { useRelevantSkills } });
+  expect(await at({})).toEqual({ on: false, skipped: [] });
+  expect(await at({ team: set(true) })).toEqual({ on: true, skipped: [] });
+  expect(await at({ mine: set(true) })).toEqual({ on: true, skipped: [] });
+  expect(await at({ team: set(true), mine: set(false) })).toEqual({ on: false, skipped: [] });
+  expect(await at({ team: set(false), mine: set(true) })).toEqual({ on: true, skipped: [] });
+  expect(await at({ mine: set("yes") })).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.useRelevantSkills isn't true or false, so it's off."] });
+});
+
 test("orchestrator.compactAt loads from either file with the personal one winning, 0 is off, and a bad value is skipped", async () => {
   const at = async (files: { team?: object; mine?: object }) => {
     const { repo, home } = await setup(files);
