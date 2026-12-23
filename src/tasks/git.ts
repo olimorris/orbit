@@ -50,7 +50,7 @@ export function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 }
 
-/** Keeps .orbit/state/ and .orbit/config.json out of git through .git/info/exclude, each line once, without touching a committed file. Returns false when the folder isn't a git repo. */
+/** Keeps .orbit/state/, .orbit/config.json and .orbit/memory.md out of git through .git/info/exclude, each line once, without touching a committed file. Returns false when the folder isn't a git repo. */
 export async function ignoreOrbitFiles(repo: string): Promise<boolean> {
   const r = await $`git rev-parse --git-path info/exclude`.cwd(repo).quiet().nothrow();
   if (r.exitCode !== 0) return false;
@@ -59,7 +59,7 @@ export async function ignoreOrbitFiles(repo: string): Promise<boolean> {
   const f = Bun.file(path);
   let text = (await f.exists()) ? await f.text() : "";
   const have = text.split("\n");
-  const add = [".orbit/state/", ".orbit/config.json"].filter((l) => !have.includes(l));
+  const add = [".orbit/state/", ".orbit/config.json", ".orbit/memory.md"].filter((l) => !have.includes(l));
   if (!add.length) return true;
   mkdirSync(dirname(path), { recursive: true });
   await Bun.write(path, text + (text && !text.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n");

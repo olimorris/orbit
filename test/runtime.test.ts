@@ -13,7 +13,7 @@ import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { savePendingChange } from "../src/config/change.ts";
-import { memoryPath, memoryUpdate } from "../src/memory.ts";
+import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
@@ -1362,7 +1362,9 @@ async function ask(r: Runtime, sup: { prompts: string[]; end(): void }, text: st
   await said;
   return sup.prompts[at]!;
 }
-const given = (memory: string, text: string) => `${memoryUpdate(memory)}\n\n${text}`;
+/** What Orbit reads back from a global file holding this, with no project memory. */
+const everywhere = (text: string) => (text ? `For every repo (~/.config/orbit/memory.md):\n\n${text}` : "");
+const given = (memory: string, text: string) => `${memoryUpdate(everywhere(memory))}\n\n${text}`;
 
 test("a new session's instructions hold the memory as it is when the session starts", async () => {
   const dir = await repo();
@@ -1372,13 +1374,27 @@ test("a new session's instructions hold the memory as it is when the session sta
   await remember(dir, "- Use tabs\n");
   r.newCommand("clear");
   await r.ready;
-  expect(sup.starts[1]!.instructions).toContain("Follow it.\n\n- Use tabs");
+  expect(sup.starts[1]!.instructions).toContain(`this project's wins.\n\n${everywhere("- Use tabs")}`);
   // It's in the instructions, so no turn repeats it.
   expect(await ask(r, sup, "one")).toBe("one");
   await remember(dir, "- Use spaces\n");
   r.newCommand();
   await r.ready;
   expect(sup.starts[2]!.instructions).toContain("- Use spaces");
+});
+
+test("both levels reach a new session, and a hand edit to the project's file reaches a live one once", async () => {
+  const dir = await repo();
+  await remember(dir, "- Use tabs\n");
+  await Bun.write(projectMemoryPath(dir), "- Use spaces\n");
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  const project = (text: string) => `For this project (.orbit/memory.md):\n\n${text}\n\n${everywhere("- Use tabs")}`;
+  expect(sup.starts[0]!.instructions).toContain(`this project's wins.\n\n${project("- Use spaces")}`);
+  expect(await ask(r, sup, "one")).toBe("one");
+  await Bun.write(projectMemoryPath(dir), "- Be brief\n");
+  expect(await ask(r, sup, "two")).toBe(`${memoryUpdate(project("- Be brief"))}\n\ntwo`);
+  expect(await ask(r, sup, "three")).toBe("three");
 });
 
 test("an empty memory file tells a new session of no preferences", async () => {
@@ -1460,14 +1476,21 @@ test("update_memory shows a line in the chat, asks nothing, and no stage session
   } });
   running.push(r);
   await r.ready;
-  await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:personal last" });
-  await tool(sup.starts[0]!, "update_memory", { remove: "Put #wk:personal last", add: "Put #wk:personal first" });
-  expect(notices(r)).toEqual(["Remembered: Put #wk:personal last", `Changed what's remembered: "Put #wk:personal last" is now "Put #wk:personal first"`]);
+  // The test uses dir as both the repo and the home, so the exclude line has to be written by the save itself.
+  await Bun.write(join(dir, ".git/info/exclude"), "");
+  await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:personal last", level: "global" });
+  await tool(sup.starts[0]!, "update_memory", { remove: "Put #wk:personal last", add: "Put #wk:personal first", level: "global" });
+  await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:work last" });
+  expect(await Bun.file(projectMemoryPath(dir)).text()).toBe("- Put #wk:work last\n");
+  expect((await $`git status --porcelain -uall`.cwd(dir).text())).not.toContain(".orbit/memory.md");
+  expect(notices(r)).toEqual(["Remembered for every repo: Put #wk:personal last", `Changed what's remembered for every repo: "Put #wk:personal last" is now "Put #wk:personal first"`, "Remembered for this project: Put #wk:work last"]);
   expect(r.model.state.plan).toBeUndefined();
-  expect(await ask(r, sup, "one")).toBe(given("- Put #wk:personal first", "one"));
+  const both = `For this project (.orbit/memory.md):\n\n- Put #wk:work last\n\n${everywhere("- Put #wk:personal first")}`;
+  expect(await ask(r, sup, "one")).toBe(`${memoryUpdate(both)}\n\none`);
 
   await tool(sup.starts[0]!, "create_task", { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" });
   await until(() => stages.length > 0);
   expect(stages.join("\n")).not.toContain("#wk:personal");
+  expect(stages.join("\n")).not.toContain("#wk:work");
   expect(stages.join("\n")).not.toContain("[Orbit memory]");
 });

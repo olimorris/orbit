@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
@@ -9,6 +9,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { createRouter, createServer, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { parseWaivers } from "../src/tasks/spec.ts";
+import { projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
@@ -69,6 +70,18 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const tools = (await rpc("tools/list")).result.tools;
   expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
+});
+
+test("a project save keeps .orbit/memory.md out of git, and also works outside a git repo", async () => {
+  const git = await setup(), plain = await setup();
+  await rm(join(plain.store.repo, ".git"), { recursive: true });
+  await Bun.write(join(git.store.repo, ".git/info/exclude"), "");
+  for (const { rpc, store } of [git, plain]) {
+    const r = await rpc("tools/call", { name: "update_memory", arguments: { add: "Use tabs" } });
+    expect(r.result.content[0].text).toContain("Remembered for this project: Use tabs");
+    expect(await Bun.file(projectMemoryPath(store.repo)).text()).toBe("- Use tabs\n");
+  }
+  expect(await $`git status --porcelain -uall`.cwd(git.store.repo).text()).not.toContain(".orbit/memory.md");
 });
 
 test("bad arguments say what's wrong, and a failing tool says why in its result", async () => {

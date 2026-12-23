@@ -124,7 +124,7 @@ On the `spec` stage, `advance` is `approve`, `auto` or `delegate`. With `delegat
 
 Ask the orchestrator in the chat to change your config, such as "remove the merge checks" or "add another reviewer". It proposes the whole new file with `update_config`, and the chat shows a diff with yes and no. The whole diff shows, with long lines wrapped. Orbit's code writes the file only when you pick yes, or send `a`, `a)`, `yes` or the option's text. The question waits through other messages. Orbit says whether it takes effect now or after `/reload` or a restart. It refuses a file that doesn't parse or that Orbit couldn't launch with. It can change only `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json` (ADR 0034).
 
-Tell the orchestrator a lasting preference once, such as "always put #wk:personal at the very bottom of my Bear notes". It saves it, and the chat shows a line saying what it remembered. It asks no question. Every orchestrator in every repo then follows it, also after `/clear`, a compaction or a restart. One already running in another repo picks it up with its next turn. Ask "what do you remember?", or tell it to forget or change something. It's all in `~/.config/orbit/memory.md`, one `- ` bullet per preference, which you can edit by hand. Stage agents don't get it (ADR 0038).
+Tell the orchestrator a lasting preference once, such as "always put #wk:personal at the very bottom of my Bear notes". It saves it for this project, and the chat shows a line saying what it remembered and at which level. It asks no question. Say it's for everywhere, such as "in every repo" or "globally", and every orchestrator in every repo follows it. Either way it holds after `/clear`, a compaction or a restart, and one already running picks up a change with its next turn. Where the two disagree, the project's wins. Ask "what do you remember?", or tell it to forget, change or move something. This project's preferences are in `.orbit/memory.md`, which Orbit keeps out of git, and the ones for every repo are in `~/.config/orbit/memory.md`. Each is one `- ` bullet, which you can edit by hand. Memory is how you like to work: facts about a repo go in its knowledge notes. Stage agents don't get the memory (ADR 0038, ADR 0039).
 
 No lifecycle can turn off the guarantees. Agents hand in through a tool. Only Orbit's code commits, pushes and merges. Nothing merges by itself without a reviewer's verdict, unless a project sets `merge.withoutReview` for a lifecycle with no review stage. `orbit doctor` warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`.
 
@@ -253,7 +253,7 @@ Orbit never signs you in. It uses the login each agent already has: `claude setu
 In the repo you want to work on:
 
 ```sh
-orbit init      # write .orbit/workflow.yaml (a copy of ~/.config/orbit/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .orbit/config.json. Commit only workflow.yaml: init adds config.json to `.git/info/exclude`, so it stays your own. It sets no advance, so your autonomy level decides
+orbit init      # write .orbit/workflow.yaml (a copy of ~/.config/orbit/workflow.yaml when it exists, else a built-in one; only init reads that file, never a run) and .orbit/config.json. Commit only workflow.yaml: init adds config.json and `.orbit/memory.md` to `.git/info/exclude`, so they stay your own. It sets no advance, so your autonomy level decides
 orbit           # open the TUI
 ```
 

@@ -134,7 +134,7 @@ test("ignoreOrbitFiles adds each line once and keeps existing ones", async () =>
   await writeFile(path, "mine\n.orbit/state/");
   expect(await ignoreOrbitFiles(dir)).toBe(true);
   expect(await ignoreOrbitFiles(dir)).toBe(true);
-  expect((await Bun.file(path).text()).split("\n").filter(Boolean)).toEqual(["mine", ".orbit/state/", ".orbit/config.json"]);
+  expect((await Bun.file(path).text()).split("\n").filter(Boolean)).toEqual(["mine", ".orbit/state/", ".orbit/config.json", ".orbit/memory.md"]);
 });
 
 test("branches that conflict stop the worktree, and the merge is aborted", async () => {
