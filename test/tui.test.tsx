@@ -6550,3 +6550,75 @@ test("hints show changed keys: the empty Tasks lines, the done hint, folded code
   expect(specApproved(1, parseSpec("## Acceptance criteria\n1. a"), 0)).toContain("p to read");
   expect(foldSpans([{ title: "Read a", status: "completed" }], 40).map((x) => x.text).join("")).toEndWith(" · f5");
 }));
+
+// T225: PR links in Orbit's chat lines.
+test("a PR's URL in a notice, record or warning shows as ↗ #N, and a click on the number opens it", async () => {
+  const model = createModel();
+  const url = (n: number) => "https://github.com/olimorris/agentsdk.nvim/pull/" + n;
+  model.notice("T55 done: its PR was merged outside Orbit: " + url(113), "good");
+  model.record("handled", "T56 - see " + url(114) + ".");
+  model.warn("T57 is stuck on " + url(115));
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />, { width: 130, height: 30 });
+  try {
+    await settle(t);
+    const frame = t.captureCharFrame();
+    expect(frame).not.toContain("github.com");
+    const rows = frame.split("\n");
+    for (const n of [113, 114, 115]) {
+      const at = rows.findIndex((l) => l.includes("#" + n));
+      expect(rows[at]).toContain("↗\u00a0#" + n);
+      const spans = t.captureSpans().lines[at]!.spans;
+      const underlined = spans.filter((s) => s.attributes & TextAttributes.UNDERLINE).map((s) => s.text);
+      expect(underlined).toEqual(["#" + n]);
+      // The icon isn't a link. Both ends of the number are.
+      const col = rows[at]!.indexOf("#" + n);
+      await t.mockMouse.click(col - 2, at);
+      await t.mockMouse.click(col, at);
+      await t.mockMouse.click(col + 3, at);
+      await t.mockMouse.click(col + 4, at);
+      await settle(t);
+      expect(opened.splice(0)).toEqual([url(n), url(n)]);
+    }
+    expect(model.state.items.map((i) => (i as { text: string }).text).join(" ")).toContain(url(113));
+    expect(model.state.focus).toBe("input");
+  } finally { t.renderer.destroy(); }
+});
+
+test("a wrapped record lines up under its text, and its PR number still opens on a later line", async () => {
+  const model = createModel();
+  const pr = "https://github.com/o/r/pull/113";
+  model.record("handled", "T55 " + "Document what an ACP agent does without asking - ".repeat(2) + "it was merged outside Orbit: " + pr);
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 70, height: 30 });
+  try {
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const first = rows.findIndex((l) => l.includes("T55"));
+    const last = rows.findIndex((l) => l.includes("#113"));
+    expect(last).toBeGreaterThan(first);
+    const indent = rows[first]!.indexOf("T55");
+    for (const row of rows.slice(first + 1, last + 1)) expect(row.search(/\S/)).toBe(indent);
+    await t.mockMouse.click(rows[last]!.indexOf("#113") + 1, last);
+    await settle(t);
+    expect(opened).toEqual([pr]);
+  } finally { t.renderer.destroy(); }
+});
+
+test("a merged run of notices shows ↗ #N too, and its number opens the PR", async () => {
+  const model = createModel();
+  const pr = "https://github.com/o/r/pull/9";
+  model.notice("T1: merged " + pr, "good");
+  model.notice("T2: merged " + pr, "good");
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 130, height: 30 });
+  try {
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const at = rows.findIndex((l) => l.includes("T1 T2 ·"));
+    expect(rows[at]).toContain("↗\u00a0#9");
+    await t.mockMouse.click(rows[at]!.indexOf("#9"), at);
+    await settle(t);
+    expect(opened).toEqual([pr]);
+  } finally { t.renderer.destroy(); }
+});

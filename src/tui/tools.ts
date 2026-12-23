@@ -196,6 +196,24 @@ export function markLinks(text: string): string {
   return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(link, () => mark + "["))).join("");
 }
 
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w-])(?:[/?#](?:[^\s)\]>"']*[^\s)\]>"'.,:;!])?)?/g;
+
+/** What comes before a PR's number as shown: the link icon and a no-break space, so they never wrap apart. */
+const prMark = () => icons.link + "\u00a0";
+
+/** A line with each GitHub PR URL drawn as the link icon and "#N", and the URLs in the order they appear. */
+export function prLinks(text: string): { text: string; urls: string[] } {
+  const urls: string[] = [];
+  const out = text.replace(PR_URL, (url, n) => { urls.push(url); return prMark() + "#" + n; });
+  return { text: out, urls };
+}
+
+/** Splits a line prLinks drew into plain pieces and numbers, each number with its URL. It may since have been cut at the end. */
+export function prParts(shown: string, urls: string[]): { text: string; url?: string }[] {
+  // The odd pieces are the numbers. One cut off with … keeps what's left of it.
+  return shown.split(new RegExp(`(?<=${escape(prMark())})(#\\d*)`)).map((text, i) => (i % 2 ? { text, url: urls[(i - 1) / 2] } : { text }));
+}
+
 /** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */
 export function codeRows(lines: string[], width: number): { rows: string[]; more: number } {
   const all = trimmedCode(lines);
