@@ -251,6 +251,8 @@ const inputKeys: KeyBinding[] = [
 const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 6;
+/** How far one j or k scrolls the chat, with its input left. */
+const CHAT_STEP = 3;
 /** A text paste over this many lines goes in as [Pasted Text #N]. */
 const PASTE_LINES = 10;
 
@@ -804,7 +806,9 @@ export function App(props: AppProps) {
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const [cursor, setCursor] = createSignal(0);
-  const slash = createMemo(() => (recalled() ? [] : slashMatches(line(), s.commands, cursor())));
+  /** esc closed the / list. Any edit opens it again. */
+  const [dismissed, setDismissed] = createSignal(false);
+  const slash = createMemo(() => (recalled() || dismissed() ? [] : slashMatches(line(), s.commands, cursor())));
   /** How far up / down have moved the highlight. Any edit puts it back. */
   const [moved, setMoved] = createSignal(0);
   /** The highlighted row of the / list, which tab completes and Enter runs. It wraps at both ends. */
@@ -883,7 +887,7 @@ export function App(props: AppProps) {
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone.
     let raw = input?.plainText ?? "";
-    const mid = talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
+    const mid = talking() && !dismissed() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
     const pick = mid ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
     if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
     const typed = raw.trim();
@@ -965,6 +969,7 @@ export function App(props: AppProps) {
     if (input?.plainText !== recalled()?.text) setRecalled(undefined);
     props.onDraftChange?.();
     setMoved(0);
+    setDismissed(false);
     measureInput();
   };
   const measureInput = () => {
@@ -1614,6 +1619,10 @@ export function App(props: AppProps) {
     if (s.screen !== "chat" || s.focus !== "input") return;
     setTimeout(() => { if (s.screen === "chat" && s.focus === "input" && input && !input.focused) input.focus(); }, 0);
   };
+  /** A draft keeps the keys that also move the cursor, while the input is typed into. */
+  const drafting = () => m.typing() && !!input?.plainText;
+  /** The chat's input is left: j and k scroll, and no letter types. */
+  const chatLeft = () => s.screen === "chat" && !m.typing();
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
       // While / lists commands, tab completes the highlighted one instead of switching screens.
@@ -1656,15 +1665,28 @@ export function App(props: AppProps) {
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
     { enabled: () => talking() && s.focus === "input", bindings: [
       { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list", group: "Anywhere" },
-      { key: "ctrl+u", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
-      { key: "ctrl+d", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
+    ] },
+    // The chat's scrolling keys, with its input focused or left, and the Orbit tab's input.
+    { enabled: () => s.screen === "chat" || (talking() && m.typing()), bindings: [
+      { key: "ctrl+u", cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
+      { key: "ctrl+d", cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
       { key: "pageup", cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
       { key: "pagedown", cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
-      { key: "end", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollTo(Infinity); } },
-      { key: "home", cmd: () => { if (input?.plainText || !chat) return false; chat.scrollTo(0); } },
+      { key: "end", cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(Infinity); } },
+      { key: "home", cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(0); } },
       // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
       { key: "super+up", cmd: () => { if (!chat) return false; chat.scrollTo(0); } },
       { key: "super+down", cmd: () => { if (!chat) return false; chat.scrollTo(Infinity); } },
+    ] },
+    // esc closes the / list first, then leaves the input. A picker or view that's open takes esc before this.
+    { enabled: () => s.screen === "chat" && m.typing(), bindings: [
+      { key: "escape", cmd: () => (slash().length ? void setDismissed(true) : m.setFocus("rail")), desc: "leave the input", group: "Chat" },
+    ] },
+    { enabled: chatLeft, bindings: [
+      { key: "j", cmd: () => chat?.scrollBy(CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
+      { key: "k", cmd: () => chat?.scrollBy(-CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
+      { key: "i", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+      { key: "return", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
     ] },
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
@@ -1929,7 +1951,7 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           </Show>
-            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>
@@ -1977,7 +1999,7 @@ export function App(props: AppProps) {
             <textarea
               ref={(el: TextareaRenderable) => (input = el)}
               focused={m.typing()}
-              textColor={colour.text}
+              textColor={m.typing() ? colour.text : colour.dim}
               focusedTextColor={colour.text}
               cursorColor={colour.text}
               placeholderColor={colour.dim}

@@ -14,16 +14,17 @@ One screen shows the whole run, in your terminal's colours.
 | `e` | Run checks again, in Tasks, on a message that offers it |
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
-| `i` / `enter` | Start a reply in Tasks |
-| `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, or back to the orbit keys from its input |
+| `i` / `enter` | Start a reply in Tasks. On Chat, [go back to typing](#leaving-the-chats-input) once you've left the input |
+| `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat close the `/` list, then [leave the input](#leaving-the-chats-input) |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
+| `j/k` | Scroll the chat a few lines, once you've [left its input](#leaving-the-chats-input) |
 | `space` | In a task's thread, [mark the newest spec or review](tasks-and-threads.md#opening-an-older-spec-or-review). Press it again to open the marked one |
 | `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
-| `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. In the chat's input only while it's empty |
+| `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. While you type in the chat's input, only when it's empty |
 | `PgDn` / `PgUp` | Scroll the chat or the thread a full page. In the chat, even with text in the input |
 | `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
-| `Home` / `End` | The same, for terminals that keep cmd+arrows. In the chat only while the input is empty, otherwise they move the cursor. New messages follow again at the bottom |
+| `Home` / `End` | The same, for terminals that keep cmd+arrows. While you type in the chat's input, only when it's empty, otherwise they move the cursor. New messages follow again at the bottom |
 | `f` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
 | `v` | Open the task's latest spec, in Tasks. `v` or `esc` goes back |
 | `c` | Show the open task's cost by stage |
@@ -63,9 +64,18 @@ Tasks opens on the task you were last on, so you can look at Chat or Orbit and c
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
-On the chat, the cursor stays in the input: a click on the rail, the history or a link never takes it away, and keys always type. Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
+On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](#leaving-the-chats-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
+
+## Leaving the chat's input
+
+On Chat, `esc` leaves the input, so you can read back with `j` and `k`. Your draft stays as it is. While the input is left, its rule is faint, the cursor is gone and the draft is dim. Letters don't type.
+
+- `j` scrolls down and `k` up, a few lines each. `ctrl+u`/`ctrl+d`, `PgUp`/`PgDn`, `Home`/`End` and `cmd+up`/`cmd+down` scroll too, even with a draft.
+- `i`, `enter` or a click on the input goes back to typing. With `i` and `enter` the cursor is where it was. That press types and sends nothing.
+- While the `/` list shows, the first `esc` only closes it. Edit the text to open it again. The next `esc` leaves the input.
+- An open plan question's picker takes no keys until you go back to the input. A new plan question puts you back in it.
 
 ## Header and narrow terminals
 
@@ -95,7 +105,7 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 
 The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with its time. Your `!` commands sit under `YOU`. Orbit's notices and the record of each answer you gave sit under `ORBIT`. When the orchestrator sends a task back, overrules a reviewer, drops or recreates a task or widens its paths, the chat says so in one short line, such as `The orchestrator sent T34 back. A worker is starting.`. The full note or reason is in the task's thread.
 
-A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
+A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
 
 Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-04
+Accepted, 2026-12-04. "On the chat, keys always type into the input" is superseded by [ADR 0042](0042-leave-the-chat-input-to-scroll.md).
 
 ## Context
 
