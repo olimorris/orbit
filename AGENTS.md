@@ -51,9 +51,10 @@ The core model:
 
 ## Agent-agnostic
 
-Orbit runs any ACP v2 agent in any role (ADRs 0012 to 0015). Keep it that way:
+Orbit runs any agent with a verified guard in any role, over ACP v2 or v1 (ADRs 0012 to 0015, and 0039). Keep it that way:
 
-- Nothing outside `src/acp/session.ts` may depend on which agent runs a session.
+- Nothing outside `src/acp/session.ts` may depend on which agent runs a session, or which ACP version it speaks.
+- An agent with no verified guard can run no role. Gemini is the one such agent.
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.

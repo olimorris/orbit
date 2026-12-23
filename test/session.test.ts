@@ -6,6 +6,7 @@ import { Engine } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
+import { AGENTS, type Guard } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
@@ -709,7 +710,8 @@ test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1"
   const probed = await probeAgent("gemini", tmpdir(), ["env", "FAKE_MODES=plan,default", ...v1]);
   expect(probed.options).toEqual([{ id: "mode", current: "plan", values: ["plan", "default"], choices: [{ value: "plan", name: "plan" }, { value: "default", name: "default" }] }]);
   expect(probed.images).toBe(true);
-  expect(probed.mcp).toEqual({ http: true, stdio: false });
+  // v1 has no stdio flag: every v1 agent must take stdio servers.
+  expect(probed.mcp).toEqual({ http: true, stdio: true });
   // The same agent over the v2 path fails at initialize, which is why the registry's protocol field matters.
   await expect(probeAgent("codex", tmpdir(), v1)).rejects.toThrow();
 });
@@ -786,4 +788,197 @@ test("the commands log event holds every name, past the log's 50-item cut", asyn
   const logged = (ev as unknown as { count: number; names: string[] });
   expect(logged.count).toBe(130);
   expect(logged.names.join(",").split(",")).toEqual(names);
+});
+
+// ACP v1. No registry entry is both v1 and guarded, so each test gives Gemini's a guard for as long as it runs.
+const fakeV1 = ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname];
+const gemini = AGENTS.gemini as { guard: Guard };
+const geminiGuard = gemini.guard;
+afterEach(() => { gemini.guard = geminiGuard; });
+const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = "sandbox"; return start({ agent: "gemini", command: fakeV1, ...opts }); };
+const statesOf = (events: AgentEvent[]) => events.flatMap((e) => (e.kind === "state" ? [e.state] : []));
+const failsV1 = (opts: Partial<SessionOptions>) => startV1(opts).then(() => "", (e: Error) => e.message);
+
+test("v1: a prompt streams the same events as v2, then one tokens and one done", async () => {
+  const { session, events } = await startV1();
+  await session.prompt("ok");
+  expect(events).toEqual([
+    { kind: "state", state: "running" },
+    { kind: "text", text: "hello " },
+    { kind: "text", text: "world" },
+    { kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "read", input: { path: "a.ts" }, locations: [{ path: "a.ts", line: 3 }] },
+    { kind: "tool", id: "t1", title: "", status: "completed", detail: undefined },
+    { kind: "tool", id: "t2", title: "Edit b.ts", status: undefined, detail: undefined },
+    { kind: "tool", id: "t2", title: "", status: "failed", detail: '{"error":"denied"}' },
+    { kind: "usage", used: 1234, size: 200000 },
+    { kind: "commands", commands: [{ name: "compact", desc: "does compact" }] },
+    { kind: "state", state: "idle" },
+    { kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 },
+    { kind: "done", stopReason: "end_turn" },
+  ]);
+  // A reply with no usage reports no tokens, and the next turn runs as the first did.
+  events.length = 0;
+  await session.prompt("stop:end_turn");
+  expect(events).toEqual([{ kind: "state", state: "running" }, { kind: "state", state: "idle" }, { kind: "done", stopReason: "end_turn" }]);
+});
+
+test("v1: a permission request is answered by decidePermission, between requires_action and running", async () => {
+  const ask = async (readOnly: boolean, call: object, how = "perm") => {
+    const { session, events, text } = await startV1({ readOnly });
+    await session.prompt(`${how}:${JSON.stringify(call)}`);
+    expect(statesOf(events)).toEqual(["running", "requires_action", "running", "idle"]);
+    return { outcome: JSON.parse(text().replace("outcome:", "")).optionId, denied: events.flatMap((e) => (e.kind === "denied" ? [e.title] : [])) };
+  };
+  const edit = { title: "Edit a.ts", kind: "edit" };
+  // The request may carry the whole tool call, or only the ID of one already reported.
+  for (const how of ["perm", "perm-full"]) {
+    expect((await ask(true, edit, how)).outcome).toBe("reject");
+    expect(await ask(true, { title: "Read a.ts", kind: "read" }, how)).toEqual({ outcome: "allow", denied: [] });
+    expect(await ask(true, { title: "mcp__orbit__submit_verdict", kind: "other" }, how)).toEqual({ outcome: "allow", denied: [] });
+    // A command is checked by the command guard, in any session.
+    expect((await ask(false, { title: "Run it", kind: "execute", rawInput: { command: "git push" } }, how)).outcome).toBe("reject");
+  }
+  expect((await ask(true, edit)).denied).toEqual(["Edit a.ts"]);
+  expect(await ask(false, edit)).toEqual({ outcome: "allow", denied: [] });
+});
+
+test("v1: HTTP and stdio MCP servers reach the agent, and an HTTP one it can't take fails the start", async () => {
+  const http = { name: "docs", url: "https://example.com/mcp", headers: { Authorization: "x" } };
+  const stdio = { name: "files", command: "/bin/server", args: ["a"], env: { KEY: "v" } };
+  const { session, text } = await startV1({ mcp: [http, stdio] });
+  await session.prompt("params");
+  expect(JSON.parse(text()).mcpServers).toEqual([
+    { type: "http", name: "docs", url: "https://example.com/mcp", headers: [{ name: "Authorization", value: "x" }] },
+    { name: "files", command: "/bin/server", args: ["a"], env: [{ name: "KEY", value: "v" }] },
+  ]);
+  const env = { FAKE_NO_HTTP: "1" };
+  expect(await failsV1({ mcp: [http], env })).toContain('gemini doesn\'t support MCP servers over http, which this server needs: "docs"');
+  expect(await failsV1({ mcp: [stdio], env })).toBe("");
+});
+
+test("v1: the agent hands in through Orbit's own MCP server", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const mcp = serveMcp(engine, store);
+  const grant = engine.stages.open("T1", "implement", "worker");
+  try {
+    const { session, text } = await startV1({ mcp: [{ name: "orbit", url: grant.url }] });
+    grant.expect();
+    await session.prompt('call:submit_build:{"summary":"Built it"}');
+    expect(text()).toContain("Received");
+    expect(grant.take()).toEqual({ kind: "submitted", tool: "submit_build", value: { summary: "Built it" } });
+  } finally { mcp.stop(); }
+});
+
+const v1Options = { FAKE_MODES: "default,read-only,workspace-write", FAKE_MODELS: "small,large", FAKE_EFFORTS: "low,high" };
+
+test("v1: mode, model and effort are set at the start, and a missing option or value fails it", async () => {
+  const { session, text } = await startV1({ access: "read-only", model: "large", effort: "high", env: v1Options });
+  expect(session.options?.map((o) => [o.id, o.current])).toEqual([["mode", "read-only"], ["model", "large"], ["effort", "high"]]);
+  await session.prompt("config");
+  expect(JSON.parse(text())).toEqual([{ configId: "mode", value: "read-only" }, { configId: "model", value: "large" }, { configId: "effort", value: "high" }]);
+  expect(await failsV1({ access: "read-only" })).toContain("The agent has no mode option");
+  expect(await failsV1({ access: "read-only", env: { FAKE_MODES: "default" } })).toContain('The agent doesn\'t offer the mode "read-only". Its modes: default.');
+  expect(await failsV1({ model: "large" })).toContain("The agent has no model option");
+  expect(await failsV1({ model: "huge", env: v1Options })).toContain('The agent doesn\'t offer the model "huge". Its models: small, large.');
+  expect(await failsV1({ effort: "max", env: v1Options })).toContain('The agent doesn\'t offer the effort "max". Its efforts: low, high.');
+});
+
+test("v1: setOption changes the model and effort live, and follows a change the agent made itself", async () => {
+  const { session, text } = await startV1({ env: v1Options });
+  await session.setOption!("model", "large");
+  await session.setOption!("effort", "high");
+  expect(session.options?.map((o) => o.current)).toEqual(["default", "large", "high"]);
+  await expect(session.setOption!("model", "huge")).rejects.toThrow('doesn\'t offer the model "huge"');
+  // The agent goes back to small, so asking for large again has to be sent.
+  await session.prompt("switch:small");
+  await session.setOption!("model", "large");
+  await session.prompt("config");
+  expect(JSON.parse(text()).map((c: { value: string }) => c.value)).toEqual(["large", "high", "large"]);
+});
+
+test("v1: instructions go in systemPrompt when the agent takes it, and otherwise in front of the first prompt only", async () => {
+  const system = await startV1({ instructions: "RULES", env: { FAKE_SYSTEM_PROMPT: "1" } });
+  await system.session.prompt("params");
+  expect(JSON.parse(system.text()).systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "RULES" }] });
+  const front = await startV1({ instructions: "RULES" });
+  await front.session.prompt("one");
+  await front.session.prompt("two");
+  expect(front.text()).toBe("echo:RULES\n\none" + "echo:two");
+});
+
+test("v1: cancel ends the turn as cancelled", async () => {
+  const { session, events, text, until } = await startV1();
+  const turn = session.prompt("hang");
+  await until(() => text() === "waiting");
+  await expect(session.prompt("hi")).rejects.toThrow("one at a time");
+  await session.cancel();
+  await turn;
+  expect(events.slice(-2)).toEqual([{ kind: "state", state: "idle" }, { kind: "done", stopReason: "cancelled" }]);
+});
+
+test("v1: a rejected prompt, a usage limit and a failing stop reason reject the turn, and the session carries on", async () => {
+  const { session, events, text } = await startV1();
+  await expect(session.prompt("fail:model overloaded")).rejects.toThrow("model overloaded");
+  expect(events.filter((e) => e.kind === "error")).toHaveLength(1);
+  expect(statesOf(events)).toEqual(["running", "idle"]);
+  events.length = 0;
+  const limit = await session.prompt("fail:Quota exceeded. Check your plan and billing details.").then(() => undefined, (e) => e);
+  expect(limit).toBeInstanceOf(UsageLimitError);
+  expect(events.some((e) => e.kind === "error")).toBe(false);
+  await expect(session.prompt("stop:refusal")).rejects.toThrow("(refusal)");
+  await expect(session.prompt("stop:max_tokens")).rejects.toThrow("(max_tokens)");
+  await expect(session.prompt("stop:max_turn_requests")).rejects.toThrow("(max_turn_requests)");
+  await session.prompt("hi");
+  expect(text()).toBe("echo:hi");
+});
+
+test("v1: a stalled turn and a closed connection reject the prompt, and a busy one isn't stopped", async () => {
+  const { session, text } = await startV1({ stallMs: 300 });
+  await session.prompt("chatty");
+  expect(text()).toHaveLength(12);
+  await expect(session.prompt("hang")).rejects.toThrow("sent nothing for");
+  await expect(session.prompt("hi")).rejects.toThrow("connection closed");
+  const crashed = await startV1();
+  const err = await crashed.session.prompt("crash").then(() => undefined, (e: Error) => e);
+  expect(err?.message).toStartWith("The agent's connection closed.");
+  expect(err?.message).toContain("adapter exploded: not logged in");
+  const closed = await startV1();
+  const turn = closed.session.prompt("hang").then(() => undefined, (e: Error) => e);
+  await closed.until(() => closed.text() === "waiting");
+  closed.session.close();
+  expect((await turn)?.message).toContain("closed");
+});
+
+test("v1: images go as blocks after the text, and an agent that can't take them is sent nothing", async () => {
+  const yes = await startV1();
+  expect(yes.session.images).toBe(true);
+  await yes.session.prompt("look", [png]);
+  yes.events.length = 0;
+  await yes.session.prompt("prompts");
+  expect(JSON.parse(yes.text())).toEqual([[{ type: "text", text: "look" }, { type: "image", ...png }]]);
+  const no = await startV1({ env: { FAKE_NO_IMAGES: "1" } });
+  await expect(no.session.prompt("look", [png])).rejects.toThrow("can't take images");
+  await no.session.prompt("prompts");
+  expect(JSON.parse(no.text())).toEqual([]);
+});
+
+test("v1: a session is resumed under its own ID with the current options, or a fresh one says why not", async () => {
+  const opts = { resume: "s7", instructions: "RULES", model: "large", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] };
+  const back = await startV1({ ...opts, env: { ...v1Options, FAKE_RESUME: "1" } });
+  expect(back.session).toMatchObject({ resumed: true, sessionId: "s7" });
+  expect(back.session.resumeFailed).toBeUndefined();
+  expect(back.session.options?.find((o) => o.id === "model")?.current).toBe("large");
+  // The resumed history already has the instructions, so they aren't sent again.
+  await back.session.prompt("params");
+  expect(JSON.parse(back.text())).toMatchObject({ sessionId: "s7", mcpServers: [{ type: "http", name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
+  const cant = await startV1({ ...opts, env: v1Options });
+  expect(cant.session).toMatchObject({ resumed: false, sessionId: "s1" });
+  expect(cant.session.resumeFailed).toContain("doesn't advertise session/resume");
+  const failed = await startV1({ ...opts, env: { ...v1Options, FAKE_RESUME: "1", FAKE_RESUME_FAIL: "no such session" } });
+  expect(failed.session).toMatchObject({ resumed: false, sessionId: "s1" });
+  expect(failed.session.resumeFailed).toContain("no such session");
+  await failed.session.prompt("hi");
+  expect(failed.text()).toBe("echo:RULES\n\nhi");
 });

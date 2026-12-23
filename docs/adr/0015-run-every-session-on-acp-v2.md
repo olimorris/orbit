@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-06. Builds on [0001](0001-drive-every-agent-over-acp.md). The "adapter versions are pinned" bullet is superseded by [0035](0035-prefer-the-adapter-on-path.md): the pin stays as the fallback, but an adapter on PATH runs first.
+Accepted, 2026-12-06. Builds on [0001](0001-drive-every-agent-over-acp.md). The "adapter versions are pinned" bullet is superseded by [0035](0035-prefer-the-adapter-on-path.md): the pin stays as the fallback, but an adapter on PATH runs first. "Every session runs on ACP v2" is superseded by [0039](0039-run-sessions-on-acp-v2-or-v1.md): an agent that only speaks v1 runs on v1.
 
 ## Context
 

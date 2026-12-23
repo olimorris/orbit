@@ -974,9 +974,8 @@ export async function startRuntime(opts: {
 
   /** What can't run the orchestrator, in a line, or undefined when it can. */
   const cantRun = (kind: AgentKind): string | undefined => {
-    const a = AGENTS[kind] as { label: string; guard: string; protocol?: number };
+    const a = AGENTS[kind] as { label: string; guard: string };
     if (a.guard === "none") return `${a.label} can't be kept in bounds, so it can't run the orchestrator.`;
-    if (a.protocol === 1) return `${a.label} speaks ACP v1, which Orbit can't run yet.`;
     if (agentMcp && !keepsAgentMcp(kind)) return `${a.label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
   };
 
