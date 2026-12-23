@@ -31,7 +31,18 @@ With a `package`, pin it exactly in `package.json` (`bun add --exact`). Doctor f
 
 ## ACP v1
 
-`protocol: 1` makes `probeAgent` use the SDK's v1 client: `initialize` with `protocolVersion: 1`, `clientInfo` and `clientCapabilities`, and the reply's `agentInfo` and `agentCapabilities`. Turns over v1 aren't built yet, so a v1 agent can be probed but `startSession` refuses it. Test it with `test/fixtures/fake-agent-v1.ts`.
+`protocol: 1` runs the agent through the SDK's v1 client. Its sessions give the rest of Orbit the same events as v2 ones, so there's nothing else to set. It needs a guard like any other agent. Gemini speaks v1 and can run no role, because it has no verified guard.
+
+What Orbit reads from its `initialize` reply:
+
+- `promptCapabilities.image`: takes images.
+- `mcpCapabilities.http`: takes MCP servers over HTTP. Orbit's own tools need it. Every v1 agent takes stdio ones.
+- `sessionCapabilities.systemPrompt`: takes instructions as a system prompt. Without it, they go in front of the first prompt.
+- `sessionCapabilities.resume`: can resume a session. Without it, a restart starts a fresh one. `session/load` isn't used.
+
+Model, effort and mode must be config options. v1's older `modes` aren't used, so a `sandbox` agent with only those fails to start.
+
+Test it with `test/fixtures/fake-agent-v1.ts`.
 
 ## Live headless test
 

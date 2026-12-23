@@ -72,12 +72,14 @@ export function claudeTools(access: "read-only" | "workspace-write", agentMcp: b
 
 const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
 
-function acpServer(s: McpServer, cwd: string, path?: string) {
+/** An MCP server as session/new takes it. ACP v1 has no `type` on a stdio server. */
+function acpServer(s: McpServer, cwd: string, path?: string, v1 = false) {
   if (s.url !== undefined && s.url !== "") return { type: "http" as const, name: s.name, url: s.url, headers: pairs(s.headers) };
   const { name, command = "", args, env } = s as Extract<McpServer, { command: string }>;
   const found = findCommand(command, cwd, path);
   if (!found) throw new Error(`MCP server "${name}": there's no command "${command}".`);
-  return { type: "stdio" as const, name, command: found, args: args ?? [], env: pairs(env) };
+  const server = { name, command: found, args: args ?? [], env: pairs(env) };
+  return v1 ? (server as typeof server & { type: "stdio" }) : { type: "stdio" as const, ...server };
 }
 
 export type SessionOptions = {
@@ -151,7 +153,7 @@ export type AgentSession = {
   resumed?: boolean;
   /** SessionOptions.resume was set but a fresh session started instead. Why. */
   resumeFailed?: string;
-  /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image. */
+  /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image, or agentCapabilities.promptCapabilities.image on ACP v1. */
   images?: boolean;
   /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
   options?: OfferedOption[];
@@ -306,11 +308,108 @@ function describeOption(o: { id?: string; configId?: string; category?: string |
   return { id: (o.configId ?? o.id)!, ...(o.category ? { category: o.category } : {}), current: o.currentValue, values: offered(o), choices: offeredChoices(o) };
 }
 
+/** What Orbit uses of a running ACP session. The SDK's v2 session is one, and v1Session makes a v1 session look like one. */
+type LiveSession = Pick<acp.ActiveSession, "sessionId" | "configOptions" | "newSessionResponse" | "prompt" | "nextUpdate" | "setConfigOption" | "dispose">;
+
+/** What an agent's initialize reply says it can do, the same for both protocol versions. */
+type Caps = { images: boolean; mcp: { http: boolean; stdio: boolean }; systemPrompt: boolean; resume: boolean };
+
+type ClientConnection = ReturnType<ReturnType<typeof acp.client>["connect"]>;
+type ClientConnection1 = ReturnType<ReturnType<typeof acp1.client>["connect"]>;
+
+/** Sends `initialize` in the agent's protocol version and reads what it can do. */
+async function initialize(ctx: ClientConnection["agent"], v1: boolean): Promise<Caps> {
+  const me = { name: "orbit", version: pkg.version };
+  if (v1) {
+    const { agentCapabilities: caps } = await (ctx as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: me, clientCapabilities: {} });
+    // v1 has no stdio flag: every v1 agent must take stdio MCP servers.
+    return { images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: true }, systemPrompt: !!caps?.sessionCapabilities?.systemPrompt, resume: !!caps?.sessionCapabilities?.resume };
+  }
+  const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: me, capabilities: {} });
+  const session = init.capabilities?.session;
+  const mcp = (session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
+  // Resume is a baseline session method in v2: an agent with session capabilities has it.
+  return { images: !!session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null }, systemPrompt: !!session?.systemPrompt, resume: !!session };
+}
+
+type V1Session = LiveSession & { /** A v1 permission request in v2's shape. */ permission(params: acp1.RequestPermissionRequest): PermissionParams; /** Reports a state v1 has no update for. Does nothing between turns. */ state(state: "running" | "requires_action"): void };
+
+/**
+ * An ACP v1 session in the shape of a v2 one, so the rest of launch() runs both. A v1 prompt's reply is the end of its
+ * turn, so prompt() here returns once it's sent, and the reply becomes the idle update that ends a v2 turn.
+ */
+function v1Session(session: acp1.ActiveSession, conn: ClientConnection1): V1Session {
+  type Message = { kind: string; update: { sessionUpdate: string; [k: string]: unknown } };
+  const asV2 = (list: unknown) => ((list ?? []) as { id: string }[]).map((o) => ({ ...o, configId: o.id }));
+  let configOptions = asV2(session.newSessionResponse.configOptions);
+  // What each unfinished tool call has said so far, by ID. A permission request may name only what changed, and
+  // decidePermission needs the kind and the command, so the rest comes from here.
+  const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown }>();
+  const merge = ({ toolCallId, title, kind, rawInput, status }: acp1.ToolCallUpdate) => {
+    const last = calls.get(toolCallId);
+    const now = { title: title ?? last?.title, kind: kind ?? last?.kind, rawInput: rawInput ?? last?.rawInput };
+    if (status === "completed" || status === "failed") calls.delete(toolCallId);
+    else calls.set(toolCallId, now);
+    return now;
+  };
+  const queue: Message[] = [];
+  let waiting: { resolve(m: Message): void; reject(e: unknown): void } | undefined;
+  let over: unknown;
+  let busy = false;
+  const push = (m: Message) => { if (waiting) { waiting.resolve(m); waiting = undefined; } else queue.push(m); };
+  const state = (to: string) => { if (busy) push({ kind: "update", update: { sessionUpdate: "state_update", state: to } }); };
+  const stop = (end: Record<string, unknown>) => { busy = false; push({ kind: "stop", update: { sessionUpdate: "state_update", state: "idle", ...end } }); };
+  // Reads every message as it arrives, so a config option update is never applied after a newer reply.
+  void (async () => {
+    for (;;) {
+      try {
+        const m = await session.nextUpdate();
+        if (m.kind === "stop") { stop({ stopReason: m.response.stopReason, usage: m.response.usage }); continue; }
+        const u = m.update;
+        if (u.sessionUpdate === "config_option_update") configOptions = asV2(u.configOptions);
+        if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") merge(u);
+        push({ kind: "update", update: { ...u, sessionUpdate: u.sessionUpdate === "tool_call" ? "tool_call_update" : u.sessionUpdate } });
+      } catch (e) {
+        // A rejected prompt is a turn that ended in an error. Anything else means the session or its connection is gone.
+        if (busy && !conn.signal.aborted) { stop({ stopReason: "error", error: { message: e instanceof Error ? e.message : String(e) } }); continue; }
+        over = e ?? new Error("The session is over.");
+        waiting?.reject(over);
+        return;
+      }
+    }
+  })();
+  return {
+    sessionId: session.sessionId,
+    get configOptions() { return configOptions; },
+    newSessionResponse: session.newSessionResponse,
+    async prompt(content: Parameters<acp1.ActiveSession["prompt"]>[0]) {
+      busy = true;
+      state("running");
+      // Its result, or its error, arrives through nextUpdate, after every update the agent sent before it.
+      session.prompt(content).catch(() => {});
+      return {};
+    },
+    nextUpdate: () => {
+      const next = queue.shift();
+      if (next) return Promise.resolve(next);
+      return over ? Promise.reject(over) : new Promise<Message>((resolve, reject) => { waiting = { resolve, reject }; });
+    },
+    async setConfigOption({ configId, value }: { configId: string; value: string }) {
+      const reply = await conn.agent.request("session/set_config_option", { sessionId: session.sessionId, configId, value });
+      configOptions = asV2(reply.configOptions);
+      return reply;
+    },
+    dispose() { busy = false; session.dispose(); },
+    permission: ({ toolCall, options }: acp1.RequestPermissionRequest) => { const call = merge(toolCall); return { title: call.title, subject: { type: "tool_call", toolCall: { ...toolCall, ...call } }, options }; },
+    state,
+  } as unknown as V1Session;
+}
+
 type Choice = { id: string; category?: string; noun: string; plural: string };
 const MODEL: Choice = { id: "model", category: "model", noun: "model", plural: "models" };
 
 /** Sets one of the session's select config options. Throws, naming the options, when the agent doesn't offer the option or the value. */
-async function choose(session: acp.ActiveSession, what: Choice, value: string, missing = `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`): Promise<string> {
+async function choose(session: LiveSession, what: Choice, value: string, missing = `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`): Promise<string> {
   const option = session.configOptions?.find((o) => o.type === "select" && o.configId === what.id) ?? (what.category ? session.configOptions?.find((o) => o.type === "select" && o.category === what.category) : undefined);
   const values = option ? offered(option) : [];
   if (!option) throw new Error(missing);
@@ -321,14 +420,14 @@ async function choose(session: acp.ActiveSession, what: Choice, value: string, m
 }
 
 /** Sets the session's model through its "model" config option, the same way for every agent. */
-const chooseModel = (session: acp.ActiveSession, model: string) => choose(session, MODEL, model);
+const chooseModel = (session: LiveSession, model: string) => choose(session, MODEL, model);
 
 /** Sets a sandbox agent's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
-const chooseMode = (session: acp.ActiveSession, mode: string) =>
+const chooseMode = (session: LiveSession, mode: string) =>
   choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Orbit can't make it "${mode}" and won't start it without that.`);
 
 /** The effort option's ID differs by agent, so it comes from the registry. */
-const chooseEffort = (session: acp.ActiveSession, kind: AgentKind, effort: string) =>
+const chooseEffort = (session: LiveSession, kind: AgentKind, effort: string) =>
   choose(session, { id: spec(kind).effortId, noun: "effort", plural: "efforts" }, effort);
 
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
@@ -339,8 +438,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
   if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
-  // Turns over ACP v1 aren't built: only the handshake and probe are (probeAgent). Fails closed rather than speaking v2 to a v1 agent.
-  if (agent.protocol === 1) throw new Error(`${agent.label} speaks ACP v1, and Orbit can only probe it so far, so Orbit won't start a session on it.`);
+  const v1 = agent.protocol === 1;
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
@@ -352,25 +450,37 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
-  const conn = acp.client({ name: "orbit" })
-    .onRequest("session/request_permission", async ({ params }) => {
-      const p = params as PermissionParams;
-      const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
-      const known = callId ? titles.get(callId) : undefined;
-      const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
-      const tc = (params as PermissionParams).subject;
-      log("acp", "permission", { role: opts.role, tool: (params as { title?: string }).title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
-      const chosen = (decision.outcome as { optionId?: string }).optionId;
-      const refused = decision.outcome.outcome === "cancelled" || p.options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
-      if (refused) opts.onEvent({ kind: "denied", title: tc?.type === "command" ? String(tc.command ?? "a command") : known ?? tc?.toolCall?.kind ?? (params as { title?: string }).title ?? "a tool call" });
-      return decision;
-    })
-    .connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
+  const answer = (p: PermissionParams) => {
+    const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
+    const known = callId ? titles.get(callId) : undefined;
+    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
+    const tc = p.subject;
+    log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
+    const chosen = (decision.outcome as { optionId?: string }).optionId;
+    const refused = decision.outcome.outcome === "cancelled" || p.options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
+    if (refused) opts.onEvent({ kind: "denied", title: tc?.type === "command" ? String(tc.command ?? "a command") : known ?? tc?.toolCall?.kind ?? p.title ?? "a tool call" });
+    return decision;
+  };
+  let live1: V1Session | undefined;
+  const stream = [output, proc.stdout as ReadableStream<Uint8Array>] as const;
+  const conn = v1
+    ? (acp1.client({ name: "orbit" })
+        .onRequest("session/request_permission", async ({ params }) => {
+          live1?.state("requires_action");
+          try { return answer(live1?.permission(params) ?? { subject: { type: "tool_call", toolCall: params.toolCall }, options: params.options }); }
+          finally { live1?.state("running"); }
+        })
+        .connect(acp1.ndJsonStream(...stream)) as unknown as ClientConnection)
+    : acp.client({ name: "orbit" })
+        .onRequest("session/request_permission", async ({ params }) => answer(params as PermissionParams))
+        .connect(acp.ndJsonStream(...stream));
+  /** The session as the rest of launch() uses it, whichever version the agent speaks. */
+  const live = (s: acp.ActiveSession): LiveSession => (v1 ? (live1 = v1Session(s as unknown as acp1.ActiveSession, conn as unknown as ClientConnection1)) : s);
   const ctx = conn.agent;
   const who = { role: opts.role, agent: kind, model: opts.model };
   const stopProcess = () => { conn.close(); proc.kill(); };
 
-  let session!: acp.ActiveSession;
+  let session!: LiveSession;
   // Instructions that didn't go in the system prompt go in front of the first prompt.
   let preface = "";
   let images = false;
@@ -378,15 +488,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let resumeFailed: string | undefined;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const starting = async () => {
-    const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "orbit", version: pkg.version }, capabilities: {} });
-    images = !!init.capabilities?.session?.prompt?.image;
+    const caps = await initialize(ctx, v1);
+    images = caps.images;
     // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
-    const mcpCaps = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
     for (const transport of ["http", "stdio"] as const) {
       const needing = (opts.mcp ?? []).filter((s) => (s.url !== undefined && s.url !== "" ? "http" : "stdio") === transport).map((s) => `"${s.name}"`);
-      if (needing.length && mcpCaps?.[transport] == null) throw new Error(`${kind} doesn't support MCP servers over ${transport}, which ${needing.length === 1 ? "this server needs" : "these servers need"}: ${needing.join(", ")}.`);
+      if (needing.length && !caps.mcp[transport]) throw new Error(`${kind} doesn't support MCP servers over ${transport}, which ${needing.length === 1 ? "this server needs" : "these servers need"}: ${needing.join(", ")}.`);
     }
-    const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH));
+    const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH, v1));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (agent.meta) {
       // The adapter reads its own system prompt and options from _meta, so the agent's prompt stays and the instructions are appended.
@@ -411,18 +520,18 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"), !skills || skills.length > 0);
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
-      if (init.capabilities?.session?.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
+      if (caps.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
       else preface = opts.instructions + "\n\n";
     }
-    const start = (r: acp.NewSessionRequest) => { let b = ctx.buildSession(r); return b.start(); };
-    // Resume is a baseline session method: an agent with session capabilities has it (ACP v2). The reply has no session ID, so it's attached under the one asked for.
+    const start = async (r: acp.NewSessionRequest) => live(await ctx.buildSession(r).start());
+    // The reply has no session ID, so it's attached under the one asked for.
     if (opts.resume) {
-      if (!init.capabilities?.session) resumeFailed = `${kind} doesn't advertise session support, so it can't resume a session.`;
+      if (!caps.resume) resumeFailed = `${kind} doesn't advertise ${v1 ? "session/resume" : "session support"}, so it can't resume a session.`;
       else {
         try {
           const response = await ctx.request("session/resume", { sessionId: opts.resume, cwd: request.cwd, mcpServers: request.mcpServers, ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}), ...(request._meta ? { _meta: request._meta } : {}) });
           // attachSession is private in the SDK's types but is how its own start() wraps a session/new reply.
-          session = (ctx as unknown as { attachSession(r: acp.NewSessionResponse): acp.ActiveSession }).attachSession({ ...response, sessionId: opts.resume });
+          session = live((ctx as unknown as { attachSession(r: acp.NewSessionResponse): acp.ActiveSession }).attachSession({ ...response, sessionId: opts.resume }));
           resumed = true;
         } catch (e) {
           resumeFailed = e instanceof Error ? e.message : String(e);
@@ -480,6 +589,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
 
   // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
+  // On ACP v1 the reply is the end of the turn, and v1Session turns it into that idle.
   // It ends at the first idle after the prompt's own user message. The prompt's reply and its echo can come in either order.
   type Turn = { /** What the agent has said in this turn. */ reply: string; accepted: boolean; /** The reply's messageId, once it's known. */ messageId?: string; /** The prompt's user message has come back. */ echoed: boolean; echoId?: string; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
   let turn: Turn | undefined;
@@ -503,7 +613,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (!turn) return;
     // An idle before the prompt's own message is an older turn's. An error ends the turn whatever came before it.
     // An agent that doesn't echo messages ends its turn at the first idle after its prompt is accepted.
-    if (stopReason !== "error" && spec(kind).echoesPrompt && !turn.echoed) return;
+    // A v1 idle is made from the prompt's own reply, so it needs no echo.
+    if (!v1 && stopReason !== "error" && spec(kind).echoesPrompt && !turn.echoed) return;
     // The idle can arrive before the reply to the prompt that started the turn. It counts once the prompt is accepted.
     if (!turn.accepted) turn.early = { error };
     else turn.end(error);
@@ -649,18 +760,13 @@ export type OfferedOption = { id: string; category?: string; current?: string; v
 /** What probeAgent reads: the config options an agent offers, whether it takes images in a prompt, and which MCP transports it takes. */
 export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean }; /** The names of the slash commands the agent advertised, when it said. */ commands?: string[] };
 
-/**
- * The v1 handshake: `initialize` at protocolVersion 1 (the reply has agentInfo and agentCapabilities, with MCP under
- * mcpCapabilities), then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1.
- */
-async function probeV1(conn: ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd: string): Promise<Probed> {
-  const init = await conn.agent.request("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: { name: "orbit", version: pkg.version }, clientCapabilities: {} } as never) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
+/** The v1 probe: `initialize`, then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1. */
+async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
+  const { images, mcp } = await initialize(conn.agent as unknown as ClientConnection["agent"], true);
   const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
-  const options = ((session.newSessionResponse.configOptions ?? []) as { type?: string; id?: string; currentValue?: string; options?: unknown }[])
-    .filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
+  const options = (session.newSessionResponse.configOptions ?? []).filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
   session.dispose();
-  const caps = init.agentCapabilities;
-  return { options, images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: false } };
+  return { options, images, mcp };
 }
 
 /**
@@ -676,15 +782,14 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const v1 = spec(kind).protocol === 1;
   const conn = v1
-    ? (acp1.client({ name: "orbit" }).connect(acp1.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>)) as unknown as ReturnType<ReturnType<typeof acp.client>["connect"]>)
+    ? (acp1.client({ name: "orbit" }).connect(acp1.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>)) as unknown as ClientConnection)
     : acp.client({ name: "orbit" }).connect(acp.ndJsonStream(output, proc.stdout as ReadableStream<Uint8Array>));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       (async () => {
-        if (v1) return probeV1(conn as unknown as ReturnType<ReturnType<typeof acp1.client>["connect"]>, cwd);
-        const init = await conn.agent.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: { name: "orbit", version: pkg.version }, capabilities: {} });
-        const mcp = (init.capabilities?.session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
+        if (v1) return probeV1(conn as unknown as ClientConnection1, cwd);
+        const { images, mcp } = await initialize(conn.agent, false);
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
         // Commands come in the session/new reply, or in an update just after it.
@@ -698,7 +803,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
           if (u?.sessionUpdate === "available_commands_update") commands = names(u.availableCommands);
         }
         session.dispose();
-        return { options, images: !!init.capabilities?.session?.prompt?.image, mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null }, commands };
+        return { options, images, mcp, commands };
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`it didn't answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs); }),
     ]);
