@@ -1912,6 +1912,7 @@ export function App(props: AppProps) {
               focused={m.typing()}
               textColor={colour.text}
               focusedTextColor={colour.text}
+              cursorColor={colour.text}
               placeholderColor={colour.dim}
               keyBindings={inputKeys}
               placeholder={!talking()

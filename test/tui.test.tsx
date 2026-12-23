@@ -1098,6 +1098,20 @@ test("colours follow the terminal when it switches light or dark", async () => {
   expect(colour.background).toBe("#1e1e1e");
 });
 
+test("the input's cursor is the colour of the text, in light and dark", async () => {
+  const t = await setup(100);
+  const switchTo = async (mode: "light" | "dark", bg: string, fg: string) => {
+    (t.renderer as any).getPalette = async () => ({ palette: Array.from({ length: 16 }, () => "#445566"), defaultForeground: fg, defaultBackground: bg });
+    t.renderer.emit("theme_mode", mode);
+    await settle(t);
+  };
+  const cursor = () => (t.renderer.currentFocusedRenderable as unknown as { cursorColor: RGBA }).cursorColor.toInts();
+  await switchTo("light", "#fafafa", "#383a42");
+  expect(cursor()).toEqual([0x38, 0x3a, 0x42, 255]);
+  await switchTo("dark", "#1e1e1e", "#abb2bf");
+  expect(cursor()).toEqual([0xab, 0xb2, 0xbf, 255]);
+});
+
 test("a reload with no palette reply keeps the colours the terminal gave before", async () => {
   const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import("../src/tui/theme.ts");
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
