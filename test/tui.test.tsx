@@ -2752,11 +2752,11 @@ test("an answered or missing message has no dock", () => {
   expect(dockOf(base, { ...msg("T1-blocked-a", "build", "x"), answer: { kind: "yes", text: "ok" } })).toBeUndefined();
 });
 
-test("the live line has the stage, step, round and time on the step, and no file", () => {
+test("the live line has the round and time on the step, with the step only when it isn't the stage, and no file", () => {
   const task = { ...base, stage: "build" as const, status: "working" as const, step: "research", rounds: 1, stepAt: 1000 };
-  expect(liveParts(task, 1000 + 192_000)).toEqual(["build", "research", "round 2", "3m12s"]);
-  expect(liveParts({ ...task, step: "build" }, 1000 + 192_000)).toEqual(["build", "round 2", "3m12s"]);
-  expect(liveParts({ ...task, step: undefined, rounds: undefined, stepAt: undefined }, 5)).toEqual(["build", "round 1"]);
+  expect(liveParts(task, 1000 + 192_000)).toEqual(["research", "round 2", "3m12s"]);
+  expect(liveParts({ ...task, step: "build" }, 1000 + 192_000)).toEqual(["round 2", "3m12s"]);
+  expect(liveParts({ ...task, step: undefined, rounds: undefined, stepAt: undefined }, 5)).toEqual(["round 1"]);
   expect([onStep(8000), onStep(192_000), onStep(3_900_000)]).toEqual(["8s", "3m12s", "1h05m"]);
   expect(midCut("src/tui/deeply/nested/render.tsx", 20)).toBe("src/…/render.tsx");
   expect(midCut("src/a.ts", 20)).toBe("src/a.ts");
@@ -2777,9 +2777,9 @@ test("a task's thread pins the ask above the keys, and a working task gets the l
   expect(f.indexOf("┃ rounds")).toBeLessThan(f.indexOf("a retry"));
   t.model.setQuiet(false);
   t.model.openThread("T4");
-  await until(t, "▸ build · round 2 · 3m");
+  await until(t, "▸ round 2 · 3m");
   const g = t.captureCharFrame();
-  expect(g).toMatch(/▸ build · round 2 · 3m\d\ds(?! ·)/);
+  expect(g).toMatch(/▸ round 2 · 3m\d\ds(?! ·)/);
   expect(g).not.toContain("editing");
   expect(g).not.toContain("┃");
 });

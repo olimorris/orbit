@@ -254,7 +254,7 @@ The open **Message** pinned above the key row in a **Task**'s thread, with its e
 _Avoid_: footer, banner, pinned message
 
 **Live line**:
-The **Dock**'s place while a **Task** is being worked and nothing waits on the **User**: one line with the stage, step, round, time on the step and the file being edited.
+The **Dock**'s place while a **Task** is being worked and nothing waits on the **User**: one line with the round and time on the step, led by the step when its name differs from the **Stage**'s.
 _Avoid_: status bar, spinner line
 
 **Move**:
