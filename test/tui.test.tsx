@@ -6931,6 +6931,7 @@ test("a build summary keeps its heading when a marked line comes between it and 
 
 test("everything else that can follow your message has its own heading, label or mark", async () => {
   const card = (model: ReturnType<typeof createModel>) => model.message({ id: "T1-merge-a", taskId: "T1", stage: "merge", from: "Orbit", title: "PR held for you", summary: "held" });
+  const shrunk = (model: ReturnType<typeof createModel>) => { card(model); model.addThread("T1", { kind: "say", from: "you", text: "and test it" }); };
   const move = (text: string, stage: "build" | "review" = "build"): ThreadEvent => ({ kind: "move", at: 3, stage, text });
   const cases: [string, ThreadEvent[], RegExp[], Parameters<typeof underYou>[1]?][] = [
     ["brief", [{ kind: "brief", at: 3, text: "Do a." }], [/^$/, /^Brief from the orchestrator$/]],
@@ -6945,6 +6946,10 @@ test("everything else that can follow your message has its own heading, label or
     ["spec", [{ kind: "result", at: 3, stage: "build", role: "spec", text: "## What to build\nA map.", owned: ["a.ts"] }], [/^$/, /^Spec v1/]],
     ["shot", [{ kind: "result", at: 3, stage: "build", role: "implement", text: "It is a map now.", shots: [{ name: "the map", path: "/tmp/map.png" }] }], [/^$/, /^Worker  \d\d:\d\d$/]],
     ["message card", [], [/^$/, /PR held for you|Needs you|held/], { prepare: card }],
+    // Writing again after the ask shrinks it: its details move to where it was asked, under your first message.
+    ["ask", [], [/^$/, /^│ Needs you · From Orbit/], { prepare: shrunk }],
+    // Quiet leaves the label out, so the ask line leads.
+    ["ask, quiet", [], [/^$/, /^│ PR held for you · from Orbit/], { quiet: true, prepare: shrunk }],
     ["tool calls", [], [/^$/, /^│ . Read a\.ts/], { prepare: (m) => m.feed("T1", { kind: "tool", id: "1", title: "Read a.ts" }) }],
   ];
   for (const [name, after, expected, options] of cases) {
