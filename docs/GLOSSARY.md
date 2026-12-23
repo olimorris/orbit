@@ -318,7 +318,7 @@ The status of a **Task** with a **Message** waiting on the **User**, and the col
 _Avoid_: waiting on you, attention
 
 **Rail**:
-The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide. By default it shows from 126 columns, where the chat keeps at least 90 beside it, and is hidden below. `ctrl+r` or the header's `ctrl+r tasks` shows or hides it on Chat and Tasks, from 96 columns, and Orbit remembers the choice for small and wide screens apart. A running task's leading mark is the spinner.
+The list of every **Task** beside the **Chat** and beside the open **Thread** in the **Tasks tab**. It has four groups: Needs you, Running, Queued and Done. It is 36 columns wide. By default it shows from 126 columns, where the chat keeps at least 90 beside it, and is hidden below. `ctrl+r` shows or hides it on Chat and Tasks, from 96 columns. So does the header's `◧`, from 96 to 125 columns. Orbit remembers the choice for small and wide screens apart. A running task's leading mark is the spinner.
 _Avoid_: task panel, sidebar, side panel
 
 **Orbit**:
