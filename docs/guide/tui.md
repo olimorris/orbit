@@ -49,7 +49,7 @@ One screen shows the whole run, in your terminal's colours.
 
 ## The orbit
 
-The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail or strip. `tab` cycles Chat, Tasks, Orbit, and `shift+tab` goes the other way. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
+The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle, from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. There is no rail. `tab` cycles Chat, Tasks, Orbit, and `shift+tab` goes the other way. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
 
 Tasks opens on the task you were last on, so you can look at Chat or Orbit and come back. The first time, it opens on the task that has waited on you longest.
 
@@ -57,7 +57,7 @@ Tasks opens on the task you were last on, so you can look at Chat or Orbit and c
 - A task is its mark and ID on its kind's ring: a spinner frame (`⠋`) in the stage's colour for a running task, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
 - A working task trails a tail along its ring. A task waiting on you or blocked has none.
 - A task that finishes drifts out past the outer ring for a few seconds, then disappears.
-- `h`/`j`/`k`/`l` move to the nearest task on the rings in that direction. Queued tasks can't be selected here. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, only for a `◆` or `■` task, what it needs from you in that colour. With no ask the card is two rows and the rings take the third. `enter` opens its thread in Tasks. The line under the card counts only tasks that need you and blocked tasks: `◆ 1 needs you · ■ 1 blocked`. With neither, it's empty. When it's short, the words go first, then the line is cut. The running and queued counts show on the rail and the strip, not in the header.
+- `h`/`j`/`k`/`l` move to the nearest task on the rings in that direction. Queued tasks can't be selected here. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, only for a `◆` or `■` task, what it needs from you in that colour. With no ask the card is two rows and the rings take the third. `enter` opens its thread in Tasks. The line under the card counts only tasks that need you and blocked tasks: `◆ 1 needs you · ■ 1 blocked`. With neither, it's empty. When it's short, the words go first, then the line is cut. The header has no running or queued count.
 - The input stays at the bottom, and what you send goes to the orchestrator, as in Chat. It never goes to the selected task. The reply shows in Chat. Keys start on the orbit: `i` or a click on the input types, and `esc` goes back to the orbit keys. `esc` on the orbit goes to Chat.
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
@@ -68,7 +68,7 @@ On the chat, the cursor stays in the input: a click on the rail, the history or 
 
 ## Header and narrow terminals
 
-The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the strip's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
 
 Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
@@ -78,7 +78,7 @@ Each time something new starts waiting on you, the TUI sends one terminal notifi
 
 It uses OSC 9 and OSC 777, which iTerm2, Ghostty, kitty and WezTerm show, plus a bell for terminals that support neither. Turn it off with `tui.notify` (see the configuration guide).
 
-The rail shows only when the chat would keep at least 90 columns beside it, from 126 columns. Below that there's no rail. A one-line strip under the header lists every task as its mark and ID, grouped by `│`: Needs you, Running, Queued, Done. What doesn't fit is cut from the right and ends in `+N`. The Tasks tab opens on the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
+The rail shows only when the chat would keep at least 90 columns beside it, from 126 columns. Under 126 columns there is no rail. The Tasks tab opens the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
 
 Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Orbit keeps running, and the view comes back as it was when the terminal grows.
 
