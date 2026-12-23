@@ -236,6 +236,9 @@ Also found:
 
 - Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and its subject carries only the tool call's ID. The tool's name ("orbit: submit_design") is in the `tool_call_update` that comes just before. Orbit remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0.
 - Orbit's tools pass only when the whole title is the tool's name, so a command that mentions one never does.
+- A tool missing from `orbitTool` in `src/acp/session.ts` is refused on a Codex orchestrator, which is read-only. Codex reports it as "user cancelled MCP tool call". Eight were missing: `update_config`, `update_memory`, `add_owned_paths`, `waive`, `approve_spec`, `revise_spec`, `docs_search` and `docs_read`. Seen live on codex-acp 2.13.0 with `docs_search`: its `permission` line chose `cancel`, while `list_tasks` got `allow_once`. With the names added, all eight got `allow_once` live.
+- A new tool on `/mcp` must be added to `orbitTool`. A test in `test/session.test.ts` reads the served list and names any tool that's missing.
+- A Claude orchestrator asks no permission for Orbit's tools, so it never showed the fault. It called the same eight live with no `permission` line in the log.
 
 ## Knowledge tools
 
