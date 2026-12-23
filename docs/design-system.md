@@ -25,7 +25,8 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 - **Foreground** is for prose: the orchestrator's words, message bodies, spec criteria.
 - **Dim (8)** is for what supports it: times, labels, tool calls, stage headings, counts, hints.
 - **The band** (a background, `colour.band`) marks the selection. Inverse text vanishes on some themes.
-- **A section heading** opens each part of a thread or the chat: its name bold in its colour, the time, what's worth saying. What's under it is indented 2. Blank lines go between sections, not inside them.
+- **A section heading** opens each part of the chat: its name bold in its colour, the time, what's worth saying. What's under it is indented 2. Blank lines go between sections, not inside them.
+- **A thread** tells stages from people. A stage is a thin **divider** across the width. A speaker is a plain name. What's under a divider is indented 2, with a blank line above and below it.
 
 | Meaning | ANSI | Used for |
 | --- | --- | --- |
@@ -39,7 +40,7 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 | blocked, failed, dropped | 1 | ■, ✗, removals, failing checks |
 | dim | 8 | Everything that supports |
 
-A stage's colour is its **kind**'s, whatever it's named: a `threat-model` stage of kind `report` is the `report` colour. That holds everywhere a stage is coloured: the rail row and its second line, the ladder, stage headings, the cost view and the Needs you card. Built in, `report` is `#6366f1`.
+A stage's colour is its **kind**'s, whatever it's named: a `threat-model` stage of kind `report` is the `report` colour. That holds everywhere a stage is coloured: the rail row and its second line, the ladder, stage dividers, the cost view and the Needs you card. Built in, `report` is `#6366f1`.
 
 Under `NO_COLOR` every glyph still says its state.
 
@@ -146,14 +147,15 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 ### Thread history
 
-- Each stage move opens a **stage section**: a section heading with the stage name upper-cased in its kind's colour, the time, then what is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`), `round N` once the stage has been entered before, and on the stage's latest heading its tokens (`33k tokens`). It never wraps and is cut with `…`. What happened in that stage sits under it.
-- A review **folds**. Its stage heading carries the time, then the reviewer, `✓` or `✗`, the verdict, the risk and the note count: `REVIEW  17:09 · claude/opus ✓ approve · medium risk · 3 notes` (`1 note`, and no count at 0). The verdict isn't said again under it. Under the heading come the summary, at most 2 lines and cut with `…`, then a dim `o open the review` line that ends the section.
-- With several reviewers the heading keeps the time and the count (`2 reviewers`). Under it each reviewer has a verdict line, `✓ claude/opus · approve · medium risk · 3 notes`, with their summary (2 lines at most) under it. One `o open the review` line ends the section, under one blank row and no more, even when a summary is empty or has paragraphs. A review folds the same in every review-kind stage, every round, and while a PR is held. The notes live in the review view.
+- Each stage move opens a **stage section** under a **stage divider**: one line of `─` in the faint colour across the thread's width, `── build · round 2 ───── 89k tokens · 22:09 ──`. The stage's name is bold, lower case and in its kind's colour. `round N` follows it once the stage has been entered before. Then what else is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`). At the right are the tokens, on the stage's latest divider only, then the time. It never wraps: the details after the round are cut with `…` first. What happened in that stage sits under it.
+- A **reply** sits with the question it answers. When a stage starts between your message and the reply, the whole reply shows above that stage's divider, even while it streams. The reply is the first orchestrator or worker words after your message, and that speaker's later ones until you write again, or a stage result, a message to you, or Done or Dropped lands. Anything else stays where it was written. The `The orchestrator sent back: …` line is left out when the reply has words after the send-back.
+- A review **folds**. Its stage divider carries the reviewer, `✓` or `✗`, the verdict, the risk and the note count: `── review · claude/opus ✓ approve · medium risk · 3 notes ───── 17:09 ──` (`1 note`, and no count at 0). The verdict isn't said again under it. Under the divider come the summary, at most 2 lines and cut with `…`, then a dim `o open the review` line that ends the section.
+- With several reviewers the divider keeps the count (`2 reviewers`). Under it each reviewer has a verdict line, `✓ claude/opus · approve · medium risk · 3 notes`, with their summary (2 lines at most) under it. One `o open the review` line ends the section, under one blank row and no more, even when a summary is empty or has paragraphs. A review folds the same in every review-kind stage, every round, and while a PR is held. The notes live in the review view.
 - A lifecycle switch is a line, `· Switched to bugfix  15:02`, after the line saying the old spec card was withdrawn. It shows in quiet too, even with an ask open.
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
-- Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them.
-- **Conversation** is drawn as the chat's (see Chat). A run of one speaker's `you`, orchestrator or worker items sits under one `YOU`, `ORCHESTRATOR` or `WORKER` heading (spec, review and build colours): your text plain and unbanded, theirs as Markdown, a blank line between items. This reverses the earlier decision that a thread reply looks different from the chat.
+- Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them. A new reply that moved up has the bar, and what you've read below it doesn't.
+- **Conversation** is under plain names. A run of one speaker's `you`, orchestrator or worker items sits under one `You`, `Orchestrator` or `Worker` heading, bold in the spec, review and build colours, with the first message's time dim after it: your text plain and unbanded, theirs as Markdown, a blank line between items.
 - A notice from Orbit is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
 - **Scrolled up**, the row above the thread body is a dim sticky line, right-aligned, with only the lines shown: `lines 31–52 of 118`. It names no section.
@@ -162,12 +164,12 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 ### Chat
 
-The chat is in sections by turn, the same as a thread's stages. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. When the orchestrator settles a waiting message, the chat says so once, in one short line (`The orchestrator sent T34 back. A worker is starting.`). The full note or reason is in the task's thread, under the message it settled. While the orchestrator thinks, the last section is its own, with the spinner under it.
+The chat is in sections by turn. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. When the orchestrator settles a waiting message, the chat says so once, in one short line (`The orchestrator sent T34 back. A worker is starting.`). The full note or reason is in the task's thread, under the message it settled. While the orchestrator thinks, the last section is its own, with the spinner under it.
 
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - The input rule keeps the session's total. A heading shows only its own turn's.
 
-**The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `WORKER` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `YOU`, as in the chat. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
+**The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `Worker` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `You`. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
 
 **The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the question and its recommendation line, then the options as the question picker's rows. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `plan question open`. With the input empty the picker takes `↑`/`↓` and `enter` (see the question picker, under the dock). Letters, `j` and `k` included, type into the input. A new question scrolls into view and the chat stops following until you send a message, which leaves the question open unless it names an option. Your answer shows under it as your message, and the question draws whole, with no picker. The rail turns faint and the `◆` goes. A question the orchestrator closes draws the same way, with one notice line giving its reason. The Tasks tab and `Tasks ◆ N` leave it out. A code block of more than 20 lines in it, open or answered, is one dim line behind the gutter: `│ 118 added, 0 removed · ctrl+o open` for a diff, `│ 40 lines · ctrl+o open` for any other. Its path stays above it. See Code blocks in prose.
 
@@ -253,7 +255,7 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 ### Highlighted spec or review
 
-`space` in a thread puts `› ` (Needs you colour, bold) on the newest spec or review and scrolls it into view. A spec is marked on its `Spec vN` line, a review round on its `REVIEW` heading, or on its first verdict line when it has no heading. In a section's margin the `›` sits in the margin, so the line doesn't move. At the edge, as on a heading, the line moves right by two.
+`space` in a thread puts `› ` (Needs you colour, bold) on the newest spec or review and scrolls it into view. A spec is marked on its `Spec vN` line, a review round on its `review` divider, or on its first verdict line when it has no divider. In a section's margin the `›` sits in the margin, so the line doesn't move. At the edge the line moves right by two, and a divider shortens to fit.
 
 - A review round is one stop, however many reviewers it has. Only what the current view shows is a stop, so quiet with an ask open may hide earlier rounds. If the view stops showing the marked one, the mark goes to the newest shown.
 - `↑`/`↓` and `j`/`k` move between stops, stop at the ends and keep the mark on screen. With no mark they move between tasks.

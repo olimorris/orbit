@@ -3,8 +3,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
-import { taskStatus, type ThreadEvent } from "../src/tasks/thread.ts";
-import { threadItems, type SpecItem } from "../src/tui/thread.tsx";
+import { taskStatus, type Message, type ThreadEvent } from "../src/tasks/thread.ts";
+import { stageDivider, threadItems, type SpecItem } from "../src/tui/thread.tsx";
 import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
@@ -115,7 +115,7 @@ test("the header's third line says where the task ended up: the PR it merged as,
 
 const ev = (e: object, at: number) => ({ ...e, at }) as ThreadEvent;
 const stageParts = (events: ThreadEvent[], tokens?: Task["tokens"]) =>
-  threadItems(events, [], [], undefined, true, tokens).flatMap((i) => (i.kind === "stage" ? [[i.stage, i.parts] as const] : []));
+  threadItems(events, [], [], undefined, true, tokens).flatMap((i) => (i.kind === "stage" ? [[i.stage, [...i.parts, ...(i.round ? ["round " + i.round] : []), ...(i.tokens ? [i.tokens] : [])]] as const] : []));
 const tok = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0 });
 
 test("a build stage heading names the steps that handed in, and the latest line carries the stage's tokens", () => {
@@ -174,7 +174,7 @@ test("an engine note sent as a move is its own line, and never a round or the la
   expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "outcome"]);
   expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
   // The build line keeps its tokens and has no round, and the note doesn't take the review's results.
-  expect(items[0]).toMatchObject({ stage: "build", parts: ["implement", "4k tokens"] });
+  expect(items[0]).toMatchObject({ stage: "build", parts: ["implement"], tokens: "4k tokens" });
   expect(items[2]).toMatchObject({ stage: "review", parts: [] });
   // Done ends its section with its note, in the same round.
   expect(items[4]).toMatchObject({ text: "Dropped, but Orbit couldn't close the PR" });
@@ -232,4 +232,84 @@ test("the sticky line is only the line range, right-aligned", async () => {
   const v = { from: 1, to: 21, total: 69, more: 48 };
   expect(stickyLine(v, 30)).toBe(" ".repeat(30 - "lines 1–21 of 69".length) + "lines 1–21 of 69");
   expect(stickyLine(v, 10)).not.toContain("Brief");
+});
+
+const dividerLine = (says: Parameters<typeof stageDivider>[2], width: number, stage = "build") => {
+  const d = stageDivider(stage, 1_000_000, says, width);
+  return "── " + d.name + d.said + " " + d.fill + (d.right ? " " + d.right : "") + d.end.slice(d.end ? d.right.length + 1 : 0);
+};
+
+test("a stage divider fills the width: name, round and details at the left, tokens and time at the right", () => {
+  const line = dividerLine({ parts: ["implement"], round: 2, tokens: "89k tokens" }, 80, "BUILD");
+  expect(Bun.stringWidth(line)).toBe(80);
+  expect(line).toMatch(/^── build · round 2 · implement ─+ 89k tokens · \d\d:\d\d ──$/);
+  expect(dividerLine({ parts: [] }, 60, "merge")).toMatch(/^── merge ─+ \d\d:\d\d ──$/);
+});
+
+test("a short divider cuts the details before the name, round, tokens or time", () => {
+  const says = { parts: ["claude/opus ✓ approve", "medium risk", "3 notes"], round: 2, tokens: "89k tokens" };
+  for (const width of [70, 55, 46, 44]) {
+    const line = dividerLine(says, width, "review");
+    expect(Bun.stringWidth(line)).toBe(width);
+    expect(line).toMatch(/^── review · round 2.* ─{2,} 89k tokens · \d\d:\d\d ──$/);
+  }
+  expect(dividerLine(says, 55, "review")).toContain("…");
+});
+
+const say = (from: "you" | "orchestrator" | "worker", text: string, at: number) => ev({ kind: "say", from, text }, at);
+const moveTo = (stage: string, at: number) => ev({ kind: "move", stage, text: "Moved to " + stage }, at);
+const shown = (events: ThreadEvent[], since?: number, messages: Message[] = []) =>
+  threadItems(events, messages, [], since).map((i) => (i.kind === "stage" ? "── " + i.stage : "text" in i ? i.text : i.kind));
+const held = (at: number) => ev({ kind: "message", message: { id: "T4-merge-a", taskId: "T4", stage: "merge", from: "Orbit", title: "held", summary: "held", at } }, at);
+
+test("a reply shows above the divider that started after your message, its later parts too", () => {
+  for (const from of ["orchestrator", "worker"] as const) {
+    const events = [moveTo("merge", 1), say("you", "question", 2), say(from, "part one", 3), moveTo("build", 4), say(from, "part two", 5), moveTo("review", 6), say(from, "part three", 7)];
+    expect(shown(events)).toEqual(["── merge", "question", "part one", "part two", "part three", "── build", "── review"]);
+  }
+  // A reply to a written answer moves the same way, whole, when the stage started before its first word.
+  const events = [ev({ kind: "answer", id: "a", answer: { kind: "reply", text: "question" } }, 1), moveTo("build", 2), say("orchestrator", "answer", 3)];
+  expect(shown(events)).toEqual(["question", "answer", "── build"]);
+});
+
+test("words after a result, a message to you or Done are news, and stay in their stage", () => {
+  const ends = [
+    ev({ kind: "result", stage: "build", role: "implement", text: "built" }, 5),
+    held(5),
+    ev({ kind: "move", stage: "build", text: "Done" }, 5),
+  ];
+  for (const end of ends) {
+    const items = shown([say("you", "question", 1), say("orchestrator", "reply", 2), moveTo("build", 3), end, say("orchestrator", "news", 6)]);
+    expect(items.indexOf("reply")).toBeLessThan(items.indexOf("── build"));
+    expect(items.indexOf("news")).toBeGreaterThan(items.indexOf("── build"));
+  }
+  // Your next message starts a new question, so its reply doesn't join the old one.
+  expect(shown([say("you", "a", 1), say("orchestrator", "b", 2), moveTo("build", 3), say("you", "c", 4), say("orchestrator", "d", 5)])).toEqual(["a", "b", "── build", "c", "d"]);
+});
+
+test("the send-back line is hidden when the orchestrator's reply has words after it", () => {
+  const sentBack = ev({ kind: "answer", id: "T4-merge-a", answer: { kind: "handled", text: "the orchestrator sent back: tighten it" } }, 3);
+  const line = "The orchestrator sent back: tighten it";
+  const before = [held(1), say("you", "question", 2), sentBack, moveTo("build", 4)];
+  expect(shown([...before, say("orchestrator", "I've sent it back.", 5)])).not.toContain(line);
+  expect(shown([...before, say("orchestrator", "I've sent it back.", 5)])).toContain("I've sent it back.");
+  expect(shown(before)).toContain(line);
+  // Words before the send-back only, the worker's words, or no message of yours: the line stays.
+  expect(shown([held(1), say("you", "question", 2), say("orchestrator", "Looking.", 2.5), sentBack])).toContain(line);
+  expect(shown([...before, say("worker", "On it.", 5)])).toContain(line);
+  expect(shown([held(1), sentBack, say("orchestrator", "Sent it back.", 4)])).toContain(line);
+});
+
+test("a new reply that moves up takes the marker with it, and what you've read below it stays read", () => {
+  const events = [say("you", "question", 1), moveTo("build", 2), ev({ kind: "progress", stage: "build", role: "implement", text: "read" }, 3), say("orchestrator", "reply", 5), ev({ kind: "progress", stage: "build", role: "implement", text: "unread" }, 6)];
+  const items = threadItems(events, [], [], 4);
+  expect(items.map((i) => i.kind)).toEqual(["you", "new", "orchestrator", "stage", "progress", "progress"]);
+  expect(items.map((i) => !!i.seen)).toEqual([false, false, false, true, true, false]);
+});
+
+test("a thread loaded from disk draws the reply above the divider", () => {
+  const model = createModel({ planning: false });
+  // Saved when the turn ended, so the reply's line comes after the move in the file.
+  model.loadThreads({ T4: [say("you", "question", 1), moveTo("build", 3), say("orchestrator", "reply", 2), say("orchestrator", "more", 4)] });
+  expect(shown(model.state.threads.T4!)).toEqual(["question", "reply", "more", "── build"]);
 });
