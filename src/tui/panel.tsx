@@ -6,6 +6,7 @@ import type { Message, Task, TaskStatus } from "./model.ts";
 import { clip } from "./app.tsx";
 import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
+import type { RailChoice, RailSize } from "./rail.ts";
 
 /** Each status's icon, read when it's drawn. */
 export const mark: Readonly<Record<TaskStatus, string>> = {
@@ -49,11 +50,17 @@ export function stageLine(t: Task): string {
 /** A worker is on it now. Spec work is the orchestrator's, so it doesn't count. */
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
 
-/** The rail's width. It shows only when the chat keeps CHAT_MIN_COLUMNS beside it; under that there is no rail. */
+/** The rail's width. Unless you choose, it shows only when the chat keeps CHAT_MIN_COLUMNS beside it. */
 export const RAIL_WIDTH = 36;
 export const CHAT_MIN_COLUMNS = 90;
-/** The rail's width at a terminal width: 0 when it's hidden. */
-export const railWidth = (columns: number) => (columns - RAIL_WIDTH >= CHAT_MIN_COLUMNS ? RAIL_WIDTH : 0);
+/** The narrowest terminal the rail shows in: beside it the chat keeps 60 columns, the narrowest Orbit draws. */
+export const RAIL_MIN_COLUMNS = RAIL_WIDTH + 60;
+export const railSize = (columns: number): RailSize => (columns - RAIL_WIDTH >= CHAT_MIN_COLUMNS ? "wide" : "small");
+/** The rail's width at a terminal width, given your choice: 0 when it's hidden. */
+export const railWidth = (columns: number, choice: RailChoice = {}) => {
+  const size = railSize(columns);
+  return columns >= RAIL_MIN_COLUMNS && (choice[size] ?? size === "wide") ? RAIL_WIDTH : 0;
+};
 
 export type Groups = { waiting: Task[]; running: Task[]; queued: Task[]; finished: Task[] };
 

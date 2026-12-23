@@ -33,6 +33,7 @@ One screen shows the whole run, in your terminal's colours.
 | `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
 | `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with the spec or walkthrough open. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
 | `q` | Quit, from the Tasks or Orbit tab |
+| `ctrl+r` | Show or hide the [task list beside the Chat or a thread](#header-and-narrow-terminals), from 96 columns. In Chat and Tasks, the input too |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
@@ -68,7 +69,7 @@ On the chat, the cursor stays in the input: a click on the rail, the history or 
 
 ## Header and narrow terminals
 
-The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), and `? keys` always show.
+On Chat and Tasks the header's right end starts with `ctrl+r tasks`: click it to do what `ctrl+r` does. It then shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), `ctrl+r tasks` and `? keys` always show. The Orbit tab has no `ctrl+r tasks`.
 
 Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
@@ -78,7 +79,13 @@ Each time something new starts waiting on you, the TUI sends one terminal notifi
 
 It uses OSC 9 and OSC 777, which iTerm2, Ghostty, kitty and WezTerm show, plus a bell for terminals that support neither. Turn it off with `tui.notify` (see the configuration guide).
 
-The rail shows only when the chat would keep at least 90 columns beside it, from 126 columns. Under 126 columns there is no rail. The Tasks tab opens the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
+The task list beside the Chat and a thread is the rail. It's 36 columns wide. Until you choose, it shows from 126 columns, where the chat keeps at least 90 columns beside it, and is hidden below.
+
+`ctrl+r`, or a click on `ctrl+r tasks` in the header, shows or hides it. It works from 96 columns, where the chat or thread keeps 60. On a phone in landscape you can see tasks beside the chat. Under 96 columns the input's rule says the terminal needs 96 columns to show tasks.
+
+Orbit remembers your choice for each repo, across restarts and reloads. It keeps one choice for small screens (under 126 columns) and another for wide ones (126 and up), so changing one never changes the other. It's saved in `.orbit/state/rail.json`. The demo saves nothing.
+
+With the rail hidden, the Tasks tab opens the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
 
 Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Orbit keeps running, and the view comes back as it was when the terminal grows.
 

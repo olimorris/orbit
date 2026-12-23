@@ -1,5 +1,5 @@
 import { batch, For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
-import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
+import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding, type MouseEvent } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
@@ -15,7 +15,8 @@ import { layoutOf, visibleRange, wrappedRows } from "./chat-window.ts";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
-import { Rail, askOf, fitIds, railWidth } from "./panel.tsx";
+import { Rail, askOf, fitIds, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
+import type { RailChoice, RailStore } from "./rail.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { SWITCH_KEY, dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
@@ -33,8 +34,8 @@ import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./
 import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
-/** The rail is one width, 36, shown when the chat keeps 90 columns beside it (from 126). Below that there is none. */
-export { RAIL_WIDTH, CHAT_MIN_COLUMNS, railWidth } from "./panel.tsx";
+/** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
+export { RAIL_WIDTH, CHAT_MIN_COLUMNS, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
 
 export type AppProps = {
   model: Model;
@@ -72,6 +73,8 @@ export type AppProps = {
   prompts?: Prompts;
   /** The terminal's colours from before a reload, for when it's slow to say them again. */
   colours?: ColourStore;
+  /** Whether you chose to show the rail, kept across restarts. Without it, the choice lasts only while Orbit runs. */
+  rail?: RailStore;
   /** The draft the last Orbit left in the input, put back when this one starts. */
   draft?: Draft;
   /** Gets a reader for the draft now, once the input exists. */
@@ -1039,6 +1042,10 @@ export function App(props: AppProps) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
+  /** Set for a moment after you ask for the rail in a terminal too narrow for it. */
+  const [tooNarrow, setTooNarrow] = createSignal(false);
+  let tooNarrowTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(tooNarrowTimer));
   const [help, setHelpOpen] = createSignal(false);
   const [helpScroll, setHelpScroll] = createSignal(0);
   const setHelp = (v: boolean) => { setHelpScroll(0); setHelpOpen(v); };
@@ -1120,7 +1127,8 @@ export function App(props: AppProps) {
     const n = turn === undefined ? 0 : s.replies[turn];
     return n ? [shortTokens(n) + " tokens"] : [];
   };
-  const rail = () => railWidth(dims().width);
+  const [railChoice, setRailChoice] = createSignal<RailChoice>(props.rail?.load() ?? {});
+  const rail = () => railWidth(dims().width, railChoice());
   /** When the rail is hidden, Tasks opens on a full-width list. */
   const narrow = () => rail() === 0;
   /** The input talks to the orchestrator: on Chat and on Orbit. On Tasks it replies in a thread. */
@@ -1288,9 +1296,9 @@ export function App(props: AppProps) {
     if (s.plan) { followed = s.plan.id; chat.stickyScroll = true; }
     chat.scrollTo(Infinity);
   }, { defer: true }));
-  // A resize rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
+  // A resize, or the rail showing or hiding, rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
   // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows.
-  createEffect(on(() => [dims().width, dims().height], () => {
+  createEffect(on(() => [chatWidth(), dims().height], () => {
     const box = chat;
     if (!box || box.isDestroyed) return;
     if (box.scrollTop + box.viewport.height >= box.scrollHeight - 1) return;
@@ -1441,7 +1449,7 @@ export function App(props: AppProps) {
     m.typeComment(quoted(line, task));
   };
   // A note that grows, or a resize, shrinks the view: the picked line stays on it.
-  createEffect(on(() => [typingNote(), inputLines(), dims().width, dims().height], () => showPick(), { defer: true }));
+  createEffect(on(() => [typingNote(), inputLines(), chatWidth(), dims().height], () => showPick(), { defer: true }));
   // Anything else that ends your typing (a click on the task in the rail) goes back to picking.
   createEffect(() => { if (s.comment?.typing && !s.replying) m.stopTyping(); });
   // The PR stopped being held while its walkthrough was open, so the thread comes back.
@@ -1517,7 +1525,7 @@ export function App(props: AppProps) {
   };
   // The highlight stays on screen as it moves, and as the thread around it changes. When the view stops showing it (quiet),
   // it goes to the newest one shown.
-  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, dims().width, dims().height], () => {
+  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, chatWidth(), dims().height], () => {
     const box = threadScroll;
     if (!s.highlight || viewing() || !box || box.isDestroyed) return;
     const all = stops();
@@ -1587,6 +1595,20 @@ export function App(props: AppProps) {
     const next = order[Math.max(0, Math.min(order.length - 1, at + dir))];
     if (next) m.selectTask(next.id);
   };
+  /** ctrl+r and the header's target: show or hide the rail, at this terminal's size. */
+  const toggleRail = () => {
+    const columns = dims().width;
+    if (columns < RAIL_MIN_COLUMNS) {
+      clearTimeout(tooNarrowTimer);
+      setTooNarrow(true);
+      tooNarrowTimer = setTimeout(() => setTooNarrow(false), 2500);
+      return;
+    }
+    const next = { ...railChoice(), [railSize(columns)]: rail() === 0 };
+    setRailChoice(next);
+    props.rail?.save(next);
+    log("tui", "rail", { ...next });
+  };
   /** On Chat the cursor stays in the input: OpenTUI blurs it on a click elsewhere, so a mouse down gives it back. */
   const keepInput = () => {
     if (s.screen !== "chat" || s.focus !== "input") return;
@@ -1610,6 +1632,9 @@ export function App(props: AppProps) {
       { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
     ] },
+    // One binding for each tab, so the key list names it on Chat and on Tasks. Orbit has no rail.
+    { enabled: () => s.screen === "chat", bindings: [{ key: "ctrl+r", cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
+    { enabled: () => s.screen === "tasks", bindings: [{ key: "ctrl+r", cmd: toggleRail, desc: "show or hide tasks", group: "Tasks" }] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     // ctrl+o opens the newest folded code block, typing or not. The input has no binding for it.
     { enabled: () => s.screen === "chat", bindings: [
@@ -1667,8 +1692,8 @@ export function App(props: AppProps) {
       { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
       { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
       { key: "x", cmd: toggleLead, desc: "expand dock text", group: "Tasks" },
-      { key: "a", cmd: () => decide("approve"), desc: "approve", group: "Tasks" },
-      { key: "r", cmd: () => decide("reject"), desc: "reject", group: "Tasks" },
+      { key: "a", cmd: () => decide("approve"), desc: "approve or reject", group: "Tasks" },
+      { key: "r", cmd: () => decide("reject"), desc: "approve or reject", group: "Tasks" },
       { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
       ...(s.lifecycles ? [{ key: SWITCH_KEY, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
@@ -1814,13 +1839,22 @@ export function App(props: AppProps) {
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " " + icons.needsYou + " " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
-  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
+  /** The header's tap target for ctrl+r, on the tabs that have a rail. */
+  const railKey: [string, string] = ["ctrl+r", "tasks"];
+  const railKeyWidth = () => (s.screen === "orbit" ? 0 : Bun.stringWidth(railKey.join(" ")) + 2);
+  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railKeyWidth() - Bun.stringWidth("? keys") - 2, {
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
   }));
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.
-  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : undefined);
+  // Too narrow for the rail says so in full, or short where the reply label leaves less room.
+  const narrowNotice = () => {
+    const long = "the terminal needs 96 columns to show tasks";
+    const room = chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0);
+    return long.length <= room ? long : "tasks need 96 columns";
+  };
+  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : tooNarrow() ? narrowNotice() : undefined);
 
   return (
     <MarkdownStyle.Provider value={mdStyle}>
@@ -1838,6 +1872,12 @@ export function App(props: AppProps) {
         <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => m.openTab("tasks", narrow())} />
         <Tab label="Orbit" active={s.screen === "orbit"} onClick={() => m.openTab("orbit")} />
         <box flexGrow={1} />
+        <Show when={s.screen !== "orbit"}>
+          {/* preventDefault: a click here takes the focus from nothing, so a reply being typed stays typed into. */}
+          <box flexShrink={0} marginRight={2} onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toggleRail(); }}>
+            <Keys keys={[railKey]} />
+          </box>
+        </Show>
         <RunState parts={runState()} />
         <Show when={runState().length}><text>{"  "}</text></Show>
         <Keys keys={[["?", "keys"]]} />

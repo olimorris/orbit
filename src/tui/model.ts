@@ -428,8 +428,15 @@ export function createModel(init: Partial<State> = {}) {
     setOutOfDate(b: boolean) { set("outOfDate", b); },
     /** From a narrow thread back to the list. The task stays selected. */
     list() { if (state.screen !== "tasks" || state.listed) return; leave(); if (state.thread) set("selectedTask", state.thread); set("replying", false); set("listed", true); },
-    /** The terminal grew past narrow: what the list hid is on screen again. */
-    unlist() { if (!state.listed) return; set("listed", false); if (state.screen === "tasks") enter(); },
+    /** The rail shows again, from a resize or ctrl+r: the thread the list hid is on screen. */
+    unlist() {
+      if (!state.listed) return;
+      set("listed", false);
+      if (state.screen !== "tasks") return;
+      // The row you were on is the thread that shows.
+      if (taskOrder().some((t) => t.id === state.selectedTask)) set("thread", state.selectedTask);
+      enter();
+    },
     /** The orchestrator agent's whole list. Orbit's commands win a name clash. */
     setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
     setAgent(name: string) { set("agent", name); },

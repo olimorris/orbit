@@ -5,6 +5,7 @@ import { runShell } from "./shell.ts";
 import { App } from "./app.tsx";
 import { filePrompts } from "./prompts.ts";
 import { fileColours } from "./theme.ts";
+import { fileRail } from "./rail.ts";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
 import { log, logError } from "../log.ts";
@@ -165,6 +166,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       // The demo writes nothing, so its prompts last only while it runs.
       prompts={opts.demo ? undefined : filePrompts(opts.cwd)}
       colours={opts.demo ? undefined : fileColours(opts.cwd, rt.reloaded)}
+      rail={opts.demo ? undefined : fileRail(opts.cwd)}
       // The host clipboard when Orbit runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}
       onShell={(command) => runShell(command, opts.cwd)}
