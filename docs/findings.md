@@ -88,6 +88,11 @@ To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `se
 
 ## OpenTUI
 
+- **OpenTUI lays a frame out 8 times at most (`maxLayoutRounds`, 0.9.13).** Each layout change a hook makes while the frame draws (`onSizeChange`, a scrollbar's `change`) can cost another round. Past 8 the frame fails with `ot_scene_frame_step_with_geometry failed: LayoutLimit`, status -26. So a hook in the chat only notes what it saw, and `settleChat` in `src/tui/app.tsx` applies it once, after the frame (T201). The fault was Orbit's, not OpenTUI's.
+  - **The loop:** scrolled up, after a resize, a section at the edge of what's mounted drew taller than counted. That moved the scroll position, which unmounted it before its size hook could record the height, which moved the position back. Some chats failed on every frame after that. A resize that corrected many estimated heights one by one also ran out of rounds.
+  - **How it was found:** the saved chat from 23 Dec 2026, replayed with random scrolls, resizes, tabs and new items. Replaying only that session's messages and tool calls, following the bottom, never took more than 3 rounds. Without a resize it failed once in about 15,000 steps, on a tab switch. With the fix nothing took more than 3.
+  - **Not shown:** which of these happened on 23 Dec. The log records no scrolls or resizes.
+- **A `render:error` listener (`CliRenderEvents.RENDER_ERROR`) stops OpenTUI opening its console over the screen.** After a failed frame it only draws again if it's running or a redraw was already asked for. Asking from inside the listener retries at full frame rate, so `handleRenderErrors` in `src/tui/run.tsx` waits 100ms first, doubling to 5 seconds.
 - **The markdown grammar tags headings by level** (`markup.heading.1` to `.6`), and `SyntaxStyle` doesn't fall back to `markup.heading`. A style for `markup.heading` alone leaves every heading plain. `createMarkdownStyle` in `src/tui/app.tsx` sets all six.
 - **The markdown renderer puts a blank line between a heading and the list under it.** The spec's sections draw their own headings (`SpecProse`), so they sit like the criteria, owned paths and checks.
 - **A copy skips a selected text that gives nothing**, so a blank row drawn as its own empty `<text>` is lost from it. Draw rows that copy together as one `<text>` joined with newlines.

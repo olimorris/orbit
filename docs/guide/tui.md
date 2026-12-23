@@ -139,6 +139,8 @@ Quit Orbit, or lose it to a crash, and the next start carries on every task that
 
 A network, agent or GitHub error doesn't block a task at once. Orbit runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Orbit tried. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict, a spent budget or a usage limit, aren't retried.
 
+When a frame can't be drawn, the last good one stays on screen and Orbit tries again by itself, waiting longer each time it fails. The error is in `.orbit/state/log.jsonl`, as a `tui` line with the event `error`.
+
 ## Behind origin
 
 Old running code can look like a new bug, so Orbit checks at start and every 5 minutes, in the background, against origin's default branch. When the running Orbit is behind, it says so with the commit count: `Running Orbit is 3 commits behind origin/main. /reload to run the new code.` When your local default branch is behind `origin/<default>`, it says `Local main is 2 commits behind origin/main. Pull it.` The chat gets a notice when a check first finds it behind, not on every check. `orbit status` always shows the latest result, and `orbit status --json` has `orbitBehind` and `mainBehind` with `count` and `branch`. When both are up to date, or a check can't run (no origin, can't be reached, Orbit not a git checkout), nothing is shown. Orbit only reports: it never pulls or reloads for you.

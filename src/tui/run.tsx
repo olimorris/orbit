@@ -1,4 +1,4 @@
-import { createCliRenderer, createClipboard, createHostClipboard, createRendererClipboardAdapter } from "@opentui/core";
+import { CliRenderEvents, createCliRenderer, createClipboard, createHostClipboard, createRendererClipboardAdapter, type CliRenderer } from "@opentui/core";
 import { render } from "@opentui/solid";
 import { createEffect, createRoot } from "solid-js";
 import { runShell } from "./shell.ts";
@@ -7,7 +7,7 @@ import { filePrompts } from "./prompts.ts";
 import { fileColours } from "./theme.ts";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime } from "../runtime.ts";
-import { log } from "../log.ts";
+import { log, logError } from "../log.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,6 +21,30 @@ import type { SupervisorClient } from "../supervisor/client.ts";
 import type { DemoState } from "./demo.ts";
 import { haltCommand } from "../commands/halt.ts";
 import { summary } from "../commands/summary.ts";
+
+/** How long after a failed frame Orbit draws again, in ms. It doubles on each failure in a row, up to the cap. */
+const REDRAW_MS = 100;
+const REDRAW_CAP_MS = 5000;
+
+/**
+ * A frame that can't be drawn is logged and drawn again a little later, and the last good frame stays up. Listening is
+ * what stops OpenTUI opening its console over the chat. It doesn't always draw again by itself, so Orbit asks. While a
+ * redraw is waiting, more failures (a spinner asks for frames too) add nothing to the log.
+ */
+export function handleRenderErrors(renderer: Pick<CliRenderer, "on" | "requestRender">) {
+  let wait = REDRAW_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  renderer.on(CliRenderEvents.RENDER_ERROR, ({ error }: { error: Error }) => {
+    if (timer) return;
+    logError("tui", "render", error);
+    timer = setTimeout(() => { timer = undefined; renderer.requestRender(); }, wait);
+    timer.unref?.();
+    wait = Math.min(wait * 2, REDRAW_CAP_MS);
+  });
+  // Drawn again, so the next failure starts from the short wait.
+  renderer.on(CliRenderEvents.FRAME, () => { wait = REDRAW_MS; });
+  renderer.on(CliRenderEvents.DESTROY, () => clearTimeout(timer));
+}
 
 /** What /restart does, with its parts passed in so a test can drive it. */
 export function restarter(d: {
@@ -60,6 +84,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
 
   // Orbit owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
   const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });
+  handleRenderErrors(renderer);
   const clipboard = createClipboard({ host: createHostClipboard(), terminal: createRendererClipboardAdapter(renderer) });
   // Tell the terminal what Orbit is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
   const report = statusReporter((s) => { log("tui", "program_status", { ...s }); renderer.setProgramStatus(s); });
