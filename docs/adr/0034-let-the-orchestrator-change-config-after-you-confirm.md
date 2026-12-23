@@ -6,6 +6,8 @@ Accepted, 2026-12-21.
 
 Makes one exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md. The rest stands.
 
+[ADR 0042](0042-replace-part-of-a-file.md) adds `replacements`, so the tool no longer has to be sent the whole file.
+
 ## Context
 
 The user says "remove the merge checks" in the chat. The orchestrator could only paste a snippet and ask the user to apply it by hand.

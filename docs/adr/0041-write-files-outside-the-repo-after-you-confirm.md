@@ -6,6 +6,8 @@ Accepted, 2026-12-23.
 
 Makes a third exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md, after [ADR 0034](0034-let-the-orchestrator-change-config-after-you-confirm.md) and [ADR 0038](0038-let-the-orchestrator-remember-preferences.md). The rest stands.
 
+[ADR 0042](0042-replace-part-of-a-file.md) adds `replacements`, so the tool no longer has to be sent the whole file.
+
 ## Context
 
 The user is in one repo and says "put #112 in my demos folder and load it in ai.lua". A task can't do that: its worktree, checks and PR all belong to this repo. The orchestrator could only paste the files and ask the user to save them by hand.

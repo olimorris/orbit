@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fenced, isYes, NO, replaceFile, savePending, settleChange, unifiedDiff, YES } from "./change.ts";
+import { changeProblem, fenced, isYes, newContent, NO, replaceFile, savePending, settleChange, unifiedDiff, utf8, YES } from "./change.ts";
 import { writeFolders } from "./workflow.ts";
 
 /**
@@ -118,9 +118,7 @@ function textOf(real: string): string | null {
   const s = statSync(real, { throwIfNoEntry: false });
   if (!s) return null;
   if (!s.isFile()) throw new Error("it isn't a file");
-  const bytes = readFileSync(real);
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
-  catch { throw new Error("it isn't UTF-8 text, so a diff can't show it"); }
+  return utf8(readFileSync(real));
 }
 
 type Found = { path: string; real: string; before: string | null };
@@ -160,20 +158,27 @@ function section(f: ProposedFile, n: number): string {
 /** The files to write and what Orbit asks the user about them. Throws with every reason when any file is refused. */
 export function proposeFiles(repo: string, raw: unknown, home = homedir()): { files: ProposedFile[]; text: string; options: string[] } {
   const refuse = (problems: string[]) => new Error(`Refused. Nothing was asked and nothing was written.\n${problems.map((p) => `- ${p}`).join("\n")}\nOne refused file refuses them all.`);
-  if (!Array.isArray(raw) || !raw.length) throw refuse(["files must be a list of at least one { path, content }."]);
+  if (!Array.isArray(raw) || !raw.length) throw refuse(["files must be a list of at least one { path, content } or { path, replacements }."]);
   const shape = raw.flatMap((f: any, i) => {
-    if (typeof f?.path !== "string" || typeof f?.content !== "string") return [`files[${i}] must be { path, content }, both text. content is the whole new file.`];
+    if (typeof f?.path !== "string") return [`files[${i}] must have a path, as text.`];
     const shown = JSON.stringify(f.path);
     if (!f.path.startsWith("/") && !f.path.startsWith("~/")) return [`${shown}: path must be absolute or start with ~/.`];
     if (unprintable(f.path)) return [`${shown}: path holds a control or invisible character.`];
-    return f.path.endsWith("/") ? [`${shown}: path names a folder, not a file.`] : [];
+    if (f.path.endsWith("/")) return [`${shown}: path names a folder, not a file.`];
+    const wrong = changeProblem(f.content, f.replacements);
+    return wrong ? [`${shown}: ${wrong}`] : [];
   });
   if (shape.length) throw refuse(shape);
 
-  const wanted = raw as { path: string; content: string }[];
+  const wanted = raw as { path: string; content?: unknown; replacements?: unknown }[];
   const { found, problems } = inspect(repo, wanted.map((f) => inFull(f.path, home)), home);
   if (problems.length) throw refuse(problems);
-  const files = found.map((f, i) => ({ ...f, content: wanted[i]!.content }));
+  // Applied only now every path has passed, so a refused one says nothing about what's in it.
+  const files = found.flatMap((f, i) => {
+    try { return [{ ...f, content: newContent(f.real, f.before, wanted[i]!.content, wanted[i]!.replacements) }]; }
+    catch (e) { problems.push(messageOf(e)); return []; }
+  });
+  if (problems.length) throw refuse(problems);
   files.forEach((f, i) => {
     if (f.before === f.content) problems.push(`${f.real}: it already holds that content. Leave it out.`);
     for (const g of files.slice(0, i)) {
