@@ -182,27 +182,28 @@ const heavyWalkthrough: NonNullable<Task["walkthrough"]> = Array.from({ length: 
   why: `${heavyTitle}. `.repeat(4).trim(),
   blocks: [{ path: "src/engine/queue/" + "deeply/nested/".repeat(8) + `part-${n}.ts`, lines: Array.from({ length: 12 }, (_, i) => `${[" ", "-", "+"][i % 3]}const line${i} = "${"a long value ".repeat(14)}";`) }],
 }));
+const crowdedChecks: NonNullable<Task["gate"]>["checks"] = [{ name: "build", state: "pass" }, { name: "lint", state: "pass" }, { name: "test (ubuntu-latest, bun-1.3.1)", state: "fail" }, { name: "test (macos-latest, bun-1.3.1)", state: "fail" }, { name: "e2e", state: "pending" }];
+const crowdedReasons: NonNullable<Task["gate"]>["reasons"] = [
+  { why: "failed-checks", checks: ["test (ubuntu-latest, bun-1.3.1)", "test (macos-latest, bun-1.3.1)"] },
+  { why: "max-lines", lines: 12_340, max: 800 },
+  { why: "max-files", files: 148, max: 25 },
+  { why: "protect", files: [".github/workflows/ci.yml", "package.json", "bun.lock"] },
+  { why: "max-risk", risk: "medium", max: "low" },
+];
 const dockEvidence: Record<number, Partial<Task>> = {
   2: {
     risk: "medium", owned: crowdedPaths,
-    gate: {
-      files: 148, lines: 12_340,
-      checks: [{ name: "build", state: "pass" }, { name: "lint", state: "pass" }, { name: "test (ubuntu-latest, bun-1.3.1)", state: "fail" }, { name: "test (macos-latest, bun-1.3.1)", state: "fail" }, { name: "e2e", state: "pending" }],
-      reasons: [
-        { why: "failed-checks", checks: ["test (ubuntu-latest, bun-1.3.1)", "test (macos-latest, bun-1.3.1)"] },
-        { why: "max-lines", lines: 12_340, max: 800 },
-        { why: "max-files", files: 148, max: 25 },
-        { why: "protect", files: [".github/workflows/ci.yml", "package.json", "bun.lock"] },
-        { why: "max-risk", risk: "medium", max: "low" },
-      ],
-    },
+    gate: { files: 148, lines: 12_340, checks: crowdedChecks, reasons: crowdedReasons },
   },
   7: { owned: crowdedPaths, lifecycleName: "feature" },
   8: { rounds: 2, owned: crowdedPaths, failure: { cmd: "bun run typecheck && bun test --timeout 20000 test/keys.test.ts test/layout.test.tsx test/tui.test.tsx", lines: crowdedErrors.slice(0, 12), cause: "3 files changed outside the owned paths: package.json, bun.lock, src/engine/queue.ts" } },
   // T16 is on the written lifecycle, at its second-last review.
-  // T17 is a held PR with a walkthrough.
+  // T17 is a held PR with a walkthrough, several long reasons and commits no reviewer saw.
   17: { stage: "merge", status: "needs-you", risk: "medium", pr: "https://github.com/o/r/pull/215", walkthrough: heavyWalkthrough,
-    gate: { files: 5, lines: 1_200, checks: [{ name: "test", state: "pass" }], reasons: [{ why: "max-lines", lines: 1_200, max: 800 }] } },
+    gate: {
+      files: 148, lines: 12_340, checks: crowdedChecks, commits: ["3f9c2ab fix: rotate the token on every request"],
+      reasons: [...crowdedReasons, { why: "overruled", note: "the last review passed before a send-back (review.maxReviews is 2), and the worker made changes without another review" }],
+    } },
   16: {
     lifecycle: writtenLifecycle, lifecycleName: heavyLifecycles[2]!.name, stage: "review", step: "security", risk: "medium",
     tokens: Object.fromEntries(writtenStages.map((name, i) => [name, { input: 40_000 * (i + 1), output: 5_000, cacheRead: 900_000 * i, cacheWrite: 0 }])),
@@ -256,8 +257,8 @@ export function loadHeavyDemo(m: Model) {
   // Threads with a brief, moves and answers, and T2's agent at work with a long tool call.
   for (const t of heavyTasks) {
     m.addThread(t.id, { kind: "brief", text: long });
-    // T2's and T16's own rounds are below.
-    if (t.id !== "T2" && t.id !== "T16") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+    // T2's, T16's and T17's own rounds are below.
+    if (t.id !== "T2" && t.id !== "T16" && t.id !== "T17") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
   }
   m.answer("yes", "approved", "T1-m");
   m.answer("no", "rejected", "T2-m");
@@ -287,6 +288,10 @@ export function loadHeavyDemo(m: Model) {
   // T16 through its written stages, with a review ask open at the second-last.
   writtenStages.forEach((stage, i) => m.addThread("T16", { kind: "move", stage, text: "Moved to " + stage, at: now + i }));
   m.addThread("T16", { kind: "result", stage: "security", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", at: now + 10, text: long + "\n\n- src/tui/thread.tsx:10 " + long + "\n- " + long + "\n- test/" + "deeply/nested/".repeat(6) + "file.test.ts:9 " + long });
+  // T17 passed review, then its PR was held.
+  m.addThread("T17", { kind: "move", stage: "review", text: "Moved to review", at: now });
+  for (const reviewer of ["codex/gpt-6.2-codex-max-" + "long".repeat(10), "claude/claude-opus-5-5", "claude/claude-sonnet-5-5", "codex/gpt-6.2-mini"]) m.addThread("T17", { kind: "result", stage: "review", role: "review", reviewer, verdict: "approve", risk: "low", text: long });
+  m.addThread("T17", { kind: "move", stage: "merge", text: "Moved to merge", at: now + 1 });
   m.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++) m.feed("T2", { kind: "tool", id: "t" + i, title: "Edit src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts", status: i % 2 ? "completed" : "in_progress", toolKind: "edit", locations: [{ path: "src/tui/" + "deeply/nested/".repeat(8) + "file" + i + ".ts" }] });
   m.feed("T2", { kind: "tool", id: "nl", title: "Run cat <<EOF > notes.md\nline two of a heredoc " + "x".repeat(200) + "\n\n  end", status: "completed" });
@@ -294,7 +299,7 @@ export function loadHeavyDemo(m: Model) {
   // The rest is the worst case beyond widths: long messages, a huge spec, a long failure and a tool-call storm.
   // The layout test's assertions are about T1 and T2, so these stay off them.
   heavyExtras(m);
-  m.message({ id: "T17-merge-a", taskId: "T17", stage: "merge", from: "Orbit", title: "T17 " + heavyTitle + " - PR waiting", actions: ["merge", "leave it"], summary: "Held: the PR is over 800 lines." });
+  m.message({ id: "T17-merge-a", taskId: "T17", stage: "merge", from: "Orbit", title: "T17 " + heavyTitle + " - PR waiting", actions: ["merge", "leave it"], summary: "### Held because\n- it changes 12340 lines\n\n### Checks\n- test: pass" });
   // Last, so it waits behind the others in Needs you.
   m.message({ id: "T16-review-a", taskId: "T16", stage: "security", from: "Reviewers", title: "T16 " + heavyTitle + " - review ready", actions: ["approve and open the PR", "reject"], summary: "The security review wants changes." });
   // T25 asks a question, with a recommendation and options longer than any row.

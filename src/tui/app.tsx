@@ -580,8 +580,8 @@ function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
 /** What opens a PR clicked in the chat. Without one, the browser does. */
 const OpenUrl = createContext<(url: string) => void>();
 
-/** A line of Orbit's with its PR links: only "#N" is underlined, and a click on it opens the PR. */
-function LinkedText(props: { text: string; urls: string[]; lead?: { text: string; fg: string }; fg: string; wrapMode: "none" | "word"; marginTop?: number; flexGrow?: number; flexShrink?: number }) {
+/** A line of Orbit's, or the dock's PR row, with its PR links: only "#N" is underlined, and a click on it opens the PR. */
+export function LinkedText(props: { text: string; urls: string[]; lead?: { text: string; fg: string }; fg: string; wrapMode: "none" | "word"; marginTop?: number; flexGrow?: number; flexShrink?: number }) {
   const open = useContext(OpenUrl);
   let el: TextRenderable | undefined;
   const lead = () => props.lead?.text ?? "";

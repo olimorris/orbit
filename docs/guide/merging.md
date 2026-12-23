@@ -13,7 +13,9 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The m
 
 When a PR waits for you, Orbit marks it ready for review on GitHub. That isn't an approval: you still decide whether it merges. If GitHub refuses, the PR stays a draft and still waits for you. A PR that waits for a fix to main stays a draft.
 
-The message in the task's thread always has the same sections, plus **Review bot** when you've set one. Orbit's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
+Why it's held shows in the task's thread, under the merge stage's heading, one reason a line. The dock below keeps to the evidence.
+
+The message Orbit saves for it always has the same sections, plus **Review bot** when you've set one. Orbit's code writes them from its own records, and an empty one says so. The thread's copy leaves out **Held because**, as those reasons are already above it. Press `a` to merge it, or `r` to leave it open.
 
 ```
 Held because

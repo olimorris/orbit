@@ -500,7 +500,9 @@ for (const changes of [true, false]) {
     expect(saved.overruled).toContain("maxReviews is 1");
     expect(saved.overruled).toContain(changes ? "the worker made changes without another review" : "the worker kept the code");
     expect(saved.overruled).not.toContain("fixed");
-    expect(saved.overruled).toContain("The finding is wrong, because reasons.");
+    // The worker's summary is in the thread, so the reason doesn't quote it.
+    expect(saved.overruled).not.toContain("It said:");
+    expect(saved.overruled).not.toContain("The finding is wrong, because reasons.");
     expect(saved.note).toContain("maxReviews is 1");
     expect(saved.note).not.toContain("a reviewer was overruled");
   });
