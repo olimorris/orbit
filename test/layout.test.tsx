@@ -301,8 +301,8 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       if (name === "working") {
         const f = t.captureCharFrame();
-        // The live line: stage, step, round, time on the step and the file, in the full view. No dock.
-        expect(f).toMatch(/▸ build · round 2 · \d+m\d\ds(?! ·)/);
+        // The live line: round and time on the step, in the full view. No dock.
+        expect(f).toMatch(/▸ round 2 · \d+m\d\ds(?! ·)/);
         expect(f).not.toContain("┃");
       }
       if (name === "plan") {

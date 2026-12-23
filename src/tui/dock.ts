@@ -260,8 +260,8 @@ export function midCut(path: string, n: number): string {
   return n <= 1 ? "…" : "…" + path.slice(-(n - 1));
 }
 
-/** The live line's parts: stage, step, round and time on the step. */
+/** The live line's parts: the step when it isn't the stage, round and time on the step. */
 export function liveParts(task: Task, now: number): string[] {
   const step = task.step && task.step !== task.stage ? task.step : undefined;
-  return [task.stage, ...(step ? [step] : []), `round ${(task.rounds ?? 0) + 1}`, ...(task.stepAt ? [onStep(now - task.stepAt)] : [])];
+  return [...(step ? [step] : []), `round ${(task.rounds ?? 0) + 1}`, ...(task.stepAt ? [onStep(now - task.stepAt)] : [])];
 }

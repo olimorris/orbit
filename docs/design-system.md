@@ -290,7 +290,7 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 ### Live line
 
-A working task with no open message has no dock. It has one line in the dock's place: a mark, then `stage · step · round N · time on the step`. The time ticks each second. It names no file.
+A working task with no open message has no dock. It has one line in the dock's place: a mark, then `round N · time on the step`. When the step's name differs from the stage's, the step comes first: `research · round 2 · 3m12s`. It doesn't name the stage, which the stage track does. The time ticks each second. It names no file.
 
 ### Key list
 
@@ -354,7 +354,7 @@ Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opene
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `f` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/orbit/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line without the file. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. Once the dock has shrunk, the ask's details are in the thread where it was asked, and quiet keeps them and what followed. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. `v` reads it in full (see Spec view). Full shows everything, with tool calls folded (`ctrl+t` lists them). `f` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. Once the dock has shrunk, the ask's details are in the thread where it was asked, and quiet keeps them and what followed. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. `v` reads it in full (see Spec view). Full shows everything, with tool calls folded (`ctrl+t` lists them). `f` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 
