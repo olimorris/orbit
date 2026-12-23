@@ -1,4 +1,4 @@
-import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
+import { batch, For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
 import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
@@ -1157,40 +1157,58 @@ export function App(props: AppProps) {
   });
   const chatLayout = createMemo(() => layoutOf(heights()));
   const [scrolled, setScrolled] = createSignal({ top: Infinity, view: 40 });
-  /** The chat's scroll position, read when it moves. At the bottom, following, the top is Infinity: the window is the tail. */
-  const syncScroll = () => {
-    const box = chat;
-    if (!box || box.isDestroyed) return;
-    const view = box.height || dims().height;
-    const atEnd = box.scrollTop + view >= box.scrollHeight - 1;
-    const top = atEnd ? Infinity : box.scrollTop;
-    setScrolled((was) => (was.top === top && was.view === view ? was : { top, view }));
-  };
   const mounted = createMemo(() => visibleRange(chatLayout(), heights(), scrolled().top, Math.max(scrolled().view, dims().height), Math.max(scrolled().view, dims().height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
   /** The sections drawn, by index. The ones before and after are two blank boxes of their height, not a box each. */
   const mountedIndexes = createMemo(() => { const { from, to } = mounted(); return Array.from({ length: to - from }, (_, k) => from + k); });
   const rowsAbove = createMemo(() => chatLayout().tops[mounted().from] ?? 0);
   const rowsBelow = createMemo(() => { const { to } = mounted(); const l = chatLayout(); return to >= l.tops.length ? 0 : l.total - l.tops[to]!; });
-  /** A section drawn above the viewport that comes out another height than counted moves everything below it: scroll by the same, so what you read stays put. */
-  let shift = 0;
+  // OpenTUI calls the size and scroll hooks while it draws, and lays the frame out again after each layout change they
+  // make, 8 times at most (LayoutLimit). A mounted section could move the scroll position, which unmounted it before its
+  // height was read, which moved it back, until the frame failed (T201). So the hooks only note what they saw, and
+  // settleChat applies it once, after the frame. Every mounted section is then measured, so the next frame agrees.
+  const drawn = new Map<number, number>();
+  let settling = false;
+  const settleLater = () => {
+    if (settling) return;
+    settling = true;
+    queueMicrotask(settleChat);
+  };
   const measure = (i: number, box: { height: number; isDestroyed?: boolean }) => {
     if (box.isDestroyed) return;
-    const h = box.height + 1;
-    const was = untrack(heights)[i];
-    if (was === undefined || was === h) return;
-    const top = scrolled().top;
-    const above = top !== Infinity && untrack(chatLayout).tops[i]! + was <= top;
-    measured[i] = h;
-    setMeasureTick((n) => n + 1);
-    if (above && chat && !chat.isDestroyed) {
-      shift += h - was;
-      queueMicrotask(() => {
-        if (!shift || !chat || chat.isDestroyed) return;
-        const by = shift;
-        shift = 0;
-        chat.scrollTo(chat.scrollTop + by);
-      });
+    drawn.set(i, box.height + 1);
+    settleLater();
+  };
+  /** Reads the chat's scroll position and takes in the heights just drawn. At the bottom, following, the top is Infinity: the window is the tail. */
+  const settleChat = () => {
+    settling = false;
+    const found = [...drawn];
+    drawn.clear();
+    const box = chat;
+    if (!box || box.isDestroyed) return;
+    const view = box.height || untrack(dims).height;
+    const atEnd = box.scrollTop + view >= box.scrollHeight - 1;
+    const top = atEnd ? Infinity : box.scrollTop;
+    const counted = untrack(heights);
+    const { tops } = untrack(chatLayout);
+    // A section above the viewport that comes out another height than counted moves everything below it: scroll by the
+    // same, so what you read stays put. Above means above where the view was before the frame. A frame that moved the view
+    // itself, to show a new plan question or hold your line through a resize, already put it in the right place.
+    const before = untrack(scrolled).top;
+    const held = before === top && top !== Infinity;
+    let shift = 0;
+    let changed = false;
+    for (const [i, h] of found) {
+      const was = counted[i];
+      if (was === undefined || was === h) continue;
+      if (held && tops[i]! + was <= top) shift += h - was;
+      measured[i] = h;
+      changed = true;
     }
+    batch(() => {
+      setScrolled((was) => (was.top === top && was.view === view ? was : { top, view }));
+      if (changed) setMeasureTick((n) => n + 1);
+    });
+    if (shift) box.scrollTo(box.scrollTop + shift);
   };
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
@@ -1862,7 +1880,7 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           </Show>
-            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", syncScroll); el.onSizeChange = syncScroll; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>

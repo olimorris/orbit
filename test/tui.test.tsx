@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
-import { RGBA, TextAttributes } from "@opentui/core";
+import { CliRenderEvents, RGBA, TextAttributes } from "@opentui/core";
+import type { JSX } from "solid-js";
 import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
@@ -17,6 +18,8 @@ const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
+import { handleRenderErrors } from "../src/tui/run.tsx";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { heldWarning } from "../src/tasks/engine.ts";
 import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
@@ -5636,4 +5639,84 @@ test("an ask stays shrunk when the orchestrator closes the question that replace
   t.model.handled("T1", "the orchestrator added owned paths b.txt: needed");
   t.post("blocked", "a2", true);
   expect(t.asked()).toBe("T1-blocked-a");
+});
+
+test("a resize while you read back doesn't use up OpenTUI's layout rounds", async () => {
+  // Each word is over half the chat's width, so it takes a row of its own: a turn draws taller than its estimate. At
+  // these sizes a turn at the edge of what's mounted moved the scroll position, which unmounted it, which moved it back.
+  for (const c of [{ words: 30, turns: 18, from: [149, 26], to: [130, 27], up: 32 }, { words: 17, turns: 21, from: [207, 24], to: [128, 24], up: 54 }] as const) {
+    const model = createModel();
+    const text = Array.from({ length: c.words }, () => "x".repeat(46)).join(" ");
+    for (let i = 0; i < c.turns; i++) { model.say("message " + i); model.setBusy(true); model.stream(text); model.setBusy(false); }
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: c.from[0], height: c.from[1] });
+    const errors: string[] = [];
+    t.renderer.on(CliRenderEvents.RENDER_ERROR, (e: { error: Error }) => errors.push(e.error.message));
+    await settle(t);
+    for (let i = 0; i < c.up; i++) await t.mockMouse.scroll(20, 8, "up");
+    await settle(t);
+    t.resize(c.to[0], c.to[1]);
+    await settle(t);
+    expect(errors).toEqual([]);
+    expect(t.captureCharFrame()).toContain("x".repeat(46));
+  }
+});
+
+/** A renderer with run.tsx's render error handler, logging to a file of its own. lines reads the render errors logged so far. */
+async function withRenderErrors(view: () => JSX.Element) {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-render-"));
+  initLog(dir, {});
+  onTestFinished(stopLog);
+  const t = await testRender(view, { width: 40, height: 6 });
+  handleRenderErrors(t.renderer);
+  const lines = async () => {
+    flushLog();
+    const all = (await Bun.file(join(dir, ".orbit/state/log.jsonl")).text()).trim().split("\n").map((l) => JSON.parse(l));
+    return all.filter((l) => l.src === "tui" && l.event === "error");
+  };
+  return { ...t, lines };
+}
+
+test("a frame that fails once is logged and drawn again with no key press, and OpenTUI's console stays shut", async () => {
+  const [grow, setGrow] = createSignal(false);
+  const [height, setHeight] = createSignal(1);
+  // More size changes in one frame than OpenTUI's 8 layout rounds, then none: a real LayoutLimit, once.
+  let left = 12;
+  const t = await withRenderErrors(() => (
+    <box flexDirection="column">
+      <text>{grow() ? "after" : "before"}</text>
+      <box flexShrink={0} height={grow() ? height() + 1 : 1} onSizeChange={() => { if (grow() && left-- > 0) setHeight((h) => (h % 2) + 1); }} />
+    </box>
+  ));
+  let failed = 0;
+  t.renderer.on(CliRenderEvents.RENDER_ERROR, () => failed++);
+  await t.renderOnce();
+  expect(t.captureCharFrame()).toContain("before");
+  setGrow(true);
+  // Nothing here asks for a frame: the renderer's own schedule and the handler do it all.
+  const until = Date.now() + 5000;
+  while (!t.captureCharFrame().includes("after") && Date.now() < until) await Bun.sleep(20);
+  expect(failed).toBeGreaterThan(0);
+  expect(t.captureCharFrame()).toContain("after");
+  expect(t.renderer.console.visible).toBe(false);
+  const [line] = await t.lines();
+  expect(line).toMatchObject({ src: "tui", event: "error", where: "render" });
+  expect(line.message).toContain("LayoutLimit");
+  expect(line.stack).toContain("LayoutLimit");
+  expect(line.stack).toContain("\n    at ");
+});
+
+test("a frame that fails every time is tried again ever more slowly", async () => {
+  let failed = 0;
+  const t = await withRenderErrors(() => <box width={4} height={1} renderBefore={() => { failed++; throw new Error("can't draw"); }} />);
+  failed = 0;
+  t.renderer.requestRender();
+  await Bun.sleep(1000);
+  // It waits 100, 200, then 400ms: a tight loop would fail dozens of times.
+  expect(failed).toBeGreaterThanOrEqual(2);
+  expect(failed).toBeLessThanOrEqual(6);
+  expect(t.renderer.console.visible).toBe(false);
+  const lines = await t.lines();
+  expect(lines.length).toBeGreaterThanOrEqual(2);
+  expect(lines.length).toBeLessThanOrEqual(failed + 1);
+  expect(lines[0].message).toBe("can't draw");
 });
