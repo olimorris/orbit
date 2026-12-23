@@ -186,6 +186,10 @@ _Avoid_: tour, summary
 A **Thread** reply about one line of a spec or **Walkthrough**, picked with `n`. Its text says where the line is from and quotes it, then gives your note. It goes where any reply goes.
 _Avoid_: annotation, inline review
 
+**Action**:
+A job in the TUI with a name and one key, such as `openSpec` (`v`). The **User** can change its key with `tui.keys`. Each works in set places, and two that share a place can't share a key.
+_Avoid_: command (that's a **Slash command**), shortcut, binding
+
 **Release**:
 Permission for a **Worker** to edit a file outside its **Owned paths**, given once or until merge.
 

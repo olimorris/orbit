@@ -1,3 +1,4 @@
+import { keyOf as actionKey } from "./keys.ts";
 import { parseOwnedPaths } from "../tasks/spec.ts";
 
 /** One acceptance criterion: its number or bullet as written, and its text, which may run over lines. */
@@ -90,7 +91,7 @@ export function specLabel(version: number, diff?: SpecDiff): string {
 
 /** The current version, folded to one line once it's past approval, in the quiet view: `Spec v1 · 6 criteria · 1 path · 2 checks · v to read`. */
 export const specApproved = (version: number, spec: ParsedSpec, checks: number) =>
-  `Spec v${version} · ${spec.criteria.length} ${spec.criteria.length === 1 ? "criterion" : "criteria"} · ${spec.paths.length} ${spec.paths.length === 1 ? "path" : "paths"} · ${checks} ${checks === 1 ? "check" : "checks"} · v to read`;
+  `Spec v${version} · ${spec.criteria.length} ${spec.criteria.length === 1 ? "criterion" : "criteria"} · ${spec.paths.length} ${spec.paths.length === 1 ? "path" : "paths"} · ${checks} ${checks === 1 ? "check" : "checks"} · ${actionKey("openSpec")} to read`;
 
 /** An earlier version, folded to one line: `Spec v1 · 12 criteria · 4 paths · replaced`. */
 export const specFolded = (version: number, spec: ParsedSpec) =>

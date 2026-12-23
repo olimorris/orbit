@@ -6321,3 +6321,183 @@ for (const width of [80, 130]) {
     expect(f).toContain("any key closes this");
   });
 }
+
+// tui.keys: the user's own keys, by action name. Each test sets them as run.tsx does, then puts the defaults back.
+import { setKeys, type Keys as UserKeys } from "../src/tui/keys.ts";
+import { parseSpec, specApproved } from "../src/tui/spec.ts";
+
+const withKeys = async (own: Partial<UserKeys>, run: () => Promise<void>) => {
+  setKeys(own);
+  try { await run(); } finally { setKeys(); }
+};
+
+test("changed thread keys do their jobs, and the old keys no longer do", () => withKeys({ openSpec: "p", toggleQuiet: "z", toggleDone: "u", openOrbit: "m", openCost: "y", nextTask: "ctrl+n", previousTask: "ctrl+p", openMarked: "t" }, async () => {
+  const { t, model } = await highlightThread();
+  const press = async (key: string, mods?: { ctrl?: boolean }) => { t.mockInput.pressKey(key, mods); await settle(t); };
+  const s = model.state;
+  await press("v"); expect(s.specOpen).toBe(false);
+  await press("p"); expect(s.specOpen).toBe(true);
+  await press("p"); expect(s.specOpen).toBe(false);
+  const quiet = s.quiet;
+  await press("f"); expect(s.quiet).toBe(quiet);
+  await press("z"); expect(s.quiet).toBe(!quiet);
+  await press("z");
+  await press("d"); expect(s.showDone).toBe(false);
+  await press("u"); expect(s.showDone).toBe(true);
+  await press("c"); expect(s.breakdown).toBe(false);
+  await press("y"); expect(s.breakdown).toBe(true);
+  await press("y");
+  await press(" "); expect(s.highlight).toBeUndefined();
+  await press("t"); expect(s.highlight).toBeDefined();
+  expect(t.captureCharFrame()).toContain("t open");
+  t.mockInput.pressEscape(); await Bun.sleep(50); await settle(t);
+  await press("j"); expect(s.thread).toBe("T1");
+  await press("n", { ctrl: true }); expect(s.thread).toBe("T2");
+  await press("p", { ctrl: true }); expect(s.thread).toBe("T1");
+  await press("l"); expect(s.screen).toBe("tasks");
+  await press("m"); expect(s.screen).toBe("orbit");
+  t.renderer.destroy();
+}));
+
+test("changed decision, reply and dock keys work, and the key row shows them", () => withKeys({ approve: "y", reject: "u", reply: "m", quit: "z", expandDock: "p" }, async () => {
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "blocked", owned: [], note: "a reason " + "far too long ".repeat(40) });
+  model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "x" });
+  model.openThread("T3");
+  const decided: string[] = [];
+  let quits = 0;
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => { quits++; }} onDecide={(_, choice) => { decided.push(choice); }} />, { width: 100, height: 40 });
+  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  await settle(t);
+  const f = t.captureCharFrame();
+  expect(f).toContain("p expand");
+  expect(f).toContain("y approve");
+  expect(f).toContain("u reject");
+  expect(f).toContain("m reply to the");
+  await press("x"); expect(model.state.leadOpen).toBeUndefined();
+  await press("p"); expect(t.captureCharFrame()).toContain("p fold");
+  await press("a"); await press("r"); await press("i");
+  expect(decided).toEqual([]);
+  expect(model.state.replying).toBe(false);
+  await press("q"); expect(quits).toBe(0);
+  await press("z"); expect(quits).toBe(1);
+  await press("m"); expect(model.state.replying).toBe(true);
+  // Replying, the dock is one line with the ask's keys and no reply key.
+  const dockLine = t.captureCharFrame().split("\n").find((l) => l.includes("┃"))!;
+  expect(dockLine).toContain("y approve   u reject");
+  expect(dockLine).not.toContain("m reply");
+  t.mockInput.pressEscape(); await Bun.sleep(50); await settle(t);
+  await press("y"); await press("u");
+  expect(decided).toContain("approve");
+  t.renderer.destroy();
+}));
+
+test("changed chat keys scroll, leave nothing on the old keys, and show in the key list", () => withKeys({ scrollUp: "u", scrollDown: "d", jumpToTop: "t", jumpToLatest: "b", startTyping: "a", halfPageUp: "ctrl+b", halfPageDown: "ctrl+f", toggleTools: "ctrl+y", nextTab: "ctrl+n", showKeys: "," }, async () => {
+  const t = await longChat(130);
+  await t.press("esc");
+  const top = () => t.rows()[0]!;
+  const bottom = top();
+  await t.press("k"); await t.press("g"); await t.press("g"); await t.press("u", { ctrl: true });
+  expect(top()).toBe(bottom);
+  await t.press("u"); expect(top()).toBeLessThan(bottom);
+  await t.press("d"); expect(top()).toBe(bottom);
+  await t.press("b", { ctrl: true }); expect(top()).toBeLessThan(bottom);
+  await t.press("f", { ctrl: true }); expect(top()).toBe(bottom);
+  await t.press("t"); expect(top()).toBe(0);
+  await t.press("G"); expect(top()).toBe(0);
+  await t.press("b"); expect(top()).toBe(bottom);
+  await t.press("t", { ctrl: true }); expect(t.model.state.showTools).toBe(false);
+  await t.press("y", { ctrl: true }); expect(t.model.state.showTools).toBe(true);
+  await t.press("?"); expect(t.captureCharFrame()).not.toContain("any key closes this");
+  expect(t.captureCharFrame().split("\n")[0]).toContain(", keys");
+  await t.press(",");
+  const list = t.captureCharFrame();
+  expect(list).toMatch(/u\/d|d\/u/);
+  expect(list).toContain("ctrl+b/f");
+  expect(list).toMatch(/Home\/t +scroll to top/);
+  expect(list).toMatch(/End\/b +scroll to latest/);
+  expect(list).toMatch(/a\/enter +back to typing/);
+  expect(list).toContain("ctrl+n/shift+tab");
+  expect(list).toContain("ctrl+y");
+  await t.press("esc");
+  t.mockInput.pressTab(); await settle(t); expect(t.model.state.screen).toBe("chat");
+  await t.press("n", { ctrl: true }); expect(t.model.state.screen).toBe("tasks");
+  t.model.openTab("chat"); await settle(t);
+  await t.press("esc");
+  await t.press("i"); expect(t.model.typing()).toBe(false);
+  await t.press("a"); expect(t.model.typing()).toBe(true);
+  expect(t.textarea().plainText).toBe("");
+  t.renderer.destroy();
+}));
+
+test("tab still completes a / command when nextTab is another key", () => withKeys({ nextTab: "ctrl+n" }, async () => {
+  const t = await longChat();
+  await t.type("/rel");
+  t.mockInput.pressTab(); await settle(t);
+  expect(t.textarea().plainText).toBe("/reload");
+  expect(t.model.state.screen).toBe("chat");
+  t.renderer.destroy();
+}));
+
+test("jumpToTop as a doubled letter counts two presses of it, with nothing in between", () => withKeys({ jumpToTop: "zz" }, async () => {
+  const t = await longChat();
+  await t.press("esc");
+  const top = () => t.rows()[0]!;
+  const bottom = top();
+  await t.press("g"); await t.press("g"); expect(top()).toBe(bottom);
+  await t.press("z"); expect(top()).toBe(bottom);
+  await t.press("x"); await t.press("z"); expect(top()).toBe(bottom);
+  await t.press("z"); expect(top()).toBe(0);
+  await t.press("?");
+  expect(t.captureCharFrame()).toMatch(/Home\/zz +scroll to top/);
+  t.renderer.destroy();
+}));
+
+for (const action of ["quit", "commentOnLine"] as const) {
+  test(`an option's letter answers a question even when ${action} has that key`, () => withKeys({ [action]: "b" }, async () => {
+    for (const view of [false, true]) {
+      const t = await openQuestion(["keep it", "warn", "remove it"]);
+      // A highlighted spec, or a view, takes the picker's keys, so the thread's own layer answers.
+      if (view) t.model.setHighlight("spec:1");
+      await settle(t);
+      await t.press("b");
+      expect(t.replies).toEqual(["T1: b"]);
+      t.renderer.destroy();
+    }
+  }));
+}
+
+test("n is an answer while a spec is open only once commentOnLine has another key", async () => {
+  const options = Array.from({ length: 14 }, (_, i) => "option " + i);
+  for (const [own, replies, comments] of [[{}, [], true], [{ commentOnLine: "z" }, ["T1: n"], false]] as const) {
+    await withKeys(own, async () => {
+      const t = await openQuestion(options);
+      t.model.addThread("T1", { kind: "result", stage: "spec", role: "spec", text: "## What to build\nA thing.\n\n## Acceptance criteria\n1. It starts.", checks: [] });
+      t.model.toggleSpec();
+      await settle(t);
+      await t.press("n");
+      expect(t.replies).toEqual([...replies]);
+      expect(!!t.model.state.comment).toBe(comments);
+      t.renderer.destroy();
+    });
+  }
+});
+
+test("hints show changed keys: the empty Tasks lines, the done hint, folded code, the spec and the tool fold", () => withKeys({ toggleDone: "u", nextTask: "ctrl+n", previousTask: "ctrl+p", nextTab: "ctrl+y", openCode: "ctrl+e", openSpec: "p", toggleTools: "f5" }, async () => {
+  const model = createModel();
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  model.openTab("tasks"); await settle(t);
+  expect(t.captureCharFrame()).toContain("ctrl+y goes back to the chat.");
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }]); await settle(t);
+  expect(t.captureCharFrame()).toContain("u shows the done tasks.");
+  expect(t.captureCharFrame()).toContain("u to show");
+  model.setTasks([{ id: "T2", title: "Title T2", stage: "build", status: "working", owned: [] }]); await settle(t);
+  expect(t.captureCharFrame()).toContain("ctrl+n/ctrl+p moves between them.");
+  model.openTab("chat");
+  model.stream("```\n" + Array.from({ length: 20 }, (_, i) => "line " + i).join("\n") + "\n```");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("ctrl+e open");
+  t.renderer.destroy();
+  expect(specApproved(1, parseSpec("## Acceptance criteria\n1. a"), 0)).toContain("p to read");
+  expect(foldSpans([{ title: "Read a", status: "completed" }], 40).map((x) => x.text).join("")).toEndWith(" · f5");
+}));

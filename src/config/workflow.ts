@@ -7,6 +7,7 @@ import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.ts";
+import { readKeys, type Keys } from "../tui/keys.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, testGlobs, isAutonomy, type Advance, type Level } from "./autonomy.ts";
 
@@ -453,6 +454,11 @@ export function tuiIcons(home = homedir()): Partial<Icons> {
   } catch { return {}; }
 }
 
+/** tui.keys from the personal config only: the changes that can be used. checkConfig reports the rest. */
+export function tuiKeys(home = homedir()): Partial<Keys> {
+  try { return readKeys(mySettings(home).tui?.keys).own; } catch { return {}; }
+}
+
 /** Whether a writeFolders entry names a folder in full: absolute, or from the home folder. */
 const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
 
@@ -484,6 +490,9 @@ function iconProblems(raw: unknown): string[] {
     return isIcon(v) ? [] : [`tui.icons.${name} is ${JSON.stringify(v)}. It must be text one or two cells wide, so the default ${DEFAULT_ICONS[name]} is used.`];
   });
 }
+
+/** What's wrong with tui.keys, each as one plain line. */
+const keyProblems = (raw: unknown): string[] => readKeys(raw).problems;
 
 /** pruneAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
 export function pruneAfterDays(home = homedir()): number {
@@ -770,7 +779,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of readSkills(c).problems) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
   }
   return found;
 }

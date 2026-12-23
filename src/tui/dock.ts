@@ -4,6 +4,7 @@ import { reasonText } from "../merge/gate.ts";
 import { isQuestion } from "../tasks/thread.ts";
 import { clip } from "./tools.ts";
 import { icons, padIcon, widest } from "./icons.ts";
+import { keyOf } from "./keys.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
 import type { LifecycleView } from "./stages.ts";
 
@@ -117,12 +118,9 @@ export function specDiff(before: string, after: string): { added: string[]; remo
   return { added: only(specLines(after), a), removed: only(specLines(before), b) };
 }
 
-/** The key that opens the lifecycle picker. */
-export const SWITCH_KEY = "s";
-
 function specRows(m: Message, events: ThreadEvent[], lifecycle?: LifecycleView): DockRow[] {
   const words = m.summary.split(/\s+/).filter(Boolean).length;
-  const rows: DockRow[] = lifecycle ? [{ label: "lifecycle", text: lifecycle.name + (lifecycle.others.length ? ` · ${SWITCH_KEY} to switch` : ""), tone: "text" }] : [];
+  const rows: DockRow[] = lifecycle ? [{ label: "lifecycle", text: lifecycle.name + (lifecycle.others.length ? ` · ${keyOf("switchLifecycle")} to switch` : ""), tone: "text" }] : [];
   rows.push({ label: "size", text: `${plural(specLines(m.summary).length, "line")} · ${`${short(words)} word${words === 1 ? "" : "s"}`}`, tone: "text" });
   // The version before it: the latest spec message posted fresh before this one was asked.
   const at = askedAt(events, m);

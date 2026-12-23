@@ -18,7 +18,8 @@ import type { Task, ToolSummary } from "./model.ts";
 import { Rail, askOf, fitIds, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
-import { SWITCH_KEY, dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
+import { isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
+import { dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -84,8 +85,8 @@ export type AppProps = {
 };
 
 /** Orbit's commands as / offers them: the model's, with /mcp ahead of keys. */
-const keys = BASE_COMMANDS.findIndex((c) => c.name === "keys");
-export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keys, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers, agent on|off" });
+const keysAt = BASE_COMMANDS.findIndex((c) => c.name === "keys");
+export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keysAt, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers, agent on|off" });
 
 type SlashMatch = SlashCommand & { agent?: boolean };
 
@@ -192,7 +193,7 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
   const rows = createMemo(() => {
     if (props.whole) return props.lines.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), props.width - 2));
     const { rows, more } = codeRows(props.lines, props.width - 2);
-    return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? " · ctrl+o open" : ""), props.width - 2)] : rows;
+    return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? ` · ${keyOf("openCode")} open` : ""), props.width - 2)] : rows;
   });
   // A border is the gutter here, so it runs down every row the wrapping makes.
   if (props.wrap && props.lang !== "command") return (
@@ -645,7 +646,7 @@ export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle,
     for (const b of layers.flatMap((l) => l.bindings)) {
       if (b.group !== title || !b.desc) continue;
       const keys = rows.get(b.desc) ?? [];
-      const shown = names[b.key] ?? b.key;
+      const shown = names[b.key] ?? keyText(b.key);
       if (!keys.includes(shown)) keys.push(shown);
       rows.set(b.desc, keys);
     }
@@ -654,23 +655,25 @@ export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle,
       const fresh = keys.filter((k) => !seen.has(k + "\0" + desc));
       for (const k of fresh) seen.add(k + "\0" + desc);
       // Short enough that it widens neither column: ctrl+u/d, and (shift+)tab for both ways round the tabs.
-      if (fresh.length) out.push([fresh.join("/").replace(/\/ctrl\+/g, "/").replace("tab/shift+tab", "(shift+)tab"), desc]);
+      if (fresh.length) out.push([joinKeys(fresh), desc]);
     }
     return { title, keys: out };
   });
 }
 
 const HELP_WIDTH = 84;
+/** The keys column with the default keys: `cmd+up/down` and a space. */
+const DEFAULT_PAD = 12;
 
 type HelpLine = { kind: "head"; title: string } | { kind: "row"; key: string; label: string } | { kind: "gap" };
 
-function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
+function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number; clip?: boolean }) {
   return (
     <box flexDirection="column" width={props.width}>
       <For each={props.lines}>
         {(l) => l.kind === "head" ? <text fg={colour.text} attributes={TextAttributes.BOLD}>{l.title}</text>
           : l.kind === "gap" ? <text>{" "}</text>
-          : <text fg={colour.dim}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + l.key.padEnd(props.pad)}</span>{l.label}</text>}
+          : <text fg={colour.dim} wrapMode={props.clip ? "none" : "word"}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + l.key.padEnd(props.pad)}</span>{l.label}</text>}
       </For>
     </box>
   );
@@ -678,11 +681,18 @@ function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number }) {
 
 /** How the one-column key list fits: `visible` lines show when it's `tall`, the rest scroll. Two rows are kept for the above and below lines. */
 export function helpFit(groups: HelpGroup[], width: number, height: number) {
+  // The keys column is as wide as the longest key and a space, the same in both columns.
+  const pad = Math.max(1, ...groups.flatMap((g) => g.keys.map(([k]) => k.length))) + 1;
+  // Under 72 columns two columns don't fit the longest row, so it's one. So is a list with changed keys wider than the
+  // defaults whose rows would wrap in two, since a wrapped row makes the box taller than it was counted.
+  const column = Math.floor((Math.min(HELP_WIDTH, width) - 4) / 2);
+  const widest = Math.max(0, ...groups.flatMap((g) => g.keys.map(([, label]) => 1 + pad + label.length)));
+  const oneColumn = width < 72 || (pad > DEFAULT_PAD && widest > column);
   const total = groups.reduce((n, g) => n + 1 + g.keys.length, 0) + Math.max(0, groups.length - 1);
   const room = Math.max(3, height - 3 - 2 - 2);
-  const tall = width < 72 && total > room;
+  const tall = oneColumn && total > room;
   const visible = tall ? Math.max(1, room - 2) : total;
-  return { total, tall, visible, max: tall ? total - visible : 0 };
+  return { pad, oneColumn, total, tall, visible, max: tall ? total - visible : 0 };
 }
 
 /**
@@ -705,16 +715,14 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
     }
     return best;
   };
-  // The keys column is as wide as the longest key and a space, the same in both columns.
-  const pad = () => Math.max(1, ...props.groups.flatMap((g) => g.keys.map(([k]) => k.length))) + 1;
   const boxWidth = () => Math.min(HELP_WIDTH, props.width);
   const colWidth = () => Math.floor((boxWidth() - 4) / 2);
-  // Under 72 columns two columns don't fit the longest row, so it's one.
-  const oneColumn = () => props.width < 72;
   // The box ends above the last row: top 3, two borders, the gap and the footer leave the rest for lines. A list
   // that's taller than that scrolls, with dim lines saying how many lines are above and below.
   const fit = () => helpFit(props.groups, props.width, props.height);
   const tall = () => fit().tall;
+  const oneColumn = () => fit().oneColumn;
+  const pad = () => fit().pad;
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
   const below = () => fit().total - top() - fit().visible;
   const col2 = () => { const rest = oneColumn() ? [] : lines().slice(split()); return rest[0]?.kind === "gap" ? rest.slice(1) : rest; };
@@ -723,7 +731,7 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
       border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
       <Show when={tall()}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}</text></Show>
       <box flexDirection="row">
-        <HelpColumn lines={oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} />
+        <HelpColumn lines={oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} clip={oneColumn()} />
         <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
       </box>
       <Show when={tall()}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${below()} more line${below() === 1 ? "" : "s"}` : " "}</text></Show>
@@ -1553,8 +1561,8 @@ export function App(props: AppProps) {
   /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
     const msg = m.current();
-    // In a spec or walkthrough, n picks a line.
-    if (letter === "n" && (s.specOpen || s.walkOpen)) return false;
+    // In a spec or walkthrough, n picks a line, while n is still its key.
+    if (letter === "n" && keys.commentOnLine === "n" && (s.specOpen || s.walkOpen)) return false;
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
   };
@@ -1626,33 +1634,37 @@ export function App(props: AppProps) {
   const drafting = () => m.typing() && !!input?.plainText;
   /** The chat's input is left: j and k scroll, and no letter types. */
   const chatLeft = () => s.screen === "chat" && !m.typing();
-  // gg is counted here: a "gg" binding would make the keymap swallow whatever key follows a single g.
+  // A doubled jumpToTop (gg) is counted here: a "gg" binding would make the keymap swallow whatever key follows a single g.
+  const jump = jumpKey();
   let gPending = false;
+  const jumpToTop = () => {
+    if (!jump.twice) { chat?.scrollTo(0); return; }
+    if (gPending) chat?.scrollTo(0);
+    gPending = !gPending;
+  };
+  /** tab completes the highlighted / command while the list shows, whatever nextTab is. */
+  const complete = () => {
+    const top = slash()[highlighted()];
+    if (!top) return false;
+    // With arguments typed, the name is already complete, and completing would drop them.
+    const mid = slashWord(line(), cursor());
+    if (mid) { input?.setText(line().slice(0, mid.start) + "/" + top.name + line().slice(mid.end)); if (input) input.cursorOffset = mid.start + 1 + top.name.length; measureInput(); }
+    else if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); }
+  };
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
-      // While / lists commands, tab completes the highlighted one instead of switching screens.
-      { key: "tab", cmd: () => {
-        const top = talking() && m.typing() ? slash()[highlighted()] : undefined;
-        // With arguments typed, the name is already complete, and completing would drop them.
-        if (top) {
-          const mid = slashWord(line(), cursor());
-          if (mid) { input?.setText(line().slice(0, mid.start) + "/" + top.name + line().slice(mid.end)); if (input) input.cursorOffset = mid.start + 1 + top.name.length; measureInput(); }
-          else if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); }
-          return;
-        }
-        m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen });
-      }, desc: "switch screen", group: "Anywhere" },
-      { key: "shift+tab", cmd: () => { m.toggleScreen(narrow(), true); log("tui", "shift+tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
-      { key: "ctrl+t", cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
+      { key: keys.nextTab, cmd: () => { m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
+      { key: keys.previousTab, cmd: () => { m.toggleScreen(narrow(), true); log("tui", "shift+tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
+      { key: keys.toggleTools, cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
     ] },
     // One binding for each tab, so the key list names it on Chat and on Tasks. Orbit has no rail.
-    { enabled: () => s.screen === "chat", bindings: [{ key: "ctrl+r", cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
-    { enabled: () => s.screen === "tasks", bindings: [{ key: "ctrl+r", cmd: toggleRail, desc: "show or hide tasks", group: "Tasks" }] },
+    { enabled: () => s.screen === "chat", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
+    { enabled: () => s.screen === "tasks", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Tasks" }] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
-    // ctrl+o opens the newest folded code block, typing or not. The input has no binding for it.
+    // openCode (ctrl+o) opens the newest folded code block, typing or not. The input has no binding for it.
     { enabled: () => s.screen === "chat", bindings: [
-      { key: "ctrl+o", cmd: openCode, desc: "open folded code", group: "Chat" },
+      { key: keys.openCode, cmd: openCode, desc: "open folded code", group: "Chat" },
     ] },
     { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [
       { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "pick a / command", group: "Chat" },
@@ -1665,20 +1677,20 @@ export function App(props: AppProps) {
     ] },
     // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
     { enabled: () => m.typing(), bindings: [
-      { key: "ctrl+v", cmd: () => { void pasteInto(""); }, desc: "paste an image", group: "Anywhere" },
+      { key: keys.pasteImage, cmd: () => { void pasteInto(""); }, desc: "paste an image", group: "Anywhere" },
     ] },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
     { enabled: () => talking() && s.focus === "input", bindings: [
-      { key: "?", cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list", group: "Anywhere" },
+      { key: keys.showKeys, cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list", group: "Anywhere" },
     ] },
     // The chat's scrolling keys, with its input focused or left, and the Orbit tab's input.
     { enabled: () => s.screen === "chat" || (talking() && m.typing()), bindings: [
-      { key: "ctrl+u", cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
-      { key: "ctrl+d", cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
-      { key: "pageup", cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
-      { key: "pagedown", cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
-      { key: "end", cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(Infinity); } },
-      { key: "home", cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(0); } },
+      { key: keys.halfPageUp, cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
+      { key: keys.halfPageDown, cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
+      { key: keys.pageUp, cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
+      { key: keys.pageDown, cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
+      { key: keys.scrollToBottom, cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(Infinity); } },
+      { key: keys.scrollToTop, cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(0); } },
       // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
       { key: "super+up", cmd: () => { if (!chat) return false; chat.scrollTo(0); } },
       { key: "super+down", cmd: () => { if (!chat) return false; chat.scrollTo(Infinity); } },
@@ -1688,47 +1700,47 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => (slash().length ? void setDismissed(true) : m.setFocus("rail")), desc: "leave the input", group: "Chat" },
     ] },
     { enabled: chatLeft, bindings: [
-      { key: "j", cmd: () => chat?.scrollBy(CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
-      { key: "k", cmd: () => chat?.scrollBy(-CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
-      { key: "i", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+      { key: keys.scrollDown, cmd: () => chat?.scrollBy(CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
+      { key: keys.scrollUp, cmd: () => chat?.scrollBy(-CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
+      { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
       { key: "return", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
-      { key: "g", cmd: () => { if (gPending) chat?.scrollTo(0); gPending = !gPending; } },
-      { key: "shift+g", cmd: () => chat?.scrollTo(Infinity) },
+      { key: jump.key, cmd: jumpToTop },
+      { key: keys.jumpToLatest, cmd: () => chat?.scrollTo(Infinity) },
     ] },
     { enabled: () => !m.typing(), bindings: [
-      { key: "?", cmd: () => setHelp(true) },
+      { key: keys.showKeys, cmd: () => setHelp(true) },
     ] },
     { enabled: reading, bindings: [
-      { key: "j", cmd: () => moveDown(1), desc: "move between tasks", group: "Tasks" },
-      { key: "k", cmd: () => moveDown(-1), desc: "move between tasks", group: "Tasks" },
+      { key: keys.nextTask, cmd: () => moveDown(1), desc: "move between tasks", group: "Tasks" },
+      { key: keys.previousTask, cmd: () => moveDown(-1), desc: "move between tasks", group: "Tasks" },
       { key: "down", cmd: () => moveDown(1) },
       { key: "up", cmd: () => moveDown(-1) },
-      { key: "space", cmd: pickOrOpen, desc: "pick, open spec/review", group: "Tasks" },
-      { key: "ctrl+d", cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: "ctrl+u", cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: "pageup", cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
-      { key: "pagedown", cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
-      { key: "home", cmd: () => scroller()?.scrollTo(0) },
-      { key: "end", cmd: () => scroller()?.scrollTo(Infinity) },
+      { key: keys.openMarked, cmd: pickOrOpen, desc: "pick, open spec/review", group: "Tasks" },
+      { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: keys.pageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
+      { key: keys.pageDown, cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
+      { key: keys.scrollToTop, cmd: () => scroller()?.scrollTo(0) },
+      { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
       { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
       { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
-      { key: "f", cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
-      { key: "v", cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
-      { key: "w", cmd: toggleWalkthrough, desc: "open the walkthrough", group: "Tasks" },
-      { key: "n", cmd: startPicking, desc: "comment on a line", group: "Tasks" },
-      { key: "c", cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
-      { key: "o", cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
-      { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
-      { key: "x", cmd: toggleLead, desc: "expand dock text", group: "Tasks" },
-      { key: "a", cmd: () => decide("approve"), desc: "approve or reject", group: "Tasks" },
-      { key: "r", cmd: () => decide("reject"), desc: "approve or reject", group: "Tasks" },
-      { key: "e", cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
+      { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
+      { key: keys.toggleQuiet, cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
+      { key: keys.openSpec, cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
+      { key: keys.openWalkthrough, cmd: toggleWalkthrough, desc: "open the walkthrough", group: "Tasks" },
+      { key: keys.commentOnLine, cmd: startPicking, desc: "comment on a line", group: "Tasks" },
+      { key: keys.openCost, cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
+      { key: keys.openReview, cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
+      { key: keys.openOrbit, cmd: openOrbit, desc: "orbit", group: "Tasks" },
+      { key: keys.expandDock, cmd: toggleLead, desc: "expand dock text", group: "Tasks" },
+      { key: keys.approve, cmd: () => decide("approve"), desc: "approve or reject", group: "Tasks" },
+      { key: keys.reject, cmd: () => decide("reject"), desc: "approve or reject", group: "Tasks" },
+      { key: keys.runChecksAgain, cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
-      ...(s.lifecycles ? [{ key: SWITCH_KEY, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
-      { key: "i", cmd: reply, desc: "reply in the thread", group: "Tasks" },
+      ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
+      { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
-      { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
+      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Tasks" },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
@@ -1741,14 +1753,14 @@ export function App(props: AppProps) {
     { enabled: listing, bindings: [
       { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Tasks" },
       { key: "down", cmd: () => moveTask(1), desc: "move between tasks", group: "Tasks" },
-      { key: "k", cmd: () => moveTask(-1) },
-      { key: "j", cmd: () => moveTask(1) },
+      { key: keys.previousTask, cmd: () => moveTask(-1) },
+      { key: keys.nextTask, cmd: () => moveTask(1) },
       { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Tasks" },
       { key: "space", cmd: openCurrent },
-      { key: "d", cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
-      { key: "l", cmd: openOrbit, desc: "orbit", group: "Tasks" },
+      { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
+      { key: keys.openOrbit, cmd: openOrbit, desc: "orbit", group: "Tasks" },
       { key: "escape", cmd: () => m.openTab("chat") },
-      { key: "q", cmd: () => quit(), desc: "quit", group: "Tasks" },
+      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => (s.comment ? m.stopTyping() : m.setReplying(false)) },
@@ -1764,33 +1776,35 @@ export function App(props: AppProps) {
     ] },
     // The Orbit tab's own keys, while the input isn't focused.
     { enabled: () => s.screen === "orbit" && !m.typing(), bindings: [
-      { key: "h", cmd: () => moveOrbit("left"), desc: "task to the left", group: "Orbit" },
-      { key: "j", cmd: () => moveOrbit("down"), desc: "task below", group: "Orbit" },
-      { key: "k", cmd: () => moveOrbit("up"), desc: "task above", group: "Orbit" },
-      { key: "l", cmd: () => moveOrbit("right"), desc: "task to the right", group: "Orbit" },
+      { key: keys.orbitLeft, cmd: () => moveOrbit("left"), desc: "task to the left", group: "Orbit" },
+      { key: keys.orbitDown, cmd: () => moveOrbit("down"), desc: "task below", group: "Orbit" },
+      { key: keys.orbitUp, cmd: () => moveOrbit("up"), desc: "task above", group: "Orbit" },
+      { key: keys.orbitRight, cmd: () => moveOrbit("right"), desc: "task to the right", group: "Orbit" },
       { key: "up", cmd: () => moveOrbit("up") },
       { key: "down", cmd: () => moveOrbit("down") },
       { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
       { key: "space", cmd: openOrbitTask },
-      { key: "c", cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
-      { key: "o", cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
-      { key: "i", cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
-      { key: "q", cmd: () => quit(), desc: "quit", group: "Orbit" },
+      { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
+      { key: keys.openReview, cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
+      { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
+      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Orbit" },
       { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
     ] },
     { enabled: () => s.screen === "orbit" && m.typing(), bindings: [
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
+    // Last, so it takes tab before an action that has it.
+    { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [{ key: "tab", cmd: complete }] },
   ];
   // The current screen's own keys, then Anywhere.
   const helpGroups = () => keyList(layers, {
-    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home/gg", "scroll to top"], ["End/G", "scroll to latest"]],
-    Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
+    Chat: [...INPUT_HELP, [joinKeys([keyOf("halfPageUp"), keyOf("halfPageDown")]), "scroll half a page"], [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"], ["cmd+up/down", "top or latest"], [joinKeys([keyOf("scrollToTop"), keyOf("jumpToTop")]), "scroll to top"], [joinKeys([keyOf("scrollToBottom"), keyOf("jumpToLatest")]), "scroll to latest"]],
+    Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], [joinKeys([keyOf("scrollToTop"), keyOf("scrollToBottom")]), "top or bottom"], [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"]],
   }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere"]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
-    // Any key but a plain g ends a gg, even one a picker or view takes.
-    keymap.intercept("key", ({ event: e }) => { if (e.name !== "g" || e.shift || e.ctrl || e.meta || e.super) gPending = false; }, { priority: 130 }),
+    // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
+    keymap.intercept("key", ({ event: e }) => { if (!isLetterPress(e, jump.key)) gPending = false; }, { priority: 130 }),
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
     // The /model and /agents picker takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept("key", (ctx) => {
@@ -1874,7 +1888,7 @@ export function App(props: AppProps) {
   const railIcon = () => s.screen !== "orbit" && dims().width >= RAIL_MIN_COLUMNS && railSize(dims().width) === "small";
   // The icon, a space either side of it to click, and one more before what follows.
   const railIconWidth = () => (railIcon() ? 4 : 0);
-  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railIconWidth() - Bun.stringWidth("? keys") - 2, {
+  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railIconWidth() - Bun.stringWidth(keyOf("showKeys") + " keys") - 2, {
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
   }));
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
@@ -1912,7 +1926,7 @@ export function App(props: AppProps) {
         </Show>
         <RunState parts={runState()} />
         <Show when={runState().length}><text>{"  "}</text></Show>
-        <Keys keys={[["?", "keys"]]} />
+        <Keys keys={[[keyOf("showKeys"), "keys"]]} />
       </box>
 
       <box flexDirection="row" flexGrow={1}>
@@ -1927,7 +1941,7 @@ export function App(props: AppProps) {
               <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
-                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? "Every task is done. d shows the done tasks." : "Pick a task. j/k moves between them.") : "No tasks yet. Plan with the orchestrator. tab goes back to the chat."}</text>}>
+                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.` : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`) : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}</text>}>
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />

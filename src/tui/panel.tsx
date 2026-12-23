@@ -7,6 +7,7 @@ import { clip } from "./app.tsx";
 import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import type { RailChoice, RailSize } from "./rail.ts";
+import { keyOf } from "./keys.ts";
 
 /** Each status's icon, read when it's drawn. */
 export const mark: Readonly<Record<TaskStatus, string>> = {
@@ -286,7 +287,7 @@ export function Rail(props: {
         <Show when={l().queued.more.length}><More tasks={l().queued.more} /></Show>
       </Show>
       <Show when={g().finished.length}>
-        <Header title="Done" count={g().finished.length} hint={props.showDone ? "d to hide" : "d to show"} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
+        <Header title="Done" count={g().finished.length} hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
         <For each={l().finished}>{(t) => <Row t={t} />}</For>
       </Show>
     </scrollbox>

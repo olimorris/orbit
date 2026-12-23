@@ -4,6 +4,8 @@ One screen shows the whole run, in your terminal's colours.
 
 ## Keys
 
+These are the default keys. You can [change most of them](configuration.md#keys) with `tui.keys`, and `?` then shows yours.
+
 | Key | What it does |
 | --- | --- |
 | `tab` | Go round the tabs: Chat, Tasks, Orbit |

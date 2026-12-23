@@ -62,6 +62,7 @@ These go in either `config.json`. Your personal file wins.
 | `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
 | `tui.notify` | `false` turns terminal notifications off. Personal file only | on |
 | `tui.icons` | An object that swaps the TUI's [icons](#icons). Personal file only | see [Icons](#icons) |
+| `tui.keys` | An object that changes the TUI's [keys](#keys). Personal file only | see [Keys](#keys) |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
 | `writeFolders` | A list of folders [outside the repo](#files-outside-the-repo) Orbit may write in after you say yes. Personal file only | None |
 
@@ -131,6 +132,82 @@ With a folder listed, ask the orchestrator for something like "put #112 in my de
 | `dropped` | `✗` | Dropped, failed |
 
 Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as one cell, even in a font that draws it wider. An unknown name or a value that doesn't fit is skipped: the default is used, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your icons too.
+
+### Keys
+
+`tui.keys` in your personal `config.json` changes the TUI's keys by action name. The team file is never read for it. Set only the ones you want to change:
+
+```json
+{ "tui": { "keys": { "openSpec": "s", "switchLifecycle": "v" } } }
+```
+
+`?` and every hint on screen then show your keys. The old key no longer does the job.
+
+| Action | Default | Does | Works in |
+| --- | --- | --- | --- |
+| `nextTab` | `tab` | Next tab | Everywhere |
+| `previousTab` | `shift+tab` | Previous tab | Everywhere |
+| `toggleTools` | `ctrl+t` | Fold or show tool calls | Everywhere |
+| `showKeys` | `?` | The key list | Everywhere but the reply input. In the Chat's or Orbit's input, only while it's empty |
+| `pasteImage` | `ctrl+v` | Paste an image | Any input |
+| `toggleTaskList` | `ctrl+r` | Show or hide the task list | Chat and Tasks, inputs too |
+| `openCode` | `ctrl+o` | Open folded code | Chat, input too |
+| `halfPageDown` | `ctrl+d` | Half a page down | Chat and its input, Orbit's input, a thread |
+| `halfPageUp` | `ctrl+u` | Half a page up | The same |
+| `pageDown` | `pagedown` | A page down | The same |
+| `pageUp` | `pageup` | A page up | The same |
+| `scrollToTop` | `home` | To the top | The same |
+| `scrollToBottom` | `end` | To the bottom | The same |
+| `scrollDown` | `j` | Scroll down a few lines | Chat, input left |
+| `scrollUp` | `k` | Scroll up a few lines | Chat, input left |
+| `jumpToTop` | `gg` | To the top | Chat, input left |
+| `jumpToLatest` | `G` | To the latest message | Chat, input left |
+| `startTyping` | `i` | Go to the input | Chat with its input left, Orbit |
+| `nextTask` | `j` | Next task, or next marked spec or review | A thread, the narrow task list |
+| `previousTask` | `k` | Previous task, or previous marked spec or review | A thread, the narrow task list |
+| `openMarked` | `space` | Mark, then open, a spec or review | A thread |
+| `toggleDone` | `d` | Show or fold done tasks | A thread, the task list |
+| `openOrbit` | `l` | Open the Orbit tab | A thread, the task list |
+| `toggleQuiet` | `f` | Quiet or full thread | A thread |
+| `openSpec` | `v` | Open the latest spec | A thread |
+| `openWalkthrough` | `w` | Open the walkthrough | A thread |
+| `openReview` | `o` | Open the latest review | A thread, Orbit |
+| `openCost` | `c` | Tokens and models by stage | A thread, Orbit |
+| `commentOnLine` | `n` | Comment on a line | A thread |
+| `expandDock` | `x` | Expand the dock's text | A thread |
+| `approve` | `a` | Approve | A thread |
+| `reject` | `r` | Reject | A thread |
+| `runChecksAgain` | `e` | Run checks again | A thread |
+| `switchLifecycle` | `s` | Switch lifecycle | A thread |
+| `reply` | `i` | Reply | A thread |
+| `quit` | `q` | Quit | A thread, the task list, Orbit |
+| `orbitLeft` | `h` | Task to the left | Orbit |
+| `orbitDown` | `j` | Task below | Orbit |
+| `orbitUp` | `k` | Task above | Orbit |
+| `orbitRight` | `l` | Task to the right | Orbit |
+
+A key is one printable character, or `tab`, `space`, `home`, `end`, `pageup`, `pagedown` or `f1` to `f12`. Any of them may have `ctrl+`, `alt+` or `shift+` in front. A capital means shift, so `G` and `shift+g` are the same key. What reaches Orbit is up to your terminal: some can't tell `ctrl+shift+x` from `ctrl+x`, or never pass a combination on at all.
+
+Two limits:
+
+- An action that works while you type in an input needs a key that types nothing, so not a bare character, a capital or `space`.
+- `showKeys` is the exception. It may also be a symbol, but not a letter, a digit, `space`, `/` or `!`, because those start a message.
+
+`jumpToTop` takes one key, or the same letter twice, such as `"zz"`. It's the only action that does.
+
+**Fixed keys.** `enter`, `shift+enter`, `alt+enter`, `ctrl+j`, `esc`, the arrows (`cmd+up` and `cmd+down` too) and `ctrl+c` can't be given to an action. They keep every job they have, such as `enter` to reply beside `i`. `space` also stays a second way to open a task from the task list and on Orbit.
+
+Some keys don't move with an action:
+
+- `tab` still completes the highlighted `/` command while that list shows, whatever `nextTab` is.
+- The question picker keeps `j`, `k` and `i`.
+- Picking a line to comment on keeps `j` and `k`. The key list and the code view keep their own keys too.
+
+An open question's option letters win over any action.
+
+**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openSpec": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
+
+An unknown action, a key that isn't allowed or a clash is skipped: the default is used, the other entries still count, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your keys too.
 
 `pruneAfterDays` in your personal `config.json` sets how old a done or dropped task must be before Orbit removes it on start, with its worktree and local branch. `0` turns it off. A value that isn't a whole number of 0 or more counts as unset. `orbit prune` does the same by hand and uses this value as its default age (30 when it is 0). A task that an unfinished task lists in `after` is never pruned.
 
