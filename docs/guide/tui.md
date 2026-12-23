@@ -39,7 +39,7 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `q` | Quit, from the Tasks or Orbit tab |
 | `ctrl+r` | Show or hide the [task list beside the Chat or a thread](#header-and-narrow-terminals), from 96 columns. In Chat and Tasks, the input too |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
-| `ctrl+o` | On the Chat tab, open the newest folded code block in full. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies the whole block and `esc` closes it. A tall block scrolls with `↑/↓` or `j/k` |
+| `ctrl+o` | On the Chat tab, open the newest folded code block in full. While a [plan question](#long-blocks-in-a-plan-question) with long blocks is open, open those instead. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies what it shows and `esc` closes it. A tall view scrolls with `↑/↓` or `j/k` |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
 | `enter` | Send, in an input |
@@ -110,6 +110,12 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with its time. Your `!` commands sit under `YOU`. Orbit's notices and the record of each answer you gave sit under `ORBIT`. When the orchestrator sends a task back, overrules a reviewer, drops or recreates a task or widens its paths, the chat says so in one short line, such as `The orchestrator sent T34 back. A worker is starting.`. The full note or reason is in the task's thread.
 
 A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
+
+### Long blocks in a plan question
+
+A plan question shows each code block of 20 lines or fewer whole, with long lines wrapped. A longer block is one dim line, so the options stay close. A diff's line gives its counts, such as `118 added, 0 removed · ctrl+o open`. Any other block's gives its length, such as `40 lines · ctrl+o open`. A file's path stays above its diff.
+
+`ctrl+o` opens all of the question's long blocks in one view, each under its file's path or the line before it. Long lines wrap there, so nothing is cut off. `↑/↓` or `j/k` scroll, `c` copies what the view shows with no line broken, and `esc` goes back to the question, with the same option highlighted. An answered question stays folded this way. Its line names `ctrl+o` while the key would open it, which is until a newer block folds.
 
 Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claude Code's commands and skills:
 

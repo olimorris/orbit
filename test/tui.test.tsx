@@ -4933,6 +4933,137 @@ test("a long diff block folds, ctrl+o opens it coloured, and c copies the plain 
   expect(copied).toEqual([lines.join("\n")]);
 });
 
+// ---- A plan question's long blocks show as one line ----
+
+/** A write_files diff of a new file, its lines named `tag N`. */
+const newFile = (path: string, tag: string, n: number) =>
+  "```diff\n" + ["--- /dev/null", "+++ " + path, `@@ -0,0 +1,${n} @@`, ...Array.from({ length: n }, (_, i) => `+${tag} ${i + 1}`)].join("\n") + "\n```";
+const writeAsk = (...files: [string, string, number][]) =>
+  ["Write these files outside the repo?", ...files.map(([path, tag, n], i) => `${i + 1}. \`${path}\` (new file)\n\n${newFile(path, tag, n)}`)].join("\n\n") + "\na) yes\nb) no";
+
+async function withQuestion(text: string, width = 100, height = 50) {
+  const model = createModel({ quiet: false });
+  const sent: string[] = [], copied: string[] = [];
+  model.setPlan({ id: "plan-question-long", text, at: Date.now() });
+  const t = await testRender(() => <App model={model} onSubmit={(x) => { sent.push(x); model.answerPlan(x); }} onCopy={(x) => copied.push(x)} onQuit={() => {}} />, { width, height });
+  await settle(t);
+  await settle(t);
+  return { model, sent, copied, ...t };
+}
+
+test("a long new file in a plan question is one line under its path, with yes and no on screen", async () => {
+  const text = writeAsk(["/tmp/demo/ai.lua", "row", 118]);
+  const t = await withQuestion(text, 100, 30);
+  const f = t.captureCharFrame();
+  expect(f).toContain("1. /tmp/demo/ai.lua (new file)");
+  expect(f).toContain("│ 118 added, 0 removed · ctrl+o open");
+  expect(f).not.toContain("row 1");
+  expect(f).not.toContain("@@");
+  expect(f).toContain("a) yes");
+  expect(f).toContain("b) no");
+  // Only the drawing collapses: the saved question keeps the whole diff.
+  expect(t.model.state.plan!.text).toBe(text);
+  t.renderer.destroy();
+});
+
+test("a plan question's short config diff stays whole and wraps, and a 20 line block is the last to", async () => {
+  const long = "+  \"note\": \"" + "word ".repeat(30) + "end-of-line\"";
+  const short = "Change .orbit/workflow.yaml?\n\n```diff\n--- a\n+++ b\n@@ -1 +1 @@\n-  \"note\": \"\"\n" + long + "\n```\na) yes\nb) no";
+  const t = await withQuestion(short, 80);
+  let f = t.captureCharFrame();
+  expect(f).toContain("@@ -1 +1 @@");
+  expect(f).toContain("end-of-line");
+  expect(f).not.toContain("ctrl+o");
+  t.mockInput.pressKey("o", { ctrl: true });
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("esc close");
+  t.renderer.destroy();
+
+  for (const n of [20, 21]) {
+    const q = await withQuestion("Run this?\n\n```\n" + Array.from({ length: n }, (_, i) => `step-${i}.`).join("\n") + "\n```\na) yes\nb) no");
+    f = q.captureCharFrame();
+    if (n === 20) { for (let i = 0; i < n; i++) expect(f).toContain(`step-${i}.`); }
+    else { expect(f).toContain("21 lines · ctrl+o open"); expect(f).not.toContain("step-"); }
+    q.renderer.destroy();
+  }
+});
+
+test("ctrl+o opens all of a plan question's long blocks, wrapped, c copies them unbroken, and esc goes back", async () => {
+  const wide = "+" + "long ".repeat(30) + "the-very-end";
+  const second = "```diff\n--- /dev/null\n+++ /tmp/b.lua\n@@ -1,3 +0,30 @@\n--- a lua comment\n" + Array.from({ length: 30 }, (_, i) => `+beta ${i + 1}`).join("\n") + "\n" + wide + "\n```";
+  const text = "Write these 2 files outside the repo?\n\n1. `/tmp/a.lua` (new file)\n\n" + newFile("/tmp/a.lua", "alpha", 25) + "\n\n2. `/tmp/b.lua`\n\n" + second + "\na) yes\nb) no";
+  const t = await withQuestion(text, 100, 100);
+  // The newer chat block doesn't take the key while the question is open.
+  t.model.stream("Meanwhile:\n\n" + block("chat", 12));
+  await settle(t);
+  let f = t.captureCharFrame();
+  expect(f).toContain("25 added, 0 removed · ctrl+o open");
+  expect(f).toContain("31 added, 1 removed · ctrl+o open");
+  expect(f.match(/ctrl\+o open/g)).toHaveLength(2);
+  t.mockInput.pressKey("ARROW_DOWN");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("› b) no");
+
+  for (const left of [false, true]) {
+    if (left) { t.model.setFocus("rail"); await settle(t); }
+    t.mockInput.pressKey("o", { ctrl: true });
+    await renderUntil(t, (fr) => fr.includes("c copy"));
+    f = t.captureCharFrame();
+    expect(f).toContain("2 blocks · ");
+    expect(f).toContain("1. /tmp/a.lua (new file)");
+    expect(f).toContain("+alpha 1");
+    expect(f).toContain("+alpha 25");
+    expect(f).toContain("2. /tmp/b.lua");
+    expect(f).toContain("+beta 30");
+    expect(f).toContain("the-very-end");
+    t.mockInput.pressEscape();
+    await renderUntil(t, (fr) => !fr.includes("c copy"));
+    // With the input left the picker marks no row, so go back to see it kept its place.
+    t.model.setFocus("input");
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("› b) no");
+  }
+  t.mockInput.pressKey("o", { ctrl: true });
+  await renderUntil(t, (fr) => fr.includes("c copy"));
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(t.copied).toHaveLength(1);
+  expect(t.copied[0]).toStartWith("1. /tmp/a.lua (new file)\n--- /dev/null\n+++ /tmp/a.lua\n");
+  expect(t.copied[0]).toContain("\n\n2. /tmp/b.lua\n--- /dev/null");
+  expect(t.copied[0]!.split("\n")).toContain(wide);
+  expect(t.sent).toEqual([]);
+  t.renderer.destroy();
+});
+
+test("an answered plan question stays collapsed, and names ctrl+o only while the key would open it", async () => {
+  const t = await withQuestion(writeAsk(["/tmp/demo/ai.lua", "row", 40]));
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["a) yes"]);
+  let f = t.captureCharFrame();
+  expect(f).toContain("40 added, 0 removed · ctrl+o open");
+  expect(f).not.toContain("row 1");
+  t.mockInput.pressKey("o", { ctrl: true });
+  await renderUntil(t, (fr) => fr.includes("c copy"));
+  expect(t.captureCharFrame()).toContain("+row 1");
+  t.mockInput.pressEscape();
+  await renderUntil(t, (fr) => !fr.includes("c copy"));
+  t.model.stream("Newer:\n\n" + block("newer", 12));
+  await settle(t);
+  f = t.captureCharFrame();
+  expect(f).toContain("… 6 more lines · ctrl+o open");
+  expect(f).toMatch(/40 added, 0 removed *\n/);
+  t.renderer.destroy();
+});
+
+test("a plan question's collapsed line names a changed openCode key", () => withKeys({ openCode: "ctrl+e" }, async () => {
+  const t = await withQuestion(writeAsk(["/tmp/demo/ai.lua", "row", 40]));
+  expect(t.captureCharFrame()).toContain("40 added, 0 removed · ctrl+e open");
+  t.mockInput.pressKey("e", { ctrl: true });
+  await renderUntil(t, (fr) => fr.includes("c copy"));
+  t.renderer.destroy();
+}));
+
 /** The chat's rows, as drawn left of the panel, with the notice lines only. */
 const chatRows = (f: string, w: number) => f.split("\n").map((l) => l.slice(0, w).trimEnd()).filter((l) => /line \d+/.test(l));
 
