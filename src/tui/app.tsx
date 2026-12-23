@@ -1626,6 +1626,8 @@ export function App(props: AppProps) {
   const drafting = () => m.typing() && !!input?.plainText;
   /** The chat's input is left: j and k scroll, and no letter types. */
   const chatLeft = () => s.screen === "chat" && !m.typing();
+  // gg is counted here: a "gg" binding would make the keymap swallow whatever key follows a single g.
+  let gPending = false;
   const layers: KeyLayer[] = [
     { enabled: () => true, bindings: [
       // While / lists commands, tab completes the highlighted one instead of switching screens.
@@ -1690,6 +1692,8 @@ export function App(props: AppProps) {
       { key: "k", cmd: () => chat?.scrollBy(-CHAT_STEP), desc: "scroll a few lines", group: "Chat" },
       { key: "i", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
       { key: "return", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+      { key: "g", cmd: () => { if (gPending) chat?.scrollTo(0); gPending = !gPending; } },
+      { key: "shift+g", cmd: () => chat?.scrollTo(Infinity) },
     ] },
     { enabled: () => !m.typing(), bindings: [
       { key: "?", cmd: () => setHelp(true) },
@@ -1780,11 +1784,13 @@ export function App(props: AppProps) {
   ];
   // The current screen's own keys, then Anywhere.
   const helpGroups = () => keyList(layers, {
-    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home", "scroll to top"], ["End", "scroll to latest"]],
+    Chat: [...INPUT_HELP, ["ctrl+u/d", "scroll half a page"], ["PgUp/PgDn", "scroll a page"], ["cmd+up/down", "top or latest"], ["Home/gg", "scroll to top"], ["End/G", "scroll to latest"]],
     Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], ["Home/End", "top or bottom"], ["PgUp/PgDn", "scroll a page"]],
   }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere"]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
+    // Any key but a plain g ends a gg, even one a picker or view takes.
+    keymap.intercept("key", ({ event: e }) => { if (e.name !== "g" || e.shift || e.ctrl || e.meta || e.super) gPending = false; }, { priority: 130 }),
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
     // The /model and /agents picker takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept("key", (ctx) => {

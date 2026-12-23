@@ -18,6 +18,7 @@ One screen shows the whole run, in your terminal's colours.
 | `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat close the `/` list, then [leave the input](#leaving-the-chats-input) |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
 | `j/k` | Scroll the chat a few lines, once you've [left its input](#leaving-the-chats-input) |
+| `gg` / `G` | Jump to the top of the chat or to its latest message, once you've [left its input](#leaving-the-chats-input). New messages follow again at the bottom |
 | `space` | In a task's thread, [mark the newest spec or review](tasks-and-threads.md#opening-an-older-spec-or-review). Press it again to open the marked one |
 | `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
@@ -73,6 +74,7 @@ On Chat, the cursor starts in the input, and is back there each time you come to
 On Chat, `esc` leaves the input, so you can read back with `j` and `k`. Your draft stays as it is. While the input is left, its rule is faint, the cursor is gone and the draft is dim. Letters don't type.
 
 - `j` scrolls down and `k` up, a few lines each. `ctrl+u`/`ctrl+d`, `PgUp`/`PgDn`, `Home`/`End` and `cmd+up`/`cmd+down` scroll too, even with a draft.
+- `gg` jumps to the top of the chat and `G` to the latest message, where the chat follows new output again. Both work with a draft.
 - `i`, `enter` or a click on the input goes back to typing. With `i` and `enter` the cursor is where it was. That press types and sends nothing.
 - While the `/` list shows, the first `esc` only closes it. `enter` then sends the line as typed, and runs a command only when you typed its whole name. Edit the text to open the list again. The next `esc` leaves the input.
 - An open plan question's picker takes no keys until you go back to the input. A new plan question puts you back in it.
