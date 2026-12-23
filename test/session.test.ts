@@ -473,6 +473,8 @@ test("a read-only session may call Orbit's own tools, and nothing else that isn'
   expect(decidePermission(call("mcp__orbit__report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
   expect(decidePermission(call("Tool: orbit/report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
   expect(decidePermission(call("mcp__orbit__knowledge_add"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  for (const title of ["mcp__orbit__write_files", "Tool: orbit/write_files"]) expect(decidePermission(call(title), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("mcp__other__write_files"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
   expect(decidePermission(call("mcp__other__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
   expect(decidePermission(call("Edit a.ts", "edit"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
   expect(decidePermission(call("orbit submit_build", "execute"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });

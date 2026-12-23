@@ -453,6 +453,27 @@ export function tuiIcons(home = homedir()): Partial<Icons> {
   } catch { return {}; }
 }
 
+/** Whether a writeFolders entry names a folder in full: absolute, or from the home folder. */
+const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
+
+/**
+ * writeFolders from the personal config only: the folders outside the repo Orbit may write in after a yes (ADR 0041),
+ * as written. Read each time it's needed, so a change counts at once. A file that doesn't parse grants nothing.
+ */
+export function writeFolders(home = homedir()): string[] {
+  try {
+    const raw = mySettings(home).writeFolders;
+    return Array.isArray(raw) ? raw.filter(isFullFolder) : [];
+  } catch { return []; }
+}
+
+/** What's wrong with writeFolders, each as one plain line. */
+function writeFolderProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) return ["writeFolders isn't a list, so Orbit can write in no folder outside the repo."];
+  return raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`writeFolders[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`]));
+}
+
 /** What's wrong with tui.icons, each as one plain line. */
 function iconProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
@@ -749,7 +770,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of readSkills(c).problems) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of iconProblems(c.tui?.icons)) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
   }
   return found;
 }
