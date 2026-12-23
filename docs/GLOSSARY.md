@@ -71,7 +71,7 @@ _Avoid_: trivial, safe
 A change to one of the three config files that the **Orchestrator** proposes with `update_config`. It's a plan question with a diff, and Orbit's code writes the file only when the **User** picks yes.
 
 **Memory**:
-The lasting preferences the **User** told the **Orchestrator**, in `~/.config/orbit/memory.md`, shared by every repo. The orchestrator changes it with `update_memory`, and only orchestrators read it. A knowledge note is different: it holds facts about one repo, and every agent reads it.
+The lasting preferences about how they work that the **User** told the **Orchestrator**. It has two levels: project, in `.orbit/memory.md` of one repo and kept out of git, and global, in `~/.config/orbit/memory.md` for every repo. The project level wins where they disagree. The orchestrator changes them with `update_memory`, and only orchestrators read them. A knowledge note is different: it holds facts about one repo, and every agent reads it.
 _Avoid_: preferences file, knowledge
 
 **Task question**:

@@ -4,11 +4,18 @@ import { dirname, join, resolve } from "node:path";
 import { logError } from "./log.ts";
 
 /**
- * What the user asked the orchestrator to remember (ADR 0038): one markdown file shared by every repo, with a `- `
- * bullet per preference. The user can edit it by hand, so a change keeps every other line as it was.
+ * What the user asked the orchestrator to remember (ADR 0038, ADR 0039): a markdown file for this project and one for
+ * every repo, with a `- ` bullet per preference. The user can edit them by hand, so a change keeps every other line as it was.
  */
 
+export type Level = "project" | "global";
+
 export const memoryPath = (home = homedir()) => join(home, ".config/orbit/memory.md");
+/** repo is the main repo, never a task's worktree. */
+export const projectMemoryPath = (repo: string) => join(repo, ".orbit/memory.md");
+
+/** How a level reads after "Remembered", "Forgot" and the like. */
+const FOR: Record<Level, string> = { project: "for this project", global: "for every repo" };
 
 const missing = (e: unknown) => (e as { code?: string }).code === "ENOENT";
 
@@ -17,19 +24,30 @@ function read(path: string): string {
   catch (e) { if (missing(e)) return ""; throw e; }
 }
 
-/** The file's text, trimmed. Empty with no file, and when it can't be read: the orchestrator still starts. */
-export function readMemory(home = homedir()): string {
-  try { return read(memoryPath(home)).trim(); }
+/** A file's text, trimmed. Empty with no file, and when it can't be read: the orchestrator still starts. */
+function readTrimmed(path: string): string {
+  try { return read(path).trim(); }
   catch (e) { logError("engine", "read_memory", e); return ""; }
 }
 
+/** Both levels, each under its label. A level with nothing saved is left out, so it's empty when neither has anything. */
+export function readMemory(repo: string, home = homedir()): string {
+  const levels = [
+    ["For this project (.orbit/memory.md)", readTrimmed(projectMemoryPath(repo))],
+    ["For every repo (~/.config/orbit/memory.md)", readTrimmed(memoryPath(home))],
+  ];
+  return levels.filter(([, text]) => text).map(([label, text]) => `${label}:\n\n${text}`).join("\n\n");
+}
+
+const WINS = "Where the two levels disagree, this project's wins.";
+
 /** The part of a new session's instructions that holds the memory. */
 export const memoryInstructions = (memory: string) =>
-  "## Memory\n\n" + (memory ? `What the user asked you to remember, from ~/.config/orbit/memory.md. Follow it.\n\n${memory}` : "Nothing is remembered.");
+  "## Memory\n\n" + (memory ? `What the user asked you to remember. Follow it. ${WINS}\n\n${memory}` : "Nothing is remembered.");
 
 /** What goes in front of a live session's prompt when it needs the memory again. */
 export const memoryUpdate = (memory: string) =>
-  "[Orbit memory]\n" + (memory ? `What the user asked you to remember, as it is now. It replaces any memory you were given before. Follow it.\n\n${memory}` : "Nothing is remembered now. Any memory you were given before no longer applies.");
+  "[Orbit memory]\n" + (memory ? `What the user asked you to remember, as it is now. It replaces any memory you were given before. Follow it. ${WINS}\n\n${memory}` : "Nothing is remembered now. Any memory you were given before no longer applies.");
 
 /** A preference as the text of one bullet: one line, with no marker. */
 const oneBullet = (text = "") => text.replace(/\s*[\r\n]+\s*/g, " ").trim().replace(/^-\s+/, "");
@@ -53,13 +71,15 @@ function write(path: string, content: string) {
 }
 
 /**
- * Adds a preference, removes one, or with both replaces one. Throws, having written nothing, when there's nothing to do
+ * Adds a preference, removes one, or with both replaces one, in that level's file alone. Throws, having written nothing, when there's nothing to do
  * or `remove` matches no bullet. line is what the chat shows, and is left out when the file already holds the preference.
  */
-export function changeMemory(change: { add?: string; remove?: string }, home = homedir()): { line?: string; result: string } {
+export function changeMemory(change: { add?: string; remove?: string; level?: string }, repo: string, home = homedir()): { line?: string; result: string } {
+  const level = change.level ?? "project";
+  if (level !== "project" && level !== "global") throw new Error(`level is "project" or "global", not "${level}". Nothing was written.`);
   const add = oneBullet(change.add), remove = oneBullet(change.remove);
   if (!add && !remove) throw new Error("Nothing to do: send add to save a preference, remove to delete one, or both to change one. Nothing was written.");
-  const path = memoryPath(home);
+  const path = level === "global" ? memoryPath(home) : projectMemoryPath(repo);
   const before = read(path);
   // Split on "\n" alone, so a "\r" stays on its line.
   const lines = before.split("\n");
@@ -69,10 +89,10 @@ export function changeMemory(change: { add?: string; remove?: string }, home = h
   const at = remove ? saved.indexOf(remove) : -1;
   if (remove && at < 0) {
     const list = saved.filter((s) => s !== undefined).map((s) => `- ${s}`);
-    throw new Error(`No saved preference reads "${remove}", so nothing was written. ${list.length ? `The saved preferences:\n${list.join("\n")}` : "Nothing is saved."}`);
+    throw new Error(`No preference saved ${FOR[level]} reads "${remove}", so nothing was written. ${list.length ? `The saved preferences:\n${list.join("\n")}` : "Nothing is saved."}`);
   }
   const has = !!add && saved.includes(add);
-  if (has && (!remove || add === remove)) return { result: `"${add}" is already saved, so nothing was written.` };
+  if (has && (!remove || add === remove)) return { result: `"${add}" is already saved ${FOR[level]}, so nothing was written.` };
   if (!remove) lines.push(`- ${add}${eol}`);
   // Changing one into another that's already saved only drops the old one.
   else if (add && !has) lines[at] = `- ${add}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
@@ -80,6 +100,7 @@ export function changeMemory(change: { add?: string; remove?: string }, home = h
   // A file that didn't end in a newline keeps it that way, unless a line was added after its last.
   const end = !remove || before.endsWith("\n") ? "\n" : "";
   write(path, lines.length ? lines.join("\n") + end : "");
-  const line = !remove ? `Remembered: ${add}` : !add ? `Forgot: ${remove}` : `Changed what's remembered: "${remove}" is now "${add}"`;
+  const where = FOR[level];
+  const line = !remove ? `Remembered ${where}: ${add}` : !add ? `Forgot ${where}: ${remove}` : `Changed what's remembered ${where}: "${remove}" is now "${add}"`;
   return { line, result: `${line}\nThe chat shows the user this line, so don't repeat it.` };
 }

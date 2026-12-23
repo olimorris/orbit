@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-23.
+Accepted, 2026-12-23. Amended by [ADR 0039](0039-remember-preferences-per-project-too.md): memory has a project level as well as the file shared by every repo.
 
 Makes a second exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md, after [ADR 0034](0034-let-the-orchestrator-change-config-after-you-confirm.md). The rest stands.
 
