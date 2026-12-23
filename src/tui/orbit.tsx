@@ -8,6 +8,7 @@ import { colour, mix, stageColour } from "./theme.ts";
 import { kindOf, repoLifecycle } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
 import { ago } from "./thread.tsx";
+import { icons, padIcon, stateWidth } from "./icons.ts";
 import { clip } from "./tools.ts";
 import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
 
@@ -26,7 +27,9 @@ const EMPTY_DOTS = 0.2;
 const EMPTY_LABEL = 0.4;
 export const TOO_SMALL = "Make the terminal larger to see the orbit";
 
-type Cell = { ch: string; fg?: string; bg?: string; bold?: boolean };
+/** One column. A two-cell glyph is its cell, marked wide, then an empty one. */
+type Cell = { ch: string; fg?: string; bg?: string; bold?: boolean; wide?: boolean };
+const segments = new Intl.Segmenter();
 export type Run = { text: string; fg?: string; bg?: string; bold?: boolean };
 
 export type FrameInput = {
@@ -41,7 +44,7 @@ export type FrameInput = {
   doneAt: (t: Task) => number | undefined;
   /** The stages that get a ring. Defaults to the repo's lifecycle. */
   stages?: readonly RingStage[];
-  /** The spinner frame a running task's label shows in place of `▸`. */
+  /** The spinner frame a running task's label shows in place of the working icon. */
   spin?: string;
 };
 
@@ -67,8 +70,10 @@ export type OrbitSpot = { id: string; row: number; col: number };
 
 /** Extra columns kept while a task is leaving: it drifts past the outer ring. */
 const DRIFT_SLACK = 6;
-/** The widest label on the rings: an ID with its mark and a space. */
-const widestLabel = (groups: Groups) => Math.max(0, ...[...groups.waiting, ...groups.running, ...groups.finished].map((t) => t.id.length)) + 2;
+/** A label's columns: its mark, a space, then the ID. */
+const labelWidth = (id: string) => stateWidth() + 1 + id.length;
+/** The widest label on the rings. */
+const widestLabel = (groups: Groups) => Math.max(0, ...[...groups.waiting, ...groups.running, ...groups.finished].map((t) => labelWidth(t.id)));
 /** The label clearance right of the outer ring: half the widest label, plus 2. */
 const clearanceOf = (groups: Groups) => Math.ceil(widestLabel(groups) / 2) + 2;
 
@@ -77,14 +82,31 @@ export function reserveFor(groups: Groups, leavingNow = false): number {
   return clearanceOf(groups) + (leavingNow ? DRIFT_SLACK : 0);
 }
 
-/** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. Pass `spots` to collect where each selectable task is drawn. `spin` is the spinner frame a running task wears in place of `▸`. */
+/** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. Pass `spots` to collect where each selectable task is drawn. `spin` is the spinner frame a running task wears in place of the working icon. */
 export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | undefined {
   const { size, groups } = input;
   const stages = input.stages ?? repoLifecycle();
   if (!fits(size, stages)) return undefined;
   const grid: Cell[][] = Array.from({ length: size.rows }, () => Array.from({ length: size.cols }, () => ({ ch: " " })));
-  const put = (row: number, col: number, cell: Cell) => { if (row >= 0 && row < size.rows && col >= 0 && col < size.cols) grid[row]![col] = cell; };
-  const write = (row: number, col: number, text: string, style: Omit<Cell, "ch">) => { [...text].forEach((ch, i) => put(row, col + i, { ch, ...style })); };
+  const put = (row: number, col: number, cell: Cell) => {
+    if (row < 0 || row >= size.rows || col < 0 || col >= size.cols) return;
+    const line = grid[row]!;
+    // Writing over half of a two-cell glyph blanks its other half, so the row keeps its width.
+    if (line[col]!.ch === "" && col > 0) line[col - 1] = { ch: " " };
+    if (line[col]!.wide && col + 1 < size.cols) line[col + 1] = { ch: " " };
+    line[col] = cell;
+  };
+  const write = (row: number, col: number, text: string, style: Omit<Cell, "ch">) => {
+    let at = col;
+    for (const { segment: ch } of segments.segment(text)) {
+      const width = Bun.stringWidth(ch);
+      // One that would hang over an edge is left blank.
+      if (width === 2 && (at < 0 || at + 1 >= size.cols)) put(row, at, { ch: " " });
+      else if (width === 2) { put(row, at + 1, { ...style, ch: "" }); put(row, at, { ...style, ch, wide: true }); }
+      else put(row, at, { ...style, ch });
+      at += width;
+    }
+  };
   /** Blank a span of cells, so a ring never touches the text on it. */
   const clear = (row: number, from: number, to: number) => { for (let c = from; c < to; c++) put(row, c, { ch: " " }); };
 
@@ -125,23 +147,25 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   // Labels last: each clears one cell either side.
   const select = (label: string, row: number, col: number, id: string) => {
     if (id !== input.selected) return;
-    for (let c = col - 1; c <= col + Bun.stringWidth(label); c++) { const cur = grid[row]?.[c]; if (cur) put(row, c, { ...cur, bg: colour.band ?? colour.faint }); }
+    for (let c = col - 1; c <= col + Bun.stringWidth(label); c++) { const cur = grid[row]?.[c]; if (cur) grid[row]![c] = { ...cur, bg: colour.band ?? colour.faint }; }
   };
   const taskLabel = (t: Task, row: number, col: number) => {
     const markOf = asked.has(t.id) ? askMark(t) : t.status === "working" && input.spin ? input.spin : statusMark(t);
     const markFg = asked.has(t.id) ? askColour(t) : markColour(t);
     const needs = asked.has(t.id);
-    clear(row, col - 1, col + 1 + t.id.length + 2);
-    spots?.push({ id: t.id, row, col: col + (t.id.length + 2) / 2 });
-    write(row, col, markOf + " ", { fg: markFg });
-    write(row, col + 2, t.id, { fg: needs ? markFg : (colour.text ?? undefined), bold: true });
-    select(markOf + " " + t.id, row, col, t.id);
+    const width = labelWidth(t.id);
+    const lead = padIcon(markOf, stateWidth()) + " ";
+    clear(row, col - 1, col + 1 + width);
+    spots?.push({ id: t.id, row, col: col + width / 2 });
+    write(row, col, lead, { fg: markFg });
+    write(row, col + Bun.stringWidth(lead), t.id, { fg: needs ? markFg : (colour.text ?? undefined), bold: true });
+    select(lead + t.id, row, col, t.id);
   };
   const takenSpans: Span[] = [];
   for (const ring of rings) {
     const here = onRing.get(ring)!.map((t) => ({ t, angle: angleFor(t.stepAt, input.now) })).sort((a, b) => a.angle - b.angle);
     const name = ring.name;
-    const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: t.id.length + 2 }))], takenSpans);
+    const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: labelWidth(t.id) }))], takenSpans);
     const [title, ...at] = spots;
     if (title) { clear(title.row, title.col - 1, title.col + name.length + 1); write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], here.length ? 0.7 : EMPTY_LABEL) }); }
     here.forEach(({ t }, i) => { const s = at[i]; if (s) taskLabel(t, s.row, s.col); });
@@ -198,7 +222,7 @@ export function orbitCounts(groups: Groups, room: number): CountPart[] {
   const blocked = groups.waiting.length - needs;
   const build = (words: boolean) => {
     const items: [string, number, string, string][] = [
-      ["◆", needs, "needs you", colour.needsYou], ["■", blocked, "blocked", colour.blocked],
+      [icons.needsYou, needs, "needs you", colour.needsYou], [icons.blocked, blocked, "blocked", colour.blocked],
     ];
     const parts: CountPart[] = [];
     for (const [glyph, n, word, fg] of items) {

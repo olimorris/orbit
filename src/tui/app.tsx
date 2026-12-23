@@ -16,6 +16,7 @@ import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMAND
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { Rail, askOf, fitIds, railWidth } from "./panel.tsx";
+import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { SWITCH_KEY, dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -427,13 +428,13 @@ const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record"
 
 const PLAN_QUESTION_ID = "plan-question";
 
-/** The orchestrator's question about the plan, on a rail. While it waits on you the rail and the ◆ are the Needs you colour. */
+/** The orchestrator's question about the plan, on a rail. While it waits on you the rail and its icon are the Needs you colour. */
 function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView }) {
   // While it waits, its options are the picker's rows. Answered, it's its whole text.
   const asked = () => (props.open ? askedOf(props.text) : undefined);
   return (
     <box id={props.open ? PLAN_QUESTION_ID : undefined} flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
-      <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? "◆ Plan question" : "Plan question"}</text>
+      <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? icons.needsYou + " Plan question" : "Plan question"}</text>
       <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} wrap />}>
         {(a) => (
           <>
@@ -498,13 +499,13 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
 /** The last lines of a command's output, which is all the chat shows. */
 export const shellTail = (output: string, n = 20) => output.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
 
-/** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows after a ◆. */
+/** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows after the needs-you icon. */
 export function Tab(props: { label: string; active: boolean; count?: number; onClick: () => void }) {
   const bg = () => (props.active ? (colour.band ?? colour.faint) : undefined);
   return (
     <text fg={props.active ? colour.text : colour.dim} bg={bg()} attributes={props.active ? TextAttributes.BOLD : 0} wrapMode="none" onMouseDown={props.onClick}>
       {" " + props.label}
-      <Show when={props.count}>{(n) => <span style={{ fg: colour.needsYou, bg: bg() }}>{" ◆ " + n()}</span>}</Show>
+      <Show when={props.count}>{(n) => <span style={{ fg: colour.needsYou, bg: bg() }}>{" " + icons.needsYou + " " + n()}</span>}</Show>
       {" "}
     </text>
   );
@@ -532,7 +533,7 @@ export const toolTickRunning = () => toolTimer !== undefined;
 function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
   const l = () => toolLine(props.item, props.width, { task: props.task });
   // A running row reads the shared tick, so it subscribes, and a finished row doesn't.
-  const mark = () => (l().state === "ok" ? "✓" : l().state === "fail" ? "✗" : spinnerFrames[toolTick()]!);
+  const mark = () => padIcon(l().state === "ok" ? icons.done : l().state === "fail" ? icons.dropped : spinnerFrames[toolTick()]!, widest("done", "dropped"));
   createEffect(() => { if (l().state === "run") { const stop = holdToolTick(); onCleanup(stop); } });
   return (
     <text fg={colour.dim} wrapMode="none">
@@ -570,13 +571,20 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const wrap = () => (props.width ? "none" : "word");
+  /** A notice's icon and the space after it. */
+  const lead = () => {
+    const it = props.item as Extract<ChatItem, { kind: "notice" }>;
+    return (it.tone === "good" ? icons.done : it.tone === "bad" ? icons.dropped : "·") + " ";
+  };
+  /** As fit, for text after a mark and a space. */
+  const fitAfter = (mark: string, s: string) => (props.width ? clip(s, props.width - iconWidth(mark)) : s);
   return (
     <Switch>
       <Match when={props.item.kind === "record" && props.item}>
         {(it) => (
           <text fg={colour.dim} wrapMode={wrap()}>
-            <span style={{ fg: answerColour(it().answer) }}>{answerMark[it().answer] + " "}</span>
-            {fit(it().text)}
+            <span style={{ fg: answerColour(it().answer) }}>{answerMark(it().answer) + " "}</span>
+            {fitAfter(answerMark(it().answer) + " ", it().text)}
           </text>
         )}
       </Match>
@@ -592,9 +600,9 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => (
           <box flexDirection="row">
-            <text flexShrink={0} wrapMode="none" fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}>{it().tone === "good" ? "✓ " : it().tone === "bad" ? "✗ " : "· "}</text>
+            <text flexShrink={0} wrapMode="none" fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}>{lead()}</text>
             <text flexGrow={1} flexShrink={1} fg={colour.dim} wrapMode={wrap()}>
-              {props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, it().text, props.width - 2) : fit(it().text)}
+              {props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, it().text, props.width - iconWidth(lead())) : fitAfter(lead(), it().text)}
             </text>
           </box>
         )}
@@ -765,7 +773,7 @@ export function Item(props: { item: ChatItem; model: Model; last: boolean; width
       <Match when={props.item.kind === "record" && props.item}>
         {(it) => (
           <text fg={colour.dim} marginTop={1}>
-            <span style={{ fg: answerColour(it().answer) }}>{answerMark[it().answer] + " "}</span>
+            <span style={{ fg: answerColour(it().answer) }}>{answerMark(it().answer) + " "}</span>
             {it().text}
           </text>
         )}
@@ -1805,7 +1813,7 @@ export function App(props: AppProps) {
   // Past one line, the rule says how many lines the input has.
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
-  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " ◆ " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
+  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " " + icons.needsYou + " " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
   const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - Bun.stringWidth("? keys") - 2, {
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
   }));

@@ -2,7 +2,8 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, tuiIcons, neverClash } from "../src/config/workflow.ts";
+import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
@@ -193,6 +194,36 @@ test("tui.notify is on unless the personal config says false, and the team file 
   const bad = await setup();
   await Bun.write(join(bad.home, ".config/orbit/config.json"), "{ nope");
   expect(tuiNotify(bad.home)).toBe(true);
+});
+
+test("tui.icons sets each icon alone, from the personal config only", async () => {
+  expect(tuiIcons((await setup()).home)).toEqual({});
+  for (const name of Object.keys(DEFAULT_ICONS)) expect(tuiIcons((await setup({ mine: { tui: { icons: { [name]: "🔔" } } } })).home)).toEqual({ [name]: "🔔" });
+  const team = await setup({ team: { tui: { icons: { link: "x", nope: "y" } } } });
+  expect(tuiIcons(team.home)).toEqual({});
+  expect((await checkConfig(team.repo, team.home)).skipped).toEqual([]);
+  // An empty string is a value too: it's zero cells wide, so it's reported and not used.
+  expect(tuiIcons((await setup({ mine: { tui: { icons: { link: "" } } } })).home)).toEqual({});
+});
+
+test("a bad tui.icons entry is reported by file, key and what's allowed, and the good ones are kept", async () => {
+  const r = await setup({ mine: { tui: { icons: { link: "→", needsYou: "🔔", nope: "x", blocked: "abc", working: 3, queued: "", done: "a\n" } } } });
+  expect(tuiIcons(r.home)).toEqual({ link: "→", needsYou: "🔔" });
+  const found = await checkConfig(r.repo, r.home);
+  expect(found.lifecycle).toEqual([]);
+  const skipped = found.skipped.map((p) => p.message);
+  expect(skipped).toHaveLength(5);
+  ["nope", "blocked", "working", "queued", "done"].forEach((key, i) => expect(skipped[i]).toStartWith(`~/.config/orbit/config.json: tui.icons.${key} `));
+  expect(skipped[0]).toContain("link, needsYou, blocked, working, queued, done, dropped");
+  expect(skipped[1]).toContain("one or two cells wide");
+  for (const icons of ["🔔", ["x"], 1]) {
+    const bad = await setup({ mine: { tui: { icons } } });
+    expect(tuiIcons(bad.home)).toEqual({});
+    const [message, ...rest] = (await checkConfig(bad.repo, bad.home)).skipped.map((p) => p.message);
+    expect(rest).toEqual([]);
+    expect(message).toStartWith("~/.config/orbit/config.json: tui.icons is ");
+    expect(message).toContain("must be an object");
+  }
 });
 
 test("owned.alsoEditable loads as a list of strings, defaults to the test globs, and a bad shape is skipped with a warning", async () => {

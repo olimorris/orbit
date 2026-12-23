@@ -1219,14 +1219,14 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T2 .*\n.*\n  review · 🔗 #147 *\n/);
-  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · 🔗 #148 *\n/);
+  expect(rail()).toMatch(/T2 .*\n.*\n  review · ↗ #147 *\n/);
+  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · ↗ #148 *\n/);
   // No trailing number, no suffix.
   expect(rail()).toMatch(/T4 .*\n.*\n  review *\n/);
 
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Orbit", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · 🔗 #148 *\n/);
+  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · ↗ #148 *\n/);
 });
 
 test("clicking the PR number in the rail opens the PR, and the rest of the row opens the task", async () => {
@@ -1256,7 +1256,7 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
   // The rest of the second line is part of the row.
   model.openTab("chat");
   await settle(t);
-  await click("review · 🔗");
+  await click("review · ↗");
   expect(model.state.screen).toBe("tasks");
   expect(urls).toEqual([pr, pr]);
 });
@@ -3927,7 +3927,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
     // 4: the status line is line 3.
     expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
     expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
-    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · 🔗 #9");
+    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · ↗ #9");
     t.renderer.destroy();
   }
 });
@@ -4627,7 +4627,7 @@ test("the rail's stage line reads review fixes in a fix round, by the stage's ki
 });
 
 for (const [width, height] of [[80, 24], [130, 36]] as const) {
-  test("a screenshot line is '  🔗 label' with only the label underlined, and a click opens it at " + width + " columns", async () => {
+  test("a screenshot line is '  ↗ label' with only the label underlined, and a click opens it at " + width + " columns", async () => {
     const model = createModel();
     const label = "thread folded · 130x36 " + "very long ".repeat(12);
     model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
@@ -4638,20 +4638,20 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width, height });
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
-    const at = rows.findIndex((l) => l.includes("🔗 thread folded"));
-    expect(rows[at]).toMatch(/^ *🔗 thread folded/);
+    const at = rows.findIndex((l) => l.includes("↗ thread folded"));
+    expect(rows[at]).toMatch(/^ *↗ thread folded/);
     const spans = t.captureSpans().lines[at]!.spans;
     const link = spans.find((s) => s.text.includes("thread folded"))!;
     expect(link.attributes & TextAttributes.UNDERLINE).toBeTruthy();
-    expect(link.text).not.toContain("🔗");
-    const mark = spans.filter((s) => s.text.includes("🔗") || /^ +$/.test(s.text));
+    expect(link.text).not.toContain("↗");
+    const mark = spans.filter((s) => s.text.includes("↗") || /^ +$/.test(s.text));
     for (const s of mark) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
-    // A click on the 🔗 opens it too.
-    await t.mockMouse.click(rows[at]!.indexOf("🔗"), at);
+    // A click on the ↗ opens it too.
+    await t.mockMouse.click(rows[at]!.indexOf("↗"), at);
     await settle(t);
     expect(opened).toEqual(["/s/a.png"]);
     // The long label is cut with … and never wraps.
-    const long = rows.findIndex((l, i) => i > at && l.includes("🔗"));
+    const long = rows.findIndex((l, i) => i > at && l.includes("↗"));
     expect(rows[long]).toContain("…");
     const edge = rows[long]!.indexOf("│");
     const line = edge < 0 ? rows[long]!.trimEnd() : rows[long]!.slice(0, edge).trimEnd();
@@ -4661,7 +4661,7 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
   });
 }
 
-test("the rail's PR suffix is '· 🔗 #N' with only #N underlined, and it shows whole in a 36-column rail", async () => {
+test("the rail's PR suffix is '· ↗ #N' with only #N underlined, and it shows whole in a 36-column rail", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
   const pr = "https://github.com/o/r/pull/147";
@@ -4669,14 +4669,14 @@ test("the rail's PR suffix is '· 🔗 #N' with only #N underlined, and it shows
   await settle(t);
   const rows = t.captureCharFrame().split("\n");
   const at = rows.findIndex((l) => l.includes("#147"));
-  expect(rows[at]).toMatch(/… · 🔗 #147 *$/);
+  expect(rows[at]).toMatch(/… · ↗ #147 *$/);
   // The rail is 36 columns wide, and the line fits it.
   expect(Bun.stringWidth(rows[at]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
   const spans = t.captureSpans().lines[at]!.spans;
   const num = spans.find((s) => s.text.includes("#147"))!;
   expect(num.attributes & TextAttributes.UNDERLINE).toBeTruthy();
-  expect(num.text).not.toContain("🔗");
-  for (const s of spans.filter((x) => x.text.includes("🔗"))) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
+  expect(num.text).not.toContain("↗");
+  for (const s of spans.filter((x) => x.text.includes("↗"))) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
   t.renderer.destroy();
 });
 
@@ -4700,17 +4700,19 @@ test("a click on the rail or the chat history leaves the input focused, and typi
 // T157: leftovers.
 import { holdToolTick, toolTickRunning, ActivityLine } from "../src/tui/app.tsx";
 import { markLinks } from "../src/tui/tools.ts";
+import { icons, setIcons } from "../src/tui/icons.ts";
 import { Rail } from "../src/tui/panel.tsx";
 import { createSignal } from "solid-js";
 
-test("markLinks puts 🔗 before a link's text and leaves code, images and marked links alone", () => {
-  expect(markLinks("see [docs](https://x.y/z) now")).toBe("see [🔗 docs](https://x.y/z) now");
-  expect(markLinks("`[a](b)` and [c](d)")).toBe("`[a](b)` and [🔗 c](d)");
+test("markLinks puts ↗ before a link's text and leaves code, images and marked links alone", () => {
+  expect(markLinks("see [docs](https://x.y/z) now")).toBe("see ↗ [docs](https://x.y/z) now");
+  expect(markLinks("`[a](b)` and [c](d)")).toBe("`[a](b)` and ↗ [c](d)");
   expect(markLinks("![img](a.png)")).toBe("![img](a.png)");
-  expect(markLinks("[🔗 done](u)")).toBe("[🔗 done](u)");
+  expect(markLinks("[↗ done](u)")).toBe("[↗ done](u)");
+  expect(markLinks("↗ [done](u)")).toBe("↗ [done](u)");
 });
 
-test("a Markdown link shows 🔗 in the chat and in a thread, and inline code is unchanged", async () => {
+test("a Markdown link shows ↗ in the chat and in a thread, and inline code is unchanged", async () => {
   const model = createModel({ quiet: false });
   model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
   model.addThread("T1", { kind: "say", from: "orchestrator", text: "Thread link [thread docs](https://x.y/t) and `[code](c)`." });
@@ -4721,13 +4723,13 @@ test("a Markdown link shows 🔗 in the chat and in a thread, and inline code is
   try {
     await settle(t);
     const chat = t.captureCharFrame();
-    expect(chat).toContain("🔗 chat docs");
+    expect(chat).toContain("↗ chat docs");
     expect(chat).toContain("[code](c)");
-    expect(chat).not.toContain("🔗 code");
+    expect(chat).not.toContain("↗ code");
     model.openThread("T1");
     await settle(t);
     const thread = t.captureCharFrame();
-    expect(thread).toContain("🔗 thread docs");
+    expect(thread).toContain("↗ thread docs");
     expect(thread).toContain("[code](c)");
   } finally { t.renderer.destroy(); }
 });
@@ -5719,4 +5721,74 @@ test("a frame that fails every time is tried again ever more slowly", async () =
   expect(lines.length).toBeGreaterThanOrEqual(2);
   expect(lines.length).toBeLessThanOrEqual(failed + 1);
   expect(lines[0].message).toBe("can't draw");
+});
+
+// tui.icons: any icon may be two cells wide.
+const wideIcons = { link: "🌐", needsYou: "🔔", blocked: "⛔", working: "🚧", queued: "💤", done: "✅", dropped: "❌" };
+const column = (row: string, text: string) => Bun.stringWidth(row.slice(0, row.indexOf(text)));
+
+for (const [name, own] of [["one-cell", {}], ["two-cell", wideIcons]] as const) {
+  test(`with ${name} icons the rail's IDs line up, tracks end at the edge and a click on #N opens the PR`, async () => {
+    setIcons(own);
+    const model = createModel();
+    const opened: string[] = [];
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 130, height: 40 });
+    try {
+      const pr = "https://github.com/o/r/pull/147";
+      model.setTasks([
+        { id: "T1", title: "Waits on you", stage: "review", status: "needs-you", owned: [] },
+        { id: "T2", title: "A prefix far too long to fit the rail: then the rest", stage: "review", status: "working", step: "a step far too long to fit the rail at all", owned: [], pr },
+        { id: "T3", title: "Blocked", stage: "build", status: "blocked", owned: [] },
+        { id: "T4", title: "Queued", stage: "spec", status: "queued", owned: [] },
+      ] as Task[]);
+      await settle(t);
+      const rows = t.captureCharFrame().split("\n");
+      const lines = ["T1", "T2", "T3", "T4"].map((id) => rows.find((r) => new RegExp(`│.*${id} `).test(r))!);
+      expect(new Set(lines.map((r) => column(r, r.match(/T\d/)![0]))).size).toBe(1);
+      expect(new Set(lines.map((r) => Bun.stringWidth(r.trimEnd()))).size).toBe(1);
+      expect(lines[1]).toContain("…");
+      const at = rows.findIndex((r) => r.includes("#147"));
+      expect(rows[at]!.trimEnd()).toEndWith(`… · ${icons.link} #147`);
+      const click = async (col: number) => { await t.mockMouse.click(col, at); await settle(t); };
+      // The cell just before #147 is the task's.
+      await click(column(rows[at]!, "#147") - 1);
+      expect(opened).toEqual([]);
+      expect(model.state.thread).toBe("T2");
+      model.openTab("chat");
+      await settle(t);
+      await click(column(rows[at]!, "#147"));
+      expect(opened).toEqual([pr]);
+    } finally { setIcons(); t.renderer.destroy(); }
+  });
+}
+
+test("custom two-cell icons show in a thread: the ladder, the third line, a screenshot link and tool calls", async () => {
+  setIcons(wideIcons);
+  const model = createModel({ quiet: false });
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "blocked", owned: [], note: "a reason " + "far too long ".repeat(20) }]);
+  model.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
+  model.addThread("T1", { kind: "say", from: "orchestrator", text: "See [the docs](https://x.y/t)." });
+  model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots: [{ name: "a shot " + "very long ".repeat(20), size: "130x36", path: "/s/a.png" }] });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  try {
+    await settle(t);
+    const frame = t.captureCharFrame();
+    expect(frame).toContain("✅ spec ── ⛔ build");
+    expect(frame).toMatch(/⛔ Blocked: a reason.*…/);
+    expect(frame).toContain("🌐 the docs");
+    expect(frame).toMatch(/🌐 a shot very long.*…/);
+    expect(frame).not.toMatch(/[↗✓■]/);
+    const call = { title: "Run " + "x".repeat(100), status: "completed" };
+    expect(Bun.stringWidth("✅ " + toolLine(call, 40).text)).toBeLessThanOrEqual(40);
+    for (const width of [12, 20, 40]) expect(Bun.stringWidth(foldSpans([call], width).map((s) => s.text).join(""))).toBeLessThanOrEqual(width);
+  } finally { setIcons(); t.renderer.destroy(); }
+});
+
+test("a custom link icon marks a Markdown link once, whatever characters it holds", () => {
+  setIcons({ link: "$]" });
+  try {
+    expect(markLinks("see [docs](u)")).toBe("see $] [docs](u)");
+    expect(markLinks(markLinks("see [docs](u)"))).toBe("see $] [docs](u)");
+  } finally { setIcons(); }
 });

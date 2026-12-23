@@ -4,6 +4,7 @@ import { ActivityLine, AgentLine, CodeBlock, Item, Keys, Md, YouLine, clip, grou
 import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
+import { icons, iconWidth } from "./icons.ts";
 import { overlayId } from "./overlays.ts";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
@@ -27,7 +28,7 @@ export function ago(at: number, now = Date.now()): string {
   return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
 }
 
-export const answerMark: Record<Answer["kind"], string> = { yes: "✓", no: "✗", reply: "↩", handled: "·" };
+export const answerMark = (k: Answer["kind"]) => (k === "yes" ? icons.done : k === "no" ? icons.dropped : k === "reply" ? "↩" : "·");
 export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim);
 
 export { clock };
@@ -290,7 +291,7 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"], task?
       if (n === 1) {
         const r = reviews[0]!;
         const verdict = r.verdict ?? "";
-        parts.push((r.reviewer ?? "reviewer") + " " + (passes(verdict) ? "✓" : "✗") + (verdict ? " " + verdict : ""));
+        parts.push((r.reviewer ?? "reviewer") + " " + (passes(verdict) ? icons.done : icons.dropped) + (verdict ? " " + verdict : ""));
         const facts = reviewFacts({ verdict: "", risk: r.risk ?? "", notes: parseReview(r.text).notes.length });
         parts.push(...facts);
       } else if (n) parts.push(n + " reviewers");
@@ -459,11 +460,13 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
 /** A reviewer's verdict line: `✓ claude/opus · approve · medium risk · 3 notes`. It never wraps. */
 function ReviewLine(props: { review: ReviewShown; width: number }) {
   const pass = () => passes(props.review.verdict);
+  const icon = () => (pass() ? icons.done : icons.dropped);
+  const room = () => props.width - iconWidth(icon()) - 1;
   return (
     <text fg={colour.dim} wrapMode="none">
-      <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{(pass() ? "✓" : "✗") + " "}</span>
-      <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, props.width - 2)}</span>
-      {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, props.width - 2 - Bun.stringWidth(props.review.who)))}
+      <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{icon() + " "}</span>
+      <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, room())}</span>
+      {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
     </text>
   );
 }
@@ -890,10 +893,11 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "outcome" && props.item}>
         {(it) => {
           const o = () => it() as { text: string; at: number; dropped: boolean };
+          const icon = () => (o().dropped ? icons.dropped : icons.done);
           return (
             <text fg={colour.text} wrapMode="none">
-              <span style={{ fg: o().dropped ? colour.blocked : stageColour.merge }}>{(o().dropped ? "✗" : "✓") + " "}</span>
-              {clip(o().text, props.width - 2 - 7)}
+              <span style={{ fg: o().dropped ? colour.blocked : stageColour.merge }}>{icon() + " "}</span>
+              {clip(o().text, props.width - iconWidth(icon()) - 1 - 7)}
               <span style={{ fg: colour.dim }}>{"  " + clock(o().at)}</span>
             </text>
           );
@@ -904,8 +908,8 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
           const a = () => it() as { answer: Answer["kind"]; text: string; at: number };
           return (
             <text fg={colour.text} wrapMode="none">
-              <span style={{ fg: answerColour(a().answer) }}>{answerMark[a().answer] + " "}</span>
-              {clip(a().text, props.width - 2 - 7)}
+              <span style={{ fg: answerColour(a().answer) }}>{answerMark(a().answer) + " "}</span>
+              {clip(a().text, props.width - iconWidth(answerMark(a().answer)) - 1 - 7)}
               <span style={{ fg: colour.dim }}>{"  " + clock(a().at)}</span>
             </text>
           );
@@ -939,10 +943,10 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "shot" && props.item}>
         {(it) => {
           const x = () => it() as { label: string; path: string };
-          // Like the PR link in the rail: "🔗 " (two cells and a space, not underlined), then the label underlined in the stage's colour. A click anywhere on the line opens it.
+          // Like the PR link in the rail: the link icon and a space, not underlined, then the label underlined in the stage's colour. A click anywhere on the line opens it.
           return (
             <text fg={stageColour.build} wrapMode="none" onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.stopPropagation(); (props.onOpenUrl ?? openInBrowser)(x().path); }}>
-              {"  🔗 "}<span style={{ underline: true }}>{clip(x().label, props.width - 5)}</span>
+              {"  " + icons.link + " "}<span style={{ underline: true }}>{clip(x().label, props.width - 3 - iconWidth(icons.link))}</span>
             </text>
           );
         }}
@@ -1331,7 +1335,7 @@ function EvidenceRows(props: { rows: DockRow[]; width: number }) {
 function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string; shrunk?: boolean }) {
   const line = () => {
     const room = props.width - 2;
-    const mk = props.dock.tone === "blocked" ? "■" : "◆";
+    const mk = props.dock.tone === "blocked" ? icons.blocked : icons.needsYou;
     const head = mk + " " + props.dock.ask + (prNumber(props.task) ? (props.shrunk ? " · PR #" : " · #") + prNumber(props.task) : "");
     const forms = (r: number): [string, string][] => props.shrunk ? [] : answerKeys({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([k]) => k !== "i");
     let keys = forms(Infinity);
@@ -1351,8 +1355,8 @@ function FoldedDock(props: { dock: DockView; task: Task; message?: Message; auto
   return (
     <box flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={props.bar} paddingLeft={1}>
       <text fg={colour.dim} wrapMode="none">
-        <span style={{ fg: props.bar }}>{line().shown.slice(0, 1)}</span>
-        <span style={{ fg: colour.text, bold: true }}>{line().askCut ? line().shown.slice(1, -1) : line().shown.slice(1, line().head.length)}</span>
+        <span style={{ fg: props.bar }}>{line().shown.slice(0, line().mk.length)}</span>
+        <span style={{ fg: colour.text, bold: true }}>{line().askCut ? line().shown.slice(line().mk.length, -1) : line().shown.slice(line().mk.length, line().head.length)}</span>
         {line().askCut ? "…" : line().shown.slice(line().head.length)}
       </text>
     </box>
@@ -1394,7 +1398,7 @@ export function LiveLine(props: { task: Task; width: number }) {
   const [now, setNow] = createSignal(Date.now());
   const timer = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(timer));
-  const text = () => clip(liveParts(props.task, now()).join(" · "), props.width - 2);
+  const text = () => clip(liveParts(props.task, now()).join(" · "), props.width - iconWidth(mark.working) - 1);
   return (
     <text fg={colour.dim} wrapMode="none" flexShrink={0} marginTop={1}>
       <span style={{ fg: markColour(props.task) }}>{mark.working + " "}</span>

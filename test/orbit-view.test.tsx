@@ -13,6 +13,7 @@ import { colour, mix, stageColour } from "../src/tui/theme.ts";
 import { writtenLifecycle as writtenStages } from "../src/tui/demo.ts";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
+import { setIcons } from "../src/tui/icons.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
 afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
@@ -527,3 +528,29 @@ for (const size of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }]) {
     queuedFree(rows);
   });
 }
+
+test("two-cell icons show on the rings, under them and in the counts, and every row keeps its width", async () => {
+  setIcons({ needsYou: "🔔", blocked: "⛔", working: "🚧", done: "✅" });
+  try {
+    for (const [width, height] of [[100, 40], [130, 36]] as const) {
+      const { model, press, frame } = await start(loadDemo, width, height);
+      model.openOrbit();
+      await press("l");
+      const f = frame();
+      expect(f).toContain("🔔 T3");
+      expect(f).toContain("⛔ T6");
+      expect(f).toMatch(/🔔 \d needs you · ⛔ 1 blocked/);
+      expect(f).not.toMatch(/[◆■]/);
+      for (const row of f.split("\n")) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(width);
+    }
+    const task = (id: string, status: Task["status"]): Task => ({ id, title: id, stage: "build", status, owned: [], stepAt: 0 });
+    const groups: Groups = { waiting: [task("T1", "needs-you")], running: [task("T2", "working")], queued: [], finished: [] };
+    for (let now = 0; now < 3_600_000; now += 60_000) {
+      const rows = orbitRows({ size: { cols: 80, rows: 30 }, groups, selected: "T1", now, drift: now, doneAt: () => undefined })!;
+      for (const row of rows) expect(Bun.stringWidth(row.map((r) => r.text).join(""))).toBe(80);
+      const text = rows.map((r) => r.map((x) => x.text).join("")).join("\n");
+      expect(text).toContain("🔔 T1");
+      expect(text).toContain("🚧 T2");
+    }
+  } finally { setIcons(); }
+});

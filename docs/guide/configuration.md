@@ -61,6 +61,7 @@ These go in either `config.json`. Your personal file wins.
 | `keepAwake` | `true` or `false` | `true` |
 | `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
 | `tui.notify` | `false` turns terminal notifications off. Personal file only | on |
+| `tui.icons` | An object that swaps the TUI's [icons](#icons). Personal file only | see [Icons](#icons) |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
 
 A `budget` that isn't an object, or a `budget.task` or `budget.run` that isn't a number of 0 or more, stops Orbit launching, and `orbit doctor` names the file and key.
@@ -90,6 +91,26 @@ Gemini is known to Orbit but can run no role yet. If any role or `defaultAgent` 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
 `tui.notify` in your personal `config.json` set to `false` stops the TUI sending a terminal notification when a task needs you. Any other value, a missing setting or a file that doesn't parse leaves it on. The team file is never read for it.
+
+### Icons
+
+`tui.icons` in your personal `config.json` swaps the TUI's icons for ones that suit your taste and font. The team file is never read for it. Set only the ones you want to change:
+
+```json
+{ "tui": { "icons": { "link": "→", "needsYou": "🔔" } } }
+```
+
+| Name | Default | Shows |
+| --- | --- | --- |
+| `link` | `↗` | A link a click opens |
+| `needsYou` | `◆` | Needs you |
+| `blocked` | `■` | Blocked |
+| `working` | `▸` | Working, still |
+| `queued` | `◌` | Queued |
+| `done` | `✓` | Merged, done, passed |
+| `dropped` | `✗` | Dropped, failed |
+
+Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as one cell, even in a font that draws it wider. An unknown name or a value that doesn't fit is skipped: the default is used, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your icons too.
 
 `pruneAfterDays` in your personal `config.json` sets how old a done or dropped task must be before Orbit removes it on start, with its worktree and local branch. `0` turns it off. A value that isn't a whole number of 0 or more counts as unset. `orbit prune` does the same by hand and uses this value as its default age (30 when it is 0). A task that an unfinished task lists in `after` is never pruned.
 

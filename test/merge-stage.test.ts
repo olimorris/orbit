@@ -604,8 +604,13 @@ test("an approval that lands while a held-PR check finishes a merged PR doesn't 
   const h = await setup({ view: () => ({ state: "MERGED" }) });
   await h.store.save({ ...h.task, status: "needs-you" });
   const inner = h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void>; claimed: Set<string> };
+  // Wait on the claim itself: a poll can miss a claim that's taken and released between two looks.
+  const claim = new Promise<void>((resolve) => {
+    const add = inner.claimed.add.bind(inner.claimed);
+    inner.claimed.add = (id) => { resolve(); return add(id); };
+  });
   const check = inner.rebaseHeld({ moved: new Map([["main", "abc"]]) });
-  while (!inner.claimed.has("T1")) await Bun.sleep(1);
+  await claim;
   await Promise.all([h.stage.run(await h.load(), { why: "approved" }), check]);
   expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
   expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);

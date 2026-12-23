@@ -1,6 +1,7 @@
 import { Index } from "solid-js";
 import { colour, stageColour } from "./theme.ts";
 import { shortTokens } from "./app.tsx";
+import { icons } from "./icons.ts";
 
 export type HeaderState = {
   /** The run's counted tokens, and the run's budget when one is set. */
@@ -18,9 +19,9 @@ export type HeaderPart = { text: string; fg: string };
 /** A state that stops work, in the order that wins when more than one is true. Its short form is for when room runs out. */
 export function stopState(s: Pick<HeaderState, "halted" | "reloading" | "outOfDate" | "tokens" | "budget" | "spinner">): { long: string; short: string; fg: string } | undefined {
   if (s.reloading) return { long: s.spinner + " reloading", short: s.spinner + " reloading", fg: stageColour.plan };
-  if (s.halted) return { long: "■ halted", short: "■ halted", fg: colour.blocked };
-  if (s.budget && s.tokens >= s.budget) return { long: "■ budget spent", short: "■ spent", fg: colour.blocked };
-  if (s.outOfDate) return { long: "◆ supervisor out of date", short: "◆ restart", fg: colour.needsYou };
+  if (s.halted) return { long: icons.blocked + " halted", short: icons.blocked + " halted", fg: colour.blocked };
+  if (s.budget && s.tokens >= s.budget) return { long: icons.blocked + " budget spent", short: icons.blocked + " spent", fg: colour.blocked };
+  if (s.outOfDate) return { long: icons.needsYou + " supervisor out of date", short: icons.needsYou + " restart", fg: colour.needsYou };
   return undefined;
 }
 
