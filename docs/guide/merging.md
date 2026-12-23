@@ -49,7 +49,7 @@ The orchestrator can also send a task back at merge. The worker gets its note, a
 
 ## Merging on GitHub
 
-You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about a minute. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
+You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about 15 seconds. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
 
 ## Review bot
 

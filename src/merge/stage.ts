@@ -69,7 +69,7 @@ export type MergeDeps = {
 };
 
 /** How often the waiting PRs' states are asked for. */
-export const STATE_CHECK_EVERY_MS = 60_000;
+export const STATE_CHECK_EVERY_MS = 15_000;
 
 /** A task with a PR that waits at merge. A halted one isn't waiting: it carries on when the halt is lifted. */
 const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted));
