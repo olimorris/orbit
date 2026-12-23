@@ -6000,7 +6000,7 @@ async function longChat(width = 130, kitty = false) {
   const t = await setup(width, 30, kitty);
   for (let i = 0; i < 60; i++) t.model.notice("row " + i + ".");
   await settle(t);
-  const press = async (key: string, mods?: { ctrl?: boolean; super?: boolean }) => {
+  const press = async (key: string, mods?: { ctrl?: boolean; super?: boolean; shift?: boolean }) => {
     if (key === "esc") t.mockInput.pressEscape();
     else if (key === "enter") t.mockInput.pressEnter();
     else if (key === "up" || key === "down") t.mockInput.pressArrow(key);
@@ -6246,6 +6246,66 @@ test("with the input left, the scrolling keys work even with a draft", async () 
   expect(t.textarea().plainText).toBe("a draft");
 });
 
+for (const kitty of [false, true]) {
+  test(`with the input left, gg jumps to the top and G to the latest, which follows again${kitty ? ", with the kitty protocol" : ""}`, async () => {
+    for (const draft of ["", "a draft"]) {
+      const t = await longChat(130, kitty);
+      if (draft) await t.type(draft);
+      await t.press("esc");
+      const G = () => (kitty ? t.press("g", { shift: true }) : t.press("G"));
+      await t.press("g");
+      await t.press("g");
+      expect(t.rows()[0]).toBe(0);
+      expect(t.rows()).not.toContain(59);
+      await G();
+      expect(t.rows()).toContain(59);
+      expect(t.textarea().plainText).toBe(draft);
+      t.model.notice("row 60.");
+      await settle(t);
+      await settle(t);
+      expect(t.rows()).toContain(60);
+    }
+  });
+}
+
+test("with the input left, a single g does nothing and the key after it runs as usual", async () => {
+  const t = await longChat();
+  await t.press("esc");
+  const top = () => t.rows()[0]!;
+  const bottom = top();
+  await t.press("g");
+  expect(top()).toBe(bottom);
+  await t.press("k");
+  const up = top();
+  expect(up).toBeLessThan(bottom);
+  await t.press("g");
+  await t.press("j");
+  expect(top()).toBe(bottom);
+  await t.press("g");
+  expect(top()).toBe(bottom);
+  await t.press("k");
+  await t.press("g");
+  await t.press("G");
+  expect(top()).toBe(bottom);
+  await t.press("g");
+  expect(top()).toBe(bottom);
+  await t.press("i");
+  expect(t.model.typing()).toBe(true);
+  await t.press("esc");
+  await t.press("g");
+  await t.press("i");
+  expect(t.model.typing()).toBe(true);
+  expect(t.textarea().plainText).toBe("");
+});
+
+test("while you type in the chat's input, g and G go into the text and the chat stays put", async () => {
+  const t = await longChat();
+  const before = t.rows();
+  for (const key of ["g", "g", "G"]) await t.press(key);
+  expect(t.textarea().plainText).toBe("ggG");
+  expect(t.rows()).toEqual(before);
+});
+
 for (const width of [80, 130]) {
   test(`the key list on Chat names esc, j/k and i/enter at ${width}x24`, async () => {
     const t = await setup(width, 24);
@@ -6255,6 +6315,8 @@ for (const width of [80, 130]) {
     expect(f).toMatch(/esc +leave the input/);
     expect(f).toMatch(/j\/k +scroll a few lines/);
     expect(f).toMatch(/i\/enter +back to typing/);
+    expect(f).toMatch(/Home\/gg +scroll to top/);
+    expect(f).toMatch(/End\/G +scroll to latest/);
     expect(f).toContain(" keys ");
     expect(f).toContain("any key closes this");
   });
