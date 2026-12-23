@@ -83,6 +83,33 @@ for (const size of sizes) {
   }
 }
 
+test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 130 columns", async () => {
+  for (const width of [80, 130]) {
+    for (const id of ["keys-chat", "keys-tasks"] as const) {
+      useMode("dark");
+      const model = createModel({ planning: false });
+      loadHeavyDemo(model);
+      model.setBusy(false);
+      // With lifecycles, the Tasks list has its most rows.
+      model.setLifecycles([{ name: "a", when: "" }, { name: "b", when: "" }]);
+      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 24 });
+      open.push(t);
+      await drawn(t);
+      openers[id].open(model);
+      await t.renderOnce();
+      t.mockInput.pressKey("?");
+      const shown = id === "keys-chat" && width === 130 ? "keys-chat-rail" : id;
+      await boxShown(t, shown, "any key closes this");
+      const box = find(t.renderer.root as unknown as Node, overlayId(shown))!;
+      expect(box.y + box.height, `${id} ${width}`).toBeLessThanOrEqual(24);
+      expect(t.captureCharFrame(), `${id} ${width}`).toContain("show or hide tasks");
+      expect(t.captureCharFrame(), `${id} ${width}`).toContain("ctrl+r");
+      // The first row too: a box taller than the screen would lose its heading.
+      expect(t.captureCharFrame(), `${id} ${width}`).toContain(" keys ");
+    }
+  }
+});
+
 test("the key list in one column on a short screen ends above the last row, with its footer", async () => {
   for (const id of ["keys-chat", "keys-tasks", "keys-orbit"] as const) {
     useMode("dark");

@@ -25,6 +25,7 @@ import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts"
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Message, Task } from "../src/tui/model.ts";
+import type { RailChoice } from "../src/tui/rail.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
 
 async function setup(width: number, height = 30, kitty = false) {
@@ -5794,4 +5795,185 @@ test("a custom link icon marks a Markdown link once, whatever characters it hold
     expect(markLinks("see [docs](u)")).toBe("see $] [docs](u)");
     expect(markLinks(markLinks("see [docs](u)"))).toBe("see $] [docs](u)");
   } finally { setIcons(); }
+});
+
+// ctrl+r and the header's target show or hide the rail.
+
+async function railApp(width: number, choice: RailChoice = {}, height = 30) {
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  const saved: RailChoice[] = [];
+  const opened: string[] = [];
+  const replies: string[] = [];
+  const t = await testRender(() => (
+    <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => replies.push(text)}
+      onOpenUrl={(url) => opened.push(url)} rail={{ load: () => choice, save: (c) => saved.push(c) }} />
+  ), { width, height, kittyKeyboard: true });
+  await settle(t);
+  const shown = () => /(Needs you|Running) {2}\d/.test(t.captureCharFrame());
+  const press = async () => { t.mockInput.pressKey("r", { ctrl: true }); await settle(t); };
+  /** Clicks the header's target. */
+  const tap = async (button: 0 | 2 = 0) => {
+    const x = headerOf(t.captureCharFrame()).indexOf("ctrl+r tasks");
+    expect(x).toBeGreaterThan(0);
+    await t.mockMouse.click(x + 2, 0, button);
+    await settle(t);
+  };
+  const find = (text: string) => {
+    const lines = t.captureCharFrame().split("\n");
+    const y = lines.findIndex((l) => l.includes(text));
+    return { x: lines[y]?.indexOf(text) ?? -1, y };
+  };
+  return { model, saved, opened, replies, shown, press, tap, find, ...t };
+}
+
+test("ctrl+r shows the rail on a small screen beside a chat of 60 columns, and hides it again", async () => {
+  const t = await railApp(96);
+  expect(t.shown()).toBe(false);
+  await t.press();
+  expect(t.shown()).toBe(true);
+  expect(t.captureCharFrame().split("\n")[1]!.indexOf("│")).toBe(60);
+  await t.press();
+  expect(t.shown()).toBe(false);
+  expect(t.saved).toEqual([{ small: true }, { small: false }]);
+});
+
+test("the choice under 126 columns and the one from 126 are apart", async () => {
+  const t = await railApp(130);
+  await t.press();
+  expect(t.shown()).toBe(false);
+  t.resize(100, 30);
+  await settle(t);
+  expect(t.shown()).toBe(false);
+  await t.press();
+  expect(t.shown()).toBe(true);
+  t.resize(130, 30);
+  await settle(t);
+  expect(t.shown()).toBe(false);
+  await t.press();
+  t.resize(100, 30);
+  await settle(t);
+  expect(t.shown()).toBe(true);
+  expect(t.saved.at(-1)).toEqual({ small: true, wide: true });
+});
+
+test("ctrl+r and a click on the header type nothing and leave the draft and the focus alone", async () => {
+  const t = await railApp(100);
+  await t.mockInput.typeText("half a message");
+  for (const toggle of [() => t.press(), () => t.tap()]) {
+    await toggle();
+    expect(t.model.state.focus).toBe("input");
+  }
+  expect(t.saved).toHaveLength(2);
+  await t.mockInput.typeText("!");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("half a message!");
+});
+
+test("a click on the header leaves a reply being typed in a thread as it was", async () => {
+  const t = await railApp(100);
+  await toTasks(t);
+  t.mockInput.pressKey("j");
+  t.mockInput.pressEnter();
+  await settle(t);
+  t.mockInput.pressKey("i");
+  await settle(t);
+  await t.mockInput.typeText("on it");
+  await t.tap();
+  await t.press();
+  expect(t.model.state.replying).toBe(true);
+  await t.mockInput.typeText("!");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["on it!"]);
+});
+
+test("only a left click on the header's target counts", async () => {
+  const t = await railApp(130);
+  await t.tap(2);
+  expect(t.shown()).toBe(true);
+  await t.tap();
+  expect(t.shown()).toBe(false);
+});
+
+test("the header's target shows on Chat and Tasks from 60 columns, beside the tabs, ? keys and a short stopping state", async () => {
+  const t = await railApp(60);
+  t.model.setRun(5_000_000, 5_000_000);
+  await settle(t);
+  for (const tab of ["chat", "tasks"]) {
+    if (tab === "tasks") await toTasks(t);
+    expect(headerOf(t.captureCharFrame())).toMatch(/Chat {2}Tasks ◆ 3 {2}Orbit +ctrl\+r tasks {2}■ spent {2}\? keys $/);
+  }
+  t.model.openOrbit();
+  await settle(t);
+  expect(headerOf(t.captureCharFrame())).not.toContain("ctrl+r");
+  await t.press();
+  expect(t.saved).toEqual([]);
+});
+
+test("under 96 columns ctrl+r and a click say what the terminal needs, and keep the saved choice", async () => {
+  const t = await railApp(95, { small: true });
+  expect(t.shown()).toBe(false);
+  await t.press();
+  await t.tap();
+  expect(t.captureCharFrame()).toContain("the terminal needs 96 columns to show tasks");
+  expect(t.shown()).toBe(false);
+  expect(t.saved).toEqual([]);
+  t.resize(96, 30);
+  await settle(t);
+  expect(t.shown()).toBe(true);
+});
+
+test("where the reply label leaves less room, the notice is short", async () => {
+  const t = await railApp(60);
+  await toTasks(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.press();
+  expect(t.captureCharFrame()).toContain("tasks need 96 columns");
+});
+
+test("with the rail shown on a small screen, a task opens beside it and its PR number opens the PR", async () => {
+  const t = await railApp(100, { small: true }, 60);
+  t.model.setTasks(t.model.state.tasks.map((x) => (x.id === "T2" ? { ...x, pr: "https://github.com/o/r/pull/147" } : x)));
+  await settle(t);
+  const pr = t.find("#147");
+  await t.mockMouse.click(pr.x + 1, pr.y);
+  await settle(t);
+  expect(t.opened).toEqual(["https://github.com/o/r/pull/147"]);
+  expect(t.model.state.screen).toBe("chat");
+  const row = t.find("T2 ");
+  await t.mockMouse.click(row.x, row.y);
+  await settle(t);
+  expect(t.model.state.screen).toBe("tasks");
+  expect(t.model.state.thread).toBe("T2");
+  expect(t.model.state.listed).toBe(false);
+  expect(t.shown()).toBe(true);
+});
+
+test("showing the rail from the list opens the row you were on beside it", async () => {
+  const t = await railApp(100);
+  await toTasks(t);
+  expect(t.model.state.listed).toBe(true);
+  t.mockInput.pressKey("j");
+  await settle(t);
+  await t.press();
+  expect(t.model.state.listed).toBe(false);
+  expect(t.model.state.thread).toBe("T6");
+  expect(t.captureCharFrame()).toContain("T6 Key bar and modes");
+});
+
+test("with the rail hidden on a wide screen, Tasks is the full-width list, then a thread, then the list", async () => {
+  const t = await railApp(130, { wide: false });
+  await toTasks(t);
+  expect(t.model.state.listed).toBe(true);
+  t.mockInput.pressKey("j");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.model.state.thread).toBe("T6");
+  expect(t.captureCharFrame()).not.toContain("◆ Needs you  3");
+  t.mockInput.pressEscape();
+  await settle(t);
+  expect(t.model.state.listed).toBe(true);
 });

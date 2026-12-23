@@ -6,6 +6,7 @@ import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { heavyTasks, loadHeavyDemo } from "../src/tui/demo.ts";
 import { fitIds } from "../src/tui/panel.tsx";
+import type { RailChoice } from "../src/tui/rail.ts";
 import { setIcons } from "../src/tui/icons.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
 
@@ -136,10 +137,10 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
 };
 
 /** A view of the heavy run, drawn and ready to read. */
-async function draw(v: (typeof views)[string], width: number) {
+async function draw(v: (typeof views)[string], width: number, choice?: RailChoice) {
   const model = heavy();
   v.setup?.(model);
-  const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} />, { width, height: v.height ?? 40 });
+  const t = await testRender(() => <App model={model} agent="claude (opus)" agentFor={() => "claude (opus), codex (gpt-6.2)"} onSubmit={() => {}} onQuit={() => {}} rail={choice && { load: () => choice, save: () => {} }} />, { width, height: v.height ?? 40 });
   open.push(t);
   await t.renderOnce();
   // A later key waits for what the one before it opened to be drawn.
@@ -417,6 +418,19 @@ for (const width of [126, 130, 170]) {
     expect(rail).toMatch(/Done {2}13 · d to show/);
     expect(rail).toContain("waits on T16");
   });
+}
+
+// The rail by your choice: shown on a small screen, down to a chat of 60 columns, and hidden on a wide one.
+for (const [width, choice] of [[96, { small: true }], [100, { small: true }], [130, { wide: false }]] as const) {
+  const shown = "small" in choice;
+  for (const [name, v] of Object.entries(views)) {
+    test(`${name} at ${width} columns with the rail ${shown ? "shown" : "hidden"} has no wrapped one-line element`, async () => {
+      const { t } = await draw(v, width, choice);
+      expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
+      // The rail's edge is 36 columns from the right, on the line under the header. The orbit has no rail.
+      if (!name.startsWith("orbit")) expect(t.captureCharFrame().split("\n")[1]![width - 36] === "│").toBe(shown);
+    });
+  }
 }
 
 // Narrow terminals: no task list under the header, and the full-width list at the two widths either side of the cut-over, on both tabs.

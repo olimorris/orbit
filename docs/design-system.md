@@ -69,7 +69,7 @@ The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui
 ## Layout
 
 ```
- header                                                         run state   ? keys
+ header                                           ctrl+r tasks   run state   ? keys
                                                           │ rail
  main pane: the chat, or the open task's thread           │   ◆ Needs you
                                                           │   Running
@@ -82,23 +82,28 @@ The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui
 
 | Width | Rail |
 | --- | --- |
-| 126 columns and up | 36 columns, up to three lines for each task. The chat keeps at least 90 columns beside it |
-| Under 126 | Gone, with nothing in its place. The Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position |
+| 126 columns and up (wide) | Shown until you hide it: 36 columns, up to three lines for each task. The chat keeps at least 90 columns beside it |
+| 96 to 125 (small) | Hidden until you show it. Shown, it is the same 36 columns, and the chat or thread takes the rest, down to 60 |
+| Under 96 | Never shown. `ctrl+r` or a click on the header's target says on the input's rule `the terminal needs 96 columns to show tasks`, or `tasks need 96 columns` where the reply label leaves less room. The saved choice stays |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
+
+`ctrl+r`, or a left click on `ctrl+r tasks` in the header, shows or hides the rail on Chat and Tasks. The choice is kept in `.orbit/state/rail.json`, one for small screens and one for wide. With the rail hidden, at any width, the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position.
 
 ## Parts
 
 ### Header
 
-One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: the run state, the run's tokens against its budget, `? keys`.
+One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: `ctrl+r tasks`, the run state, the run's tokens against its budget, `? keys`.
+
+- `ctrl+r tasks` is the rail's tap target, on Chat and Tasks at every width. It's drawn as a key hint, like `? keys`. A left click does what `ctrl+r` does and takes no focus. Orbit has no rail, so it isn't shown there.
 
 - Run state: no running or queued count. The rail shows what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
 - A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
-- It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, and `? keys` always show.
+- It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, `ctrl+r tasks` and `? keys` always show.
 
 ### Rail
 
-Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
+Every task, in one place, the same in the chat and in Tasks. One list replaced the old two views (ADR 0021). Beside the chat or a thread it is 36 columns, shown or hidden as [Layout](#layout) says. There is no narrower rail. Groups: Needs you, Running, Queued, Done. Needs you holds every task with an open message or a needs-you or blocked status.
 
 - A row is up to three lines. **Line 1:** mark, ID, the title's series prefix (the title up to its first `: `, without the colon) and the **track** at the right edge. **Line 2:** the rest of the title, first letter capitalised, under the ID (`Lifecycles 5` then `Turn on lifecycles`), in italic. A title with no `: ` has just the mark, ID and track on line 1 and the whole title on line 2. **Line 3:** the status line below. The ID column is as wide as the longest ID. A title that's too wide is cut with `…` and never wraps. The mark, ID and track never are. The selected row's band covers every line.
 - The track is one cell for each stage in the task's own list, up to 8, with no `plan` cell. Passed stages are `━`, the current one is the task's mark, later ones are `○`. `━━◆○` reads "in review, needs you" on `spec · build · review · merge`. Tracks line up at the right edge, so a longer one leaves its title less room.
@@ -288,7 +293,7 @@ A working task with no open message has no dock. It has one line in the dock's p
 
 ### Key list
 
-`?` or `/keys` opens a box over the screen with only the keys for where you are: that screen's own group (Chat, Tasks or Orbit), then Anywhere, then Rail while the rail shows (wide, and not on Orbit). Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box, so a row the rail shares with Tasks (`q quit`, `d`, `l`) shows under the first group only. Rows that only act on one screen sit in that screen's group. Labels are short.
+`?` or `/keys` opens a box over the screen with only the keys for where you are: that screen's own group (Chat, Tasks or Orbit), then Anywhere. Chat and Tasks name `ctrl+r`, `show or hide tasks`. Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box, so a row the rail shares with Tasks (`q quit`, `d`, `l`) shows under the first group only. Rows that only act on one screen sit in that screen's group. Labels are short.
 
 The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
 
