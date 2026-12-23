@@ -5,7 +5,7 @@ import { getPriority, platform, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
-import { reason } from "../src/tasks/git.ts";
+import { deleteTrackingRef, reason } from "../src/tasks/git.ts";
 import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
@@ -322,6 +322,14 @@ test("removeWorktree leaves one with uncommitted changes, and removes a clean on
   await $`git reset -q`.cwd(w.path).quiet();
   await $`rm tracked.txt`.cwd(w.path).quiet();
   expect(await removeWorktree(dir, w.path)).toBe(true);
+});
+
+test("deleting a tracking ref removes that one only, and one already gone is fine", async () => {
+  const dir = await repo();
+  for (const b of ["orbit/t1-a", "orbit/shots"]) await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(dir).quiet();
+  expect(await deleteTrackingRef(dir, "orbit/t1-a")).toEqual({ ok: true });
+  expect(await deleteTrackingRef(dir, "orbit/t1-a")).toEqual({ ok: true });
+  expect((await $`git branch -r`.cwd(dir).text()).trim()).toBe("origin/orbit/shots");
 });
 
 test("a new task starts from the base branch on origin, and the local branch and checkout stay put", async () => {

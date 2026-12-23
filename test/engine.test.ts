@@ -619,6 +619,102 @@ test("a merged task whose branch can't be deleted logs branch_kept, sends no not
   expect(kept).toMatchObject({ src: "engine", task: "T9", branch: "orbit/t9" });
 });
 
+/** A bare origin that has orbit/t9 and orbit/shots, and a tracking ref here for each, plus one for a branch already gone. */
+async function withOrigin(repo: string) {
+  const remote = `${repo}.origin.git`;
+  await $`git branch -f orbit/shots HEAD && git clone -q --bare ${repo} ${remote} && git remote add origin ${remote} && git branch -D orbit/shots`.cwd(repo).quiet();
+  for (const b of ["orbit/t9", "orbit/shots", "orbit/stale"]) await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(repo).quiet();
+  return { remote, drop: () => $`git update-ref -d refs/heads/orbit/t9`.cwd(remote).quiet() };
+}
+const tracking = async (repo: string) => (await $`git for-each-ref --format=%\(refname:lstrip=2\) refs/remotes`.cwd(repo).text()).trim().split("\n");
+const hasTracking = (repo: string) => existsSync(join(repo, ".git/refs/remotes/origin/orbit/t9"));
+const goneWaits = (h: ReturnType<typeof harness>, waits: number[]) => { (h.engine as unknown as { limits: { goneWaits: number[] } }).limits.goneWaits = waits; };
+/** Merges T9 with the log on, and returns the line that says why its origin/ entry was kept. */
+async function mergedKeeping(repo: string, h: ReturnType<typeof harness>, task: Task) {
+  const file = join(repo, "log.jsonl");
+  initLog(repo, {}, file);
+  try {
+    await mergeHooks(h).merged(task, "main", "abc");
+    await until(() => existsSync(file) && readFileSync(file, "utf8").includes('"tracking_ref_kept"'));
+  } finally { stopLog(); }
+  return (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "tracking_ref_kept");
+}
+
+test("a merged task's origin/ entry goes once its branch is gone from origin, and no other one does", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  // Uncommitted work keeps the worktree and local branch. The origin/ entry goes all the same.
+  const task = await finishedTask(repo, h, 9, "done", true);
+  await (await withOrigin(repo)).drop();
+  const config = await $`git config --local --list`.cwd(repo).text();
+  await mergeHooks(h).merged(task, "main", "abc");
+  await until(() => !hasTracking(repo));
+  // The merge's own update of main fetches origin/main.
+  expect(await tracking(repo)).toEqual(["origin/main", "origin/orbit/shots", "origin/orbit/stale"]);
+  expect(await branches(repo)).toContain("orbit/t9");
+  expect(await $`git config --local --list`.cwd(repo).text()).toBe(config);
+});
+
+test("a branch still on origin at the first check is checked again, and its origin/ entry goes once it has gone", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const task = await finishedTask(repo, h, 9, "done");
+  const origin = await withOrigin(repo);
+  goneWaits(h, Array(500).fill(20));
+  const asked = spyOn(git, "remoteHead");
+  onTestFinished(() => asked.mockRestore());
+  await mergeHooks(h).merged(task, "main", "abc");
+  await until(() => asked.mock.calls.length > 1);
+  expect(hasTracking(repo)).toBe(true);
+  await origin.drop();
+  await until(() => !hasTracking(repo));
+});
+
+test("a merged task's origin/ entry stays while its branch is on origin, or origin can't be reached", async () => {
+  for (const [why, reachable] of [["still on origin", true], ["couldn't ask origin", false]] as const) {
+    const repo = await tempRepo();
+    const h = harness(repo, fakeAgents({ write: [] }));
+    const task = await finishedTask(repo, h, 9, "done");
+    const origin = await withOrigin(repo);
+    if (!reachable) await $`rm -rf ${origin.remote}`.quiet();
+    goneWaits(h, [1, 1]);
+    expect(await mergedKeeping(repo, h, task)).toMatchObject({ task: "T9", why, branch: "orbit/t9" });
+    expect(hasTracking(repo)).toBe(true);
+    expect((await h.store.load("T9"))?.status).toBe("done");
+  }
+});
+
+test("an origin/ entry that can't be removed is logged, sends no notice and leaves the task done", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const task = await finishedTask(repo, h, 9, "done");
+  await (await withOrigin(repo)).drop();
+  await Bun.write(join(repo, ".git/refs/remotes/origin/orbit/t9.lock"), "");
+  expect(await mergedKeeping(repo, h, task)).toMatchObject({ task: "T9", branch: "orbit/t9" });
+  expect(h.notices.filter((n) => n.includes("orbit/t9"))).toEqual([]);
+  expect((await h.store.load("T9"))?.status).toBe("done");
+});
+
+test("checking for a merged branch holds up neither the merge nor a reload, and quitting ends it", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const task = await finishedTask(repo, h, 9, "done");
+  const origin = await withOrigin(repo);
+  goneWaits(h, [500, 500]);
+  const asked = spyOn(git, "remoteHead");
+  onTestFinished(() => asked.mockRestore());
+  await mergeHooks(h).merged(task, "main", "abc");
+  await h.engine.reload.drain();
+  await until(() => asked.mock.calls.length === 1);
+  // The branch goes only once the first check has its answer.
+  await asked.mock.results[0]!.value;
+  h.engine.reload.close();
+  await origin.drop();
+  await Bun.sleep(800);
+  expect(asked.mock.calls.length).toBe(1);
+  expect(hasTracking(repo)).toBe(true);
+});
+
 test("a done task left open for the user, and a dropped task, keep their local branch", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
