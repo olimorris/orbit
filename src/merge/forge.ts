@@ -15,6 +15,11 @@ export type Forge = {
   /** Pushes the branch and opens a draft PR. Returns its URL. */
   open(cwd: string, branch: string, title: string, body: string, base?: string): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
+  /**
+   * The state of each of these PRs by its URL, such as MERGED, all asked in one call. Undefined when they can't be read.
+   * A forge without it notices a PR merged on GitHub only once its base has moved.
+   */
+  states?(cwd: string, prs: string[]): Promise<Map<string, string> | undefined>;
   /** Reads a PR by number or URL, for `orbit run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
   /** Adds one comment to a PR. Returns why it failed, or undefined once posted. A forge without it can't post. */
@@ -171,6 +176,14 @@ export const ghForge: Forge = {
   async view(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,mergeable,statusCheckRollup"]);
     return v && { state: v.state, sha: v.headRefOid, base: v.baseRefName, mergeable: v.mergeable, checks: checksOf(v.statusCheckRollup) };
+  },
+  async states(cwd, prs) {
+    const each = (f: (i: number) => string) => prs.map((_, i) => f(i));
+    const query = `query(${each((i) => `$u${i}: URI!`).join(", ")}) { ${each((i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { state } }`).join(" ")} }`;
+    // Without the PR's host, gh asks its default one, which may not be this repo's GitHub Enterprise.
+    const host = URL.parse(prs[0] ?? "")?.host;
+    const v = await ghJson(cwd, ["api", "graphql", ...(host ? ["--hostname", host] : []), "-f", `query=${query}`, ...prs.flatMap((pr, i) => ["-f", `u${i}=${pr}`])]);
+    return v?.data && new Map(prs.flatMap((pr, i) => (v.data[`p${i}`]?.state ? [[pr, v.data[`p${i}`].state as string] as const] : [])));
   },
   async info(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "number,url,title,headRefOid,baseRefName,isCrossRepository"]);

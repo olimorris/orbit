@@ -138,7 +138,7 @@ async function setup(o: Setup = {}) {
   // The reviewers passed it: a PR with no verdict is held.
   await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
   const load = async (id = "T1") => (await store.load(id))!;
-  return { repo, store, stage, task, load, calls, asked, reload, registered, cards, thread, notices, news };
+  return { repo, store, stage, task, load, forge, calls, asked, reload, registered, cards, thread, notices, news };
 }
 
 const mergeCards = (cards: Card[]) => cards.filter((c) => cardKind(c.id) === "merge");
@@ -638,4 +638,107 @@ test("a PR whose head Orbit can't read shows no walkthrough", async () => {
   await h.stage.run(h.task);
   expect((await h.load()).status).toBe("needs-you");
   expect((await h.load()).walkthrough).toBeUndefined();
+});
+
+const prOf = (n: number) => `https://example.test/pr/${n}`;
+const settle = async (f: () => boolean | Promise<boolean>) => { const end = Date.now() + 10_000; while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(5); } };
+type Held = { rebaseHeld(c: { merged: Task }): Promise<void> };
+
+/** A harness whose forge answers for the PRs' states: those in `merged` read MERGED. */
+async function watched(merged: number[], o: Setup = {}) {
+  const mergedUrls = new Set(merged.map(prOf));
+  const h = await setup({ ...o, view: (pr) => (mergedUrls.has(pr) ? { state: "MERGED", mergeable: "UNKNOWN" } : { mergeable: "CONFLICTING" }) });
+  const asks: string[][] = [];
+  let down = false;
+  h.forge.states = async (_c, prs) => {
+    asks.push(prs);
+    return down ? undefined : new Map(prs.map((pr) => [pr, mergedUrls.has(pr) ? "MERGED" : "OPEN"]));
+  };
+  /** A task waiting at merge. T1 is the harness's own. */
+  const wait = async (n: number, status: Task["status"] = "needs-you", more: Partial<Task> = {}) => {
+    const t: Task = n === 1 ? { ...h.task, status, ...more } : { id: `T${n}`, title: `Task ${n}`, stage: "merge", status, owned: [], pr: prOf(n), prBase: "main", ...more };
+    await h.store.save(t);
+  };
+  /** Runs state checks every 5ms until `f` holds. */
+  const check = async (f: () => boolean | Promise<boolean>, allowed = () => true) => {
+    const stop = h.stage.watchStates(5, allowed);
+    try { await settle(f); } finally { stop(); }
+  };
+  const done = async (id: string) => (await h.load(id)).status === "done";
+  return { ...h, asks, wait, check, done, down: (d: boolean) => { down = d; } };
+}
+
+test("a state check finishes merged PRs of held and blocked tasks in one call, and leaves a blocked open one alone", async () => {
+  const h = await watched([1, 2]);
+  await h.wait(1);
+  await h.wait(2, "blocked", { question: { id: "q", text: "Retry?" } });
+  await h.wait(3, "blocked", { note: "stuck" });
+  await h.check(async () => (await h.done("T1")) && (await h.done("T2")));
+  expect(h.asks[0]).toEqual([prOf(1), prOf(2), prOf(3)]);
+  expect(await h.load("T1")).toMatchObject({ note: "The PR was merged outside Orbit." });
+  expect((await h.load("T2")).question).toBeUndefined();
+  expect(await h.load("T3")).toMatchObject({ status: "blocked", note: "stuck" });
+  expect(h.asked.filter((a) => a.includes("T3"))).toEqual([]);
+});
+
+test("a state check that fails changes nothing, and the next asks again", async () => {
+  const h = await watched([1]);
+  await h.wait(1);
+  h.down(true);
+  await h.check(() => h.asks.length >= 2);
+  expect(await h.load()).toMatchObject({ status: "needs-you" });
+  expect(h.asked).toEqual([]);
+  h.down(false);
+  await h.check(() => h.done("T1"));
+});
+
+test("a state check asks nothing with no PR waiting, under a halt or while draining", async () => {
+  const none = await watched([1]);
+  await none.wait(1, "working");
+  const halted = await watched([1]);
+  await halted.wait(1);
+  const draining = await watched([1]);
+  await draining.wait(1);
+  void draining.reload.drain();
+  const stops = [none.stage.watchStates(5, () => true), halted.stage.watchStates(5, () => false), draining.stage.watchStates(5, () => true)];
+  await Bun.sleep(100);
+  for (const stop of stops) stop();
+  expect([none.asks, halted.asks, draining.asks]).toEqual([[], [], []]);
+});
+
+for (const how of ["a state check", "Orbit's own merge"]) {
+  test(`every merged PR is finished before a conflicting held PR is rebased, after ${how}`, async () => {
+    const h = await watched([2, 3]);
+    // The conflicting one comes first, so it would be rebased first if the check took them in order.
+    await h.wait(1);
+    await h.wait(2);
+    await h.wait(3);
+    const rebased = () => h.asked.includes("unconflict T1 main");
+    if (how === "a state check") await h.check(rebased);
+    else await (h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } });
+    expect(h.asked.filter((a) => a.startsWith("merged") || a.startsWith("unconflict")).map((a) => a.split(" ").slice(0, 2).join(" ")))
+      .toEqual(["merged T2", "merged T3", "unconflict T1"]);
+  });
+}
+
+test("a state check, a base check and your approval that overlap finish a merged PR once", async () => {
+  const h = await watched([1]);
+  await h.wait(1);
+  const stale = await h.load();
+  const stop = h.stage.watchStates(5, () => true);
+  await Promise.all([(h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } }), h.stage.run(stale, { why: "approved" })]);
+  await settle(() => h.done("T1"));
+  stop();
+  expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
+  expect(await h.load()).toMatchObject({ status: "done" });
+});
+
+test("a held-PR check finishes a merged PR without waiting for mergeable", async () => {
+  // No states, so only the held-PR check's own look finds the merge.
+  const h = await setup({ view: () => ({ state: "MERGED", mergeable: "UNKNOWN" }) });
+  await h.store.save({ ...h.task, status: "needs-you" });
+  const wait = (h.stage as unknown as { d: MergeDeps }).d;
+  wait.checkWait = { total: 3_600_000, every: 3_600_000 };
+  await (h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } });
+  expect(await h.load()).toMatchObject({ status: "done" });
 });

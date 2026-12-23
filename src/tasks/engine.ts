@@ -30,7 +30,7 @@ import { changedSource, SOURCE, syncBase, type Kept, type SkipReason } from "../
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { isProtected } from "../merge/gate.ts";
-import { MergeStage, type MergeWork } from "../merge/stage.ts";
+import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
@@ -250,6 +250,8 @@ export class Engine {
   /** Stops the check for held PRs' bases moving. */
   private unwatch: () => void;
   private readonly watchHeld: () => () => void;
+  /** Set once resume() has restored the saved tasks. */
+  private resumed = false;
   /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
   private paused = new Set<string>();
   private retryHeld = new Map<string, Stage>();
@@ -317,7 +319,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -339,7 +341,13 @@ export class Engine {
       reload: this.reload,
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
-    this.watchHeld = () => this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, () => !haltRefusal(repo));
+    const allowed = () => !haltRefusal(repo);
+    this.watchHeld = () => {
+      const bases = this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, allowed);
+      // Not before resume(): it restores cards from a list read earlier, so it could put back the card of a task just done.
+      const states = this.resumed ? this.mergeStage.watchStates(limits.stateEvery ?? STATE_CHECK_EVERY_MS, allowed) : undefined;
+      return () => { bases(); states?.(); };
+    };
     this.unwatch = this.watchHeld();
     this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal);
     this.stages.onChecks = (id) => this.runChecks(id);
@@ -2465,6 +2473,12 @@ export class Engine {
     }
     const went = [...joined, ...carried];
     if (went.length) this.on.update?.(`Orbit reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
+    // The tasks are restored, so the first check of their PRs' states can run now.
+    this.resumed = true;
+    if (!this.reload.draining && !this.reload.closing) {
+      this.unwatch();
+      this.unwatch = this.watchHeld();
+    }
     await this.pump();
   }
 
