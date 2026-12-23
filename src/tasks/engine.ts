@@ -188,6 +188,9 @@ export { MAX_ROUNDS };
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
 
+/** The waits between checks that a merged task's branch has left origin: about a minute in all. */
+const GONE_WAITS = [5_000, 10_000, 20_000, 30_000];
+
 /** What a failed turn was asked to do, which a retry would otherwise lose: your reply to a spec, a send-back's note, or a fix round. */
 type Unfinished = { reply: string; images?: Image[] } | { note: string } | { fix: string; then: "build" | "review" };
 
@@ -320,7 +323,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -3098,6 +3101,8 @@ export class Engine {
         if (await synced) this.on.reload?.();
         // Only a merged task's branch goes, not a dropped or left-open one's.
         await this.cleanUp(task, false, true);
+        // Not waited for, and not work a reload knows of: it can take a minute.
+        void this.dropTrackingRef(task).catch((e) => logError("engine", "tracking_ref_failed", e, task.id));
       },
     };
   }
@@ -3268,6 +3273,28 @@ export class Engine {
     if (!merged || !task.branch) return;
     const r = await git.deleteBranch(this.repo, task.branch);
     if (!r.ok) log("engine", "branch_kept", { why: r.why, branch: task.branch }, task.id);
+  }
+
+  /**
+   * Removes a merged task's origin/ entry once its branch is gone from origin. GitHub can delete the branch a moment
+   * after the merge, so one that's still there is checked again. A reload or a quit drops the checks.
+   */
+  private async dropTrackingRef({ id, branch }: Task) {
+    if (!branch) return;
+    const waits = this.limits.goneWaits ?? GONE_WAITS;
+    const kept = (why: string) => log("engine", "tracking_ref_kept", { why, branch }, id);
+    for (let i = 0; !this.reload.closing && !this.reload.handingOver; i++) {
+      const head = await git.remoteHead(this.repo, branch);
+      if (head === "") {
+        const r = await git.deleteTrackingRef(this.repo, branch);
+        if (!r.ok) kept(r.why!);
+        return;
+      }
+      if (head === undefined) return kept("couldn't ask origin");
+      const wait = waits[i];
+      if (wait === undefined) return kept("still on origin");
+      await Bun.sleep(wait);
+    }
   }
 
   /** Waits for one turn. It throws if the turn errored or Orbit is quitting, so the caller never uses a partial reply. */

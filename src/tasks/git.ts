@@ -460,6 +460,13 @@ export async function deleteBranch(repo: string, branch: string): Promise<{ ok: 
   return r.exitCode === 0 ? { ok: true } : { ok: false, why: r.stderr.toString().trim() };
 }
 
+/** Removes origin/<branch>, the local record of a branch on origin, and no other ref. One that's already gone is fine. */
+export async function deleteTrackingRef(repo: string, branch: string): Promise<{ ok: boolean; why?: string }> {
+  const ref = `refs/remotes/origin/${branch}`;
+  const r = await logged(repo, `git update-ref -d ${ref}`, $`git update-ref -d ${ref}`.cwd(repo).quiet().nothrow());
+  return r.exitCode === 0 ? { ok: true } : { ok: false, why: r.stderr.toString().trim() };
+}
+
 /** Runs in a throwaway checkout of a commit at path, with no branch. The checkout is removed afterwards, whatever happens. */
 export async function withCheckout<T>(repo: string, path: string, commit: string, run: () => Promise<T>): Promise<T> {
   const remove = async () => {
