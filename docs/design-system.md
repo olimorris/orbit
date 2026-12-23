@@ -61,6 +61,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `↑` `↓` | More above or below |
 | `⏎ +N lines` | A multi-line command or paste, folded |
 | `↗` | A link a click opens |
+| `◧` | The header's tap target for the rail |
 
 Every default glyph is one cell wide, and none is an emoji. The link icon sits before a link a click opens, with one space after it. Only the link text after it is underlined, not the icon or its space.
 
@@ -69,7 +70,7 @@ The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui
 ## Layout
 
 ```
- header                                           ctrl+r tasks   run state   ? keys
+ header                                                      ◧   run state   ? keys
                                                           │ rail
  main pane: the chat, or the open task's thread           │   ◆ Needs you
                                                           │   Running
@@ -84,22 +85,22 @@ The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui
 | --- | --- |
 | 126 columns and up (wide) | Shown until you hide it: 36 columns, up to three lines for each task. The chat keeps at least 90 columns beside it |
 | 96 to 125 (small) | Hidden until you show it. Shown, it is the same 36 columns, and the chat or thread takes the rest, down to 60 |
-| Under 96 | Never shown. `ctrl+r` or a click on the header's target says on the input's rule `the terminal needs 96 columns to show tasks`, or `tasks need 96 columns` where the reply label leaves less room. The saved choice stays |
+| Under 96 | Never shown. `ctrl+r` says on the input's rule `the terminal needs 96 columns to show tasks`, or `tasks need 96 columns` where the reply label leaves less room. The saved choice stays |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
 
-`ctrl+r`, or a left click on `ctrl+r tasks` in the header, shows or hides the rail on Chat and Tasks. The choice is kept in `.orbit/state/rail.json`, one for small screens and one for wide. With the rail hidden, at any width, the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position.
+`ctrl+r` shows or hides the rail on Chat and Tasks. On small screens, so does a left click on `◧` in the header. The choice is kept in `.orbit/state/rail.json`, one for small screens and one for wide. With the rail hidden, at any width, the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position.
 
 ## Parts
 
 ### Header
 
-One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: `ctrl+r tasks`, the run state, the run's tokens against its budget, `? keys`.
+One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that need you (`Tasks ◆ 2`). Orbit has no count. Right: `◧` on small screens, the run state, the run's tokens against its budget, `? keys`.
 
-- `ctrl+r tasks` is the rail's tap target, on Chat and Tasks at every width. It's drawn as a key hint, like `? keys`. A left click does what `ctrl+r` does and takes no focus. Orbit has no rail, so it isn't shown there.
+- `◧` is the rail's tap target, on Chat and Tasks from 96 to 125 columns. It's one cell, dim, with no key name: `?` is where keys are listed. A left click on it, or on the space either side, does what `ctrl+r` does and takes no focus. Orbit has no rail, so it isn't shown there.
 
 - Run state: no running or queued count. The rail shows what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
 - A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.run`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
-- It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, `ctrl+r tasks` and `? keys` always show.
+- It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, `◧` where it applies and `? keys` always show.
 
 ### Rail
 

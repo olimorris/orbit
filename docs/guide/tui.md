@@ -69,7 +69,7 @@ On the chat, the cursor stays in the input: a click on the rail, the history or 
 
 ## Header and narrow terminals
 
-On Chat and Tasks the header's right end starts with `ctrl+r tasks`: click it to do what `ctrl+r` does. It then shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), `ctrl+r tasks` and `? keys` always show. The Orbit tab has no `ctrl+r tasks`.
+On Chat and Tasks, from 96 to 125 columns, the header's right end starts with `◧`: click it to show or hide the task list. The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), `◧` where it applies and `? keys` always show. The Orbit tab has no `◧`, and neither does any tab at other widths.
 
 Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
 
@@ -81,7 +81,7 @@ It uses OSC 9 and OSC 777, which iTerm2, Ghostty, kitty and WezTerm show, plus a
 
 The task list beside the Chat and a thread is the rail. It's 36 columns wide. Until you choose, it shows from 126 columns, where the chat keeps at least 90 columns beside it, and is hidden below.
 
-`ctrl+r`, or a click on `ctrl+r tasks` in the header, shows or hides it. It works from 96 columns, where the chat or thread keeps 60. On a phone in landscape you can see tasks beside the chat. Under 96 columns the input's rule says the terminal needs 96 columns to show tasks.
+`ctrl+r` shows or hides it. From 96 to 125 columns, so does a click on `◧` in the header. It works from 96 columns, where the chat or thread keeps 60. On a phone in landscape you can see tasks beside the chat. Under 96 columns the input's rule says the terminal needs 96 columns to show tasks.
 
 Orbit remembers your choice for each repo, across restarts and reloads. It keeps one choice for small screens (under 126 columns) and another for wide ones (126 and up), so changing one never changes the other. It's saved in `.orbit/state/rail.json`. The demo saves nothing.
 

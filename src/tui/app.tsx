@@ -1595,7 +1595,7 @@ export function App(props: AppProps) {
     const next = order[Math.max(0, Math.min(order.length - 1, at + dir))];
     if (next) m.selectTask(next.id);
   };
-  /** ctrl+r and the header's target: show or hide the rail, at this terminal's size. */
+  /** ctrl+r and the header's icon: show or hide the rail, at this terminal's size. */
   const toggleRail = () => {
     const columns = dims().width;
     if (columns < RAIL_MIN_COLUMNS) {
@@ -1839,10 +1839,11 @@ export function App(props: AppProps) {
   const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " " + icons.needsYou + " " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
-  /** The header's tap target for ctrl+r, on the tabs that have a rail. */
-  const railKey: [string, string] = ["ctrl+r", "tasks"];
-  const railKeyWidth = () => (s.screen === "orbit" ? 0 : Bun.stringWidth(railKey.join(" ")) + 2);
-  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railKeyWidth() - Bun.stringWidth("? keys") - 2, {
+  /** The header's tap target for the rail, so a phone needs no ctrl+r: on small screens that can show it. */
+  const railIcon = () => s.screen !== "orbit" && dims().width >= RAIL_MIN_COLUMNS && railSize(dims().width) === "small";
+  // The icon, a space either side of it to click, and one more before what follows.
+  const railIconWidth = () => (railIcon() ? 4 : 0);
+  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railIconWidth() - Bun.stringWidth("? keys") - 2, {
     tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
   }));
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
@@ -1872,10 +1873,10 @@ export function App(props: AppProps) {
         <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => m.openTab("tasks", narrow())} />
         <Tab label="Orbit" active={s.screen === "orbit"} onClick={() => m.openTab("orbit")} />
         <box flexGrow={1} />
-        <Show when={s.screen !== "orbit"}>
+        <Show when={railIcon()}>
           {/* preventDefault: a click here takes the focus from nothing, so a reply being typed stays typed into. */}
-          <box flexShrink={0} marginRight={2} onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toggleRail(); }}>
-            <Keys keys={[railKey]} />
+          <box flexShrink={0} paddingLeft={1} paddingRight={1} marginRight={1} onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toggleRail(); }}>
+            <text fg={colour.dim} wrapMode="none">◧</text>
           </box>
         </Show>
         <RunState parts={runState()} />

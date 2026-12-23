@@ -5797,7 +5797,7 @@ test("a custom link icon marks a Markdown link once, whatever characters it hold
   } finally { setIcons(); }
 });
 
-// ctrl+r and the header's target show or hide the rail.
+// ctrl+r and the header's icon show or hide the rail.
 
 async function railApp(width: number, choice: RailChoice = {}, height = 30) {
   const model = createModel({ quiet: false });
@@ -5813,11 +5813,11 @@ async function railApp(width: number, choice: RailChoice = {}, height = 30) {
   await settle(t);
   const shown = () => /(Needs you|Running) {2}\d/.test(t.captureCharFrame());
   const press = async () => { t.mockInput.pressKey("r", { ctrl: true }); await settle(t); };
-  /** Clicks the header's target. */
-  const tap = async (button: 0 | 2 = 0) => {
-    const x = headerOf(t.captureCharFrame()).indexOf("ctrl+r tasks");
+  /** Clicks the header's icon, or a cell beside it. */
+  const tap = async (button: 0 | 2 = 0, off = 0) => {
+    const x = headerOf(t.captureCharFrame()).indexOf("◧");
     expect(x).toBeGreaterThan(0);
-    await t.mockMouse.click(x + 2, 0, button);
+    await t.mockMouse.click(x + off, 0, button);
     await settle(t);
   };
   const find = (text: string) => {
@@ -5890,33 +5890,50 @@ test("a click on the header leaves a reply being typed in a thread as it was", a
 });
 
 test("only a left click on the header's target counts", async () => {
-  const t = await railApp(130);
+  const t = await railApp(100);
   await t.tap(2);
-  expect(t.shown()).toBe(true);
-  await t.tap();
   expect(t.shown()).toBe(false);
+  await t.tap();
+  expect(t.shown()).toBe(true);
 });
 
-test("the header's target shows on Chat and Tasks from 60 columns, beside the tabs, ? keys and a short stopping state", async () => {
-  const t = await railApp(60);
+test("a click on the space either side of the header's icon counts, and no further", async () => {
+  const t = await railApp(100);
+  for (const off of [-2, 2]) await t.tap(0, off);
+  expect(t.saved).toEqual([]);
+  for (const off of [-1, 1]) await t.tap(0, off);
+  expect(t.saved).toEqual([{ small: true }, { small: false }]);
+});
+
+test("the header's icon shows only from 96 to 125 columns", async () => {
+  const t = await railApp(95);
+  for (const [width, shown] of [[95, false], [96, true], [125, true], [126, false], [60, false]] as const) {
+    t.resize(width, 30);
+    await settle(t);
+    expect(headerOf(t.captureCharFrame()).includes("◧"), `${width}`).toBe(shown);
+    expect(headerOf(t.captureCharFrame())).not.toContain("ctrl+r");
+  }
+});
+
+test("the header's icon shows on Chat and Tasks just before a stopping state", async () => {
+  const t = await railApp(96);
   t.model.setRun(5_000_000, 5_000_000);
   await settle(t);
   for (const tab of ["chat", "tasks"]) {
     if (tab === "tasks") await toTasks(t);
-    expect(headerOf(t.captureCharFrame())).toMatch(/Chat {2}Tasks ◆ 3 {2}Orbit +ctrl\+r tasks {2}■ spent {2}\? keys $/);
+    expect(headerOf(t.captureCharFrame())).toMatch(/Chat {2}Tasks ◆ 3 {2}Orbit +◧ {2}■ budget spent .*\? keys $/);
   }
   t.model.openOrbit();
   await settle(t);
-  expect(headerOf(t.captureCharFrame())).not.toContain("ctrl+r");
+  expect(headerOf(t.captureCharFrame())).not.toContain("◧");
   await t.press();
   expect(t.saved).toEqual([]);
 });
 
-test("under 96 columns ctrl+r and a click say what the terminal needs, and keep the saved choice", async () => {
+test("under 96 columns ctrl+r says what the terminal needs, and keep the saved choice", async () => {
   const t = await railApp(95, { small: true });
   expect(t.shown()).toBe(false);
   await t.press();
-  await t.tap();
   expect(t.captureCharFrame()).toContain("the terminal needs 96 columns to show tasks");
   expect(t.shown()).toBe(false);
   expect(t.saved).toEqual([]);
