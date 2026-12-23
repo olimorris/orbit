@@ -6,6 +6,7 @@ import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settleChange } from "./config/change.ts";
+import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
 import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
@@ -433,6 +434,8 @@ export async function startRuntime(opts: {
   // The context the agent last reported, and whether it advertised a compact command. Compacting holds the chat's text and tools back.
   let lastUsed = 0, canCompact = false, compacting = false, toldNoCompact = false;
   const COMPACT = "/compact";
+  // The memory the live session was last given (ADR 0038). Undefined after a compaction, a resume or a reload: it's given again.
+  let memoryGiven: string | undefined;
   /** After a turn: past orchestrator.compactAt, queues the agent's own compact command as a turn of its own. */
   const maybeCompact = () => {
     const limit = settings.orchestrator.compactAt;
@@ -529,15 +532,20 @@ export async function startRuntime(opts: {
         running = { thread, ...(compact ? { compact } : {}) };
         save();
         const header = news.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
+        // Read now, so a change by another repo's orchestrator or by hand is picked up. A command goes exactly as typed.
+        const memory = command ? undefined : readMemory(home);
+        const remind = memory === undefined || memory === memoryGiven ? "" : memoryUpdate(memory) + "\n\n";
         const where = routed ? `Your answer goes in ${routed}'s thread. ` : "";
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
         let ended = false;
-        await orchestrator.prompt(header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
+        await orchestrator.prompt(remind + header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
           // A slash command may run no model, so it has no tokens to report.
-          .then(() => { ended = true; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
+          .then(() => { ended = true; if (memory !== undefined) memoryGiven = memory; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
+        // A compaction may drop the memory from the session's context.
+        if (command && userText?.split(/\s/)[0] === COMPACT) memoryGiven = undefined;
         // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
         await handBack(news, ended);
         compacting = false;
@@ -612,7 +620,7 @@ export async function startRuntime(opts: {
   const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
   const hosted = () => {
-    const router = createRouter(engine, store, settings.roadmap, home);
+    const router = createRouter(engine, store, settings.roadmap, home, note);
     const base = host!.welcome.mcp;
     engine.stages.base = base;
     engine.stages.onOpen = (path) => void openPath(path);
@@ -625,7 +633,7 @@ export async function startRuntime(opts: {
     });
     return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
   };
-  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home);
+  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home, note);
   const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
@@ -720,53 +728,62 @@ export async function startRuntime(opts: {
   };
   // The session a /resume picked. Its chat was put on screen for that pick alone, so it goes if the pick can't be resumed.
   let picked: string | undefined;
-  const startOrchestrator = (resume?: string) => (startError = undefined, chatSession = undefined, chatAcp = undefined, opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
-    resume,
-    cwd: opts.cwd,
-    agent: settings.orchestrator.agent,
-    model: settings.orchestrator.model,
-    effort: settings.orchestrator.effort,
-    role: "orchestrator",
-    instructions: orchestratorInstructions,
-    // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
-    access: "read-only",
-    owned: [],
-    guardRole: "orchestrator",
-    // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
-    headless: true,
-    mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...orchestratorServers()] : [],
-    agentMcp,
-    // All the user's skills, unless a skills entry names the orchestrator (ADR 0033).
-    skills: skillsFor(settings.skills, "orchestrator"),
-    onEvent,
-  }).then(async (s) => {
-    if (stopped) return s.close();
-    orchestrator = s;
-    showAgent();
-    chatAcp = s.sessionId;
-    if (s.sessionId) {
-      try { writeState(sessionFile(opts.cwd), { sessionId: s.sessionId, agent: settings.orchestrator.agent }); }
-      catch (e) { logError("engine", "save_orchestrator_session", e); }
-    }
-    if (resume && s.resumed) log("engine", "orchestrator_resumed", { sessionId: s.sessionId });
-    else if (resume) {
-      const why = s.resumeFailed ?? "the agent started a new session";
-      log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
-      // A startup resume keeps the saved chat on screen above the fresh session, which starts with an empty context.
-      if (picked === resume) {
-        model.unloadChat(restoredItems);
-        restoredItems = 0;
+  const startOrchestrator = (resume?: string) => {
+    startError = undefined;
+    chatSession = undefined;
+    chatAcp = undefined;
+    // Read as each session starts, so a preference saved since Orbit launched is in it.
+    const memory = readMemory(home);
+    return (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+      resume,
+      cwd: opts.cwd,
+      agent: settings.orchestrator.agent,
+      model: settings.orchestrator.model,
+      effort: settings.orchestrator.effort,
+      role: "orchestrator",
+      instructions: `${orchestratorInstructions}\n\n${memoryInstructions(memory)}`,
+      // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
+      access: "read-only",
+      owned: [],
+      guardRole: "orchestrator",
+      // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
+      headless: true,
+      mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...orchestratorServers()] : [],
+      agentMcp,
+      // All the user's skills, unless a skills entry names the orchestrator (ADR 0033).
+      skills: skillsFor(settings.skills, "orchestrator"),
+      onEvent,
+    }).then(async (s) => {
+      if (stopped) return s.close();
+      orchestrator = s;
+      // A resumed session holds whatever it was given before, so it gets the memory again.
+      memoryGiven = s.resumed ? undefined : memory;
+      showAgent();
+      chatAcp = s.sessionId;
+      if (s.sessionId) {
+        try { writeState(sessionFile(opts.cwd), { sessionId: s.sessionId, agent: settings.orchestrator.agent }); }
+        catch (e) { logError("engine", "save_orchestrator_session", e); }
       }
-      model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
-    }
-    if (!supervisor) return;
-    // Replaces the last session's saved chat.
-    const id = (s as Partial<ClientSession>).id;
-    chatSession = id;
-    saveChat();
-    try { writeState(fingerprintFile(opts.cwd), { session: id, fingerprint: await current }); }
-    catch (e) { logError("engine", "save_fingerprint", e); }
-  }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); note("Couldn't start the orchestrator: " + String(e), "bad"); });
+      if (resume && s.resumed) log("engine", "orchestrator_resumed", { sessionId: s.sessionId });
+      else if (resume) {
+        const why = s.resumeFailed ?? "the agent started a new session";
+        log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
+        // A startup resume keeps the saved chat on screen above the fresh session, which starts with an empty context.
+        if (picked === resume) {
+          model.unloadChat(restoredItems);
+          restoredItems = 0;
+        }
+        model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
+      }
+      if (!supervisor) return;
+      // Replaces the last session's saved chat.
+      const id = (s as Partial<ClientSession>).id;
+      chatSession = id;
+      saveChat();
+      try { writeState(fingerprintFile(opts.cwd), { session: id, fingerprint: await current }); }
+      catch (e) { logError("engine", "save_fingerprint", e); }
+    }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); note("Couldn't start the orchestrator: " + String(e), "bad"); });
+  };
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands, sessionId }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });

@@ -13,8 +13,11 @@ import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { savePendingChange } from "../src/config/change.ts";
+import { memoryPath, memoryUpdate } from "../src/memory.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
+skipOriginCheck();
 
 const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });
@@ -86,6 +89,8 @@ async function until(check: () => unknown) {
 }
 
 const chat = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "orchestrator" ? [i.text] : i.kind === "tool" ? [`tool ${i.title} ${i.status}`] : []));
+/** What the first turn after a reload or a compaction carries, with nothing remembered. */
+const NO_MEMORY = memoryUpdate("") + "\n\n";
 const tokens = (input: number) => ({ kind: "tokens" as const, input, output: 0, cacheRead: 0, cacheWrite: 0 });
 
 test("without a supervisor nothing is saved, and reload waits for the turn and refuses messages", async () => {
@@ -150,7 +155,7 @@ test("a turn that ended while Orbit was down is closed, then the next message go
   const sup = supervisor([orchestratorSession], [{ kind: "text", text: "All done." }, { end: "t1" }]);
   const r = await start(dir, sup);
   await until(() => sup.prompts.length === 1);
-  expect(sup.prompts).toEqual(["next"]);
+  expect(sup.prompts).toEqual([NO_MEMORY + "next"]);
   sup.event({ kind: "text", text: "On it." });
   sup.end();
   await r.idle();
@@ -182,7 +187,7 @@ test("queued messages and news survive a reload and go in order after the rejoin
   await until(() => second.prompts.length === 2);
   second.end();
   await b.idle();
-  expect(second.prompts).toEqual(["[Orbit updates]\n- T1 merged\n\ntwo", "three"]);
+  expect(second.prompts).toEqual([NO_MEMORY + "[Orbit updates]\n- T1 merged\n\ntwo", "three"]);
   expect(saved(dir)).toEqual({ turns: [], news: [] });
 });
 
@@ -1068,7 +1073,7 @@ test("a turn that ends above compactAt is followed by one compact turn, shown as
   // The compact turn left the context low, so the next turn queues none.
   await r.say("two");
   await Bun.sleep(50);
-  expect(a.prompts).toEqual(["one", "/compact", "two"]);
+  expect(a.prompts).toEqual(["one", "/compact", NO_MEMORY + "two"]);
 });
 
 test("no compact turn at or below the limit, or when compactAt is 0", async () => {
@@ -1304,7 +1309,7 @@ test("a reload during /compact keeps its text and tools out of the chat and leav
   // The next message runs as usual.
   void b.say("two");
   await until(() => second.prompts.length === 1);
-  expect(second.prompts[0]).toBe("two");
+  expect(second.prompts[0]).toBe(NO_MEMORY + "two");
 });
 
 test("the no-compact notice isn't shown again after a reload that adopts the same session", async () => {
@@ -1345,4 +1350,124 @@ test("update_config's diff fence is longer than any backtick run in the diff, so
   expect(code[0]).toMatchObject({ lang: "diff" });
   expect((code[0] as { lines: string[] }).lines.some((l) => l.trim() === "```")).toBe(true);
   expect(r.model.state.plan!.text).toContain("````diff");
+});
+
+const remember = async (dir: string, text: string) => { await Bun.write(memoryPath(dir), text); };
+/** Sends a message and ends its turn. Returns the prompt the agent got. */
+async function ask(r: Runtime, sup: { prompts: string[]; end(): void }, text: string) {
+  const at = sup.prompts.length;
+  const said = r.say(text);
+  await until(() => sup.prompts.length > at);
+  sup.end();
+  await said;
+  return sup.prompts[at]!;
+}
+const given = (memory: string, text: string) => `${memoryUpdate(memory)}\n\n${text}`;
+
+test("a new session's instructions hold the memory as it is when the session starts", async () => {
+  const dir = await repo();
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  expect(sup.starts[0]!.instructions).toContain("## Memory\n\nNothing is remembered.");
+  await remember(dir, "- Use tabs\n");
+  r.newCommand("clear");
+  await r.ready;
+  expect(sup.starts[1]!.instructions).toContain("Follow it.\n\n- Use tabs");
+  // It's in the instructions, so no turn repeats it.
+  expect(await ask(r, sup, "one")).toBe("one");
+  await remember(dir, "- Use spaces\n");
+  r.newCommand();
+  await r.ready;
+  expect(sup.starts[2]!.instructions).toContain("- Use spaces");
+});
+
+test("an empty memory file tells a new session of no preferences", async () => {
+  const dir = await repo();
+  await remember(dir, "");
+  const sup = supervisor();
+  await start(dir, sup);
+  expect(sup.starts[0]!.instructions).toContain("Nothing is remembered.");
+});
+
+test("a live session gets the memory with its next ordinary turn when it changes, and then not again", async () => {
+  const dir = await repo();
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  sup.event({ kind: "commands", commands: [{ name: "cost", desc: "" }] });
+  expect(await ask(r, sup, "one")).toBe("one");
+  await remember(dir, "- Use tabs\n");
+  // A slash command goes exactly as typed, and the memory waits.
+  expect(await ask(r, sup, "/cost")).toBe("/cost");
+  expect(await ask(r, sup, "two")).toBe(given("- Use tabs", "two"));
+  expect(await ask(r, sup, "three")).toBe("three");
+  await remember(dir, "");
+  expect(await ask(r, sup, "four")).toBe(given("", "four"));
+  expect(await ask(r, sup, "five")).toBe("five");
+});
+
+test("the next ordinary turn after a /compact gets the memory again", async () => {
+  const dir = await repo();
+  await remember(dir, "- Use tabs\n");
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  sup.event({ kind: "commands", commands: [{ name: "compact", desc: "" }] });
+  expect(await ask(r, sup, "one")).toBe("one");
+  expect(await ask(r, sup, "/compact")).toBe("/compact");
+  expect(await ask(r, sup, "two")).toBe(given("- Use tabs", "two"));
+  expect(await ask(r, sup, "three")).toBe("three");
+});
+
+test("the next ordinary turn after a reload or a resume gets the memory, and a memory change alone gets no notice", async () => {
+  const dir = await repo();
+  const first = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, first);
+  await a.reload();
+  a.stop();
+  running.splice(0);
+  await remember(dir, "- Use tabs\n");
+
+  const second = supervisor([kept]);
+  const b = await start(dir, second);
+  expect(offered(b)).toEqual([]);
+  expect(await ask(b, second, "one")).toBe(given("- Use tabs", "one"));
+  expect(await ask(b, second, "two")).toBe("two");
+  await b.reload();
+  b.stop();
+  running.splice(0);
+
+  const third = supervisor([], [], { id: "acp-2" });
+  const c = await start(dir, third);
+  expect(third.starts[0]!.resume).toBeDefined();
+  expect(await ask(c, third, "three")).toBe(given("- Use tabs", "three"));
+  expect(await ask(c, third, "four")).toBe("four");
+});
+
+/** Calls an Orbit tool over the MCP URL the session was given. */
+async function tool(o: SessionOptions, name: string, args: object) {
+  const url = (o.mcp!.find((s) => s.name === "orbit") as { url: string }).url;
+  const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+  return ((await res.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text;
+}
+
+test("update_memory shows a line in the chat, asks nothing, and no stage session gets the memory", async () => {
+  const dir = await repo();
+  await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
+  const sup = supervisor();
+  const stages: string[] = [];
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: {
+    orchestrator: (o) => sup.client.start(o),
+    start: async (o) => ({ async prompt(text: string) { stages.push(`${o.instructions}\n${text}`); }, async cancel() {}, close() {} }),
+  } });
+  running.push(r);
+  await r.ready;
+  await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:personal last" });
+  await tool(sup.starts[0]!, "update_memory", { remove: "Put #wk:personal last", add: "Put #wk:personal first" });
+  expect(notices(r)).toEqual(["Remembered: Put #wk:personal last", `Changed what's remembered: "Put #wk:personal last" is now "Put #wk:personal first"`]);
+  expect(r.model.state.plan).toBeUndefined();
+  expect(await ask(r, sup, "one")).toBe(given("- Put #wk:personal first", "one"));
+
+  await tool(sup.starts[0]!, "create_task", { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" });
+  await until(() => stages.length > 0);
+  expect(stages.join("\n")).not.toContain("#wk:personal");
+  expect(stages.join("\n")).not.toContain("[Orbit memory]");
 });

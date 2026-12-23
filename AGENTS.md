@@ -14,7 +14,7 @@ Principles:
 - **The user defines the lifecycle. Code keeps the guarantees.** No lifecycle can turn these off (ADR 0022):
   - A stage passes only on code-run checks.
   - Stage agents hand in only through a tool.
-  - Workers edit only their owned paths. Every other stage is read-only. The orchestrator edits no file, with one exception: Orbit's code writes one of the three config files after the user picks yes to its `update_config` proposal (ADR 0034).
+  - Workers edit only their owned paths. Every other stage is read-only. The orchestrator edits no file, with two exceptions. Orbit's code writes one of the three config files after the user picks yes to its `update_config` proposal (ADR 0034). It writes `~/.config/orbit/memory.md` when the orchestrator calls `update_memory`, with no question (ADR 0038).
   - Only Orbit's code commits, pushes and merges, through the merge gate.
   - Nothing merges by itself without a reviewer's verdict, unless the project sets `merge.withoutReview` for a lifecycle with no `review` stage (ADR 0032).
   - Rounds, budgets and halt stop any stage.

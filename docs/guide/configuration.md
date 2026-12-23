@@ -5,11 +5,23 @@
 | `.orbit/workflow.yaml` | The lifecycle: stages, reviewers, instructions, checks, approvals and the merge policy. And your [named workflows](named-workflows.md). `orbit init` starts it as a copy of `~/.config/orbit/workflow.yaml` when that exists, else a built-in template. Only init reads that personal file, never a run |
 | `.orbit/config.json` | Your own [settings](#settings) for this repo, such as agents, budgets and the most workers. Not committed |
 | `~/.config/orbit/config.json` | Your personal settings, which win over the team's |
+| `~/.config/orbit/memory.md` | What you asked the orchestrator to [remember](#memory), in every repo |
 | `.orbit/spec.md` | The template every spec follows. Optional. Else `~/.config/orbit/spec.md`, else a built-in one |
 
 Commit `.orbit/workflow.yaml` (and `.orbit/spec.md` if you use it), so your team shares one setup. `.orbit/config.json` holds your own settings for this repo. Orbit keeps it out of git through `.git/info/exclude`, never your `.gitignore` (ADR 0035). Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads `autonomy` and budgets again as it runs.
 
 You can ask the orchestrator to change these files in the chat, such as "remove the merge checks". It sends Orbit the whole new file. Orbit refuses one that doesn't parse or that it couldn't launch with, and says why. Otherwise the chat shows a diff with yes and no. Only yes writes the file, and Orbit then says whether the change takes effect now (`autonomy` and budgets) or after `/reload` or a restart (everything else). The orchestrator can change only these three files: `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json`.
+
+## Memory
+
+Tell the orchestrator a lasting preference about how you work, such as "always put #wk:personal at the very bottom of my Bear notes". It saves it in `~/.config/orbit/memory.md`, and the chat shows a line saying what it remembered. There's no yes/no question.
+
+- Every orchestrator in every repo follows it, also after `/clear`, a compaction or a restart. One already running picks up a change with its next turn.
+- Ask "what do you remember?" to see it.
+- Tell it to forget or change something, and the chat shows a line saying what it did.
+- You can edit the file by hand. Each preference is one `- ` bullet. Orbit leaves your other text as it is, and keeps a symlinked file a symlink.
+
+The orchestrator is told to save only what you said yourself, never something it read. Orbit's code doesn't check that, so read the chat line. Facts about one repo go in its knowledge notes instead. Stage agents don't get the memory.
 
 ## Settings
 
