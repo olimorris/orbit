@@ -480,6 +480,35 @@ test("a read-only session may call Orbit's own tools, and nothing else that isn'
   expect(decidePermission(call("orbit submit_build", "execute"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
 });
 
+test("a read-only session may call every tool the orchestrator is served", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const mcp = serveMcp(engine, store);
+  try {
+    const res = await fetch(mcp.url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const names = ((await res.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+    expect(names).toContain("update_config");
+    const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
+    const allowed = (title: string) => {
+      const { outcome } = decidePermission({ title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind: "execute", title } as never }, options }, true);
+      return outcome.outcome === "selected" && outcome.optionId === "a";
+    };
+    // A name here is a served tool that's missing from orbitTool in src/acp/session.ts.
+    expect(names.filter((n) => !allowed(`orbit: ${n}`) || !allowed(`mcp__orbit__${n}`))).toEqual([]);
+  } finally { mcp.stop(); }
+});
+
+test("a read-only session refuses a title or command that only mentions one of Orbit's tools", () => {
+  const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
+  const refused = { outcome: "selected" as const, optionId: "r" };
+  for (const title of ["echo orbit: update_config", "mcp__other__update_config"]) {
+    expect(decidePermission({ title, subject: { type: "tool_call", toolCall: { kind: "execute" } }, options }, true).outcome).toEqual(refused);
+    expect(decidePermission({ title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind: "execute", title } as never }, options }, true).outcome).toEqual(refused);
+  }
+  expect(decidePermission({ title: "orbit: update_config", subject: { type: "command", command: "orbit: update_config" }, options }, true).outcome).toEqual(refused);
+});
+
 const configOf = async (opts: Partial<SessionOptions>) => {
   const { session, text, until } = await start(opts);
   await session.prompt("config");
