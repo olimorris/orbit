@@ -3,8 +3,9 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
+import { callsOrbit, hookFolder } from "../guard/antigravity.ts";
 import { guardSettings } from "../guard/owned.ts";
-import { agentCommand, DEFAULT_AGENT, isAgent, spec, type AgentKind } from "./agents.ts";
+import { agentCommand, DEFAULT_AGENT, isAgent, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
 
@@ -100,7 +101,7 @@ export type SessionOptions = {
   model?: string;
   /** How hard the agent thinks, set through its effort config option (its ID is in the registry). A value the agent doesn't offer fails the start. */
   effort?: string;
-  /** What the session is for, such as orchestrator, implement or review. Only the debug log uses it. */
+  /** What the session is for, such as orchestrator, implement or review. The debug log uses it, and an agent that can only review starts for no other. */
   role?: string;
   /** The task it works on, for the debug log. */
   task?: string;
@@ -438,27 +439,43 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
   if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
+  const refused = roleRefusal(kind, opts.role);
+  if (refused) throw new Error(refused);
   const v1 = agent.protocol === 1;
+  // While the agent proves its hook runs, nothing it does is part of its work, so only the tokens it spends are reported.
+  let proving = false, triedTool = false;
+  const emit = (e: AgentEvent) => {
+    if (proving && e.kind === "tool") triedTool = true;
+    if (!proving || e.kind === "tokens" || e.kind === "commands") opts.onEvent(e);
+  };
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
-  const readOnly = opts.readOnly || (agent.guard === "sandbox" && opts.access === "read-only");
+  const readOnly = opts.readOnly || agent.guard === "read-only-hook" || (agent.guard === "sandbox" && opts.access === "read-only");
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env };
-  const proc = Bun.spawn(opts.command ?? agentCommand(kind), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
+  const hook = agent.guard === "read-only-hook" ? hookFolder() : undefined;
+  const command = [...(opts.command ?? agentCommand(kind)), ...(hook?.args ?? [])];
+  const spawn = () => Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
+  let proc: ReturnType<typeof spawn>;
+  try { proc = spawn(); } catch (e) { hook?.remove(); throw e; }
   running.add(proc);
-  void proc.exited.then(() => running.delete(proc));
+  // The hook's folder outlives the process: an agent still stopping could write without it. When Orbit exits first, it stays in the temp folder.
+  void proc.exited.then(() => { running.delete(proc); hook?.remove(); });
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const answer = (p: PermissionParams) => {
     const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
     const known = callId ? titles.get(callId) : undefined;
-    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
+    // This kind of agent's titles don't say which MCP server a tool is on, so its tool name and input do.
+    const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
+    const own = !!hook && callsOrbit(call?.name, call?.rawInput);
+    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
     const tc = p.subject;
     log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
     const chosen = (decision.outcome as { optionId?: string }).optionId;
     const refused = decision.outcome.outcome === "cancelled" || p.options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
-    if (refused) opts.onEvent({ kind: "denied", title: tc?.type === "command" ? String(tc.command ?? "a command") : known ?? tc?.toolCall?.kind ?? p.title ?? "a tool call" });
+    if (refused) emit({ kind: "denied", title: tc?.type === "command" ? String(tc.command ?? "a command") : known ?? tc?.toolCall?.kind ?? p.title ?? "a tool call" });
     return decision;
   };
   let live1: V1Session | undefined;
@@ -583,7 +600,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     }
     if (chunk) names.push(chunk);
     note("commands", { count: found.length, names });
-    opts.onEvent({ kind: "commands", commands: found });
+    emit({ kind: "commands", commands: found });
   };
   // ACP v2 lists them in the session/new reply, in later updates, or both.
   if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
@@ -606,9 +623,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (u.usage) {
       const t = tokensOf(u.usage);
       log("acp", "tokens", { role: opts.role, agent: kind, sessionId: session.sessionId, ...t, raw: u.usage }, opts.task);
-      opts.onEvent({ kind: "tokens", ...t });
+      emit({ kind: "tokens", ...t });
     }
-    opts.onEvent({ kind: "done", stopReason });
+    emit({ kind: "done", stopReason });
     const error = stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : stopProblem(stopReason);
     if (!turn) return;
     // An idle before the prompt's own message is an older turn's. An error ends the turn whatever came before it.
@@ -650,7 +667,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // An idle that carries an error counts even with nothing before it: it's how a turn that failed to start ends.
         if (state === "idle" && !active && (u as { stopReason?: string }).stopReason !== "error") { note("state_update", { state: "idle", repeated: true }); continue; }
         state = "idle"; active = false;
-        opts.onEvent({ kind: "state", state: "idle" });
+        emit({ kind: "state", state: "idle" });
         onIdle(u as never);
         continue;
       }
@@ -659,7 +676,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (u.state !== state) {
           state = u.state;
           note("state_update", { state: u.state });
-          if (u.state === "running" || u.state === "requires_action") opts.onEvent({ kind: "state", state: u.state });
+          if (u.state === "running" || u.state === "requires_action") emit({ kind: "state", state: u.state });
         }
       }
       else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") {
@@ -667,7 +684,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // The first one after the prompt went out is the prompt's own, unless the agent says it's another message's.
         if (turn && !turn.echoed && !(turn.messageId && u.messageId && turn.messageId !== u.messageId)) { turn.echoed = true; turn.echoId = u.messageId ?? undefined; }
       }
-      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) turn.reply += u.content.text; opts.onEvent({ kind: "text", text: u.content.text }); }
+      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) turn.reply += u.content.text; emit({ kind: "text", text: u.content.text }); }
       else if (u.sessionUpdate === "tool_call_update") {
         active = true;
         // A tool call arrives as upserts: the first one for an ID is the call, the rest update it.
@@ -676,9 +693,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (u.title) titles.set(u.toolCallId, u.title);
         const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
         note(first ? "tool_call" : "tool_update", { id: u.toolCallId, name: u.title, status: u.status, ...(detail ? { detail } : {}) });
-        opts.onEvent({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}) });
+        emit({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}) });
       }
-      else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); opts.onEvent({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
+      else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); emit({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
       else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
       else note("update", { sessionUpdate: u.sessionUpdate });
     }
@@ -744,13 +761,34 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // A limit isn't reported as an error event: the caller says what it means.
         if (e instanceof UsageLimitError) throw e;
         if (limitError(message)) throw new UsageLimitError(kind, message);
-        opts.onEvent({ kind: "error", message: String(e) });
+        emit({ kind: "error", message: String(e) });
         throw e;
       }
     },
     async cancel() { note("cancel"); await ctx.notify("session/cancel", { sessionId: session.sessionId }); },
     close() { note("session_stop", who); closed = true; stopClock(); turn?.fail(new Error("The session was closed.")); session.dispose(); stopProcess(); },
   };
+  if (hook) {
+    // The agent lets a tool through when its hook doesn't run, so it gets no work until it has shown the hook refusing a write.
+    const fail = async (why: string) => {
+      log("acp", "guard_unproven", { ...who, sessionId: session.sessionId, why }, opts.task);
+      api.close();
+      return new Error(withStderr(`Orbit couldn't prove that ${agent.label}'s guard hook is running, so it won't start the session: ${why}`, await stderr.settled()));
+    };
+    proving = true;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const tooLate = new Promise<never>((_, reject) => { late = setTimeout(() => reject(new Error(`the check didn't finish within ${span(startMs)}.`)), startMs); });
+      // A command prompt keeps the instructions for the first real one. A model that called no tool gets one more try.
+      for (let n = 0; n < 2 && !triedTool; n++) await Promise.race([api.prompt(hook.prompt, undefined, { command: true }), tooLate]);
+    } catch (e) {
+      if (e instanceof UsageLimitError) { api.close(); throw e; }
+      throw await fail(e instanceof Error ? e.message : String(e));
+    } finally { clearTimeout(late); proving = false; }
+    const evidence = hook.proof();
+    if (!evidence) throw await fail(hook.wrote() ? "a write it should have refused went through." : triedTool ? "the agent called a tool and the hook left no record of refusing it." : "the agent called no tool, so there was nothing for the hook to refuse.");
+    log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence }, opts.task);
+  }
   return api;
 }
 

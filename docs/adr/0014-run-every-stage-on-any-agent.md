@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-06.
+Accepted, 2026-12-06. Changed by [0040](0040-let-antigravity-only-review.md): an agent whose guard covers only a reviewer, such as Antigravity, is refused in every other role.
 
 ## Context
 

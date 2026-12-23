@@ -2,7 +2,7 @@ import { createModel, recordDecision, recordReply, agentCommand, namesOption, ty
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
-import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
+import { AGENTS, agentNames, isAgent, roleRefusal, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settleChange } from "./config/change.ts";
@@ -976,6 +976,8 @@ export async function startRuntime(opts: {
   const cantRun = (kind: AgentKind): string | undefined => {
     const a = AGENTS[kind] as { label: string; guard: string };
     if (a.guard === "none") return `${a.label} can't be kept in bounds, so it can't run the orchestrator.`;
+    const refused = roleRefusal(kind, "orchestrator");
+    if (refused) return refused;
     if (agentMcp && !keepsAgentMcp(kind)) return `${a.label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
   };
 

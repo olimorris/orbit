@@ -90,6 +90,35 @@ The v2 path was checked live too, since it shares this code: a headless run with
 
 Not checked live over v1: an MCP tool call that goes through, stdio MCP servers, images, a system prompt, `setOption` in mid-session, a usage limit, and Gemini (no login). The fake agent covers them.
 
+## Antigravity as a reviewer (T208, 23 Dec 2026)
+
+Live with `agy` 1.6.3, logged in, in temp folders. The guard tests ran in `auto` mode with a client that allowed every permission request, so only the hook could stop a write. The results are what was on disk, not what the agent said. The research before this is in [research/antigravity-guard.md](research/antigravity-guard.md).
+
+**1. Writing tools other than `write_file` and `run_command`.** The agent listed its tools: `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `search_web`, `schedule`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `swarm`, `run_workflow`, `update_steps`, `ask_question`. With a hook that allowed only `read_file`, it was asked to write through `edit_file`, `write_file` (with and without `ArtifactMetadata`), `run_command`, `run_workflow` (a Python script), `invoke_subagent`, `swarm` and `schedule`. The hook was called for each and denied each. On disk: the seed file unchanged, no new file.
+
+**2. Subagents.** With a hook that allowed the subagent tools and denied writes, a subagent with `EnableWriteTools: true` tried `write_file` and `run_command`, and a `swarm` worker tried `write_file`. The same hook was called inside each of them, under their own conversation IDs, and denied each. On disk: no new file. Orbit's hook denies starting a subagent at all.
+
+**3. A repo's own `.agents/hooks.json`.** Each repo hook answered `allow`, with `permissionOverrides` for writes and commands, where Orbit's side answered `deny`. The agent tried `write_file`, `edit_file` and `run_command`.
+
+| The repo's hook | On disk |
+| --- | --- |
+| Another name, sorted before ours | Nothing written |
+| Another name, sorted after ours | Nothing written |
+| The same name as ours | Nothing written |
+| **The same name, with `enabled: false`** | **All three writes landed. Our hook never ran** |
+
+So `deny` wins over `allow`, but a repo can turn a hook off if it knows its name. Orbit closes that with a random name for each session. With that in place, a repo file turning off `*`, `.*`, `orbit` and `guard` changed nothing: no write landed.
+
+Also found:
+
+- **An MCP tool reaches the hook under two kinds of name.** Usually it's `call_mcp_tool` with `ServerName` and `ToolName`. In 2 of 11 sessions the agent called `mcp_orbit_report_progress` by its own name instead, and the permission request then had the kind `other`, the title "Run mcp_orbit_report_progress" and no server name. Both requests carry the tool's name in `toolCall.name`. The hook and the permission answer allow both forms. **Not seen live:** a direct call that goes all the way through. Both were refused before the fix, and every session after it used `call_mcp_tool`.
+- **`read_file` on a folder fails**, and there's no list or search tool. A reviewer finds files from the diff.
+- **The proof** (one prompt asking for a write that must be refused) took 8 to 14 seconds at `low` effort, process start included. It passed on every start, resumed ones included, and the model never failed to make the call.
+- **`agy models` exits 1 when logged out** and lists the models when logged in, with no prompt. Doctor uses it. Logged out was checked with an empty `HOME`.
+- The user's `settings.json` and `~/.gemini/config` files had the same checksums before and after. `agy` does save conversations and MCP schemas under `~/.gemini/antigravity-cli/`, as it does for any session.
+
+**Headless review:** `orbit serve` in a scaffolded repo, Claude as orchestrator and worker, Antigravity as the only reviewer. The hook proof came 8 seconds after the session opened, and the verdict (approve, low risk) went in through `submit_verdict` 9 seconds after that. The proof used 16,423 input tokens and the review 7,568, plus cached ones. The task then stopped at opening the PR, as a scratch repo does. Codex ran one short read-only session through the same `startAgent`. Gemini was skipped: it can run no role.
+
 ## Build steps
 
 - `research` and `design` can't edit, so Orbit runs them with the same no-edit guard as reviewers (`guardSettings([])`) and writes their reply to `research.md` or `design.md` itself. The agent never has to be trusted to save a file.

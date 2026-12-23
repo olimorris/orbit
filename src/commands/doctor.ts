@@ -121,17 +121,18 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       if (got instanceof Error || Array.isArray(got)) found.set(kind, got);
       else { found.set(kind, got.options); images.set(kind, got.images); if (got.mcp) mcp.set(kind, got.mcp); if (got.commands) commands.set(kind, got.commands); }
     }
-    for (const { label, ref, access } of roles) {
+    for (const { label, ref, access, skill } of roles) {
+      const reviewer = skill === "reviewer";
       const shown = `${ref.agent}${ref.model ? " " + ref.model : ""}${ref.effort ? ", effort " + ref.effort : ""}`;
       const offered = found.get(ref.agent);
       // Which agent, model and effort a role has is `orbit config`'s. Here a role is a probe that passes or fails.
       const cap = capabilities.get(ref.agent)!;
-      // An agent with no guard can't run the role, whatever a probe finds.
-      const { unguarded } = cap.role({ access });
-      if (unguarded) { add(false, label, shown, unguarded); continue; }
+      // An agent whose guard rules the role out can't run it, whatever a probe finds.
+      const { refused } = cap.role({ access, reviewer });
+      if (refused) { add(false, label, shown, refused); continue; }
       if (!probe) continue;
       if (offered instanceof Error) { add("warn", label, `${shown} · couldn't start ${ref.agent} to check it`, offered.message.split("\n")[0]); continue; }
-      const { problems, kept } = cap.role({ access, model: ref.model, effort: ref.effort }, offered);
+      const { problems, kept } = cap.role({ access, reviewer, model: ref.model, effort: ref.effort }, offered);
       add(!problems.length, label, problems.length ? shown : `${ref.agent} starts and offers what the role needs · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
     }
     // Whether the orchestrator keeps its agent's own MCP servers. An agent that can't never starts with the setting on.

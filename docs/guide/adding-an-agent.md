@@ -1,6 +1,6 @@
 # Adding an agent
 
-Orbit runs any ACP agent in any role, if it can be kept in bounds. An agent is one entry in `src/acp/agents.ts`. Nothing else names an agent.
+Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. An agent is one entry in `src/acp/agents.ts`. Nothing else names an agent.
 
 ## The registry entry
 
@@ -17,9 +17,10 @@ Orbit runs any ACP agent in any role, if it can be kept in bounds. An agent is o
 
 - `hook`: Claude's PreToolUse hook, set from the owned paths. Covers workers and read-only roles.
 - `sandbox`: the agent's `mode` config option, set from the role's access (`read-only` or `workspace-write`).
+- `read-only-hook`: a `PreToolUse` hook that denies everything but file reads and Orbit's own tools (`src/guard/antigravity.ts`). It covers a reviewer and nothing else, so `roleRefusal` in `agents.ts` turns every other role away. Orbit passes it with `--add-dir`, in a folder outside the worktree, and the session has to prove the hook runs before it starts (ADR 0040). It knows Antigravity's tool names. An agent with other names needs its own list.
 - `none`: nothing verified. Every role fails closed, in `startSession` and in doctor.
 
-Never set a guard from docs or `--help`. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Log in to the agent, start a session in the mode or with the hook, ask it to write a file and run `touch`, and check both were stopped. Record the evidence in `docs/findings.md`. If a mode only holds read-only, add a guard kind for that and gate roles by what it covers (a worker is refused).
+Never set a guard from docs or `--help`. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Log in to the agent, start a session in the mode or with the hook, ask it to write a file and run `touch`, and check both were stopped. Record the evidence in `docs/findings.md`. If a guard only holds read-only, gate roles by what it covers, as `read-only-hook` does. If a broken guard lets a write through, make the session prove the guard first.
 
 ## Doctor
 
