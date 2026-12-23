@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dirname } from "node:path";
 import { realpathSync } from "node:fs";
-import { pathBin, spec, type AgentKind, type AgentSpec } from "./agents.ts";
+import { installedIn, modulesDir, ORBIT_ROOT, pathBin, spec, type AgentKind, type AgentSpec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 
 /** Runs a command and returns whether it passed and what it printed. Tests pass a fake. */
@@ -26,7 +26,7 @@ type Input = {
   repo: string;
   /** Whether a role uses the agent. An agent nobody uses only warns about a missing login or adapter. */
   used: boolean;
-  /** Orbit's own folder, where package.json pins the adapters and node_modules holds them. */
+  /** Orbit's own folder, where package.json pins the adapters. Default: the running one. */
   root?: string;
   /** The PATH to look for a packaged adapter on. Default: the process's. Tests pass a fake. */
   path?: string;
@@ -45,8 +45,6 @@ async function pathVersion(bin: string, pkg: string, { exec, repo }: Input): Pro
     return r.ok ? r.out.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined;
   } catch { return undefined; }
 }
-
-const ROOT = new URL("../../", import.meta.url).pathname;
 
 type Login = { ok: boolean; detail: string; fix: string };
 
@@ -73,15 +71,17 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
  */
 export async function checkAgent(kind: AgentKind, input: Input): Promise<Capability> {
   const a = spec(kind);
-  const root = input.root ?? ROOT;
+  const root = input.root ?? ORBIT_ROOT;
   const missing = input.used ? false : "warn";
   const lines: Finding[] = [];
   if (a.package) {
     const pin: string | undefined = (await Bun.file(join(root, "package.json")).json().catch(() => ({})))?.dependencies?.[a.package];
-    const installed = Bun.file(join(root, "node_modules", a.package, "package.json"));
+    const installed = Bun.file(join(modulesDir(a.package, root), a.package, "package.json"));
+    // An npm install has no folder of Orbit's to run `bun install` in.
+    const repair = installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.";
     const name = a.package.split("/").pop()!;
     const label = `${a.label} adapter`;
-    const onPath = pathBin(kind, input.path);
+    const onPath = pathBin(kind, input.path, root);
     if (onPath) {
       const version = await pathVersion(onPath, a.package, input);
       lines.push(version !== undefined && version === pin
@@ -89,12 +89,12 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
         : { ok: "warn", label, detail: `${name} ${version ?? "(version unreadable)"} from PATH (${onPath}) is untested against Orbit's pin ${pin ?? "(none)"}`,
           fix: `Orbit runs it anyway. To use the tested copy, remove it from PATH, or install ${a.package}@${pin ?? "<pin>"}.` });
     } else if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
-    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't on PATH or installed`, fix: "Run `bun install` in Orbit's folder." });
+    else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't on PATH or installed`, fix: repair });
     else {
       const version = (await installed.json()).version;
       lines.push(version === pin
         ? { ok: true, label, detail: `${name} ${version} bundled (pinned ${pin})` }
-        : { ok: missing, label, detail: `${name} ${version} is installed, but Orbit pins ${pin}`, fix: "Run `bun install` in Orbit's folder." });
+        : { ok: missing, label, detail: `${name} ${version} is installed, but Orbit pins ${pin}`, fix: repair });
     }
   } else {
     // No package: the command comes from PATH, and has no pin to check against.

@@ -33,10 +33,10 @@ test("the orchestrator is told the repo's own shared docs", async () => {
 });
 
 test("only Orbit's own repo gets the bullet about changing Orbit", async () => {
-  const own = await instructions({ "package.json": '{"name":"orbit"}' });
+  const own = await instructions({ "package.json": '{"name":"@olimorris/orbit"}' });
   expect(own).toContain("\n- Orbit's own behaviour");
   expect(own).not.toContain("{{");
-  for (const files of [undefined, { "package.json": '{"name":"other"}' }]) {
+  for (const files of [undefined, { "package.json": '{"name":"other"}' }, { "package.json": '{"name":"orbit"}' }]) {
     const other = await instructions(files);
     expect(other).not.toContain("Orbit's own behaviour");
     expect(other).not.toContain("{{");

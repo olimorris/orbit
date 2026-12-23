@@ -1,8 +1,20 @@
 {
-  "name": "orbit",
+  "name": "@olimorris/orbit",
   "version": "0.0.0",
-  "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/olimorris/orbit.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "prompts/",
+    "docs/guide/"
+  ],
   "packageManager": "bun@1.4.5",
   "type": "module",
   "bin": {

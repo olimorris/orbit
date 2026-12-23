@@ -117,3 +117,17 @@ test("a failed check between two behind ones adds no second notice", async () =>
   w.stop();
   expect(notices.length).toBe(2);
 });
+
+test("an npm install inside another git repo gets no Orbit notice", async () => {
+  const { work, other } = await setup();
+  const installed = join(work, "node_modules/@olimorris/orbit");
+  mkdirSync(installed, { recursive: true });
+  await pushTwo(other);
+  expect(await runningCommit(installed)).toBeUndefined();
+  const notices: string[] = [];
+  const w = watchBehind({ cwd: work, dir: installed, notice: (t) => notices.push(t) });
+  await w.ready;
+  w.stop();
+  expect(w.latest().orbit).toBeUndefined();
+  expect(notices).toEqual([expect.stringContaining("Local main is 2 commits behind")]);
+});

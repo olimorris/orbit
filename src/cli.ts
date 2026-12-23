@@ -25,7 +25,7 @@ Usage:
   orbit --demo halted|spent|reloading|outdated
                      The header in a state that stops work. Add heavy for the worst case
   orbit -v, --version
-                   Print Orbit's version and the git commit it runs from
+                   Print Orbit's version, and in a clone the git commit it runs from
   orbit init       Write .orbit/workflow.yaml and .orbit/config.json (--force overwrites).
                      --lifecycle writes the stages as a lifecycle: list, to add or reorder them
                      --lifecycles writes two named lifecycles, feature and bugfix, for tasks to pick from
@@ -64,12 +64,16 @@ if (cmd === "--help" || cmd === "-h" || cmd === "help") {
 }
 
 if (cmd === "--version" || cmd === "-v") {
-  const dir = import.meta.dir;
-  const pkg = await Bun.file(`${dir}/../package.json`).json();
+  const pkg = await Bun.file(`${import.meta.dir}/../package.json`).json();
   let commit = "";
   try {
-    const p = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--short", "HEAD"], { stdout: "pipe", stderr: "ignore" });
-    if (p.exitCode === 0) commit = p.stdout.toString().trim();
+    // Only a clone has a commit of its own. An npm install can sit inside someone else's repo.
+    const { runningCommit, sourceDir } = await import("./behind.ts");
+    const head = await runningCommit();
+    if (head) {
+      const p = Bun.spawnSync(["git", "-C", sourceDir(), "rev-parse", "--short", head], { stdout: "pipe", stderr: "ignore" });
+      if (p.exitCode === 0) commit = p.stdout.toString().trim();
+    }
   } catch {}
   console.log(`orbit ${pkg.version}${commit ? ` (${commit})` : ""}`);
   process.exit(0);

@@ -308,6 +308,25 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the pin, an
   }
 });
 
+test("in an npm install, doctor reads the adapter beside the package, and its fix is to reinstall", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "orbit-npm-"));
+  const pkg = "@agentclientprotocol/claude-agent-acp";
+  const root = join(tmp, "node_modules/@olimorris/orbit");
+  const adapter = (version: string) => Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
+  const line = async () => (await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: tmp, used: true, root, path: "" })).lines[0]!;
+  const fix = "Reinstall Orbit: `bun install -g --force @olimorris/orbit`.";
+  try {
+    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp isn't on PATH or installed", fix });
+    await adapter("1.2.4");
+    expect(await line()).toMatchObject({ ok: false, fix });
+    await adapter("1.2.3");
+    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test("no agent is named in doctor, session or the config outside the registry", async () => {
   for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
