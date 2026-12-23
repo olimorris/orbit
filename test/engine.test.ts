@@ -810,7 +810,7 @@ test("resume checks the waiting PRs' states at once, and closes the card of a ta
   await Bun.sleep(50);
   expect(asked).toBe(0);
   await h.engine.resume();
-  // The interval is a minute, so only the first check can finish it in time.
+  // The interval is 15 seconds, so only the first check can finish it in time.
   await h.reach("T1", "done");
   expect(asked).toBe(1);
   expect(h.answered).toContain("T1 The PR was merged outside Orbit.");
