@@ -1219,6 +1219,41 @@ test("update_config opens a plan question with the diff, and writes nothing unti
   a.end();
 });
 
+test("update_config takes replacements, and a yes changes only that text", async () => {
+  const dir = await repo();
+  mkdirSync(join(dir, ".orbit"), { recursive: true });
+  const before = '{ "autonomy":   "balanced",\r\n\t"budget": { "task": 5 } }';
+  writeFileSync(configAt(dir, CONFIG), before);
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const propose = await proposer(dir, r);
+  const change = (find: string, replace: string, file = CONFIG) => propose({ file, replacements: [{ find, replace }] });
+
+  const refused: [Promise<any>, string][] = [
+    [change("nope", "x"), `${CONFIG}: replacement 1 of 1 failed: its find is missing`],
+    [change('"', "x"), `${CONFIG}: replacement 1 of 1 failed: its find is repeated`],
+    // The result is checked as whole content is.
+    [change('"balanced"', '"$&"'), "Orbit couldn't launch"],
+    [change("a", "b", WORKFLOW), "Send content"],
+    [propose({ file: CONFIG, content: GOOD_JSON, replacements: [{ find: "a", replace: "b" }] }), "not both"],
+    [propose({ file: CONFIG }), "one of the two"],
+  ];
+  for (const [call, why] of refused) {
+    const res = await call;
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain(why);
+  }
+  expect(r.model.state.plan).toBeUndefined();
+  expect(existsSync(join(dir, ".orbit/state/config-change.json"))).toBe(false);
+
+  expect((await change('"balanced"', '"hands-off"')).isError).toBeUndefined();
+  expect(readFileSync(configAt(dir, CONFIG), "utf8")).toBe(before);
+  void r.say("a");
+  await until(() => a.prompts.length === 1);
+  expect(readFileSync(configAt(dir, CONFIG), "utf8")).toBe(before.replace('"balanced"', '"hands-off"'));
+  a.end();
+});
+
 test("update_config leaves the file alone on no, or on a written reply", async () => {
   for (const answer of ["b", "a, but change the budget too"]) {
     const dir = await repo();

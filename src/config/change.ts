@@ -7,9 +7,9 @@ import { checkConfig } from "./workflow.ts";
 
 /**
  * A config change (ADR 0034): a config file the user said yes to. The orchestrator proposes the whole new
- * file, Orbit's code checks it with the loaders' own checks, the user answers a plan question holding the diff, and only
+ * file, or text to replace in it (ADR 0042), Orbit's code checks it with the loaders' own checks, the user answers a plan question holding the diff, and only
  * a yes writes it. The pending change is saved in .orbit/state/config-change.json, so a reload or restart keeps it.
- * files.ts shares the diff, the fence, the options and the write for files outside the repo.
+ * files.ts shares the replacing, the diff, the fence, the options and the write for files outside the repo.
  */
 
 /** The only files the orchestrator can change. */
@@ -162,12 +162,53 @@ export function fenced(diff: string): string {
   return `${fence}diff\n${diff.replace(/\n+$/, "")}\n${fence}`;
 }
 
+/** What's wrong with how a file's change was sent, or undefined when it's one of content and replacements, well formed. */
+export function changeProblem(content: unknown, replacements: unknown): string | undefined {
+  const sent = (v: unknown) => v !== undefined && v !== null;
+  if (sent(content) === sent(replacements)) return `send content or replacements, ${sent(content) ? "not both" : "one of the two"}.`;
+  if (sent(content)) return typeof content === "string" ? undefined : "content must be the whole new file, as text.";
+  const ok = (r: any) => typeof r?.find === "string" && r.find !== "" && typeof r.replace === "string";
+  return Array.isArray(replacements) && replacements.length && replacements.every(ok) ? undefined : "replacements must be a list of at least one { find, replace }, both text, with find not empty.";
+}
+
+/**
+ * The whole new content of `file`, from what changeProblem passed. Replacements go in list order, each into the result
+ * of the one before, and each find must be there exactly once. before is the file's text, or null when there's none.
+ */
+export function newContent(file: string, before: string | null, content: unknown, replacements: unknown): string {
+  if (typeof content === "string") return content;
+  if (before === null) throw new Error(`${file} doesn't exist, so there's nothing to replace in it. Send content, the whole new file.`);
+  const list = replacements as { find: string; replace: string }[];
+  return list.reduce((text, { find, replace }, i) => {
+    const at = text.indexOf(find);
+    const which = `${file}: replacement ${i + 1} of ${list.length}`;
+    const after = i ? " after the replacements before it" : "";
+    if (at < 0) throw new Error(`${which} failed: its find is missing from the file${after}. Read the file and copy the text exactly.`);
+    if (text.indexOf(find, at + 1) >= 0) throw new Error(`${which} failed: its find is repeated in the file${after}. Send a longer find that's there once.`);
+    // Sliced, not String.replace, which would read $& or $1 in the new text as a pattern.
+    return text.slice(0, at) + replace + text.slice(at + find.length);
+  }, before);
+}
+
+/** A file's bytes as text, byte order mark and all. Throws on bytes a write couldn't keep. */
+export function utf8(bytes: Uint8Array): string {
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error("it isn't UTF-8 text, so a diff can't show it"); }
+}
+
 /** What Orbit asks the user: the question text and its yes/no options. Throws with the reason when the change can't be proposed. */
-export async function proposeChange(repo: string, file: unknown, content: unknown, home = homedir()): Promise<{ file: ConfigFile; content: string; text: string; options: string[] }> {
+export async function proposeChange(repo: string, file: unknown, sent: { content?: unknown; replacements?: unknown }, home = homedir()): Promise<{ file: ConfigFile; content: string; text: string; options: string[] }> {
   if (!CONFIG_FILES.includes(file as ConfigFile)) throw new Error(`file must be one of ${CONFIG_FILES.join(", ")}. Orbit changes no other file.`);
-  if (typeof content !== "string") throw new Error("content must be the whole new file, as text.");
   const target = file as ConfigFile;
-  const before = read(configPath(repo, target, home)) ?? "";
+  const wrong = changeProblem(sent.content, sent.replacements);
+  if (wrong) throw new Error(`${target}: ${wrong}`);
+  const path = configPath(repo, target, home);
+  let now: string | undefined;
+  // Replacements keep the rest of the file, so it must survive being read as text.
+  try { now = sent.replacements && existsSync(path) ? utf8(readFileSync(path)) : read(path); }
+  catch (e) { throw new Error(`${target}: ${e instanceof Error ? e.message : String(e)}.`); }
+  const content = newContent(target, now ?? null, sent.content, sent.replacements);
+  const before = now ?? "";
   const { errors, skipped } = await check(repo, target, content, home);
   if (errors.length) throw new Error(`Refused: Orbit couldn't launch with this ${target}. Nothing was asked and nothing changed.\n${errors.map((e) => `- ${e}`).join("\n")}\nFix it and call update_config again.`);
   const diff = unifiedDiff(before, content, before === "" ? "/dev/null" : target, target);

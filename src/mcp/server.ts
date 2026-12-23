@@ -46,6 +46,15 @@ const text = (t: string, isError = false) => ({ content: [{ type: "text", text: 
 
 const added = (id: string, path: string, section?: string) => `Added ${id} to ${path}${section ? ` under "${section}"` : ""}.`;
 
+const REPLACEMENTS = "Changes to a file that exists. They apply in order, each to the result of the one before.";
+const REPLACEMENT = {
+  type: "object", required: ["find", "replace"],
+  properties: {
+    find: { type: "string", description: "Plain text to find. It must be in the file exactly once" },
+    replace: { type: "string", description: "Plain text to put there" },
+  },
+};
+
 /** Posts a line in the chat. */
 type Say = (line: string) => void;
 
@@ -202,15 +211,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "update_config",
-      description: `Change one of Orbit's config files after the user says yes. Send the whole new file. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. The question stays open until the user answers it: a message that names no option leaves it and the change waiting. Call close_question to give the change up. One plan question is open at a time.`,
+      description: `Change one of Orbit's config files after the user says yes. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Send one of the two, not both. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. The question stays open until the user answers it: a message that names no option leaves it and the change waiting. Call close_question to give the change up. One plan question is open at a time.`,
       properties: {
         file: { type: "string", enum: [...CONFIG_FILES], description: "The file to change" },
-        content: { type: "string", description: "The whole new content of the file" },
+        content: { type: "string", description: "The whole new content of the file, for a new one" },
+        replacements: { type: "array", description: REPLACEMENTS, items: REPLACEMENT },
       },
-      required: ["file", "content"],
+      required: ["file"],
       async run(args) {
         noOpenQuestion();
-        const change = await proposeChange(store.repo, args.file, args.content, home);
+        const change = await proposeChange(store.repo, args.file, { content: args.content, replacements: args.replacements }, home);
         engine.askPlan(change.text, change.options);
         const q = store.planQuestion();
         savePendingChange(store.repo, { file: change.file, content: change.content, question: q!.id });
@@ -219,15 +229,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "write_files",
-      description: "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call, each as its whole new content. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in writeFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
+      description: "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Each file takes one of the two, not both. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in writeFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
       properties: {
         files: {
           type: "array", description: "Every file to write",
           items: {
-            type: "object", required: ["path", "content"],
+            type: "object", required: ["path"],
             properties: {
               path: { type: "string", description: "The file, absolute or starting with ~/" },
-              content: { type: "string", description: "The whole new content of the file" },
+              content: { type: "string", description: "The whole new content of the file, for a new one" },
+              replacements: { type: "array", description: REPLACEMENTS, items: REPLACEMENT },
             },
           },
         },

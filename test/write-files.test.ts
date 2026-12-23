@@ -284,6 +284,50 @@ test.skipIf(process.getuid?.() === 0)("a write that fails partway names what was
   expect(readdirSync(join(demos, "locked"))).toEqual([]);
 });
 
+test("replacements change only the found text, in order and literally", () => {
+  const { demos, repo, home, answer } = setup();
+  const before = "\uFEFFkeep  \r\none\r\ntwo\r\n\tlast";
+  put(join(demos, "init.lua"), before);
+  const p = proposeFiles(repo, [{ path: "~/demos/init.lua", replacements: [{ find: "one", replace: "$& $1 $$" }, { find: "$& $1 $$\r\ntwo", replace: "$& $1 $$\r\nTWO" }] }], home);
+  expect(p.text).toContain("-one\r\n-two\r\n+$& $1 $$\r\n+TWO\r\n");
+  expect(p.text).not.toContain("-keep");
+  savePendingFiles(repo, { files: p.files, question: "q1" });
+  expect(answer()).toStartWith("Orbit wrote");
+  expect(read(join(demos, "init.lua"))).toBe("\uFEFFkeep  \r\n$& $1 $$\r\nTWO\r\n\tlast");
+});
+
+test("a replacement that can't apply refuses every file and says which and why", () => {
+  const { demos, repo, home } = setup();
+  put(join(demos, "a"), "x\nx\ny\n");
+  const call = (file: object) => () => proposeFiles(repo, [{ path: "~/demos/ok", content: "fine" }, file], home);
+  const path = "~/demos/a";
+  expect(call({ path, replacements: [{ find: "z", replace: "" }] })).toThrow(`${demos}/a: replacement 1 of 1 failed: its find is missing`);
+  expect(call({ path, replacements: [{ find: "y", replace: "Y" }, { find: "x", replace: "" }] })).toThrow(`${demos}/a: replacement 2 of 2 failed: its find is repeated`);
+  expect(call({ path: "~/demos/none", replacements: [{ find: "x", replace: "" }] })).toThrow("doesn't exist, so there's nothing to replace in it. Send content");
+  expect(call({ path, content: "x", replacements: [{ find: "y", replace: "" }] })).toThrow("not both");
+  expect(call({ path })).toThrow("one of the two");
+  for (const replacements of [[], "y", [{ find: "", replace: "a" }], [{ find: "y" }]]) expect(call({ path, replacements })).toThrow("replacements must be a list");
+  expect(read(join(demos, "a"))).toBe("x\nx\ny\n");
+  expect(existsSync(join(demos, "ok"))).toBe(false);
+});
+
+test("a refused path says nothing about what's in the file", () => {
+  const { out, repo, home } = setup();
+  put(join(out, "secret"), "token");
+  const why = (find: string) => { try { proposeFiles(repo, [{ path: join(out, "secret"), replacements: [{ find, replace: "" }] }], home); } catch (e) { return (e as Error).message; } };
+  expect(why("token")).toContain("isn't inside");
+  expect(why("token")).toBe(why("absent"));
+});
+
+test("a file that changed after a replacement's diff is left alone", () => {
+  const { demos, repo, home, answer } = setup();
+  put(join(demos, "a"), "one\n");
+  savePendingFiles(repo, { files: proposeFiles(repo, [{ path: "~/demos/a", replacements: [{ find: "one", replace: "two" }] }], home).files, question: "q1" });
+  put(join(demos, "a"), "one\nmore\n");
+  expect(answer()).toStartWith("Orbit wrote nothing");
+  expect(read(join(demos, "a"))).toBe("one\nmore\n");
+});
+
 // The tool and the chat, over a real runtime with a fake agent.
 async function chat() {
   const s = setup();
@@ -349,4 +393,22 @@ test("close_question clears the waiting files and writes nothing", async () => {
   expect(closed.content[0].text).toContain("Orbit wrote nothing");
   expect(pendingFiles(c.repo)).toBeUndefined();
   expect(readdirSync(c.demos)).toEqual([]);
+});
+
+test("write_files takes replacements through the tool, and a failed one asks nothing", async () => {
+  const c = await chat();
+  const r = await c.open();
+  put(join(c.demos, "a"), "one\ntwo\n");
+  const change = (find: string) => c.call(r, "write_files", { files: [{ path: "~/demos/a", replacements: [{ find, replace: "TWO" }] }] });
+  const missing = await change("three");
+  expect(missing.isError).toBe(true);
+  expect(missing.content[0].text).toContain("is missing");
+  expect(r.model.state.plan).toBeUndefined();
+  expect(pendingFiles(c.repo)).toBeUndefined();
+
+  expect((await change("two")).isError).toBeUndefined();
+  expect(r.model.state.plan!.text).toContain("-two\n+TWO");
+  void r.say("a");
+  await pollUntil(() => c.prompts.length === 1);
+  expect(read(join(c.demos, "a"))).toBe("one\nTWO\n");
 });
