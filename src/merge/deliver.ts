@@ -2,13 +2,16 @@ import { join } from "node:path";
 import { log } from "../log.ts";
 import { defaultBranch } from "../tasks/git.ts";
 import { haltRefusal } from "../halt/state.ts";
-import { isConflict, type Forge, type PrView } from "./forge.ts";
+import { botState, type BotFailure } from "./bot.ts";
+import { isConflict, type Forge, type PrView, type ThreadComment } from "./forge.ts";
 import { mergeGate, reasonText, type Change, type Check, type GateInput, type MergeConfig, type Reason, type Risk } from "./gate.ts";
 import { loadWorkflow } from "../config/workflow.ts";
 import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
 export type Attempt = { merged: true; sha: string; base: string; /** The PR was already merged on GitHub, not by Orbit. */ outside?: true } | { merged: false; reasons: Reason[]; checks?: Check[]; head?: string }
+  /** The review bot's check failed on head, and these comments of its go back to the worker. */
+  | { findings: ThreadComment[]; head: string }
   /** conflict is there when the PR conflicts with its base, naming that branch. waitsFor names the task the PR waits for. */
   | { error: string; conflict?: { base?: string }; waitsFor?: string };
 
@@ -42,6 +45,8 @@ export type AttemptInput = {
   sleep?: (ms: number) => Promise<void>;
   /** Runs the gate's decision and the merge one PR at a time. The wait for checks stays outside it. */
   serial?: <T>(f: () => Promise<T>) => Promise<T>;
+  /** What the review bot's failed check on this head comes to. Asked only with merge.reviewBot set. */
+  botFailed?: (head: string) => Promise<BotFailure>;
   /** A task this PR must wait for, and why. Asked in the merge's turn, just before it merges. */
   waitFor?: () => Promise<{ task: string; why: string } | undefined>;
 };
@@ -96,31 +101,66 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     ...(o.overruled ? [{ why: "overruled" as const, note: o.overruled }] : []),
     ...(o.reviewed ? [] : [{ why: "no-review" as const }]),
   ]);
+  // The review bot comes before any hold. This wait and the one for the other checks below share one limit.
+  let waited = 0;
+  const bot = merge.reviewBot;
+  const silent = (v: PrView) => !!bot && ["missing", "pending"].includes(botState(bot, v, o.head));
+  for (; view.state === "OPEN" && silent(view) && waited < wait.total; waited += wait.every) {
+    if (!waited) log("engine", "bot_wait", { pr: o.pr, check: bot!.check }, o.task);
+    await sleep(wait.every);
+    view = (await o.forge.view(o.repo, o.pr)) ?? view;
+    if (view.state === "OPEN" && conflicts(view)) return conflicted(o, view);
+  }
+  // You may have merged or closed it on GitHub meanwhile.
+  if (view.state === "MERGED") return { merged: true, outside: true, sha: view.sha ?? "", base: await baseOf(o, view) };
+  if (view.state !== "OPEN") return { error: `The PR is ${view.state.toLowerCase()}, so Orbit left it alone.` };
+  /** What the bot's check says of a view. Each head's failure is judged once. */
+  let judged: { head: string; failure: BotFailure } | undefined;
+  const askBot = async (v: PrView): Promise<{ sent?: Attempt; bot?: GateInput["bot"] }> => {
+    if (!bot) return {};
+    const state = botState(bot, v, o.head);
+    if (state === "pass") return {};
+    if (state !== "fail") return { bot: { why: "bot-silent", check: bot.check, state } };
+    const head = v.sha!;
+    if (judged?.head !== head) judged = { head, failure: (await o.botFailed?.(head)) ?? { hold: { why: "bot-failed", check: bot.check, because: "unreadable", rounds: 0 } } };
+    const { failure } = judged;
+    if ("hold" in failure) return { bot: failure.hold };
+    // A halt that landed during the wait stops the send-back too.
+    const since = haltRefusal(o.repo);
+    return { sent: since ? hold(o, [{ why: "halted", since }]) : { findings: failure.send, head } };
+  };
+  const first = await askBot(view);
+  if (first.sent) return first.sent;
   // With maxRisk "none" or a config that doesn't read, the gate holds at once and asks GitHub for nothing more.
   if (merge.maxRisk === "none" || merge.problem) {
-    const g = mergeGate({ merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, checks: [], now: now() });
-    return hold(o, g.verdict === "hold" ? g.reasons : []);
+    const g = mergeGate({ merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, checks: [], bot: first.bot, now: now() });
+    return hold(o, g.verdict === "hold" ? g.reasons : [], bot && view.checks, bot && view.sha);
   }
   const base = await baseOf(o, view);
   const required = merge.required ?? (await o.forge.required(o.repo, base));
   // Checks that haven't started or finished get time, so a PR isn't held only because CI is slow.
-  for (let waited = 0; ; waited += wait.every) {
+  for (let asked = false; ; waited += wait.every) {
     const unsettled = [...new Set([
+      ...(bot && silent(view) ? [bot.check] : []),
       ...view.checks.filter((c) => c.state === "pending").map((c) => c.name),
       ...(required ?? []).filter((n) => !view!.checks.some((c) => c.name === n)),
     ])];
     if (!unsettled.length || waited >= wait.total) break;
-    if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
+    if (!asked) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
+    asked = true;
     await sleep(wait.every);
     view = (await o.forge.view(o.repo, o.pr)) ?? view;
     // The base can move while CI runs, and GitHub starts no more checks on a PR that conflicts.
     if (conflicts(view)) return conflicted(o, view);
   }
   const settled = view;
+  // A push or a rerun during the wait gives the bot's check a new result.
+  const last = await askBot(settled);
+  if (last.sent) return last.sent;
   const proof = await proofOf(o);
   return inTurn(async () => {
     const gate = mergeGate({
-      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, required, checks: settled.checks, proof, head: settled.sha, changes: await o.changes(),
+      merge, risk: o.risk, overruled: o.overruled, reviewed: o.reviewed, hasReviewStage: o.hasReviewStage, required, checks: settled.checks, bot: last.bot, proof, head: settled.sha, changes: await o.changes(),
       merges: runMerges(o.repo, o.runStart), now: now(),
     });
     if (gate.verdict === "hold") return hold(o, gate.reasons, settled.checks, settled.sha);

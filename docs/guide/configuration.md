@@ -181,8 +181,9 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 | `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail | Unset, so the same worker carries on |
 | `stages.review.reviewers` | A list of `agent`, `model`, `effort` | Two on the default agent |
 | `stages.review.fallback` | `agent`, `model`, `effort` | Unset |
-| `stages.review.maxReviews` | A whole number above 0 | `3` |
+| `stages.review.maxReviews` | A whole number above 0. Each [review bot](merging.md#review-bot) round adds one for that task | `3` |
 | `stages.merge` | The [merge policy](merging.md#merge-policy) | You merge every PR |
+| `stages.merge.reviewBot` | `check` and `login`, both text, and `rounds`, a whole number above 0. A bad value turns merging off. See [Review bot](merging.md#review-bot) | Unset. `rounds` is `3` |
 
 `checks` are commands that must exit 0 for the stage to pass.
 
@@ -387,7 +388,7 @@ The keys:
 | `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Orbit uses for its own files |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
-| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries`, `withoutChecks` and `withoutReview` |
+| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries`, `withoutChecks`, `withoutReview` and `reviewBot` (`check`, `login` and `rounds`, see [Review bot](merging.md#review-bot)) |
 
 `checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, or `delegate` on `spec` only, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
 

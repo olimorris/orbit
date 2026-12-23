@@ -7,6 +7,12 @@ import type { Check } from "./gate.ts";
 /** mergeable is GitHub's word: MERGEABLE, CONFLICTING, or UNKNOWN while it works it out. */
 export type PrView = { state: string; sha?: string; base?: string; mergeable?: string; checks: Check[] };
 
+/**
+ * One comment in an unresolved review thread. author is the login as GitHub's REST API writes it, so a bot's ends in
+ * `[bot]` and a user account can't pass for one. line is missing on a comment about a whole file.
+ */
+export type ThreadComment = { author: string; path?: string; line?: number; body: string };
+
 /** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
 export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
 
@@ -51,6 +57,11 @@ export type Forge = {
    * A forge without it can't tell a broken main from a broken PR.
    */
   branchChecks?(cwd: string, branch: string): Promise<{ sha: string; checks: Check[] } | undefined>;
+  /**
+   * Every comment in the PR's unresolved review threads, whoever wrote it. Undefined when any of them can't be read. A
+   * forge without it can't send a review bot's comments back.
+   */
+  unresolved?(cwd: string, pr: string): Promise<ThreadComment[] | undefined>;
   /** Closes the PR and deletes its branch on the remote. The local branch stays. Returns what failed, or undefined. */
   close(cwd: string, pr: string, branch: string): Promise<string | undefined>;
 };
@@ -131,7 +142,40 @@ async function runsOf(cwd: string, pr: string, names: string[]): Promise<{ runs:
   return { runs: [...runs] };
 }
 
+const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { isResolved path line originalLine comments(first: 100) { pageInfo { hasNextPage } nodes { body author { __typename login } } } }
+  } } }
+}`;
+
+/** GraphQL gives a bot's login without the `[bot]` REST adds, and says it's a Bot. */
+const restLogin = (a?: { __typename?: string; login?: string }) => (!a?.login ? "" : a.__typename === "Bot" && !a.login.endsWith("[bot]") ? `${a.login}[bot]` : a.login);
+
+/** The unresolved threads' comments. Only GraphQL says which threads are resolved. Part of an answer counts as none. */
+async function unresolvedComments(cwd: string, pr: string): Promise<ThreadComment[] | undefined> {
+  const number = pr.match(/(?:^|\/pull\/)(\d+)(?:[/?#].*)?$/)?.[1];
+  if (!number) return undefined;
+  const out: ThreadComment[] = [];
+  for (let after: string | undefined; ; ) {
+    const r = await ghJson(cwd, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${number}`, ...(after ? ["-f", `after=${after}`] : []), "-f", `query=${THREADS}`]);
+    const threads = r?.data?.repository?.pullRequest?.reviewThreads;
+    if (r?.errors?.length || !Array.isArray(threads?.nodes)) return undefined;
+    for (const t of threads.nodes) {
+      if (t?.isResolved === true) continue;
+      if (!Array.isArray(t?.comments?.nodes) || t.comments.pageInfo?.hasNextPage) return undefined;
+      const line = t.line ?? t.originalLine;
+      for (const c of t.comments.nodes) out.push({ author: restLogin(c?.author), ...(t.path ? { path: t.path } : {}), ...(line ? { line } : {}), body: String(c?.body ?? "") });
+    }
+    if (!threads.pageInfo?.hasNextPage) return out;
+    // Without a new cursor the same page would come back for ever.
+    if (!threads.pageInfo.endCursor || threads.pageInfo.endCursor === after) return undefined;
+    after = threads.pageInfo.endCursor;
+  }
+}
+
 export const ghForge: Forge = {
+  unresolved: unresolvedComments,
   async rerun(cwd, pr, names) {
     const found = await runsOf(cwd, pr, names);
     if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Orbit can't rerun it`;

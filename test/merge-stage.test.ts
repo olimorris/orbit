@@ -112,6 +112,7 @@ async function setup(o: Setup = {}) {
       asked.push(`sendBack ${t.id} ${checks.join(",")} ${output}`);
       await moves.update(t, { checkSentBack: true, gate: undefined });
     },
+    sendBackForBot: async (t, head) => { asked.push(`sendBackForBot ${t.id} ${head}`); },
     block: async (t, note) => { asked.push(`block ${t.id}`); await moves.block(t, note); },
     release: (id) => { asked.push(`release ${id}`); },
     createTask: async (input, mark) => {

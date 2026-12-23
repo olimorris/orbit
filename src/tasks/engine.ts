@@ -28,7 +28,8 @@ import { type Actions, type Choice, type Message, type PlanQuestion } from "./th
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type Kept, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
-import { ghForge, type Forge } from "../merge/forge.ts";
+import { BOT_FILE, botPrompt, commentsText, parseBotRecord, type ReviewBot } from "../merge/bot.ts";
+import { ghForge, type Forge, type ThreadComment } from "../merge/forge.ts";
 import { isProtected } from "../merge/gate.ts";
 import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
@@ -916,6 +917,42 @@ export class Engine {
     this.feedback.set(task.id, note);
     this.store.patchState(task.id, (s) => { s.note = note; });
     await this.queue(task, `Orbit sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
+  }
+
+  /**
+   * Orbit's own send-back for the review bot's failed check. The same path as sendBackForChecks, with its own count: the
+   * PR heads it was for, saved first, so a head never goes back twice.
+   */
+  private async sendBackForBot(task: Task, head: string, comments: ThreadComment[], bot: ReviewBot) {
+    const sent = [...(task.botSentBack ?? []), head];
+    // Dropped while Orbit waited for the bot.
+    if (!(await this.moves.update(task, { botSentBack: sent, gate: undefined }))) return;
+    const { rounds } = parseBotRecord(await this.store.read(task.id, BOT_FILE));
+    await this.store.write(task.id, BOT_FILE, JSON.stringify({ rounds: [...rounds, { head }] }, null, 2));
+    const note = botPrompt(bot, comments);
+    const round = `round ${sent.length} of ${bot.rounds}`;
+    log("engine", "bot_send_back", { pr: task.pr, check: bot.check, head, round: sent.length, of: bot.rounds, comments: comments.length }, task.id);
+    this.threadLine(task, `Sent back to the worker: the review bot's check ${bot.check} failed, ${round}.\n\n${trim(commentsText(comments), 1500)}`);
+    await this.choice(task, "send_back", note, { by: "orbit", checks: [bot.check] });
+    this.forgetRetries(task.id);
+    this.feedback.set(task.id, note);
+    this.store.patchState(task.id, (s) => { s.note = note; });
+    await this.queue(task, `Orbit sent ${task.id} back for the review bot's comments, ${round}.`);
+  }
+
+  /** Keeps what the worker first said to the review bot's latest round. A later fix hands in its own summary over build.md. */
+  private async keepBotSummary(task: Task, summary: string) {
+    if (!task.botSentBack?.length) return;
+    const record = parseBotRecord(await this.store.read(task.id, BOT_FILE));
+    const last = record.rounds.at(-1);
+    if (!last || last.summary !== undefined) return;
+    last.summary = summary;
+    await this.store.write(task.id, BOT_FILE, JSON.stringify(record, null, 2));
+  }
+
+  /** The most times a review stage judges this task. Each review bot round adds one, so its fix is always reviewed. */
+  private reviewCap(task: Task, stage: ReviewStage): number {
+    return stage.maxReviews + (task.botSentBack?.length ?? 0);
   }
 
   /**
@@ -2212,6 +2249,7 @@ export class Engine {
   private async afterBuild(task: Task, first: string) {
     let reply = first;
     try {
+      await this.keepBotSummary(task, first);
       const stage = this.buildStageOf(task);
       for (;;) {
         const broken: string[] = [];
@@ -2762,7 +2800,7 @@ export class Engine {
       const i = this.stagesOf(task).findIndex((s) => s.name === stage.name);
       if (!rejoined) {
         // Past the stage's review cap (a send-back or a fix after its last review), it doesn't judge again.
-        if ((await this.reviewsOf(task, stage.name)) >= stage.maxReviews) return this.pastLastReview(task, stage, i);
+        if ((await this.reviewsOf(task, stage.name)) >= this.reviewCap(task, stage)) return this.pastLastReview(task, stage, i);
         this.store.patchState(task.id, (s) => { delete s.review; });
         await this.moves.update(task, { stage: "review", status: "working", step: stage.name });
         // An earlier round's record says nothing about the fix for this review.
@@ -2864,7 +2902,7 @@ export class Engine {
 
   /** The stage has no reviews left: it doesn't judge again, so the task moves on and its PR waits for you. */
   private async pastLastReview(task: Task, stage: ReviewStage, i: number) {
-    const n = stage.maxReviews;
+    const n = this.reviewCap(task, stage), extra = n - stage.maxReviews;
     const several = this.reviewStages(task).length > 1;
     const { verdicts } = await this.stageReview(task, stage.name);
     log("engine", "review_cap", { stage: stage.name, reviews: await this.reviewsOf(task, stage.name), max: n }, task.id);
@@ -2878,10 +2916,10 @@ export class Engine {
     const passed = several ? "the last review passed before later changes" : "the last review passed before a send-back";
     const last = verdicts.length && combine(verdicts).pass ? passed : "the reviewers wanted changes on their last review";
     const cap = several ? `the ${stage.name} stage's maxReviews` : "review.maxReviews";
-    await this.saveReview(task, stage.name, { held: `${last} (${cap} is ${n}), and ${did}` });
+    await this.saveReview(task, stage.name, { held: `${last} (${cap} is ${stage.maxReviews}${extra ? `, plus ${extra} for the review bot's rounds, so ${n}` : ""}), and ${did}` });
     await this.judged(task);
     const to = await this.onward(task, i);
-    this.on.notice(`${task.id} has had ${n} ${several ? `${stage.name} ` : ""}review${n === 1 ? "" : "s"}, the most workflow.yaml allows. `
+    this.on.notice(`${task.id} has had ${n} ${several ? `${stage.name} ` : ""}review${n === 1 ? "" : "s"}, ${extra ? `the most it can have: ${stage.maxReviews} from workflow.yaml and ${extra} for the review bot` : "the most workflow.yaml allows"}. `
       + (this.stagesOf(task)[to]!.kind === "merge" ? "Opening its PR for you to judge." : "It carries on, and its PR waits for you."));
     return this.advance(task, to);
   }
@@ -3022,6 +3060,7 @@ export class Engine {
   private mergeWork(): MergeWork {
     return {
       sendBack: (task, checks, output) => this.sendBackForChecks(task, checks, output),
+      sendBackForBot: (task, head, comments, bot) => this.sendBackForBot(task, head, comments, bot),
       block: (task, note) => this.blocked(task, note),
       // The merge got through: its PR is held for you or for a fix task.
       release: (id) => { this.forgetRetries(id); this.release(id); },

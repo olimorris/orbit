@@ -55,6 +55,8 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
     if (withoutReviewBlocks(stages, merge)?.review) out.push("merge.withoutReview has no effect, because the lifecycle has a review stage.");
     if (merge.protect.length) out.push(`PRs that touch ${merge.protect.length} protected ${merge.protect.length === 1 ? "path" : "paths"} wait for you.`);
   }
+  const bot = merge.reviewBot;
+  if (bot) out.push(`Each PR waits for the review bot's check, ${bot.check}. If it fails, the bot's comments go back to the worker, up to ${bot.rounds} ${bot.rounds === 1 ? "time" : "times"} a task.`);
   out.push(proof
     ? `Red-green proof is on: each new or changed test (${proof.tests.join(", ")}) must fail on the base commit and pass on the branch, using \`${proof.test}\`. ${proof.exempt.length ? `Commit types ${proof.exempt.join(", ")} skip it.` : "No commit type skips it."}`
     : "Red-green proof is off.");
@@ -163,6 +165,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
         // maxRisk written empty is none, the level's value never.
         merge.push(row(key, value, key in own && (own[key] !== undefined || key === "maxRisk") ? REPO_WORKFLOW : set ? byLevel : DEFAULT));
       }
+      const bot = w.merge.reviewBot;
+      if (bot) merge.push(row("reviewBot.check", bot.check, REPO_WORKFLOW), row("reviewBot.login", bot.login, REPO_WORKFLOW), row("reviewBot.rounds", bot.rounds, obj(own.reviewBot).rounds !== undefined ? REPO_WORKFLOW : DEFAULT));
     }
 
     const fmt = w.commits;

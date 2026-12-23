@@ -26,7 +26,7 @@ const keysOf: Record<StageKind, string[]> = {
   report: runs,
   build: [...runs, "escalate"],
   review: [...runs, "reviewers", "fallback", "maxReviews"],
-  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "checkRetries", "withoutChecks", "withoutReview"],
+  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "checkRetries", "withoutChecks", "withoutReview", "reviewBot"],
 };
 
 export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
