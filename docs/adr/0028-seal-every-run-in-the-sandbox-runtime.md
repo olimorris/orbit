@@ -38,6 +38,7 @@ The agents' own sandboxes are turned off inside it. Nested sandboxes break, and 
 - **Always denied, for every role:** `.orbit/`, the `.git` internals and Orbit's socket. A worker's worktree sits under `.orbit/state/worktrees/`, so the worktree is re-allowed by path (`allowRead` beats `denyRead`) and `.orbit/` stays denied around it.
 - **Allowed explicitly:** the port of Orbit's `submit_*` MCP listener (0013). A role with no grant to it can't hand in.
 - **Mandatory denies:** `srt` also blocks writes to shell config, `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/commands` and `.claude/agents`, even inside an allowed path. Orbit doesn't turn these off.
+- **Folders outside the repo:** the orchestrator's policy will need to read the folders in the personal `writeFolders` ([ADR 0041](0041-write-files-outside-the-repo-after-you-confirm.md)). Without that it can't propose edits to files in them. It needs no write there: Orbit's code does the writing.
 - **Owned paths:** compiled into `allowWrite`. The hook and the diff check stay. The hook gives early feedback, and the diff check catches what the policy can't say, such as a write inside an owned glob that the task didn't mean.
 
 ### No config hashing and no hash-chained log

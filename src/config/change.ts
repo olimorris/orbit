@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { checkConfig } from "./workflow.ts";
 
 /**
- * The orchestrator's one write (ADR 0034): a config file the user said yes to. The orchestrator proposes the whole new
+ * A config change (ADR 0034): a config file the user said yes to. The orchestrator proposes the whole new
  * file, Orbit's code checks it with the loaders' own checks, the user answers a plan question holding the diff, and only
  * a yes writes it. The pending change is saved in .orbit/state/config-change.json, so a reload or restart keeps it.
+ * files.ts shares the diff, the fence, the options and the write for files outside the repo.
  */
 
 /** The only files the orchestrator can change. */
@@ -31,13 +33,36 @@ export function pendingChange(repo: string): PendingChange | undefined {
   } catch { return undefined; }
 }
 
-export function savePendingChange(repo: string, change: PendingChange | undefined) {
-  const file = pendingFile(repo);
-  if (!change) return rmSync(file, { force: true });
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(change, null, 2) + "\n");
-  renameSync(tmp, file);
+export const savePendingChange = (repo: string, change: PendingChange | undefined) => savePending(pendingFile(repo), change);
+
+/** Saves what waits on the user's answer as JSON, or with none, clears it. */
+export function savePending(file: string, pending: object | undefined) {
+  if (!pending) return rmSync(file, { force: true });
+  replaceFile(file, JSON.stringify(pending, null, 2) + "\n");
+}
+
+/**
+ * Writes a whole file beside `target` and renames it over it, so a failed write leaves the old one. target is a real
+ * path: a link there would be replaced. mode is the permissions to keep, such as a script's executable bit.
+ */
+export function replaceFile(target: string, content: string, mode?: number) {
+  mkdirSync(dirname(target), { recursive: true });
+  const tmp = `${target}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    writeFileSync(tmp, content, { flag: "wx", ...(mode === undefined ? {} : { mode }) });
+    // The umask may have taken bits off the mode above.
+    if (mode !== undefined) chmodSync(tmp, mode);
+    renameSync(tmp, target);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** Whether an answer picks the option that writes. */
+export function isYes(answer: string): boolean {
+  const a = answer.trim().toLowerCase();
+  return /^a\)(\s|$)/.test(a) || a === "a" || a === "yes" || a === YES.toLowerCase();
 }
 
 /** Where a config file is on disk. */
@@ -74,15 +99,19 @@ async function check(repo: string, file: ConfigFile, content: string, home: stri
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** A unified diff of `before` against `after`, with 3 lines of context. Empty when they're the same. */
-export function unifiedDiff(before: string, after: string, from = "current", to = "proposed"): string {
-  const a = before === "" ? [] : before.replace(/\n$/, "").split("\n");
-  const b = after === "" ? [] : after.replace(/\n$/, "").split("\n");
-  // Longest common subsequence, by lines.
+type Op = { op: " " | "-" | "+"; line: string };
+
+/** Past this many cells the table would take too much memory, so the changed part shows as all removed, then all added. */
+const MOST_CELLS = 25_000_000;
+
+/** The kept, removed and added lines between two texts, by their longest common subsequence. */
+function changedLines(a: string[], b: string[]): Op[] {
+  if (!a.length || !b.length || a.length * b.length > MOST_CELLS)
+    return [...a.map((line): Op => ({ op: "-", line })), ...b.map((line): Op => ({ op: "+", line }))];
   const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
     lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
-  const ops: { op: " " | "-" | "+"; line: string }[] = [];
+  const ops: Op[] = [];
   let i = 0, j = 0;
   while (i < a.length || j < b.length) {
     if (i < a.length && j < b.length && a[i] === b[j]) { ops.push({ op: " ", line: a[i]! }); i++; j++; }
@@ -90,6 +119,22 @@ export function unifiedDiff(before: string, after: string, from = "current", to 
     else if (i < a.length && (j === b.length || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) ops.push({ op: "-", line: a[i++]! });
     else ops.push({ op: "+", line: b[j++]! });
   }
+  return ops;
+}
+
+/** A unified diff of `before` against `after`, with 3 lines of context. Empty when they're the same. */
+export function unifiedDiff(before: string, after: string, from = "current", to = "proposed"): string {
+  const a = before === "" ? [] : before.replace(/\n$/, "").split("\n");
+  const b = after === "" ? [] : after.replace(/\n$/, "").split("\n");
+  // The table below grows with both sides, so the lines they share at each end stay out of it.
+  let head = 0, tail = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const ops: Op[] = [
+    ...a.slice(0, head).map((line): Op => ({ op: " ", line })),
+    ...changedLines(a.slice(head, a.length - tail), b.slice(head, b.length - tail)),
+    ...a.slice(a.length - tail).map((line): Op => ({ op: " ", line })),
+  ];
   if (!ops.some((o) => o.op !== " ")) return "";
   const CONTEXT = 3;
   const keep = ops.map((o, n) => o.op !== " " || ops.slice(Math.max(0, n - CONTEXT), n + CONTEXT + 1).some((x) => x.op !== " "));
@@ -110,6 +155,13 @@ export function unifiedDiff(before: string, after: string, from = "current", to 
   return out.join("\n");
 }
 
+/** A diff as a code block. Its fence is longer than any backtick run in the diff, so a fence inside a file can't close it early. */
+export function fenced(diff: string): string {
+  const longest = (diff.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}diff\n${diff.replace(/\n+$/, "")}\n${fence}`;
+}
+
 /** What Orbit asks the user: the question text and its yes/no options. Throws with the reason when the change can't be proposed. */
 export async function proposeChange(repo: string, file: unknown, content: unknown, home = homedir()): Promise<{ file: ConfigFile; content: string; text: string; options: string[] }> {
   if (!CONFIG_FILES.includes(file as ConfigFile)) throw new Error(`file must be one of ${CONFIG_FILES.join(", ")}. Orbit changes no other file.`);
@@ -120,14 +172,14 @@ export async function proposeChange(repo: string, file: unknown, content: unknow
   if (errors.length) throw new Error(`Refused: Orbit couldn't launch with this ${target}. Nothing was asked and nothing changed.\n${errors.map((e) => `- ${e}`).join("\n")}\nFix it and call update_config again.`);
   const diff = unifiedDiff(before, content, before === "" ? "/dev/null" : target, target);
   if (!diff) throw new Error(`Nothing to change: ${target} already holds that content.`);
-  // The fence is longer than any backtick run in the diff, so a config holding a fence can't close it early.
-  const fence = "`".repeat(Math.max(3, ...(diff.match(/`+/g) ?? []).map((r) => r.length + 1)));
-  const lines = [`Change ${target}?`, "", fence + "diff", diff.replace(/\n+$/, ""), fence];
+  const lines = [`Change ${target}?`, "", fenced(diff)];
   if (skipped.length) lines.push("", "Orbit would skip these when it reads the file:", ...skipped.map((s) => `- ${s}`));
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }
 
-const isLive = (file: ConfigFile, key: string) => file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget");
+/** Settings Orbit reads again as it runs. writeFolders counts only in the personal file, the one place it's read from. */
+const isLive = (file: ConfigFile, key: string) =>
+  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && key === "writeFolders");
 
 /** When a change takes effect, from the keys that differ. The wording follows docs/guide/configuration.md. */
 export function takesEffect(file: ConfigFile, before: string | undefined, after: string): string {
@@ -153,18 +205,14 @@ export function settleChange(repo: string, question: string, answer: string, hom
   if (!pending) return undefined;
   savePendingChange(repo, undefined);
   if (pending.question !== question) return undefined;
-  const a = answer.trim().toLowerCase();
-  if (!/^a\)(\s|$)/.test(a) && a !== "a" && a !== "yes" && a !== YES.toLowerCase()) return `Orbit left ${pending.file} as it was.`;
+  if (!isYes(answer)) return `Orbit left ${pending.file} as it was.`;
   const path = configPath(repo, pending.file, home);
   try {
     const before = read(path);
-    mkdirSync(dirname(path), { recursive: true });
     // A symlinked config: write the file it points to, so the link stays.
     let target = path;
     try { target = realpathSync(path); } catch { /* missing, or a dangling link: write the path itself */ }
-    const tmp = `${target}.${process.pid}.tmp`;
-    writeFileSync(tmp, pending.content);
-    renameSync(tmp, target);
+    replaceFile(target, pending.content);
     return `Orbit wrote ${pending.file}. ${takesEffect(pending.file, before, pending.content)}`;
   } catch (e) {
     return `Orbit couldn't write ${pending.file}: ${e instanceof Error ? e.message : String(e)}. It's unchanged.`;

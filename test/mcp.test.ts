@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,8 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 async function setup() {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  // Git's background maintenance would still be changing .git while a test deletes it.
+  await $`git init -q -b main && git config maintenance.auto false && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const store = new TaskStore(repo);
   const updates: string[] = [];
   const cards: string[] = [];
@@ -68,13 +70,14 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "write_files", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
 test("a project save keeps .orbit/memory.md out of git, and also works outside a git repo", async () => {
   const git = await setup(), plain = await setup();
   await rm(join(plain.store.repo, ".git"), { recursive: true });
+  expect(existsSync(join(plain.store.repo, ".git"))).toBe(false);
   await Bun.write(join(git.store.repo, ".git/info/exclude"), "");
   for (const { rpc, store } of [git, plain]) {
     const r = await rpc("tools/call", { name: "update_memory", arguments: { add: "Use tabs" } });
@@ -315,6 +318,8 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   expect(await list("/mcp")).toEqual(expect.arrayContaining(["docs_search", "docs_read"]));
   expect(await list("/mcp")).toContain("update_config");
   expect(await list("/knowledge")).not.toContain("update_config");
+  expect(await list("/mcp")).toContain("write_files");
+  expect(await list("/knowledge")).not.toContain("write_files");
   expect(await list("/mcp")).toContain("update_memory");
   expect(await list("/knowledge")).not.toContain("update_memory");
   expect(await list("/anything")).toContain("create_task");
@@ -331,6 +336,7 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   expect(staged).not.toContain("docs_search");
   expect(staged).not.toContain("docs_read");
   expect(staged).not.toContain("update_config");
+  expect(staged).not.toContain("write_files");
   expect(staged).not.toContain("update_memory");
 
   engine.stages.revoke(grant.token);

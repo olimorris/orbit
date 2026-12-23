@@ -362,3 +362,19 @@ test("unifiedDiff puts all removed lines of a run before its added lines", () =>
   expect(unifiedDiff("a\n", "a\nb\n").split("\n").slice(2)).toEqual(["@@ -1,1 +1,2 @@", " a", "+b"]);
   expect(unifiedDiff("a\nb\n", "a\n").split("\n").slice(2)).toEqual(["@@ -1,2 +1,1 @@", " a", "-b"]);
 });
+
+test("takesEffect says writeFolders counts now, in the personal file alone", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const after = '{"writeFolders":["~/demos"]}';
+  expect(takesEffect("~/.config/orbit/config.json", undefined, after)).toStartWith("It takes effect now");
+  expect(takesEffect(".orbit/config.json", undefined, after)).toBe("It takes effect after /reload or a restart.");
+  expect(takesEffect("~/.config/orbit/config.json", undefined, '{"writeFolders":[],"roadmap":"x.md"}')).toBe("writeFolders takes effect now. The rest takes effect after /reload or a restart.");
+});
+
+test("unifiedDiff shows every changed line of texts too long to compare line by line", () => {
+  const lines = (p: string) => Array.from({ length: 6000 }, (_, i) => p + i).join("\n");
+  const d = unifiedDiff(`top\n${lines("a")}\nend\n`, `top\n${lines("b")}\nend\n`).split("\n");
+  expect(d[2]).toBe("@@ -1,6002 +1,6002 @@");
+  expect(d.filter((l) => l.startsWith("-a"))).toHaveLength(6000);
+  expect(d.filter((l) => l.startsWith("+b"))).toHaveLength(6000);
+});

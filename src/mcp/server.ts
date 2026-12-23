@@ -7,7 +7,8 @@ import { log, logError } from "../log.ts";
 import { changeMemory } from "../memory.ts";
 import { ignoreOrbitFiles } from "../tasks/git.ts";
 import { homedir } from "node:os";
-import { CONFIG_FILES, proposeChange, savePendingChange, settleChange } from "../config/change.ts";
+import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
+import { proposeFiles, savePendingFiles, settlePending } from "../config/files.ts";
 import { defaultSettings } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
@@ -63,6 +64,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     } catch (e) {
       throw new Error(`Created ${id}, but couldn't add its line to ${roadmap}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  };
+
+  /** Throws while a plan question is open, since one is open at a time. */
+  const noOpenQuestion = () => {
+    const open = store.planQuestion();
+    if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`);
   };
 
   return [
@@ -202,8 +209,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       },
       required: ["file", "content"],
       async run(args) {
-        const open = store.planQuestion();
-        if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`);
+        noOpenQuestion();
         const change = await proposeChange(store.repo, args.file, args.content, home);
         engine.askPlan(change.text, change.options);
         const q = store.planQuestion();
@@ -212,14 +218,38 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       },
     },
     {
+      name: "write_files",
+      description: "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call, each as its whole new content. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in writeFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
+      properties: {
+        files: {
+          type: "array", description: "Every file to write",
+          items: {
+            type: "object", required: ["path", "content"],
+            properties: {
+              path: { type: "string", description: "The file, absolute or starting with ~/" },
+              content: { type: "string", description: "The whole new content of the file" },
+            },
+          },
+        },
+      },
+      required: ["files"],
+      async run(args) {
+        noOpenQuestion();
+        const { files, text: question, options } = proposeFiles(store.repo, args.files, home);
+        engine.askPlan(question, options);
+        savePendingFiles(store.repo, { files, question: store.planQuestion()!.id });
+        return `Asked the user to confirm ${files.length === 1 ? "1 file" : `${files.length} files`}: ${files.map((f) => f.real).join(", ")}. The diffs and the yes/no options show in the chat, so don't repeat them. Nothing is written unless they pick yes. It stays open until they answer it, and Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.`;
+      },
+    },
+    {
       name: "close_question",
-      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a config file: a config change waiting on the question is cleared.",
+      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file: a config change or files waiting on the question are cleared.",
       properties: { reason: { type: "string", description: "Why, in a short sentence the user will see" } },
       required: ["reason"],
       async run(args) {
         const q = engine.closePlan(String(args.reason ?? ""));
-        // An empty answer is never a yes, so this only clears the change.
-        const changed = settleChange(store.repo, q.id, "", home);
+        // An empty answer is never a yes, so this only clears what was waiting.
+        const changed = settlePending(store.repo, q.id, "", home);
         return `Closed the plan question.${changed ? ` ${changed}` : ""}`;
       },
     },

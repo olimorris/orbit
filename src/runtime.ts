@@ -5,7 +5,7 @@ import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveMod
 import { AGENTS, agentNames, isAgent, roleRefusal, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { settleChange } from "./config/change.ts";
+import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
 import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
@@ -862,8 +862,8 @@ export async function startRuntime(opts: {
     const about = model.answerPlan(text)!;
     log("tui", "plan_answer", { message: about.id });
     if (!opts.demo) engine.planAnswered();
-    // A config change the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
-    const changed = opts.demo ? undefined : settleChange(opts.cwd, about.id, text, home);
+    // A config change or files outside the repo that the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
+    const changed = opts.demo ? undefined : settlePending(opts.cwd, about.id, text, home);
     if (changed) note(changed);
     setBusy(true);
     return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);

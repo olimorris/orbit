@@ -9,9 +9,9 @@
 | `~/.config/orbit/memory.md` | What you asked the orchestrator to remember for every repo |
 | `.orbit/spec.md` | The template every spec follows. Optional. Else `~/.config/orbit/spec.md`, else a built-in one |
 
-Commit `.orbit/workflow.yaml` (and `.orbit/spec.md` if you use it), so your team shares one setup. `.orbit/config.json` holds your own settings for this repo. Orbit keeps it out of git through `.git/info/exclude`, never your `.gitignore` (ADR 0035). Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads `autonomy` and budgets again as it runs.
+Commit `.orbit/workflow.yaml` (and `.orbit/spec.md` if you use it), so your team shares one setup. `.orbit/config.json` holds your own settings for this repo. Orbit keeps it out of git through `.git/info/exclude`, never your `.gitignore` (ADR 0035). Orbit reads `workflow.yaml` and `config.json` when it starts or reloads. It reads `autonomy`, budgets and `writeFolders` again as it runs.
 
-You can ask the orchestrator to change these files in the chat, such as "remove the merge checks". It sends Orbit the whole new file. Orbit refuses one that doesn't parse or that it couldn't launch with, and says why. Otherwise the chat shows a diff with yes and no. Only yes writes the file, and Orbit then says whether the change takes effect now (`autonomy` and budgets) or after `/reload` or a restart (everything else). The orchestrator can change only these three files: `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json`.
+You can ask the orchestrator to change these files in the chat, such as "remove the merge checks". It sends Orbit the whole new file. Orbit refuses one that doesn't parse or that it couldn't launch with, and says why. Otherwise the chat shows a diff with yes and no. Only yes writes the file, and Orbit then says whether the change takes effect now (`autonomy`, budgets and your personal `writeFolders`) or after `/reload` or a restart (everything else). `update_config` can change only these three files: `.orbit/workflow.yaml`, `.orbit/config.json` and `~/.config/orbit/config.json`.
 
 ## Memory
 
@@ -63,6 +63,7 @@ These go in either `config.json`. Your personal file wins.
 | `tui.notify` | `false` turns terminal notifications off. Personal file only | on |
 | `tui.icons` | An object that swaps the TUI's [icons](#icons). Personal file only | see [Icons](#icons) |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
+| `writeFolders` | A list of folders [outside the repo](#files-outside-the-repo) Orbit may write in after you say yes. Personal file only | None |
 
 A `budget` that isn't an object, or a `budget.task` or `budget.run` that isn't a number of 0 or more, stops Orbit launching, and `orbit doctor` names the file and key.
 
@@ -91,6 +92,25 @@ Gemini is known to Orbit but can run no role yet. If any role or `defaultAgent` 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
 `tui.notify` in your personal `config.json` set to `false` stops the TUI sending a terminal notification when a task needs you. Any other value, a missing setting or a file that doesn't parse leaves it on. The team file is never read for it.
+
+### Files outside the repo
+
+`writeFolders` in your personal `config.json` lists the folders where Orbit may write files outside the repo:
+
+```json
+{ "writeFolders": ["~/.dotfiles", "~/Code/demos"] }
+```
+
+Each is absolute or starts with `~/`. Any other entry is skipped, and `orbit doctor` says so. The default is none. `.orbit/workflow.yaml` and `.orbit/config.json` are never read for it, so a repo can't give itself a folder. A change counts at once.
+
+With a folder listed, ask the orchestrator for something like "put #112 in my demos folder and load it in ai.lua". The chat shows one question with every file's full path and diff. Yes writes them all, anything else writes nothing. The question survives a `/reload` or a restart. There's no task, branch, PR or review.
+
+- It creates and edits UTF-8 text files. It can't delete a file, run a command or commit.
+- What counts is where a path really leads, after links. A link out of a listed folder is refused. Writing through a link keeps the link, and an edited script stays executable.
+- These are refused even in a listed folder: anything in the current repo (that needs a task), Orbit's config and memory files, anything in a folder named `.orbit`, and `.git` with anything in it.
+- One refused file refuses them all, before you're asked.
+- When you say yes, Orbit checks every path and file again first. If one changed since the diff, it writes nothing and the orchestrator proposes again.
+- If a write fails partway, the chat names the files that were written, the ones that weren't and the error.
 
 ### Icons
 
