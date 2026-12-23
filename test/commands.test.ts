@@ -168,8 +168,8 @@ test("doctor fails an unknown agent on any role, naming the role and the agent",
     ".orbit/config.json": JSON.stringify({ orchestrator: { agent: "aider" } }),
   });
   const failed = checks.filter((c) => c.ok === false).map((c) => c.detail);
-  expect(failed).toContain('.orbit/workflow.yaml: implement.escalate names the agent "aider". Orbit runs claude, codex or gemini.');
-  expect(failed).toContain('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex or gemini.');
+  expect(failed).toContain('.orbit/workflow.yaml: implement.escalate names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
+  expect(failed).toContain('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
 });
 
 test("doctor only fails a missing Claude login when a role uses Claude", async () => {
@@ -212,7 +212,7 @@ test("orbit and orbit serve refuse an unknown agent with one line, before any su
   for (const args of [[], ["serve"]]) {
     const run = Bun.spawn([process.execPath, cli, ...args], { cwd: dir, env: { ...process.env, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     expect(await run.exited).toBe(1);
-    expect((await new Response(run.stderr).text()).trim()).toBe('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex or gemini.');
+    expect((await new Response(run.stderr).text()).trim()).toBe('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
   }
 });
 

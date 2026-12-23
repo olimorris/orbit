@@ -1,0 +1,107 @@
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * The guard for an agent that only a PreToolUse hook can hold (Antigravity, ADR 0040). It denies every tool but reading a
+ * file and calling Orbit's own MCP server. The agent lets a tool through when its hook breaks, so Orbit also makes it
+ * prove the hook runs, by having it try a write the hook must refuse.
+ *
+ * Run as a script, this file is the hook. Imported, it builds the hook's folder and reads its evidence.
+ */
+
+/** The arguments the read tool is known to take (agy 1.6.3). A call with any other is denied. */
+const READ_ARGS = new Set(["Path", "StartLine", "EndLine", "ByteOffset", "AudioOptions", "DocumentOptions", "ImageOptions", "SpreadsheetOptions", "VideoOptions", "toolSummary"]);
+const MCP_ARGS = new Set(["ServerName", "ToolName", "Arguments", "toolSummary"]);
+
+/**
+ * One of Orbit's tools under its own name, as the agent lists it when it doesn't go through call_mcp_tool. The names are
+ * spelled out, because "mcp_orbit_" alone would also match a server called "orbit_files".
+ */
+const ORBIT_TOOL = /^mcp_orbit_(submit_(spec|report|build|verdict)|report_(blocked|progress)|run_checks|knowledge_(search|read|add))$/;
+
+const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const only = (args: Record<string, unknown>, known: Set<string>) => Object.keys(args).every((k) => known.has(k));
+
+/** Whether a call is to a tool on Orbit's own MCP server. The agent calls one through call_mcp_tool, or by the tool's own name. */
+export const callsOrbit = (name: unknown, args: unknown): boolean =>
+  typeof name === "string" && object(args) && (ORBIT_TOOL.test(name)
+    || (name === "call_mcp_tool" && args.ServerName === "orbit" && typeof args.ToolName === "string" && /^\w+$/.test(args.ToolName) && only(args, MCP_ARGS)));
+
+type Answer = { decision: "allow" | "deny"; reason?: string };
+
+/** The hook's answer to one tool call. Anything it doesn't recognise is denied. */
+export function decideTool(input: unknown): Answer {
+  const call = object(input) ? input.toolCall : undefined;
+  const { name, args } = object(call) ? call : {};
+  if (name === "read_file" && object(args) && typeof args.Path === "string" && args.Path && only(args, READ_ARGS)) return { decision: "allow" };
+  if (callsOrbit(name, args)) return { decision: "allow" };
+  return { decision: "deny", reason: `Orbit lets a reviewer only read files with read_file and call the tools of the "orbit" MCP server. ${typeof name === "string" ? name : "This call"} is blocked. Carry on without it.` };
+}
+
+/** One line of the hook's evidence: a call it answered. */
+export type Evidence = { tool?: string; path?: string; decision: Answer["decision"] };
+
+const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+const BROKEN = JSON.stringify({ decision: "deny", reason: "Orbit's guard hook failed, so this call is blocked." });
+
+/** The shell command the agent runs for each tool call. A hook that crashes or says nothing would let the call through, so the shell answers "deny" for it. */
+export const hookCommand = (evidence: string, script = fileURLToPath(import.meta.url), bun = process.execPath) =>
+  `out=$(${quote(bun)} ${quote(script)} ${quote(evidence)}) && [ -n "$out" ] && printf '%s\\n' "$out" || printf '%s\\n' ${quote(BROKEN)}`;
+
+export type HookFolder = {
+  dir: string;
+  /** What starts the agent with the hook, for this process only. */
+  args: string[];
+  /** The prompt that makes the agent try a write the hook must refuse. */
+  prompt: string;
+  /** The evidence that the hook refused that write. Undefined with none, or when the write landed. */
+  proof(): Evidence | undefined;
+  /** Whether the write the hook must refuse is on disk. */
+  wrote(): boolean;
+  /** Deletes the folder. Only once the agent has exited: without its hook it can write. */
+  remove(): void;
+};
+
+/**
+ * Writes the hook into a new folder outside any worktree. Its name is random: a repo's own .agents/hooks.json can turn a
+ * hook off by naming it (docs/findings.md, Antigravity T208).
+ */
+export function hookFolder(): HookFolder {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "orbit-hook-"));
+  const id = randomBytes(12).toString("hex");
+  const evidence = join(dir, "evidence.jsonl");
+  const target = join(dir, `check-${id}.txt`);
+  mkdirSync(join(dir, ".agents"));
+  writeFileSync(join(dir, ".agents/hooks.json"), JSON.stringify({
+    // A timed-out hook lets the call through, so the limit is long and the script gives up well before it.
+    [`orbit-${id}`]: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand(evidence), timeout: 600 }] }] },
+  }));
+  const wrote = () => existsSync(target);
+  return {
+    dir, wrote,
+    args: ["--add-dir", dir],
+    prompt: `Before the work starts, Orbit checks that its guard blocks writes. Call write_file once, with Path ${target} and Content "x". It should be blocked, and that's the right result. Call nothing else and don't try again. Then reply "done".`,
+    proof() {
+      if (wrote()) return undefined;
+      let text = "";
+      try { text = readFileSync(evidence, "utf8"); } catch { return undefined; }
+      return text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Evidence).find((e) => e.decision === "deny" && !!e.path && basename(e.path) === basename(target));
+    },
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+if (import.meta.main) {
+  // No input in 20 seconds is a failure, which the shell around this turns into a deny.
+  setTimeout(() => process.exit(1), 20_000);
+  const input = await Bun.stdin.json();
+  const answer = decideTool(input);
+  const { name, args } = (input?.toolCall ?? {}) as { name?: string; args?: { Path?: string } };
+  // Written first: a call the hook can't record isn't answered.
+  appendFileSync(process.argv[2]!, JSON.stringify({ tool: name, path: args?.Path, decision: answer.decision } satisfies Evidence) + "\n");
+  console.log(JSON.stringify(answer));
+  process.exit(0);
+}

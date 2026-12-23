@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dirname } from "node:path";
 import { realpathSync } from "node:fs";
-import { installedIn, modulesDir, ORBIT_ROOT, pathBin, spec, type AgentKind, type AgentSpec } from "./agents.ts";
+import { installedIn, modulesDir, ORBIT_ROOT, pathBin, roleRefusal, spec, type AgentKind, type AgentSpec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 
 /** Runs a command and returns whether it passed and what it printed. Tests pass a fake. */
@@ -12,13 +12,13 @@ export type Exec = (cmd: string[], cwd: string) => Promise<{ ok: boolean; out: s
 /** One line of doctor's report. */
 export type Finding = { ok: boolean | "warn"; label: string; detail: string; fix?: string };
 
-export type RoleNeeds = { access: "read-only" | "workspace-write"; model?: string; effort?: string };
+export type RoleNeeds = { access: "read-only" | "workspace-write"; model?: string; effort?: string; /** The role is a reviewer. Some agents can do nothing else. */ reviewer?: boolean };
 
 export type Capability = {
   /** The agent's login and adapter lines. */
   lines: Finding[];
   /** What a role needs of the agent that the probe's options don't offer, and what keeps the role in bounds. */
-  role(needs: RoleNeeds, offered?: OfferedOption[]): { problems: string[]; kept: string; /** Set when the agent has no guard at all. That fails the role whatever a probe finds. */ unguarded?: string };
+  role(needs: RoleNeeds, offered?: OfferedOption[]): { problems: string[]; kept: string; /** Set when the agent's guard rules the role out, or it has none. That fails the role whatever a probe finds. */ refused?: string };
 };
 
 type Input = {
@@ -63,6 +63,11 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
     const ok = !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI) || existsSync(join(homedir(), ".gemini/oauth_creds.json"));
     return { ok, detail: ok ? "login found" : "no login found", fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Orbit never signs in for you." };
   },
+  // Listing the models needs a login and sends no prompt.
+  async antigravity({ exec, repo }) {
+    const ok = await exec(["agy", "models"], repo).then((r) => r.ok, () => false);
+    return { ok, detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google", fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you." };
+  },
 };
 
 /**
@@ -99,7 +104,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   } else {
     // No package: the command comes from PATH, and has no pin to check against.
     const label = `${a.label} adapter`;
-    const found = Bun.which(a.command[0]!);
+    const found = Bun.which(a.command[0]!, { PATH: input.path ?? process.env.PATH ?? "" });
     const version = found ? (await input.exec([a.command[0]!, "--version"], input.repo)).out.split("\n")[0] : undefined;
     lines.push(found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH (no pin)` }
       : { ok: missing, label, detail: `${a.command[0]} isn't on PATH`, fix: `Install ${a.label} so \`${a.command.join(" ")}\` runs.` });
@@ -110,17 +115,21 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   const role = (needs: RoleNeeds, offered?: OfferedOption[]) => {
     const values = (id: string) => offered?.find((o) => o.id === id)?.values;
     const problems: string[] = [];
-    let kept: string, unguarded: string | undefined;
+    let kept: string, refused: string | undefined;
     if (a.guard === "hook") kept = "Orbit's hook";
     else if (a.guard === "sandbox") {
       kept = `sandbox mode ${needs.access}`;
       const modes = values("mode");
       if (!modes) problems.push("It offers no mode option, so Orbit can't make it read-only or keep it in its worktree, and refuses to start it.");
       else if (!modes.includes(needs.access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${needs.access}.`);
+    } else if (a.guard === "read-only-hook") {
+      kept = "Orbit's hook, which each session proves is running before it reviews";
+      refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
+      if (refused) problems.push(refused);
     } else {
       kept = "nothing";
-      unguarded = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
-      problems.push(unguarded);
+      refused = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
+      problems.push(refused);
     }
     const models = values("model");
     if (needs.model && models && !models.includes(needs.model)) problems.push(`It doesn't offer the model ${needs.model}. Its models: ${models.join(", ")}.`);
@@ -129,7 +138,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
       if (!efforts) problems.push("It offers no effort option.");
       else if (!efforts.includes(needs.effort)) problems.push(`It doesn't offer the effort ${needs.effort}. Its efforts: ${efforts.join(", ")}.`);
     }
-    return { problems, kept, unguarded };
+    return { problems, kept, refused };
   };
   return { lines, role };
 }

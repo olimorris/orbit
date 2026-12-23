@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
-import type { AgentKind } from "../src/acp/agents.ts";
+import { roleRefusal, type AgentKind } from "../src/acp/agents.ts";
 import { modelRows } from "../src/tui/picker.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
@@ -78,6 +78,9 @@ test("the picker lists the running agent from its live session, and probes the o
   expect(t.group("codex")).toMatchObject({ state: "ready", effort: "high", models: [{ value: "gpt-5", name: "GPT-5", desc: "Frontier" }] });
   // Gemini can't run: guard "none". It isn't probed, and has no rows to pick.
   expect(t.group("gemini")).toMatchObject({ state: "unavailable", reason: expect.stringContaining("can't be kept in bounds") });
+  // Antigravity's guard only covers a reviewer, so the picker says so and never probes it.
+  expect(t.group("antigravity")).toMatchObject({ state: "unavailable", models: [], reason: roleRefusal("antigravity", "orchestrator") });
+  expect(t.group("antigravity").reason).toContain("can only review");
 });
 
 test("/agents opens the picker on the agents, on the running agent", async () => {

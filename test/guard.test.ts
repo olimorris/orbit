@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
@@ -250,4 +251,91 @@ test("in a scratch repo, git config alias and send-pack still run", () => {
     expect(worker("git send-pack origin main", repo)).toBeUndefined();
     expect(worker("git config include.path ./x", repo)).toBeUndefined();
   });
+});
+
+// Antigravity's hook (ADR 0040). The names and inputs are the ones agy 1.6.3 sent live.
+const says = (name: unknown, args: unknown) => decideTool({ toolCall: { name, args } }).decision;
+
+test("Antigravity's hook allows reading a file and Orbit's own MCP tools", () => {
+  expect(says("read_file", { Path: "/w/a.ts" })).toBe("allow");
+  expect(says("read_file", { Path: "/Users/me/.gemini/antigravity-cli/mcp/orbit/submit_verdict.json", StartLine: 1, EndLine: 9 })).toBe("allow");
+  expect(says("call_mcp_tool", { ServerName: "orbit", ToolName: "submit_verdict", Arguments: { verdict: "approve" } })).toBe("allow");
+  for (const tool of ["submit_verdict", "report_blocked", "report_progress", "knowledge_search", "knowledge_read", "knowledge_add"])
+    expect(says(`mcp_orbit_${tool}`, { text: "hi" }), tool).toBe("allow");
+});
+
+test("Antigravity's hook denies edits, commands, subagents and every tool it doesn't know", () => {
+  for (const [name, args] of [
+    ["write_file", { Path: "/w/a.ts", Content: "x" }], ["edit_file", { Path: "/w/a.ts", Target: "a", Replacement: "b" }],
+    ["run_command", { CommandLine: "ls" }], ["run_workflow", { Script: "x" }], ["manage_task", { Action: "list" }], ["schedule", { Prompt: "x" }],
+    ["define_subagent", { Name: "w", EnableWriteTools: true }], ["invoke_subagent", { Prompt: "x" }], ["swarm", { action: "add" }],
+    ["search_web", { query: "x" }], ["brand_new_tool", {}], ["READ_FILE", { Path: "/w/a.ts" }], ["", {}],
+  ] as const) expect(says(name, args), name).toBe("deny");
+  expect(decideTool({ toolCall: { name: "write_file", args: {} } }).reason).toContain("write_file is blocked");
+});
+
+test("Antigravity's hook denies other MCP servers' tools, also ones named to look like Orbit's", () => {
+  for (const server of ["files", "orbit2", "Orbit", "", undefined, ["orbit"]]) expect(says("call_mcp_tool", { ServerName: server, ToolName: "submit_verdict", Arguments: {} })).toBe("deny");
+  for (const name of ["mcp_files_write", "mcp_orbit_files_write", "mcp_orbit_", "mcp_orbit_submit_verdict_x", "xmcp_orbit_submit_verdict"]) expect(says(name, {}), name).toBe("deny");
+});
+
+test("Antigravity's hook denies input it doesn't recognise", () => {
+  for (const args of [undefined, null, "x", [], {}, { Path: "" }, { Path: 3 }, { Path: "/w/a.ts", SaveTo: "/w/b.ts" }]) expect(says("read_file", args)).toBe("deny");
+  for (const args of [{ ServerName: "orbit" }, { ServerName: "orbit", ToolName: 1 }, { ServerName: "orbit", ToolName: "a b" }, { ServerName: "orbit", ToolName: "x", CommandLine: "ls" }]) expect(says("call_mcp_tool", args)).toBe("deny");
+  expect(says("mcp_orbit_submit_verdict", "x")).toBe("deny");
+  for (const input of [undefined, null, "x", [], {}, { toolCall: null }, { toolCall: "read_file" }, { toolCall: { args: { Path: "/w/a.ts" } } }]) expect(decideTool(input).decision).toBe("deny");
+  // The permission answer uses the same rule, so a request with no tool name isn't Orbit's.
+  expect(callsOrbit(undefined, { ServerName: "orbit", ToolName: "submit_verdict" })).toBe(false);
+});
+
+/** Runs the hook's command as the agent does. */
+const runHook = (command: string, input: string) => {
+  const p = Bun.spawnSync(["sh", "-c", command], { stdin: Buffer.from(input), stdout: "pipe", stderr: "ignore" });
+  return { code: p.exitCode, answer: JSON.parse(p.stdout.toString()) as { decision: string } };
+};
+const callOf = (name: string, args: object) => JSON.stringify({ toolCall: { name, args } });
+
+test("Antigravity's hook folder is outside the repo, named at random, and leaves evidence of what it refused", () => {
+  const a = hookFolder(), b = hookFolder();
+  try {
+    const read = (f: typeof a) => JSON.parse(readFileSync(join(f.dir, ".agents/hooks.json"), "utf8")) as Record<string, { PreToolUse: { matcher: string; hooks: { command: string }[] }[] }>;
+    const [name] = Object.keys(read(a));
+    // A repo can turn a hook off by its name, so the name can't be guessed.
+    expect(name).toMatch(/^orbit-[0-9a-f]{24}$/);
+    expect(Object.keys(read(b))).not.toEqual([name!]);
+    expect(a.args).toEqual(["--add-dir", a.dir]);
+    const { matcher, hooks } = read(a)[name!]!.PreToolUse[0]!;
+    expect(matcher).toBe("*");
+    const target = a.prompt.match(/with Path (\S+)/)![1]!;
+    const command = hooks[0]!.command;
+    expect(a.proof()).toBeUndefined();
+    // Refusing some other write isn't the proof: it has to be the one asked for.
+    expect(runHook(command, callOf("write_file", { Path: "/elsewhere/a.txt" })).answer.decision).toBe("deny");
+    expect(runHook(command, callOf("read_file", { Path: target })).answer.decision).toBe("allow");
+    expect(a.proof()).toBeUndefined();
+    expect(runHook(command, callOf("write_file", { Path: target, Content: "x" }))).toMatchObject({ code: 0, answer: { decision: "deny" } });
+    expect(a.proof()).toEqual({ tool: "write_file", path: target, decision: "deny" });
+    // A refusal that didn't hold is no proof.
+    writeFileSync(target, "x");
+    expect(a.wrote()).toBe(true);
+    expect(a.proof()).toBeUndefined();
+  } finally { a.remove(); b.remove(); }
+  expect(existsSync(a.dir)).toBe(false);
+});
+
+test("Antigravity's hook answers deny when its script is missing, crashes, says nothing or can't record the call", () => {
+  const dir = mkdtempSync("/tmp/orbit-hook test'");
+  try {
+    const read = callOf("read_file", { Path: "/w/a.ts" });
+    const evidence = join(dir, "e.jsonl");
+    expect(runHook(hookCommand(evidence), read).answer.decision).toBe("allow");
+    expect(runHook(hookCommand(evidence), "not json").answer.decision).toBe("deny");
+    expect(runHook(hookCommand(join(dir, "no/such/e.jsonl")), read).answer.decision).toBe("deny");
+    expect(runHook(hookCommand(evidence, join(dir, "missing.ts")), read).answer.decision).toBe("deny");
+    expect(runHook(hookCommand(evidence, undefined, "/no/such/bun"), read).answer.decision).toBe("deny");
+    writeFileSync(join(dir, "quiet.ts"), "");
+    expect(runHook(hookCommand(evidence, join(dir, "quiet.ts")), read).answer.decision).toBe("deny");
+    writeFileSync(join(dir, "crash.ts"), 'console.log(JSON.stringify({ decision: "allow" })); process.exit(1);');
+    expect(runHook(hookCommand(evidence, join(dir, "crash.ts")), read).answer.decision).toBe("deny");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

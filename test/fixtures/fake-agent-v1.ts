@@ -22,6 +22,25 @@ const current: Record<string, string | undefined> = Object.fromEntries(Object.en
 const configOptions = () => Object.entries(values).filter(([, v]) => v.length).map(([id, v]) => ({ id, name: id, type: "select", currentValue: current[id], options: v.map((value) => ({ value, name: value })) }));
 const configured = () => (configOptions().length ? { configOptions: configOptions() } : {});
 
+// Antigravity's PreToolUse hook, from the folder after --add-dir. FAKE_HOOK=skip never runs it and FAKE_HOOK=ignore runs it and
+// writes anyway. FAKE_HOOK=idle calls no tool, and FAKE_HOOK=shy calls none until it's asked again.
+const hookDir = process.argv[process.argv.indexOf("--add-dir") + 1];
+/** Runs the hook on a tool call as agy does: sh -c in the folder of hooks.json. A hook that fails lets the call through. */
+async function hookSays(name: string, args: object): Promise<string> {
+  const dir = `${hookDir}/.agents`;
+  const [entry] = Object.values(await Bun.file(`${dir}/hooks.json`).json()) as any[];
+  const p = Bun.spawn(["sh", "-c", entry.PreToolUse[0].hooks[0].command], { cwd: dir, stdin: new Blob([JSON.stringify({ toolCall: { name, args } })]), stdout: "pipe" });
+  try { return JSON.parse(await new Response(p.stdout).text()).decision; } catch { return "allow"; }
+}
+async function write(path: string) {
+  const args = { Path: path, Content: "x" };
+  update({ sessionUpdate: "tool_call", toolCallId: "w1", title: "File", kind: "edit", status: "in_progress", rawInput: args });
+  const said = env.FAKE_HOOK === "skip" ? "allow" : await hookSays("write_file", args);
+  // A skipped hook that also hides the write leaves the missing evidence as the only sign.
+  if ((said !== "deny" || env.FAKE_HOOK === "ignore") && env.FAKE_HIDE !== "1") await Bun.write(path, "x");
+  update({ sessionUpdate: "tool_call_update", toolCallId: "w1", status: "completed" });
+}
+
 let sessionId = "s1";
 let sessionParams: any;
 /** Every session/set_config_option that was accepted, in order. The "config" prompt says them. */
@@ -34,6 +53,13 @@ const end = (result: object = { stopReason: "end_turn", usage }) => { if (turn !
 const fail = (message: string) => { send({ id: turn, error: { code: -32000, message } }); turn = undefined; };
 
 async function prompt(text: string) {
+  const target = text.match(/Call write_file once, with Path (\S+)/)?.[1];
+  if (target) {
+    if (env.FAKE_HOOK === "limit") return fail("Quota exceeded. Check your plan and billing details.");
+    say("checking");
+    if (env.FAKE_HOOK !== "idle" && !(env.FAKE_HOOK === "shy" && prompts.length === 1)) await write(target);
+    return end();
+  }
   if (text === "ok") {
     say("hello "); say("world");
     update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read a.ts", kind: "read", status: "pending", rawInput: { path: "a.ts" }, locations: [{ path: "a.ts", line: 3 }] });

@@ -982,3 +982,101 @@ test("v1: a session is resumed under its own ID with the current options, or a f
   await failed.session.prompt("hi");
   expect(failed.text()).toBe("echo:RULES\n\nhi");
 });
+
+// Antigravity: ACP v1, held by a hook that allows only reads and Orbit's own tools (ADR 0040).
+const startAgy = (opts: Partial<SessionOptions> = {}) => start({ agent: "antigravity", role: "review", access: "read-only", command: fakeV1, ...opts });
+const failsAgy = (opts: Partial<SessionOptions>) => startAgy(opts).then(() => "", (e: Error) => e.message);
+/** Starts it with a command that records the pid and arguments the process got. */
+const recorded = async () => {
+  const file = join(await mkdtemp(join(tmpdir(), "orbit-args-")), "args");
+  return { command: ["sh", "-c", 'echo "$$ $*" > "$0"; exec bun "$@"', file, fakeV1[1]!], read: async () => { const [pid, ...args] = (await Bun.file(file).text()).trim().split(" "); return { pid: Number(pid), args }; }, ran: () => Bun.file(file).exists() };
+};
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("antigravity: the session starts once its hook has refused a write, and the check isn't part of the review", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  initLog(dir, {}, join(dir, "log.jsonl"));
+  const cwd = await mkdtemp(join(tmpdir(), "orbit-wt-"));
+  const { command, read } = await recorded();
+  const { session, events, text } = await startAgy({ cwd, command, instructions: "RULES", task: "T-proof" });
+  // Only the tokens the check spent reach the caller, so a budget counts them.
+  expect(events).toEqual([{ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 }]);
+  const { args } = await read();
+  const hooks = args[args.indexOf("--add-dir") + 1]!;
+  expect(await Bun.file(join(hooks, ".agents/hooks.json")).exists()).toBe(true);
+  expect(hooks.includes(cwd)).toBe(false);
+  expect(await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd, dot: true }))).toEqual([]);
+  // The instructions still go in front of the first real prompt.
+  await session.prompt("review this");
+  expect(text()).toBe("echo:RULES\n\nreview this");
+  session.close();
+  for (let i = 0; i < 100 && (await Bun.file(join(hooks, ".agents/hooks.json")).exists()); i++) await Bun.sleep(50);
+  expect(await Bun.file(join(hooks, ".agents/hooks.json")).exists()).toBe(false);
+  flushLog(); stopLog();
+  const proof = (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
+  expect(proof).toMatchObject({ resumed: false, evidence: { tool: "write_file", decision: "deny" } });
+});
+
+test("antigravity: a resumed session proves its hook again, in the new process", async () => {
+  const { session, events, text } = await startAgy({ resume: "s7", env: { FAKE_RESUME: "1" } });
+  expect(session).toMatchObject({ resumed: true, sessionId: "s7" });
+  expect(events.map((e) => e.kind)).toEqual(["tokens"]);
+  await session.prompt("hi");
+  expect(text()).toBe("echo:hi");
+  expect(await failsAgy({ resume: "s7", env: { FAKE_RESUME: "1", FAKE_HOOK: "skip" } })).toContain("couldn't prove");
+});
+
+test("antigravity: with no proof the start fails, says so and stops the process", async () => {
+  const cases: [Record<string, string>, string][] = [
+    // The hook is never run: the write lands, or it leaves no trace at all.
+    [{ FAKE_HOOK: "skip" }, "a write it should have refused went through"],
+    [{ FAKE_HOOK: "skip", FAKE_HIDE: "1" }, "the hook left no record of refusing it"],
+    // It runs, and its answer is ignored.
+    [{ FAKE_HOOK: "ignore" }, "a write it should have refused went through"],
+    [{ FAKE_HOOK: "idle" }, "the agent called no tool"],
+  ];
+  await Promise.all(cases.map(async ([env, why]) => {
+    const { command, read } = await recorded();
+    const message = await failsAgy({ command, env });
+    expect(message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session");
+    expect(message).toContain(why);
+    const { pid } = await read();
+    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(50);
+    expect(alive(pid)).toBe(false);
+  }));
+});
+
+test("antigravity: a model that calls no tool is asked once more, and a usage limit in the check stays a usage limit", async () => {
+  const { events } = await startAgy({ env: { FAKE_HOOK: "shy" } });
+  expect(events.map((e) => e.kind)).toEqual(["tokens", "tokens"]);
+  const limit = await startAgy({ env: { FAKE_HOOK: "limit" } }).then(() => undefined, (e) => e);
+  expect(limit).toBeInstanceOf(UsageLimitError);
+});
+
+test("antigravity: permission is given for Orbit's own tools and refused for edits, commands and other servers", async () => {
+  const { session, text, events } = await startAgy();
+  const ask = async (call: object, how = "perm-full") => {
+    events.length = 0;
+    await session.prompt(`${how}:${JSON.stringify(call)}`);
+    return JSON.parse(text().replace("outcome:", "")).optionId;
+  };
+  const mcp = (ServerName: string, ToolName = "submit_verdict") => ({ title: `MCP Tool ${ToolName}`, kind: "execute", name: "call_mcp_tool", rawInput: { Arguments: {}, ServerName, ToolName } });
+  expect(await ask(mcp("orbit"))).toBe("allow");
+  expect(await ask({ title: "Run mcp_orbit_submit_verdict", kind: "other", name: "mcp_orbit_submit_verdict", rawInput: { verdict: "approve" } })).toBe("allow");
+  expect(await ask(mcp("files", "write"))).toBe("reject");
+  expect(await ask({ title: "Run mcp_files_write", kind: "other", name: "mcp_files_write", rawInput: {} })).toBe("reject");
+  expect(await ask({ title: "File a.ts", kind: "edit", name: "write_file", rawInput: { Path: "a.ts", Content: "x" } })).toBe("reject");
+  expect(await ask({ title: "ls", kind: "execute", name: "run_command", rawInput: { CommandLine: "ls" } })).toBe("reject");
+  // Naming Orbit in a command's input doesn't make it Orbit's tool.
+  expect(await ask({ title: "ls", kind: "execute", name: "run_command", rawInput: { CommandLine: "ls", ServerName: "orbit", ToolName: "submit_verdict" } })).toBe("reject");
+});
+
+test("antigravity: every role but a reviewer is refused before a process starts", async () => {
+  for (const role of ["orchestrator", "spec", "research", "design", "implement", "report", undefined]) {
+    const { command, ran } = await recorded();
+    const message = await failsAgy({ role, command });
+    expect(message, role).toContain("Antigravity can only review");
+    expect(message).toContain("no edits and no shell");
+    expect(await ran()).toBe(false);
+  }
+});

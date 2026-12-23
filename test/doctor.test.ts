@@ -104,7 +104,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
-      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex or gemini.`),
+      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini or antigravity.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
   } finally {
@@ -330,7 +330,7 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
 test("no agent is named in doctor, session or the config outside the registry", async () => {
   for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
-    expect(text.match(/["'](claude|codex|gemini)["']/g) ?? []).toEqual([]);
+    expect(text.match(/["'](claude|codex|gemini|antigravity)["']/g) ?? []).toEqual([]);
   }
 });
 
@@ -578,5 +578,44 @@ test("doctor warns when the socket path is too long, and not when it's short", a
   } finally {
     await rm(short, { recursive: true, force: true });
     await rm(join(long, ".."), { recursive: true, force: true });
+  }
+});
+
+test("doctor checks agy and its login when a role uses Antigravity, passes it as a reviewer and fails every other role", async () => {
+  const dir = await tempRepo();
+  const bin = join(dir, "bin");
+  await Bun.write(join(bin, "agy"), "#!/bin/sh\n");
+  await chmod(join(bin, "agy"), 0o755);
+  // A PATH with git and no agy, whatever this machine has installed.
+  await mkdir(join(dir, "bare"));
+  await symlink(Bun.which("git")!, join(dir, "bare/git"));
+  const realPath = process.env.PATH;
+  const report = async (workflow: string, { onPath = true, loggedIn = true } = {}) => {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
+    process.env.PATH = onPath ? `${bin}:${realPath}` : join(dir, "bare");
+    const exec = async (cmd: string[], cwd: string) => (cmd[0] === "agy" ? (cmd[1] === "models" ? { ok: loggedIn, out: "" } : { ok: true, out: "1.6.3" }) : offline(cmd, cwd));
+    const offers = async (agent: string) => (agent === "antigravity" ? [{ id: "model", values: ["gemini-4-neon"] }, { id: "thought_level", values: ["low", "high"] }] : probe(agent));
+    try { return await doctor(dir, undefined, offers, exec, join(dir, "home")); } finally { process.env.PATH = realPath; }
+  };
+  const line = (checks: Check[], label: string) => checks.find((c) => c.label === label);
+  const reviewer = (effort: string) => `stages:\n  review:\n    reviewers:\n      - agent: antigravity\n        effort: ${effort}\n    fallback:\n      agent: antigravity\n`;
+  try {
+    const good = await report(reviewer("low"));
+    expect(line(good, "Antigravity adapter")).toMatchObject({ ok: true, detail: "agy 1.6.3 on PATH (no pin)" });
+    expect(line(good, "Antigravity")).toMatchObject({ ok: true, detail: "logged in" });
+    expect(line(good, "Reviewer 1")).toMatchObject({ ok: true, detail: expect.stringContaining("read-only, kept by Orbit's hook") });
+    expect(line(good, "Review fallback")).toMatchObject({ ok: true });
+    expect(line(await report(reviewer("max")), "Reviewer 1")).toMatchObject({ ok: false, fix: "It doesn't offer the effort max. Its efforts: low, high." });
+
+    const bad = await report(reviewer("low"), { onPath: false, loggedIn: false });
+    expect(line(bad, "Antigravity adapter")).toMatchObject({ ok: false, detail: "agy isn't on PATH", fix: "Install Antigravity so `agy acp` runs." });
+    expect(line(bad, "Antigravity")).toMatchObject({ ok: false, fix: expect.stringContaining("Run `agy` and log in") });
+
+    const others = await report("stages:\n  spec:\n    agent: antigravity\n  build:\n    research:\n      agent: antigravity\n    design:\n      agent: antigravity\n    implement:\n      agent: antigravity\n      escalate:\n        agent: antigravity\n");
+    for (const label of ["Spec agent", "Research", "Design", "Implement", "Escalate"]) expect(line(others, label), label).toMatchObject({ ok: false, fix: expect.stringContaining("Antigravity can only review") });
+    // With no role on it, doctor says nothing about it.
+    expect((await report("")).filter((c) => c.label.startsWith("Antigravity"))).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
