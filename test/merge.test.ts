@@ -215,16 +215,16 @@ test("approving a held PR right after a push waits for its required checks", asy
   expect(f.calls.filter((c) => c.startsWith("merge"))).toEqual(["merge https://example.test/pr/1 h1"]);
 });
 
-/** Runs `run` with a stand-in gh whose `pr ready` runs the given shell. Returns the answer and each gh pr call. */
-async function withGh<T>(ready: string, run: (cwd: string) => Promise<T>) {
+/** Runs `run` with a stand-in gh, which runs the given shell for a call that starts with `on`. Returns the answer and each gh call that starts with `keep`. */
+async function withGh<T>(ready: string, run: (cwd: string) => Promise<T>, on = "pr ready", keep = "pr ") {
   const bin = await tmp();
   const path = process.env.PATH;
-  await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in "pr ready"*) ${ready};; esac\n`);
+  await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in "${on}"*) ${ready};; esac\n`);
   await chmod(join(bin, "gh"), 0o755);
   process.env.PATH = `${bin}:${path}`;
   try {
     const result = await run(bin);
-    return { result, calls: (await Bun.file(join(bin, "gh.args")).text()).split("\n").filter((l) => l.startsWith("pr ")) };
+    return { result, calls: (await Bun.file(join(bin, "gh.args")).text()).split("\n").filter((l) => l.startsWith(keep)) };
   } finally { process.env.PATH = path; }
 }
 
@@ -237,6 +237,20 @@ test("ghForge marks a PR ready, takes one that isn't a draft as done, and says w
 test("ghForge takes a PR out of draft just before it merges it, and doesn't merge when that fails", async () => {
   expect(await withGh("exit 0", (d) => ghForge.merge(d, "7", "abc"))).toEqual({ result: undefined, calls: ["pr ready 7", "pr merge 7 --squash --match-head-commit abc"] });
   expect(await withGh("echo 'no permission' >&2; exit 1", (d) => ghForge.merge(d, "7", "abc"))).toEqual({ result: "no permission", calls: ["pr ready 7"] });
+});
+
+test("ghForge asks for every PR's state in one call to the PRs' own host, and reads each by its URL", async () => {
+  const [a, b, c] = [1, 2, 3].map((n) => `https://ghe.example.test/o/r/pull/${n}`) as [string, string, string];
+  const states = (shell: string) => withGh(shell, (d) => ghForge.states!(d, [a, b, c]), "api graphql", "");
+  // Out of order, with one PR GitHub gave nothing for.
+  const { result, calls } = await states(`echo '{"data":{"p2":null,"p1":{"state":"MERGED"},"p0":{"state":"OPEN"}}}'`);
+  expect(result).toEqual(new Map([[a, "OPEN"], [b, "MERGED"]]));
+  const field = (i: number) => `p${i}: resource(url: $u${i}) { ... on PullRequest { state } }`;
+  expect(calls.filter(Boolean)).toEqual([
+    `api graphql --hostname ghe.example.test -f query=query($u0: URI!, $u1: URI!, $u2: URI!) { ${field(0)} ${field(1)} ${field(2)} } -f u0=${a} -f u1=${b} -f u2=${c}`,
+  ]);
+  expect((await states("echo 'no network' >&2; exit 1")).result).toBeUndefined();
+  expect((await states("echo 'not json'")).result).toBeUndefined();
 });
 
 test("gh's check rollup reads as pass, fail and pending", () => {

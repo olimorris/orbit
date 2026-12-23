@@ -71,6 +71,9 @@ export const STATE_CHECK_EVERY_MS = 60_000;
 /** A task with a PR that waits at merge. A halted one isn't waiting: it carries on when the halt is lifted. */
 const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted));
 
+/** After this many failed finishes, a merged PR's task waits for your retry. Each try runs your taskDone hooks and wakes the orchestrator. */
+const MAX_FINISHES = 2;
+
 const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 /** The failed required checks of a held PR, with the head they ran on. */
@@ -97,6 +100,8 @@ export class MergeStage {
   private claimed = new Set<string>();
   /** Tasks whose merged PR has been finished, so it's done once. */
   private finished = new Set<string>();
+  /** How often finishing a task's merged PR has failed. */
+  private failedFinishes = new Map<string, number>();
   /** Tasks being finished together. The one check of the held PRs comes after all of them. */
   private batched = new Set<string>();
   /** Batches of merged PRs are finished one at a time. */
@@ -162,7 +167,7 @@ export class MergeStage {
   private async finishBatch(): Promise<Task | undefined> {
     const { forge, repo, store, reload } = this.d;
     if (!forge.states) return undefined;
-    const waiting = (await store.list()).filter(waitsAtMerge);
+    const waiting = (await store.list()).filter((t) => waitsAtMerge(t) && (this.failedFinishes.get(t.id) ?? 0) < MAX_FINISHES);
     if (!waiting.length) return undefined;
     const states = await forge.states(repo, waiting.map((t) => t.pr!));
     let first: Task | undefined;
@@ -543,9 +548,18 @@ export class MergeStage {
     }
   }
 
+  /** Finishes a task whose PR is merged, once. One that fails part way can be finished again, by a retry or the next state check. */
   private async merged(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean, outside = false) {
     if (this.finished.has(task.id)) return;
     this.finished.add(task.id);
+    try { await this.finish(task, result, reviewed, byUser, outside); } catch (e) {
+      this.finished.delete(task.id);
+      this.failedFinishes.set(task.id, (this.failedFinishes.get(task.id) ?? 0) + 1);
+      throw e;
+    }
+  }
+
+  private async finish(task: Task, result: { base: string; sha: string }, reviewed: string, byUser: boolean, outside: boolean) {
     // Its cards are about a PR that waited, so they're closed. A merge of Orbit's own has closed them already.
     if (outside) this.d.on.answered?.(task.id, "The PR was merged outside Orbit.", "orbit");
     const news = outside
@@ -677,24 +691,31 @@ export class MergeStage {
    * worker resolves the conflicts, and the PR goes back through the gate. A PR that doesn't conflict, or whose answer is
    * still UNKNOWN after the wait, is left as it is. So is one whose branch on origin has commits the task's lacks.
    * Every merged PR is finished first. finished: that's already been done.
-   * moved: only the PRs on these bases, each with what's now at its tip.
+   * moved: only the PRs on these bases, each with what's now at its tip. When that finishes a merged PR, every held PR is
+   * checked, since its merge may have moved another base.
    */
   private async rebaseHeld(cause: { merged: Task } | { moved: Map<string, string> }, finished = false) {
     const { store, moves } = this.d;
-    const merged = "merged" in cause ? cause.merged : undefined;
+    const moved = "moved" in cause ? cause.moved : undefined;
+    let merged = "merged" in cause ? cause.merged : undefined;
     let tasks: Task[];
-    if (!finished) await this.finishMerged().catch((e) => logError("engine", "check_states", e, merged?.id));
+    if (!finished) {
+      try {
+        const first = await this.finishMerged();
+        merged ??= first;
+      } catch (e) { logError("engine", "check_states", e, merged?.id); }
+    }
     try { tasks = await this.heldTasks(); } catch (e) { return logError("engine", "rebase_held", e, merged?.id); }
     for (const held of tasks) {
       if (held.id === merged?.id) continue;
       try {
         if (this.d.reload.draining) return;
-        const on = "moved" in cause ? await this.baseOf(held) : "";
-        const tip = "moved" in cause ? cause.moved.get(on) : undefined;
+        const on = moved ? await this.baseOf(held) : "";
+        const tip = moved?.get(on);
         if (!merged && !tip) continue;
         const view = await this.mergeableView(held.pr!);
         // GitHub didn't answer, so the next check asks again.
-        if (!view && !merged) this.bases.set(on, "");
+        if (!view && tip) this.bases.set(on, "");
         if (view?.state === "MERGED") {
           const t = (await store.load(held.id)) ?? held;
           if (t.stage !== "merge" || t.status !== "needs-you" || this.claimed.has(t.id)) continue;
@@ -706,7 +727,7 @@ export class MergeStage {
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
         if (task.stage !== "merge" || task.status !== "needs-you" || this.claimed.has(task.id)) continue;
-        const after = merged ? "another merge" : `origin/${on} moved`;
+        const after = tip ? `origin/${on} moved` : "another merge";
         this.claimed.add(task.id);
         try {
           if (!(await this.d.rebase.originKept(task))) continue;
@@ -717,7 +738,7 @@ export class MergeStage {
         const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
         if (!r) continue;
         if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
-        const why = merged ? `${merged.id}'s merge made this PR conflict with its base.` : `origin/${on} moved to ${tip}, so this PR conflicted with its base.`;
+        const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
         this.line(task, `${why} Orbit rebased it and pushed it.`);
         await moves.update(task, { gate: undefined });
         await this.gate(task, "", task.approved, r.head, true);

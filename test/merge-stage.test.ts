@@ -50,6 +50,8 @@ type Setup = {
   main?: () => "pass" | "fail";
   view?: (pr: string) => Partial<PrView>;
   unconflict?: (task: Task) => Promise<string | undefined>;
+  /** The engine's update and cleanup after a merge. Unset, it works. */
+  tidy?: () => Promise<void>;
   /** What marking the PR ready for review does. Unset, it works. */
   ready?: () => Promise<string | undefined>;
   /** The PR's body as the forge reads it, edited since it opened. */
@@ -119,7 +121,7 @@ async function setup(o: Setup = {}) {
       return t;
     },
     done: async (t) => { asked.push(`done ${t.id}`); },
-    merged: async (t, b, sha) => { asked.push(`merged ${t.id} ${b} ${sha}`); },
+    merged: async (t, b, sha) => { asked.push(`merged ${t.id} ${b} ${sha}`); await o.tidy?.(); },
   };
   /** The reload the merge stage registers with, and what it registered. Every opening ends. */
   const reload = new Reload();
@@ -642,7 +644,7 @@ test("a PR whose head Orbit can't read shows no walkthrough", async () => {
 
 const prOf = (n: number) => `https://example.test/pr/${n}`;
 const settle = async (f: () => boolean | Promise<boolean>) => { const end = Date.now() + 10_000; while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(5); } };
-type Held = { rebaseHeld(c: { merged: Task }): Promise<void> };
+type Held = { rebaseHeld(c: { merged: Task } | { moved: Map<string, string> }): Promise<void> };
 
 /** A harness whose forge answers for the PRs' states: those in `merged` read MERGED. */
 async function watched(merged: number[], o: Setup = {}) {
@@ -741,4 +743,41 @@ test("a held-PR check finishes a merged PR without waiting for mergeable", async
   wait.checkWait = { total: 3_600_000, every: 3_600_000 };
   await (h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } });
   expect(await h.load()).toMatchObject({ status: "done" });
+});
+
+test("a merged PR whose cleanup fails is finished by the next state check", async () => {
+  let fails = 1;
+  const h = await watched([1], { tidy: async () => { if (fails-- > 0) throw new Error("disk full"); } });
+  await h.wait(1);
+  const finishes = () => h.asked.filter((a) => a.startsWith("merged T1")).length;
+  await h.check(async () => finishes() === 2 && (await h.done("T1")));
+  expect(h.asked).toContain("block T1");
+});
+
+test("a merged PR whose cleanup keeps failing stops being tried by the state check, and your retry finishes it", async () => {
+  let broken = true;
+  const h = await watched([1], { tidy: async () => { if (broken) throw new Error("disk full"); } });
+  await h.wait(1);
+  const finishes = () => h.asked.filter((a) => a.startsWith("merged T1")).length;
+  const blocks = () => h.asked.filter((a) => a === "block T1").length;
+  const stop = h.stage.watchStates(5, () => true);
+  await settle(() => blocks() === 2);
+  await Bun.sleep(100);
+  stop();
+  expect(finishes()).toBe(2);
+  expect(await h.load()).toMatchObject({ status: "blocked", note: "Couldn't finish the merged PR. disk full" });
+  broken = false;
+  await h.stage.run(await h.load());
+  expect(finishes()).toBe(3);
+  expect(await h.load()).toMatchObject({ status: "done" });
+});
+
+test("a base check that finishes a merged PR on another base checks the held PRs on that base too", async () => {
+  const h = await watched([2]);
+  await h.wait(1);
+  await h.wait(2);
+  // Only `other` moved for this check. T2's merge is what moved main.
+  await (h.stage as unknown as Held).rebaseHeld({ moved: new Map([["other", "abc"]]) });
+  expect(await h.done("T2")).toBe(true);
+  expect(h.asked).toContain("unconflict T1 main");
 });
