@@ -19,6 +19,8 @@ export type GateEvidence = {
   lines?: number;
   checks: Check[];
   reasons: Reason[];
+  /** A review bot was configured, so the thread's message has its section, from review-bot.json. */
+  bot?: true;
   /** The PR's commits no reviewer saw, for the thread's message. Missing with no reviewed commit on record. */
   commits?: string[];
 };
@@ -68,7 +70,7 @@ export type Task = {
   sentBack?: number;
   /** Fix rounds the worker has had after failed checks or review findings. Capped at MAX_ROUNDS for the task's life: a send-back doesn't reset it. Only your retry does. */
   rounds?: number;
-  /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml. */
+  /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml, plus one for each review bot round. */
   reviews?: number;
   /** The commit the last finished review round judged. */
   reviewedHead?: string;
@@ -86,6 +88,8 @@ export type Task = {
   checkReruns?: { head: string; count: number };
   /** Orbit already sent the task back for a failed check. It does so once: a check that fails after it holds the PR for you. */
   checkSentBack?: boolean;
+  /** The PR heads Orbit sent back to the worker for the review bot, one a round, for the task's life. */
+  botSentBack?: string[];
   /** A task Orbit made to fix a broken base branch. At most one is open at a time. */
   mainFix?: boolean;
   /** The main-fix task this one's PR waits for. Cleared when that task is done or dropped. */

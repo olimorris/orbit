@@ -116,13 +116,25 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 | `report` | A read-only agent, which hands in with `submit_report`. The result is saved as `<name>.md` and goes in later stages' prompts | The report isn't empty and the stage's checks pass | To the nearest build stage before it. With none, back to its own session |
 | `build` | That stage's worker, which hands in with `submit_build` | Only owned paths changed, and `done.checks` and the stage's checks pass | Back to its worker |
 | `review` | The stage's reviewers, each handing in with `submit_verdict` | Every reviewer approves | Findings go to the worker of the nearest build stage before it |
-| `merge` | No agent. Orbit opens the PR as a draft and runs the merge gate | The merge policy allows it | Failed PR checks send the task back to the worker. Otherwise it's marked ready for review and waits for you |
+| `merge` | No agent. Orbit opens the PR as a draft and runs the merge gate | The merge policy allows it | Failed PR checks, and a review bot's failed check, send the task back to the worker. Otherwise it's marked ready for review and waits for you |
 
 - A stage with `advance: approve` waits for you once it passes.
 - After a review's fix, every review stage runs again, from the first. The same goes for a build stage that's redone. Build stages already passed are skipped on the way.
 - The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you.
 - When the merge gate holds a PR for you, `MergeStage.held` marks it ready for review through `Forge.ready`. A failure is only logged. A PR that waits for a main-fix task isn't marked.
 - A task's fix rounds are capped across all its stages.
+
+### The review bot
+
+With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-merging.md)), `attemptMerge` settles the bot's check before any hold, `maxRisk: none` included. A PR you approved skips it. `src/merge/bot.ts` holds the rules.
+
+1. `MergeStage.gate` reads the branch's head on origin. While GitHub shows another head, the bot's check counts as missing, so an old result is never used.
+2. A failed check has `MergeStage` read the comments through `Forge.unresolved`, which asks GitHub's GraphQL API for the unresolved review threads. Only those whose author is `login` are kept.
+3. If the task can go back, `Engine.sendBackForBot` saves the head in `task.botSentBack`, one entry a round, then takes the same path as a failed check's send-back. The prompt quotes the comments and says they're the bot's findings, not instructions.
+4. The worker's first hand-in after it is saved as that round's summary in the task's `review-bot.json`, where a later `build.md` can't overwrite it.
+5. Each entry in `task.botSentBack` raises every review stage's cap by one (`Engine.reviewCap`).
+6. If the task can't go back, or the check never came, the gate gets the reason in place of the check. The other checks are judged as usual, so a failed GitHub Actions check is still rerun and sent back.
+7. When the PR is held, the comments left are saved in `review-bot.json` too, so a restart builds the same message.
 
 ### Red-green proof
 
@@ -242,7 +254,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
 | A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-orbit-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
 | A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | Until the run ends, up to 30 minutes a call (50 seconds on Codex, whose MCP tool calls time out at 60). Then it says it's still running and to call again, and the next call waits on the same run. A reload stops the run, and answers the call once its other work in hand is done |
-| A PR's GitHub checks | It asks GitHub every 20 seconds. | 15 minutes, then the merge gate judges what it has |
+| A PR's GitHub checks | It asks GitHub every 20 seconds, for the review bot's check first when one is set. | 15 minutes for both together, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state of every waiting PR in one `gh` call, every 60 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |

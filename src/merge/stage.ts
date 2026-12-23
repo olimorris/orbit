@@ -16,7 +16,8 @@ import { filledTemplate, placeShots } from "../tasks/pr-template.ts";
 import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
-import type { Forge } from "./forge.ts";
+import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
+import type { Forge, ThreadComment } from "./forge.ts";
 import { reasonText, type Change } from "./gate.ts";
 
 /** Why a task comes to the merge stage. */
@@ -33,6 +34,8 @@ export type Joined = RebaseRejoin & { merge: MergeFlow };
 export type MergeWork = {
   /** Orbit's own send-back for a required check that still fails after its reruns. */
   sendBack(task: Task, checks: string[], output: string): Promise<void>;
+  /** Orbit's own send-back for the review bot's failed check on the PR's head. */
+  sendBackForBot(task: Task, head: string, comments: ThreadComment[], bot: ReviewBot): Promise<void>;
   /** The task can't go on without you. */
   block(task: Task, note: string): Promise<void>;
   /** The task gives up its worker slot. */
@@ -76,9 +79,9 @@ const MAX_FINISHES = 2;
 
 const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-/** The failed required checks of a held PR, with the head they ran on. */
+/** The failed checks of a held PR, with the head they ran on. The review bot's isn't one: it has its own reason. */
 function failedChecks(result: Attempt): { checks: string[]; head: string } | undefined {
-  if ("error" in result || result.merged || !result.head) return undefined;
+  if ("error" in result || "findings" in result || result.merged || !result.head) return undefined;
   const failed = result.reasons.find((r) => r.why === "failed-checks");
   return failed?.why === "failed-checks" ? { checks: failed.checks, head: result.head } : undefined;
 }
@@ -473,20 +476,32 @@ export class MergeStage {
    */
   private async gate(task: Task, reviewed: string, byUser = false, pushed?: string, rebased = false) {
     let changed: Change[] | undefined;
-    const attempt = async (head?: string) => attemptMerge({
-      repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.policy(task), lifecycle: task.lifecycleName, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
-      // A PR no reviewer gave a verdict on is held for you.
-      reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
-      hasReviewStage: this.hasReviewStage(task),
-      changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
-      // While a main-fix task is open, only its own PR merges. Your approval merges anyway.
-      ...(byUser ? {} : { waitFor: () => this.fixFirst(task) }),
-      serial: <T>(f: () => Promise<T>) => {
-        const next = this.merging.then(f, f);
-        this.merging = next.catch(() => {});
-        return next;
-      },
-    });
+    const bot = this.policy(task)?.reviewBot;
+    /** The bot's unresolved comments, as the gate last read them. */
+    let left: { comments?: ThreadComment[] } | undefined;
+    // GitHub can still show the last head, with the bot's result for it, so the gate is told which one to expect.
+    if (bot && !byUser) pushed ??= (task.branch && (await git.remoteHead(this.d.repo, task.branch).catch(() => undefined))) || undefined;
+    const attempt = async (head?: string) => {
+      left = undefined;
+      return attemptMerge({
+        repo: this.d.repo, task: task.id, pr: task.pr!, base: task.prBase, merge: this.policy(task), lifecycle: task.lifecycleName, forge: this.d.forge, risk: task.risk, overruled: task.overruled,
+        // A PR no reviewer gave a verdict on is held for you.
+        reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
+        hasReviewStage: this.hasReviewStage(task),
+        changes: async () => (changed = await git.prChanges(this.d.repo, task.base!, task.branch!)), runStart: this.runStart, byUser, head, ...(this.d.checkWait ? { wait: this.d.checkWait } : {}),
+        // While a main-fix task is open, only its own PR merges. Your approval merges anyway.
+        ...(byUser ? {} : { waitFor: () => this.fixFirst(task) }),
+        ...(bot ? { botFailed: async (on: string) => {
+          left = { comments: await this.unresolved(task, bot) };
+          return botFailure(bot, on, task.botSentBack ?? [], left.comments);
+        } } : {}),
+        serial: <T>(f: () => Promise<T>) => {
+          const next = this.merging.then(f, f);
+          this.merging = next.catch(() => {});
+          return next;
+        },
+      });
+    };
     let result = await attempt(pushed);
     if ("error" in result && result.conflict && !rebased) {
       this.toGate(task.id);
@@ -505,10 +520,31 @@ export class MergeStage {
         if (output) return this.d.work.sendBack(task, failed.checks, output);
       }
     }
+    if ("findings" in result) return this.d.work.sendBackForBot(task, result.head, result.findings, bot!);
     if ("error" in result && result.waitsFor) return this.holdForFix(task, result.waitsFor);
     if ("error" in result) return this.d.work.block(task, "Couldn't merge the PR. " + result.error);
     if (result.merged) return this.merged(task, result, reviewed, byUser, !!result.outside);
-    return this.held(task, result, changed);
+    // Read before the PR shows as held. A check that passed can still leave comments.
+    if (bot) await this.keepLeft(task, left ?? { comments: await this.unresolved(task, bot) });
+    return this.held(task, result, changed, !!bot);
+  }
+
+  /** The review bot's own comments in the PR's unresolved threads. Undefined when they can't be read. */
+  private async unresolved(task: Task, bot: ReviewBot): Promise<ThreadComment[] | undefined> {
+    try {
+      const all = await this.d.forge.unresolved?.(this.d.repo, task.pr!);
+      if (!all) log("engine", "bot_comments_unread", { pr: task.pr }, task.id);
+      return all && botComments(bot, all);
+    } catch (e) {
+      logError("engine", "bot_comments_unread", e, task.id);
+      return undefined;
+    }
+  }
+
+  /** Saves what the bot has left for the held PR's message, so a restart builds the same one. */
+  private async keepLeft(task: Task, { comments }: { comments?: ThreadComment[] }) {
+    const { rounds } = parseBotRecord(await this.d.store.read(task.id, BOT_FILE));
+    await this.d.store.write(task.id, BOT_FILE, JSON.stringify({ rounds, left: comments }, null, 2));
   }
 
   /** The PR must wait for this open main-fix task, unless it's that task's own. */
@@ -579,13 +615,13 @@ export class MergeStage {
     });
   }
 
-  private async held(task: Task, result: Extract<Attempt, { merged: false }>, changed: Change[] | undefined) {
+  private async held(task: Task, result: Extract<Attempt, { merged: false }>, changed: Change[] | undefined, bot = false) {
     this.d.work.release(task.id);
     const why = result.reasons.map(reasonText).join("; ");
     // What the gate saw, kept for the dock. The size is from this attempt, so a gate that held before it listed the changes has none.
     const lines = changed?.reduce((n, c) => n + (c.lines ?? 0), 0);
     const commits = await this.unreviewed(task);
-    const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}) };
+    const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}), ...(bot ? { bot: true as const } : {}) };
     const walkthrough = await currentWalkthrough(this.d.store, task, async () => result.head ?? (await this.d.forge.view(this.d.repo, task.pr!))?.sha);
     if (walkthrough || task.walkthrough) await this.d.moves.update(task, { walkthrough });
     await this.markReady(task);

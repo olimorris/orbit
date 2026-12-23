@@ -1,5 +1,6 @@
 import type { Verdict } from "../tasks/review.ts";
 import { waiverList, type Waiver } from "../tasks/spec.ts";
+import { botSection, type BotHold, type BotRecord, type ReviewBot } from "./bot.ts";
 
 /** How risky reviewers rated a task. */
 export type Risk = "low" | "medium" | "high";
@@ -23,6 +24,8 @@ export type MergeConfig = {
   withoutChecks: boolean;
   /** A task whose lifecycle has no review stage can merge by itself. Its missing risk counts as medium. Ignored where there is a review stage. */
   withoutReview: boolean;
+  /** The review bot whose check Orbit waits for on every PR. Unset, none. */
+  reviewBot?: ReviewBot;
   /** Set when the block couldn't be read. Merging is off until it's fixed. */
   problem?: string;
 };
@@ -56,6 +59,8 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     return Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : new Error(`merge.${key} must be a list of text`);
   };
   if (m.withoutReview !== undefined && typeof m.withoutReview !== "boolean") return bad("merge.withoutReview must be true or false");
+  const reviewBot = m.reviewBot === undefined ? undefined : parseReviewBot(m.reviewBot);
+  if (typeof reviewBot === "string") return bad(reviewBot);
   const protect = list("protect"), required = list("required");
   for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
   return {
@@ -69,7 +74,21 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     withoutChecks: m.withoutChecks === undefined ? base.withoutChecks : m.withoutChecks === true,
     withoutReview: m.withoutReview === undefined ? base.withoutReview : m.withoutReview === true,
     checkRetries: (checkRetries as number | undefined) ?? base.checkRetries,
+    ...(reviewBot ? { reviewBot } : {}),
   };
+}
+
+export const BOT_ROUNDS = 3;
+
+/** The reviewBot block, or what's wrong with it. */
+function parseReviewBot(raw: unknown): ReviewBot | string {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "merge.reviewBot must be a block with check and login";
+  const { check, login, rounds = BOT_ROUNDS } = raw as Record<string, unknown>;
+  const text = (v: unknown): v is string => typeof v === "string" && !!v.trim();
+  if (!text(check)) return "merge.reviewBot.check must be the name of the bot's check";
+  if (!text(login)) return "merge.reviewBot.login must be the bot's GitHub login";
+  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1) return "merge.reviewBot.rounds must be a whole number above 0";
+  return { check: check.trim(), login: login.trim(), rounds };
 }
 
 export type Check = { name: string; state: "pass" | "fail" | "pending" };
@@ -90,6 +109,10 @@ export type Reason =
   | { why: "missing-checks"; checks: string[] }
   | { why: "pending-checks"; checks: string[] }
   | { why: "failed-checks"; checks: string[] }
+  /** The review bot's check failed, and the task can't go back to its worker for it. rounds: how many times it did. */
+  | { why: "bot-failed"; check: string; because: "same-head" | "rounds" | "unreadable" | "no-comments"; rounds: number }
+  /** The wait ended with no result from the review bot. */
+  | { why: "bot-silent"; check: string; state: "missing" | "pending" }
   /** The red-green proof (proof: in workflow.yaml) didn't pass for the PR's head. note is the failed proof's reason, or the head the proof covered. */
   | { why: "proof"; state: "missing" | "failed" | "stale"; note?: string }
   | { why: "changes-unreadable" }
@@ -116,6 +139,8 @@ export type GateInput = {
   halted?: string;
   /** Undefined when GitHub's answer couldn't be read. */
   required?: string[];
+  /** Why the review bot's check holds the PR. It stands in for that check, which no other rule then reports. */
+  bot?: BotHold;
   /** Whether the PR has any checks at all. */
   checks: Check[];
   /** Set only when proof: is on. result is the task's latest proof, missing when none was saved. */
@@ -137,7 +162,7 @@ export const isProtected = (file: string, globs: string[]) => globs.some((g) => 
 /** Every rule a PR breaks, so the hold names each one. Anything Orbit can't tell holds the PR. */
 export function mergeGate(i: GateInput): Gate {
   // With the user merging everything, or a config that doesn't read, the other rules don't matter.
-  const early = configReasons(i);
+  const early = [...configReasons(i), ...(i.bot ? [i.bot] : [])];
   if (i.merge.maxRisk === "none" || i.merge.problem) return { verdict: "hold", reasons: early };
   const reasons = [...early, ...checkReasons(i), ...proofReasons(i), ...changeReasons(i), ...paceReasons(i)];
   return reasons.length ? { verdict: "hold", reasons } : { verdict: "allow" };
@@ -157,11 +182,11 @@ function configReasons({ merge, risk, overruled, reviewed, hasReviewStage, halte
   ];
 }
 
-function checkReasons({ merge, required, checks }: GateInput): Reason[] {
+function checkReasons({ merge, required, checks, bot }: GateInput): Reason[] {
   const need = merge.required ?? required;
-  const named = (state: Check["state"]) => [...new Set(checks.filter((c) => c.state === state).map((c) => c.name))];
+  const named = (state: Check["state"]) => [...new Set(checks.filter((c) => c.state === state && c.name !== bot?.check).map((c) => c.name))];
   const failed = named("fail"), pending = named("pending");
-  const missing = (need ?? []).filter((n) => !checks.some((c) => c.name === n));
+  const missing = (need ?? []).filter((n) => n !== bot?.check && !checks.some((c) => c.name === n));
   const none = need && !need.length && !(merge.withoutChecks && !checks.length);
   return [
     ...(!need ? [{ why: "required-unreadable" as const }] : none ? [{ why: "no-required-checks" as const }] : []),
@@ -226,6 +251,13 @@ export function reasonText(r: Reason): string {
     case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
     case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
     case "failed-checks": return checkList(r.checks, "failed", "failed");
+    case "bot-failed": return `the review bot's check ${r.check} failed, and ` + {
+      "same-head": "this commit already went back to the worker for it",
+      rounds: `the task has had its ${r.rounds} ${r.rounds === 1 ? "round" : "rounds"} for the bot (merge.reviewBot.rounds)`,
+      unreadable: "its comments couldn't be read from GitHub",
+      "no-comments": "it left no unresolved review comments",
+    }[r.because];
+    case "bot-silent": return `the review bot's check ${r.check} never ${r.state === "missing" ? "arrived" : "finished"}`;
     case "proof": return r.state === "missing" ? "no red-green proof of its tests was saved (proof: is on)"
       : r.state === "failed" ? `its red-green proof failed${r.note ? `: ${r.note}` : ""}`
       : `its red-green proof covers ${r.note || "an older commit"}, not the PR's head`;
@@ -256,6 +288,8 @@ export function tryText(r: Reason): string {
     case "missing-checks": return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
     case "pending-checks": return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
     case "failed-checks": return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;
+    case "bot-failed": return "Read what's under Review bot and the bot's review on GitHub, then merge it or reply to have the task sent back.";
+    case "bot-silent": return "Check that the bot reviews draft PRs and every new push, and that merge.reviewBot.check is its check's exact name.";
     case "proof": return r.state === "failed" ? "Read the PR's tests yourself, or reply to have the task send them back." : "Check the PR's tests yourself, or retry the task so the proof runs on its latest commit.";
     case "changes-unreadable": return "Read the PR's changed files on GitHub before you merge it.";
     case "protect": return `Read ${andList(r.files)} in the PR.`;
@@ -277,15 +311,17 @@ export type Held = {
   waivers: Waiver[];
   /** The PR's commits no reviewer saw, as "<short sha> <subject>", oldest first. Unset, there's no reviewed commit to count from. */
   commits?: string[];
+  /** The review bot's rounds and the comments it has left. Unset, no bot is configured. */
+  bot?: BotRecord;
   /** What the user told the worker directly. Unset, none. */
   messages?: string[];
 };
 
 /**
  * The held-PR message, for the task's thread. Built only from what code holds. The sections and
- * their order never change: an empty one says so.
+ * their order never change: an empty one says so. Only "Review bot" is left out, with no bot configured.
  */
-export function heldText({ reasons, checks, verdicts, overruled, waivers, commits, messages = [] }: Held): string {
+export function heldText({ reasons, checks, verdicts, overruled, waivers, commits, bot, messages = [] }: Held): string {
   const list = (xs: string[]) => xs.map((x) => "- " + x.replace(/\n/g, "\n  ")).join("\n");
   const unreviewed = overruled ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`)) : [];
   const sections: [string, string][] = [
@@ -294,6 +330,7 @@ export function heldText({ reasons, checks, verdicts, overruled, waivers, commit
     ["Messages to the worker", list(messages) || "None."],
     ["Commits since review", commits ? list(commits) || "None." : "None on record."],
     ["Checks", list(checks.map((c) => `${c.name}: ${c.state}`)) || "None read by the gate."],
+    ...(bot ? [["Review bot", botSection(bot)] as [string, string]] : []),
     ["Waivers", waiverList(waivers) || "None."],
     ["What to try", list(reasons.map(tryText)) || "None."],
   ];

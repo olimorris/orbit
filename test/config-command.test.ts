@@ -247,6 +247,17 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   expect(await text({ workflow: "merge: 5\n" })).toContain("Merging is off, so you merge every PR.");
 });
 
+test("config shows the review bot when one is set, and nothing about it when none is", async () => {
+  const bot = "stages:\n  merge:\n    reviewBot:\n      check: Bot Review\n      login: some-bot[bot]\n";
+  const out = await text({ workflow: bot }, false, { verbose: true });
+  expect(out).toContain("Each PR waits for the review bot's check, Bot Review. If it fails, the bot's comments go back to the worker, up to 3 times a task.");
+  expect(out).toMatch(/reviewBot\.check +Bot Review +\.orbit\/workflow\.yaml/);
+  expect(out).toMatch(/reviewBot\.login +some-bot\[bot\] +\.orbit\/workflow\.yaml/);
+  expect(out).toMatch(/reviewBot\.rounds +3 +the default/);
+  expect(await text({}, false, { verbose: true })).not.toMatch(/review ?bot/i);
+  expect(await text({ workflow: bot.replace("check: Bot Review", "check: ''") }, false, { verbose: true })).toContain("merge.reviewBot.check");
+});
+
 test("config text is the same each time, and plain without colour", async () => {
   const a = await text({ workflow: named }), b = await text({ workflow: named });
   expect(a).toBe(b);

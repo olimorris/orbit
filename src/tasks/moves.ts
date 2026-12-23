@@ -5,6 +5,7 @@ import { log, logError } from "../log.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { Forge } from "../merge/forge.ts";
 import { heldText } from "../merge/gate.ts";
+import { BOT_FILE, parseBotRecord } from "../merge/bot.ts";
 import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
@@ -258,6 +259,7 @@ export class Moves {
       reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], overruled: task.overruled, commits: gate?.commits, messages: this.d.store.workerMessages(task.id).map((m) => m.text),
       verdicts: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]"),
       waivers: parseWaivers((await this.d.store.read(task.id, "spec.md")) ?? ""),
+      ...(gate?.bot ? { bot: parseBotRecord(await this.d.store.read(task.id, BOT_FILE)) } : {}),
     });
   }
 

@@ -138,7 +138,7 @@ Code's check that a **Task**'s new and changed tests test the change (`proof:` i
 _Avoid_: test proof, mutation check
 
 **Review cap**:
-The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**.
+The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**. Each **Bot round** raises it by one for that task.
 _Avoid_: max rounds
 
 **Reload**:
@@ -271,6 +271,14 @@ A **Reviewer**'s rating of how dangerous a **Task**'s change is. A task's risk i
 **Merge policy**:
 The rules that decide whether a **Task**'s PR merges without the **User**.
 _Avoid_: merge gate (that's the code that applies the policy)
+
+**Review bot**:
+A GitHub bot that reviews PRs, named by its check and login in the **Merge policy** (`reviewBot`). Orbit waits for its check on every PR. It isn't a **Reviewer**, and its pass isn't a verdict.
+_Avoid_: reviewer, bot reviewer
+
+**Bot round**:
+One time Orbit sends a **Task** back to its **Worker** with the **Review bot**'s unresolved comments. `reviewBot.rounds` caps them for the task's life.
+_Avoid_: send back (that's the orchestrator's **Move**), retry
 
 **Halt**:
 Stopping the **Run** and turning merging off until the **User** lifts it. A **Task** the halt stopped waits in line, with no question for the **User**, and carries on from where it was once the halt is lifted.

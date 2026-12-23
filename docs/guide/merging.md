@@ -9,10 +9,11 @@ Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The m
 - a reviewer was overruled
 - no reviewer gave a verdict on it
 - it used up its reviews (`stages.review.maxReviews`)
+- your [review bot](#review-bot) isn't satisfied, or never answered
 
 When a PR waits for you, Orbit marks it ready for review on GitHub. That isn't an approval: you still decide whether it merges. If GitHub refuses, the PR stays a draft and still waits for you. A PR that waits for a fix to main stays a draft.
 
-The message in the task's thread always has the same six sections. Orbit's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
+The message in the task's thread always has the same sections, plus **Review bot** when you've set one. Orbit's code writes them from its own records, and an empty one says so. Press `a` to merge it, or `r` to leave it open.
 
 ```
 Held because
@@ -50,6 +51,47 @@ The orchestrator can also send a task back at merge. The worker gets its note, a
 
 You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about a minute. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
 
+## Review bot
+
+If a bot reviews your PRs on GitHub, name it in the merge policy. Orbit then waits for its check, and the worker fixes what it finds.
+
+```yaml
+stages:
+  merge:
+    reviewBot:
+      check: "<the bot's check name>"
+      login: "<the bot's GitHub login>"
+      rounds: 3   # the default
+```
+
+To set it up:
+
+1. Open a real PR the bot has reviewed. Copy the check's name from the PR's list of checks into `check`, exactly as it's written.
+2. Copy the bot's login into `login`, as GitHub's REST API shows it. A bot's usually ends in `[bot]`. `gh api repos/<owner>/<repo>/pulls/<number>/comments --jq '.[].user.login'` lists who commented.
+3. In the bot's own settings, have it review draft PRs and every push. Orbit opens PRs as drafts and pushes each fix as a new commit.
+
+What happens on each PR:
+
+- Orbit waits for the bot's check before it merges the PR or hands it to you, also with `maxRisk: none`. It waits up to 15 minutes.
+- **It passes.** The merge policy decides as usual, even if the bot has comments left. A check GitHub marks as skipped or neutral counts as a pass, as it does for any check.
+- **It fails.** The bot's unresolved review comments go to the worker, with each file and line. Other people's comments don't. The worker fixes what it agrees with and gives a reason for the rest. Orbit's reviewers judge the fix, Orbit pushes it, and the wait starts again on the new commit.
+- **It never arrives or never finishes.** The PR waits for you, whatever `maxRisk` is. No round is used.
+
+`rounds` is how many times one task goes back for the bot, over its whole life. Each round also allows one more review than `maxReviews`, so the fix is always reviewed. Rounds don't count against the orchestrator's send-backs.
+
+The PR waits for you when the check still fails and the rounds have run out, the bot left no unresolved comments, Orbit couldn't read them, or the worker changed nothing. The message says which. Its **Review bot** section has the comments left and what the worker said in each round.
+
+Some limits:
+
+- Orbit reads only comments in review threads. A bot that posts just a summary comment brings the PR to you.
+- It never replies to the bot, resolves its comments or asks it to review again.
+- A result that arrives after the PR is waiting for you changes nothing.
+- When you approve a PR that's waiting, Orbit merges it without asking the bot.
+- The bot's check is still a check, so `withoutChecks` no longer covers a repo whose only check is the bot's. Name that check in `required`.
+- There's one bot per merge policy.
+
+This hasn't been tested against a live bot yet, so watch the first few PRs.
+
 ## Pull request description
 
 If your repo has a pull request template, the PR opens with it, filled in by the worker. Under it, Orbit adds the tasks it builds on, the review verdicts and any screenshots. When the template has its own `## Screenshots` section, the screenshots go there. The spec is left out.
@@ -77,6 +119,7 @@ These sit under `stages.merge`.
 | `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |
 | `stages.merge.withoutReview` | `true` or `false`. `true` lets a PR from a lifecycle with no `review` stage merge by itself. A lifecycle with a review stage ignores it | `false` |
 | `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
+| `stages.merge.reviewBot` | Its check fails and can't go back to the worker, or never arrives. Takes `check`, `login` and `rounds`. See [Review bot](#review-bot) | Unset. `rounds` is `3` |
 
 With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on.
 
