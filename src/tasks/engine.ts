@@ -2,10 +2,10 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isChecksCall, liveModelName, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
+import { filtersSkills, isChecksCall, liveModelName, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, taskLifecycle, type AgentRef, type SkillRole, type SkillRule, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
+import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
@@ -74,8 +74,8 @@ function questionText(question: string, options: string[]): string {
 export type Listener = {
   task(t: Task): void;
   card(c: Card): void;
-  /** The brief the orchestrator gave a new task, the first thing in its thread. */
-  brief?(taskId: string, text: string): void;
+  /** The brief the orchestrator gave a new task, the first thing in its thread, with the skills it gave the task. */
+  brief?(taskId: string, text: string, skills?: TaskSkill[]): void;
   /** A line in a task's thread, such as a round that escalated to a stronger agent. stage is the task's stage now. */
   thread?(taskId: string, text: string, stage: Stage): void;
   /** A stage agent's hand-in or progress line, for its task's thread. */
@@ -131,7 +131,7 @@ type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
 type ReviewStage = Extract<LifecycleStage, { kind: "review" }>;
 
 /** The skills role each stage role's session counts as: research and design are reports, and a worker also fixes review findings. */
-const SKILL_ROLE: Record<StageRole, SkillRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
+const SKILL_ROLE: Record<StageRole, TaskSkillRole> = { spec: "spec", research: "report", design: "report", implement: "worker", review: "reviewer" };
 
 /** What each agent does with the repo's ADRs, added to its instructions when the config names their folder. */
 const ADR_RULES = {
@@ -549,8 +549,28 @@ export class Engine {
     return { lifecycle: lifecycles[picked]!.stages, lifecycleName: picked };
   }
 
+  /** The agents that can run a role in this lifecycle, the ones it escalates or falls back to included. */
+  private agentsFor(role: TaskSkillRole, stages: LifecycleStage[]): AgentKind[] {
+    return stages.flatMap((s) => {
+      if (s.kind === "review") return role === "reviewer" ? [...s.reviewers, ...(s.fallback ? [s.fallback] : [])] : [];
+      if (s.kind === "build") return role === "worker" ? [s, ...(s.escalate ? [s.escalate] : [])] : [];
+      return s.kind === role ? [s as AgentRef] : [];
+    }).map((r) => r.agent);
+  }
+
+  /** The skills create_task gave, ready to save. Throws on one an agent it's for can't load. */
+  private skillsGiven(raw: unknown, stages: LifecycleStage[]): TaskSkill[] {
+    const skills = taskSkills(raw);
+    for (const { name, roles } of skills) {
+      const folders = skillFolders(this.repo);
+      const why = skillProblem(name, roles.flatMap((r) => this.agentsFor(r, stages)), folders);
+      if (why) throw new Error(`The skill "${name}" can't be given to the ${roles.join(" or ")}: ${why}. No task was created. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or create the task without it.`);
+    }
+    return skills;
+  }
+
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string; small?: boolean }, mark: Partial<Task> = {}): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string; small?: boolean; skills?: { name: string; roles?: string[] }[] }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Orbit can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -561,16 +581,17 @@ export class Engine {
     const runs = this.lifecycleFor(input.lifecycle);
     const wrong = git.commitPartProblem(this.workflow.commits, input);
     if (wrong) throw new Error(`The ${wrong} Create the task again with one of them, or leave it out.`);
+    const skills = this.skillsGiven(input.skills, runs.lifecycle ?? []);
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
       const dep = await this.store.load(id);
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
-    this.on.brief?.(task.id, input.brief);
+    this.on.brief?.(task.id, input.brief, task.skills);
     if (input.small && this.specStage(task).smallTasks !== false) {
       this.on.notice(`${task.id} is small: Orbit is checking its brief as the spec.`);
       void this.briefThenDraft(task, input.brief);
@@ -1194,7 +1215,7 @@ export class Engine {
   }
 
   /**
-   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths and `after`.
+   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths, skills and `after`.
    * `changes` gives the copy another title, `after` or lifecycle. Unchanged, it keeps its lifecycle's name, with the stages the config has now.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
@@ -1214,7 +1235,7 @@ export class Engine {
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
     // A repo that has dropped lifecycles: has no names left to keep.
     const lifecycle = changes.lifecycle ?? (this.workflow.lifecycles ? old.lifecycleName : undefined);
-    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle, type: changes.type ?? old.type, scope: changes.scope ?? old.scope });
+    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle, type: changes.type ?? old.type, scope: changes.scope ?? old.scope, skills: old.skills });
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {
@@ -3334,7 +3355,13 @@ export class Engine {
     try {
       const TMPDIR = git.makeTaskTmp(this.repo, task.id);
       // A stage agent gets the skills its role is given, and the ones its stage's instructions.skills names (ADR 0033).
-      const skills = opts.skills ?? skillsFor(this.skillRules(), SKILL_ROLE[role], instructionSkills(opts.instructions)) as string[];
+      let skills = opts.skills ?? skillsFor(this.skillRules(), SKILL_ROLE[role], instructionSkills(opts.instructions)) as string[];
+      // The task's own go on top (ADR 0043). An agent that can't limit skills won't start with a list, so it's only told their names.
+      const given = (task.skills ?? []).filter((s) => s.roles.includes(SKILL_ROLE[role])).map((s) => s.name);
+      if (given.length) {
+        if (Array.isArray(skills) && filtersSkills(opts.agent)) skills = [...new Set([...skills, ...given])];
+        opts = { ...opts, instructions: [opts.instructions, skillsLine(given)].filter(Boolean).join("\n\n") };
+      }
       const options: StageSessionOptions = { ...opts, skills, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);

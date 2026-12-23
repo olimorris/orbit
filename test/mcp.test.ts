@@ -66,6 +66,24 @@ test("create_task takes small, and its description says the brief is the spec", 
   expect(await specCard("T1")).toContain("T1-spec-");
 });
 
+test("create_task takes skills, says who gets them, and refuses one that can't load without a roadmap line", async () => {
+  const { rpc, store } = await setup();
+  const tool = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "create_task");
+  expect(tool.description).toContain("each goes to the worker alone, unless you name its roles, and then only those roles get it");
+  expect(tool.inputSchema.required).not.toContain("skills");
+  expect(tool.inputSchema.properties.skills.items.required).toEqual(["name"]);
+  expect(tool.inputSchema.properties.skills.items.properties.roles.items.enum).toEqual(["spec", "report", "worker", "reviewer"]);
+  const bad = await rpc("tools/call", { name: "create_task", arguments: { ...args, skills: [{ name: "tools:lint" }] } });
+  expect(bad.result.isError).toBe(true);
+  expect(bad.result.content[0].text).toContain('"tools:lint"');
+  expect(await store.list()).toEqual([]);
+  expect(existsSync(join(store.repo, "docs/ROADMAP.md"))).toBe(false);
+  await Bun.write(join(store.repo, ".claude/skills/pdf/SKILL.md"), "x");
+  const ok = await rpc("tools/call", { name: "create_task", arguments: { ...args, skills: [{ name: "pdf" }, { name: "pdf", roles: ["reviewer"] }] } });
+  expect(ok.result.content[0].text).toContain("Created T1");
+  expect((await store.load("T1"))!.skills).toEqual([{ name: "pdf", roles: ["worker", "reviewer"] }]);
+});
+
 test("server/discover offers no tasks extension, and tools load up front", async () => {
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();

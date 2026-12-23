@@ -284,7 +284,7 @@ async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {
   const before = r.model.state.items.length;
   const chat = () => r.model.state.items.slice(before).flatMap((i) => (i.kind === "record" || i.kind === "notice" ? [i.text] : []));
   const answer = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "answer" && e.id === id ? [e.answer.text] : []));
-  return { r, chat, answer };
+  return { r, chat, answer, dir };
 }
 
 test("a send-back shows one line in the chat, and the thread keeps the note", async () => {
@@ -1136,6 +1136,22 @@ test("a task that needs a decision wakes the orchestrator at once, and the queue
   await until(() => a.prompts.length === 1);
   expect(a.prompts[0]).toMatch(/^\[Orbit updates\]\n- .*T1.*\n- T2 is blocked at build: needs a call/s);
   a.end();
+});
+
+test("a new task's skills land in its thread with the brief, and are there after a restart", async () => {
+  const { r, dir } = await waitingOnYou({ skills: [{ name: "pdf", roles: ["reviewer"] }] });
+  await Bun.write(join(dir, ".claude/skills/pdf/SKILL.md"), "x");
+  await r.engine.recreateTask("T34", "Stale branch");
+  const brief = { kind: "brief", skills: [{ name: "pdf", roles: ["reviewer"] }] };
+  // A plain copy: the matcher can't compare the store's proxied arrays.
+  const first = (x: Runtime) => JSON.parse(JSON.stringify(x.model.state.threads.T35![0]));
+  expect(first(r)).toMatchObject(brief);
+  const store = new TaskStore(dir);
+  for (let i = 0; i < 400 && !(await store.threads()).T35?.length; i++) await Bun.sleep(5);
+  running.splice(running.indexOf(r), 1);
+  r.stop();
+  const next = await start(dir, undefined, async () => agent().session);
+  expect(first(next)).toMatchObject(brief);
 });
 
 test("the orchestrator gets all skills unless a skills entry names it", async () => {

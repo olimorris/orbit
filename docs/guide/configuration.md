@@ -238,6 +238,12 @@ An unknown action, a key that isn't allowed or a clash is skipped: the default i
 - Codex can only keep all skills or none. A skills entry for a role on Codex stops that session starting. `orbit doctor` has a Skills line for each agent.
 - An entry with no name, or `roles` that isn't a list, is skipped with a warning. An unknown role is ignored with one.
 
+To use a skill for one task, you don't need the config. Tell the orchestrator, such as "use the pdf skill for this", and it gives the skill to that task:
+
+- The worker gets it, unless the orchestrator names other roles: `spec`, `report`, `worker` or `reviewer`. It adds to what `skills` gives the role.
+- The skill must be in `~/.claude/skills` or the repo's `.claude/skills`. Orbit refuses any other name when Claude can run the role, and refuses a plugin's skill for every agent. No task is created, and the orchestrator is told why. A worker runs in its own worktree, so a skill in the repo must be committed and pushed.
+- On Codex, a task's skill doesn't stop the session starting. Codex keeps all its skills, so Orbit only tells it which to use, and can't check the name.
+
 `orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `orbit config --verbose` says which it is.
 
 `checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Orbit runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.

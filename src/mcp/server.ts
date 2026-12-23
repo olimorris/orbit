@@ -9,7 +9,7 @@ import { ignoreOrbitFiles } from "../tasks/git.ts";
 import { homedir } from "node:os";
 import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
 import { proposeFiles, savePendingFiles, settlePending } from "../config/files.ts";
-import { defaultSettings } from "../config/workflow.ts";
+import { defaultSettings, TASK_SKILL_ROLES } from "../config/workflow.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
@@ -84,7 +84,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
   return [
     {
       name: "create_task",
-      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. For a small task (small: true), your brief is the spec instead: write it in the spec template's shape. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
+      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. For a small task (small: true), your brief is the spec instead: write it in the spec template's shape. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. To give the task skills, pass skills: each goes to the worker alone, unless you name its roles, and then only those roles get it. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
       properties: {
         title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
         brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
@@ -96,6 +96,17 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title." },
         scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
         small: { type: "boolean", description: "True for a small change whose brief can already be the spec. A small task's brief must follow the spec template, with every heading it has and an 'Owned paths' list in backticks, because Orbit uses that brief as the spec and skips the spec agent. If the brief doesn't pass the template and the spec stage's checks, the spec agent drafts the spec from it. Leave out for anything else." },
+        skills: {
+          type: "array",
+          description: "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill), or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
+          items: {
+            type: "object", required: ["name"],
+            properties: {
+              name: { type: "string", description: "The skill's name, like 'pdf'" },
+              roles: { type: "array", items: { type: "string", enum: TASK_SKILL_ROLES }, description: "Who gets it: spec, report (research and design), worker or reviewer. Leave out for the worker." },
+            },
+          },
+        },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -103,7 +114,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true });
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
       },
@@ -303,7 +314,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief and owned paths. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
+      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },

@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
@@ -38,6 +40,31 @@ export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).ke
  * can't: it turns off only skills it doesn't support, and keeps every other one (docs/findings.md, T137).
  */
 export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).meta;
+
+/** Where a stage session on an agent that limits skills finds them: the user's skills folder, then the repo's. */
+export const skillFolders = (repo: string, user = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) => [join(user, "skills"), join(repo, ".claude/skills")];
+
+/** Whether a skills folder has this skill. Claude's `skills` option matches the folder's name or the `name` in its SKILL.md. */
+function hasSkill(dir: string, name: string): boolean {
+  let entries: string[] = [];
+  try { entries = readdirSync(dir); } catch { return false; }
+  return entries.some((entry) => {
+    try {
+      const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(join(dir, entry, "SKILL.md"), "utf8"))?.[1] ?? "";
+      return entry === name || /^name:[ \t]*(.*?)[ \t\r]*$/m.exec(front)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") === name;
+    } catch { return false; }
+  });
+}
+
+/**
+ * Why a stage session on one of these agents can't load a skill, or undefined when nothing says it can't. An agent that keeps
+ * all its skills gives Orbit nothing to check a plain name against, so only one that limits them can refuse it.
+ */
+export function skillProblem(name: string, agents: AgentKind[], folders: string[]): string | undefined {
+  if (name.includes(":")) return "it comes from a plugin, and stage agents start with plugins off";
+  if (!agents.some(filtersSkills) || folders.some((dir) => hasSkill(dir, name))) return undefined;
+  return `it isn't in ${folders.join(" or ")}`;
+}
 
 /**
  * The longest one MCP tool call may hold on this agent, in ms. On Claude Code 2.1.355 a call was held for 31

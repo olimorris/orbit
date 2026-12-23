@@ -1,6 +1,7 @@
 import type { Stage } from "../tui/theme.ts";
 import type { StageRole } from "./stages.ts";
 import type { Task } from "./store.ts";
+import type { TaskSkill } from "../config/workflow.ts";
 
 /** What a, r and e answer with. */
 export type Choice = "approve" | "reject" | "again";
@@ -40,7 +41,8 @@ export type PlanQuestion = { id: string; text: string; at: number };
  * and its answer when you give it, so the file reads in order and replays into the same thread.
  */
 export type ThreadEvent =
-  | { kind: "brief"; at: number; text: string }
+  /** skills: what the orchestrator gave the task, shown under the brief. */
+  | { kind: "brief"; at: number; text: string; skills?: TaskSkill[] }
   | { kind: "message"; at: number; message: Omit<Message, "answer"> }
   | { kind: "answer"; at: number; id: string; answer: Answer }
   /** Your words outside an answer, or the orchestrator's or (at hands-on) the worker's reply to them. */
@@ -56,6 +58,9 @@ export type ThreadEvent =
 
 /** A thread event as callers give it: the time is filled in when left out. */
 export type NewThreadEvent = ThreadEvent extends infer E ? (E extends { at: number } ? Omit<E, "at"> & { at?: number } : never) : never;
+
+/** The brief's skills line, like "Skills: pdf (worker), code-review (reviewer)". */
+export const skillsGiven = (skills: TaskSkill[]) => "Skills: " + skills.map((s) => `${s.name} (${s.roles.join(", ")})`).join(", ");
 
 /** The line above a result, like "Build summary" or "Review from codex · changes · medium risk". */
 export function resultLabel(e: Extract<ThreadEvent, { kind: "result" }>): string {

@@ -33,6 +33,21 @@ test("a thread's events are saved to thread.jsonl and read back into a new model
   expect(second.state.messages[0]!.answer).toEqual({ kind: "no", text: "rejected" });
 });
 
+test("a brief's skills are saved with it, and read back into the same line", async () => {
+  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
+  const first = createModel();
+  first.onThread((id, e) => void store.thread(id, e));
+  first.addThread("T1", { kind: "brief", text: "Do a.", skills: [{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }] });
+  first.addThread("T2", { kind: "brief", text: "Do b." });
+  await savedThreads(store, "T1", 1);
+  const second = createModel();
+  second.loadThreads(await savedThreads(store, "T2", 1));
+  const items = (id: string) => threadItems(second.state.threads[id]!, [], []);
+  expect(items("T1")).toEqual([{ kind: "brief", text: "Do a.", skills: "Skills: pdf (worker), code-review (reviewer)" }]);
+  expect(items("T2")).toEqual([{ kind: "brief", text: "Do b." }]);
+  expect(second.history("T1")).toBe("Brief: Do a.\n\nSkills: pdf (worker), code-review (reviewer)");
+});
+
 test("a reply is saved as your words, and the message comes back still waiting", async () => {
   const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
   const first = createModel();

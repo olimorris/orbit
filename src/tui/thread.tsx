@@ -15,7 +15,7 @@ import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
-import { isQuestion, resultLabel } from "../tasks/thread.ts";
+import { isQuestion, resultLabel, skillsGiven } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
@@ -41,7 +41,8 @@ export { clock };
 export type ThreadItem =
   | ChatItem
   | ToolSummary
-  | { kind: "brief"; text: string }
+  /** skills: the line naming what the task was given, when it was. */
+  | { kind: "brief"; text: string; skills?: string }
   /** The worker's reply to your message to it (hands-on). */
   | { kind: "worker"; text: string }
   /** review: the review round this heading leads, so it can be marked and opened. */
@@ -198,7 +199,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   };
   for (const [n, e] of events.entries()) {
     if (n === shrunk) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
-    if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text });
+    if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text, ...(e.skills?.length ? { skills: skillsGiven(e.skills) } : {}) });
     else if (e.kind === "message") { const m = messages.find((x) => x.id === e.message.id); if (m && !m.answer) waiting = { id: m.id, at: e.at }; }
     else if (e.kind === "answer") {
       const a = e.answer;
@@ -885,6 +886,7 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
           <box id={id()} flexDirection="column" marginTop={1}>
             <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
             <Md text={(it() as { text: string }).text} width={props.width} />
+            <Show when={(it() as { skills?: string }).skills}>{(line) => <text fg={colour.dim} wrapMode="word" marginTop={1}>{line()}</text>}</Show>
           </box>
         )}
       </Match>

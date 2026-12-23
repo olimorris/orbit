@@ -155,6 +155,8 @@ Stage agents (spec, research and design, workers, reviewers) start with none of 
 
 Roles are `orchestrator`, `spec`, `report` (research and design), `worker` and `reviewer`. An entry with no `roles` reaches every stage role. A skill a stage's `instructions.skills` names is on for that stage too. Codex can't limit skills: a skills entry for a Codex role stops it starting, and `orbit doctor` says so. See docs/guide/configuration.md.
 
+For one task, just ask in the chat: "use the pdf skill for this". The orchestrator gives the skill to that task's worker, or to the roles it names, on top of the list above. The task's thread shows who got it. This works on Codex too: Orbit tells it which skills to use. A plugin's skill can't be used, and for a Claude role the skill must be in `~/.claude/skills` or the repo's `.claude/skills`.
+
 ## What it costs
 
 Orbit adds little to each session. Your lifecycle sets how many sessions a task runs.
