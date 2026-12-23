@@ -288,3 +288,5 @@ To look around first, with sample tasks and nothing running, use `orbit --demo`.
 - [Adding an agent](docs/guide/adding-an-agent.md)
 
 The orchestrator can read these docs itself, so ask it how to configure Orbit.
+
+The guides are also a site. `bun run docs:dev` runs it locally and `bun run docs:build` builds it to `docs/.vitepress/dist`.

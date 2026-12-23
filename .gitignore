@@ -2,3 +2,5 @@ node_modules/
 .orbit/state/
 .orbit/shots/
 bench/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
