@@ -27,7 +27,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import { commentLabel, commentText, pickId, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
@@ -219,8 +219,11 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
   );
 }
 
-/** Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of, wrapped. */
-export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean }) {
+/**
+ * Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of, wrapped.
+ * With `collapse`, as a plan question has, a long block is one line instead, ending with `collapse`.
+ */
+export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean; collapse?: string }) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs the App's MarkdownStyle");
   const blocks = createMemo(() => mdBlocks(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
@@ -231,7 +234,14 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
           <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
             <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
           }>
-            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} />}
+            {(c) => {
+              const summary = () => (props.collapse === undefined ? undefined : collapsedSummary(c().lines, c().lang));
+              return (
+                <Show when={summary()} fallback={<CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} />}>
+                  {(line) => <text fg={colour.dim} wrapMode="none" marginTop={i ? 1 : 0}>{clip("│ " + line() + props.collapse, props.width)}</text>}
+                </Show>
+              );
+            }}
           </Show>
         )}
       </Index>
@@ -436,16 +446,17 @@ const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record"
 const PLAN_QUESTION_ID = "plan-question";
 
 /** The orchestrator's question about the plan, on a rail. While it waits on you the rail and its icon are the Needs you colour. */
-function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView }) {
+function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView; /** openCode opens this question's long blocks, so their lines name it. */ hint: boolean }) {
   // While it waits, its options are the picker's rows. Answered, it's its whole text.
   const asked = () => (props.open ? askedOf(props.text) : undefined);
+  const collapse = () => (props.hint ? ` · ${keyOf("openCode")} open` : "");
   return (
     <box id={props.open ? PLAN_QUESTION_ID : undefined} flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
       <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? icons.needsYou + " Plan question" : "Plan question"}</text>
-      <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} wrap />}>
+      <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} wrap collapse={collapse()} />}>
         {(a) => (
           <>
-            <Show when={a().body}><Md text={a().body} width={props.width - 2} wrap /></Show>
+            <Show when={a().body}><Md text={a().body} width={props.width - 2} wrap collapse={collapse()} /></Show>
             <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />
           </>
         )}
@@ -465,7 +476,7 @@ export function AgentLine(props: { text: string; width: number; marginTop: numbe
 }
 
 /** One thing said in a chat section. */
-function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; pick?: PickView; hint?: number }) {
+function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; pick?: PickView; hint?: number; questionHint?: boolean }) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
   const gap = () => (props.prev && !(lineKind(props.prev.kind) && lineKind(props.entry.kind)) ? 1 : 0);
@@ -491,7 +502,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
         {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} hint={props.hint} />}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
-        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} />}
+        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} hint={!!props.questionHint} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => {
@@ -797,20 +808,41 @@ export function codeFit(total: number, height: number) {
   return { tall, visible, max: Math.max(0, total - visible) };
 }
 
-/** The newest folded code block in the Chat, in full. c copies it, esc closes it, and a tall one scrolls. */
-function CodeView(props: { lines: string[]; lang?: string; width: number; height: number; scroll: number }) {
-  const fit = () => codeFit(props.lines.length, props.height);
+/** What the code view shows: a folded block of the Chat, or a plan question's collapsed blocks. */
+type CodeShown = { lines: string[]; lang?: string } | { blocks: CollapsedBlock[] };
+
+/** The code view's text width. */
+const codeInner = (width: number) => Math.min(HELP_WIDTH, width) - 4;
+
+/** The view's rows. A chat block's line is one row, cut with …. A plan question's wraps, since you approve what it shows. */
+function viewRows(shown: CodeShown, width: number): ViewRow[] {
+  if ("blocks" in shown) return blockRows(shown.blocks, codeInner(width));
+  return shown.lines.map((l) => {
+    const text = clip(l.replace(/\t/g, "  ").replace(/\s+$/, "") || " ", codeInner(width));
+    const kind = shown.lang === "diff" ? diffKind(text) : "ctx";
+    return { text, kind: kind === "add" || kind === "del" ? kind : "code" };
+  });
+}
+
+const rowFg = (kind: ViewRow["kind"]) => (kind === "title" ? colour.text : kind === "add" ? stageColour.merge : kind === "del" ? colour.blocked : colour.dim);
+
+/** A folded or collapsed block, in full. c copies it, esc closes it, and a tall one scrolls. */
+function CodeView(props: { rows: ViewRow[]; heading: string; width: number; height: number; scroll: number }) {
+  const fit = () => codeFit(props.rows.length, props.height);
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
-  const below = () => props.lines.length - top() - fit().visible;
+  const below = () => props.rows.length - top() - fit().visible;
+  const shown = () => props.rows.slice(top(), top() + fit().visible);
   const boxWidth = () => Math.min(HELP_WIDTH, props.width);
-  const inner = () => boxWidth() - 4;
+  const inner = () => codeInner(props.width);
   const more = (n: number) => `${n} more line${n === 1 ? "" : "s"}`;
   return (
     <box id={overlayId("code")} position="absolute" top={3} left={Math.max(0, Math.floor((props.width - boxWidth()) / 2))} width={boxWidth()}
       border borderColor={colour.faint} backgroundColor={colour.background} title=" code " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
-      <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(`${props.lines.length} lines`, inner())}</text>
+      <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(props.heading, inner())}</text>
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${more(top())}` : " "}</text></Show>
-      <CodeText rows={props.lines.slice(top(), top() + fit().visible).map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, "") || " ", inner()))} diff={props.lang === "diff"} />
+      <text fg={colour.dim} wrapMode="none">
+        <For each={shown()}>{(r, i) => <><span style={{ fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }}>{r.text}</span>{i() < shown().length - 1 ? "\n" : ""}</>}</For>
+      </text>
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${more(below())}` : " "}</text></Show>
       <text fg={colour.faint} wrapMode="none">{clip(fit().tall ? "c copy · ↑/↓ scroll · esc close" : "c copy · esc close", inner())}</text>
     </box>
@@ -1066,6 +1098,7 @@ export function App(props: AppProps) {
   const [copied, setCopied] = createSignal(false);
   /** The newest folded code block in the Chat: the orchestrator's message, the block's place in it and its lines. */
   // Each message's fold is kept by its text, so a streamed chunk parses the open message only, not every one above it (T155).
+  const blockCache = new Map<number, { text: string; blocks: CollapsedBlock[] }>();
   const foldCache = new Map<number, { text: string; fold: { block: number; lines: string[]; lang?: string } | undefined }>();
   const foldOf = (i: number, text: string) => {
     const hit = foldCache.get(i);
@@ -1080,23 +1113,50 @@ export function App(props: AppProps) {
     foldCache.set(i, { text, fold });
     return fold;
   };
-  const newestFold = createMemo(() => timed("chat fold", () => {
+  const questionBlocks = (i: number, text: string) => {
+    const hit = blockCache.get(i);
+    if (hit?.text === text) return hit.blocks;
+    const blocks = collapsedBlocks(text);
+    blockCache.set(i, { text, blocks });
+    return blocks;
+  };
+  /**
+   * What openCode opens, and where it is in the chat: the open plan question's collapsed blocks, else the newest folded
+   * block of the orchestrator's or answered question's collapsed ones. Only that one names the key.
+   */
+  const newestFold = createMemo((): { at: number; block?: number; shown: CodeShown } | undefined => timed("chat fold", () => {
+    if (s.plan) {
+      const blocks = collapsedBlocks(s.plan.text);
+      if (blocks.length) return { at: s.items.findIndex((it) => it.kind === "question" && it.id === s.plan!.id), shown: { blocks } };
+    }
     for (let i = s.items.length - 1; i >= 0; i--) {
       const it = s.items[i]!;
+      if (it.kind === "question" && it.id !== s.plan?.id) {
+        const blocks = questionBlocks(i, it.text);
+        if (blocks.length) return { at: i, shown: { blocks } };
+      }
       if (it.kind !== "orchestrator") continue;
       const f = foldOf(i, it.text);
-      if (f) return { at: i, block: f.block, lines: f.lines, lang: f.lang };
+      if (f) return { at: i, block: f.block, shown: { lines: f.lines, lang: f.lang } };
     }
     return undefined;
   }), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  /** The code view's block while it's open. */
-  const [code, setCode] = createSignal<{ lines: string[]; lang?: string }>();
+  /** The code view's content while it's open. */
+  const [code, setCode] = createSignal<CodeShown>();
   const [codeScroll, setCodeScroll] = createSignal(0);
+  const codeRowsShown = createMemo(() => (code() ? viewRows(code()!, dims().width) : []));
+  const codeHeading = () => {
+    const c = code();
+    if (!c) return "";
+    if (!("blocks" in c)) return `${c.lines.length} lines`;
+    const lines = c.blocks.reduce((n, b) => n + b.lines.length, 0);
+    return `${c.blocks.length} block${c.blocks.length === 1 ? "" : "s"} · ${lines} lines`;
+  };
   const openCode = () => {
     const f = newestFold();
     if (!f) return false;
     setCodeScroll(0);
-    setCode({ lines: f.lines, lang: f.lang });
+    setCode(f.shown);
   };
   const copyOut = (text: string) => {
     if (props.onCopy) props.onCopy(text);
@@ -1890,14 +1950,14 @@ export function App(props: AppProps) {
     }, { priority: 110 }),
     // The code view takes every key: c copies, esc closes, and a tall block scrolls.
     keymap.intercept("key", (ctx) => {
-      const lines = code()?.lines;
-      if (!lines || (ctx.event.ctrl && ctx.event.name === "c")) return;
+      const shown = code();
+      if (!shown || (ctx.event.ctrl && ctx.event.name === "c")) return;
       const e = ctx.event, name = e.name;
       if (name === "escape") setCode(undefined);
-      else if (name === "c" && !e.ctrl && !e.meta) copyOut(lines.join("\n"));
+      else if (name === "c" && !e.ctrl && !e.meta) copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
       else {
         const step = name === "down" || name === "j" ? 1 : name === "up" || name === "k" ? -1 : 0;
-        if (step && !e.ctrl && !e.meta) setCodeScroll((n) => Math.min(codeFit(lines.length, dims().height).max, Math.max(0, n + step)));
+        if (step && !e.ctrl && !e.meta) setCodeScroll((n) => Math.min(codeFit(codeRowsShown().length, dims().height).max, Math.max(0, n + step)));
       }
       ctx.consume();
     }, { priority: 120 }),
@@ -2033,7 +2093,7 @@ export function App(props: AppProps) {
                     <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: { height: number; isDestroyed?: boolean; onSizeChange?: () => void }) => { el.onSizeChange = () => measure(i, el); }}>
                       <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
                       <box paddingLeft={2} flexDirection="column">
-                        <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} />}</Index>
+                        <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} questionHint={newestFold()?.at === e().at} />}</Index>
                         <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                       </box>
                     </box>
@@ -2097,7 +2157,7 @@ export function App(props: AppProps) {
 
       <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
       <Show when={s.resumePicker}>{(p) => <ResumePicker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={code()}>{(c) => <CodeView lines={c().lines} lang={c().lang} width={dims().width} height={dims().height} scroll={codeScroll()} />}</Show>
+      <Show when={code()}><CodeView rows={codeRowsShown()} heading={codeHeading()} width={dims().width} height={dims().height} scroll={codeScroll()} /></Show>
       <Show when={help()}><Help scroll={helpScroll()} groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
       </box>
     </box>

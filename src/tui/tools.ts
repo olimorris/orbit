@@ -229,6 +229,66 @@ export function diffKind(line: string): "add" | "del" | "head" | "ctx" {
   return "ctx";
 }
 
+/** A plan question's code block past this many lines shows as one line. A shorter one shows whole, as you approve it. */
+export const COLLAPSE_AFTER = 20;
+
+/**
+ * What each line of a diff is. A hunk's lines are told apart by their first character alone, so a removed "-- x" or an
+ * added "++x" isn't taken for a file header.
+ */
+export function diffKinds(lines: string[]): ReturnType<typeof diffKind>[] {
+  let hunk = false;
+  return lines.map((l) => {
+    if (l.startsWith("@@")) { hunk = true; return "head"; }
+    if (l.startsWith("diff ")) hunk = false;
+    if (!hunk) return diffKind(l);
+    return l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "ctx";
+  });
+}
+
+/** The one line a plan question's long block shows as, or undefined when it's short enough to show whole. */
+export function collapsedSummary(lines: string[], lang?: string): string | undefined {
+  const all = trimmedCode(lines);
+  if (all.length <= COLLAPSE_AFTER) return undefined;
+  if (lang !== "diff") return `${all.length} lines`;
+  const kinds = diffKinds(all);
+  return `${kinds.filter((k) => k === "add").length} added, ${kinds.filter((k) => k === "del").length} removed`;
+}
+
+export type CollapsedBlock = { title: string; lines: string[]; lang?: string };
+
+/** The blocks of a plan question that show as one line, each under the line of prose before it, such as a file's path. */
+export function collapsedBlocks(text: string): CollapsedBlock[] {
+  const out: CollapsedBlock[] = [];
+  let title: string | undefined;
+  for (const b of mdBlocks(text)) {
+    if (b.kind === "prose") { title = b.text.split("\n").findLast((l) => l.trim())?.trim(); continue; }
+    // write_files puts a path in backticks, which the chat doesn't show.
+    if (collapsedSummary(b.lines, b.lang)) out.push({ title: title?.replace(/^(\d+\. )`([^`]*)`/, "$1$2") ?? `Block ${out.length + 1}`, lines: trimmedCode(b.lines), lang: b.lang });
+    title = undefined;
+  }
+  return out;
+}
+
+export type ViewRow = { text: string; kind: "title" | "add" | "del" | "code" };
+
+/** Collapsed blocks as the code view draws them: each under its title, long lines wrapped to `width`. */
+export function blockRows(blocks: CollapsedBlock[], width: number): ViewRow[] {
+  const wrap = (line: string, kind: ViewRow["kind"]): ViewRow[] =>
+    Bun.wrapAnsi(line.replace(/\t/g, "  ").replace(/\s+$/, ""), Math.max(1, width), { hard: true, trim: false }).split("\n").map((text) => ({ text: text || " ", kind }));
+  return blocks.flatMap((b, i) => {
+    const kinds = b.lang === "diff" ? diffKinds(b.lines) : [];
+    return [
+      ...(i ? [{ text: " ", kind: "code" as const }] : []),
+      ...wrap(b.title, "title"),
+      ...b.lines.flatMap((l, j) => wrap(l, kinds[j] === "add" ? "add" : kinds[j] === "del" ? "del" : "code")),
+    ];
+  });
+}
+
+/** What c copies from that view: the same titles and lines, with no line broken. */
+export const blockText = (blocks: CollapsedBlock[]) => blocks.map((b) => [b.title, ...b.lines].join("\n")).join("\n\n");
+
 export type MdBlock = { kind: "prose"; text: string } | { kind: "code"; lines: string[]; lang?: string };
 
 /** Splits Markdown at its fenced code blocks. A fence that never closes runs to the end, as a streaming reply's does. */

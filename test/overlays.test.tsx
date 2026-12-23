@@ -251,6 +251,25 @@ test("the resume picker keeps the cursor row in view while it scrolls", async ()
   }
 });
 
+test("the code view of a plan question's long blocks fits both sizes and scrolls to the last wrapped line", async () => {
+  for (const size of sizes) {
+    useMode("dark");
+    const model = createModel({ planning: false });
+    const file = (tag: string) => "```\n" + Array.from({ length: 60 }, (_, i) => `${tag} line ${i} ` + "long ".repeat(30) + `${tag}-end-${i}`).join("\n") + "\n```";
+    model.setPlan({ id: "plan-question-tall", text: `Write these?\n\n1. /tmp/a\n\n${file("a")}\n\n2. /tmp/b\n\n${file("b")}\na) yes\nb) no`, at: Date.now() });
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
+    open.push(t);
+    await drawn(t);
+    t.mockInput.pressKey("o", { ctrl: true });
+    await boxShown(t, "code", "esc close");
+    for (let i = 0; i < 600; i++) t.mockInput.pressKey("j");
+    await renderUntil(t, (f) => f.includes("b-end-59"));
+    const box = find(t.renderer.root as unknown as Node, overlayId("code"))!;
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+    expect(t.captureCharFrame()).toContain("esc close");
+  }
+});
+
 test("the code view scrolls a tall block with ↓/j/↑/k, with its heading and footer in place", async () => {
   useMode("dark");
   const model = createModel({ planning: false });

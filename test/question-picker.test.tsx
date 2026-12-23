@@ -407,12 +407,15 @@ test("a plan question's long diff line wraps inside the gutter, in its colour", 
 });
 
 test("a plan question's diff taller than the chat scrolls to its end, and still answers", async () => {
-  const lines = [...header, ...Array.from({ length: 60 }, (_, i) => `+key${i}: ${i}`)];
+  // 20 lines, the most that show whole. Each wraps, so the block is taller than the chat.
+  const lines = [...header, ...Array.from({ length: 14 }, (_, i) => `+key${i}: ${"filler ".repeat(30)}end${i}.`)];
   const t = await diffQuestion(lines, { width: 100, height: 24 });
-  expect(t.captureCharFrame()).not.toContain("+key59:");
+  // It opens at the question's top or end, so go to the top first.
+  for (let i = 0; i < 10; i++) await t.press("\x1b[5~");
+  expect(t.captureCharFrame()).not.toContain("end13.");
   for (let i = 0; i < 10; i++) await t.press("\x1b[6~");
   const f = t.captureCharFrame();
-  expect(f).toContain("+key59:");
+  expect(f).toContain("end13.");
   expect(f).toContain("b) no");
   await t.press("b");
   t.mockInput.pressEnter();
