@@ -2720,7 +2720,8 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
 });
 
 // The dock: the open ask and its evidence, built from what the task record and thread hold.
-import { dockOf, liveParts, liveText, midCut, onStep, shrunkAt, specDiff } from "../src/tui/dock.ts";
+import { dockOf, heldReasons, liveParts, liveText, midCut, onStep, shrunkAt, specDiff, withoutReasons } from "../src/tui/dock.ts";
+import { heldText } from "../src/merge/gate.ts";
 
 const msg = (id: string, stage: "spec" | "build" | "review" | "merge", title: string, summary = "x") => ({ id, taskId: "T1", stage, from: "Orbit", title, summary, at: 1 });
 const base = { id: "T1", title: "Add a", stage: "review" as const, status: "needs-you" as const, owned: ["src/a.ts"] };
@@ -2735,14 +2736,40 @@ test("a review ask with no PR shows only the rows it has data for", () => {
   expect(d.rows[0]!.mark).toEqual({ text: "✗", tone: "fail" });
 });
 
-test("a held PR shows its size, checks, reviewers, risk and the gate's reasons", () => {
+test("a held PR's dock shows its size, checks and risk, and no reasons", () => {
   const task = { ...base, stage: "merge" as const, risk: "low" as const, gate: { files: 2, lines: 950, checks: [{ name: "ci", state: "fail" as const }, { name: "lint", state: "pass" as const }], reasons: [{ why: "max-risk" as const, risk: "low" as const, max: "low" as const }, { why: "user-merges" as const }] } };
   const d = dockOf(task, msg("T1-merge-a", "merge", "T1 Add a - PR held for you"))!;
   expect(d.rows.map((r) => [r.label, r.text])).toEqual([
     ["size", "2 files · 950 lines"], ["checks", "1 passed · 1 failed (ci)"], ["risk", "low"],
   ]);
-  // Why it's held leads, as sentences.
-  expect(d.lead).toBe('Its risk is low (merge.maxRisk is "low"). merge.maxRisk is "none", so you merge every PR.');
+  // Why it's held is in the thread.
+  expect(d.lead).toBeUndefined();
+  expect(heldReasons(task)).toEqual(['Its risk is low (merge.maxRisk is "low").', 'merge.maxRisk is "none", so you merge every PR.']);
+  expect(heldReasons({ ...task, status: "done" })).toEqual([]);
+});
+
+test("the dock says the reviews came before the latest changes, only with commits no reviewer saw", () => {
+  const review = (reviewer: string) => ({ kind: "result" as const, at: 1, stage: "review" as const, role: "review" as const, reviewer, verdict: "approve", risk: "low", text: "" });
+  const task = { ...base, stage: "merge" as const, pr: "https://github.com/o/r/pull/116", gate: { reasons: [], checks: [], commits: ["3f9c2ab fix"] } };
+  const m = msg("T1-merge-a", "merge", "T1 Add a - PR held for you");
+  const reviews = (t: typeof task, events: ReturnType<typeof review>[]) => dockOf(t, m, events)!.rows.filter((r) => r.label === "reviews" || r.text.includes("approve") || r.text === "before the latest changes");
+  expect(reviews(task, [review("a")]).map((r) => r.note)).toEqual(["before the latest changes"]);
+  expect(reviews(task, [review("a"), review("b")]).map((r) => r.text)).toEqual(["a  approve · low risk", "b  approve · low risk", "before the latest changes"]);
+  for (const commits of [[], undefined]) {
+    const rows = reviews({ ...task, gate: { ...task.gate, commits: commits as string[] } }, [review("a")]);
+    expect(rows.map((r) => [r.text, r.note])).toEqual([["a  approve · low risk", undefined]]);
+  }
+  expect(dockOf(task, m)!.rows.find((r) => r.label === "PR")).toEqual({ label: "PR", text: "↗\u00a0#116", tone: "dim", urls: [task.pr] });
+});
+
+test("a held message loses only its Held because section", () => {
+  const text = heldText({ reasons: [{ why: "user-merges" }, { why: "overruled", note: "one\n### not a heading" }], checks: [{ name: "ci", state: "pass" }], verdicts: [], waivers: [] });
+  const left = withoutReasons(text);
+  expect(left).not.toContain("Held because");
+  expect(left).not.toContain("not a heading");
+  expect(left.startsWith("### Not re-reviewed")).toBe(true);
+  expect(left).toContain("### Checks\n- ci: pass");
+  expect(left).toContain("### What to try");
 });
 
 test("a block shows the command, 3 errors, rounds and owned paths, and counts the rest", () => {
@@ -5646,13 +5673,14 @@ test("the key list names space and still fits 24 rows", async () => {
 });
 
 // A pinned ask shrinks to one line once you've written in its thread, and its details are then in the thread.
-const HELD = { taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "HELD BODY TEXT", actions: ["merge", "leave it"] } as const;
+const HELD = { taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "### Held because\n- it changes 900 lines (merge.maxLines is 800)\n\n### What to try\n- HELD BODY TEXT", actions: ["merge", "leave it"] } as const;
 
 async function held(width: number, quiet: boolean, height = 45) {
   const model = createModel({ quiet });
   model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/97",
     gate: { reasons: [{ why: "max-lines", lines: 900, max: 800 }], checks: [{ name: "ci", state: "pass" }], files: 3, lines: 900 } });
   model.addThread("T3", { kind: "result", stage: "build", role: "implement", text: "BUILT IT", at: 1 });
+  model.addThread("T3", { kind: "move", stage: "merge", text: "Moved to merge", at: 2 });
   model.message({ ...HELD, id: "T3-merge-a", actions: [...HELD.actions] });
   model.openThread("T3");
   const decided: string[] = [];
@@ -5677,14 +5705,21 @@ for (const [width, quiet] of [[130, true], [130, false], [80, true], [80, false]
     const t = await held(width, quiet);
     expect(t.dock().length).toBeGreaterThan(1);
     expect(details(t.captureCharFrame())).toBe(1);
+    // The reasons are under the merge heading, once, and neither the dock nor the card says them again.
+    const reasons = (f: string) => [f.match(/merge\.maxLines/g)?.length, f.includes("Held because"), f.indexOf("── merge") < f.indexOf("merge.maxLines")];
+    expect(reasons(t.captureCharFrame())).toEqual([1, false, true]);
+    expect(t.dock().join("\n")).not.toContain("merge.maxLines");
+    expect(t.captureCharFrame()).not.toContain("x expand");
     await t.reply("WHY SO BIG");
     expect(t.dock().map((l) => l.trim())).toEqual(["┃ ◆ PR held for you · PR #97"]);
+    expect(reasons(t.captureCharFrame())).toEqual([1, false, true]);
     const f = t.captureCharFrame();
     expect(details(f)).toBe(1);
     expect(f).toContain("PR held for you · from Orbit");
     expect(f).toContain("merge.maxLines");
     expect(f).toMatch(/checks +1 passed/);
-    expect(f).toContain("pull/97");
+    expect(f).toMatch(/PR +↗\s#97/);
+    expect(f).not.toContain("pull/97");
     expect(f.indexOf("3 files · 900 lines")).toBeLessThan(f.indexOf("WHY SO BIG"));
     expect(f.includes("HELD BODY TEXT")).toBe(!quiet);
     expect(f.includes("Needs you · From Orbit")).toBe(!quiet);
@@ -6784,4 +6819,56 @@ test("a moved reply streams above the divider, without being last, and only new 
   expect(lines[at("Yes, it passed.")]).toMatch(/^ │ /);
   expect(lines[at("read already")]).not.toContain("│");
   t.renderer.destroy();
+});
+
+for (const [width, quiet] of [[130, true], [80, false]] as const) {
+  test(`a click on the PR's number opens it, in the dock and in the shrunk ask's details, at ${width} columns`, async () => {
+    const url = "https://github.com/you/repo/pull/97";
+    const model = createModel({ quiet });
+    model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: url, gate: { reasons: [{ why: "user-merges" }], checks: [], commits: ["3f9c2ab fix"] } });
+    model.addThread("T3", { kind: "result", stage: "review", role: "review", reviewer: "claude/a-very-long-reviewer-model-name", verdict: "approve", risk: "medium", text: "Fine.", at: 1 });
+    model.addThread("T3", { kind: "move", stage: "merge", text: "Moved to merge", at: 2 });
+    model.message({ ...HELD, id: "T3-merge-a", actions: ["merge", "leave it"] });
+    model.openThread("T3");
+    const opened: string[] = [];
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onReply={(id, text) => recordReply(model, id, text)} />, { width, height: 45 });
+    await settle(t);
+    const click = async (bar: string) => {
+      const rows = t.captureCharFrame().split("\n");
+      const y = rows.findIndex((l) => l.includes(bar) && /PR +↗/.test(l));
+      await t.mockMouse.click(rows[y]!.indexOf("#97") + 1, y);
+      await settle(t);
+    };
+    // The words stay readable beside a long reviewer name.
+    expect(t.captureCharFrame()).toMatch(/┃.*before the latest changes/);
+    await click("┃");
+    expect(opened).toEqual([url]);
+    t.mockInput.pressKey("i");
+    await settle(t);
+    await t.mockInput.typeText("why");
+    t.mockInput.pressEnter();
+    await settle(t);
+    await click("│");
+    expect(opened).toEqual([url, url]);
+    t.renderer.destroy();
+  });
+}
+
+test("quiet keeps the merge heading and its reasons when the last round's work comes after it", async () => {
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  const task = { stage: "merge" as const, status: "needs-you" as const, gate: { reasons: [{ why: "user-merges" as const }], checks: [] } };
+  const message = { ...HELD, id: "T1-merge-a", taskId: "T1", at: 3, actions: ["merge", "leave it"] as [string, string] };
+  const events: ThreadEvent[] = [
+    { kind: "move", stage: "merge", text: "Moved to merge", at: 1 },
+    { kind: "move", stage: "build", text: "Moved to build", at: 2 },
+    { kind: "result", stage: "build", role: "implement", text: "Built.", at: 2 },
+    { kind: "message", at: 3, message },
+  ];
+  for (const quiet of [true, false]) {
+    const items = threadItems(events, [message], [], undefined, true, undefined, quiet, task);
+    expect(items.flatMap((i) => (i.kind === "stage" && i.held ? [i.held] : []))).toEqual([['merge.maxRisk is "none", so you merge every PR.']]);
+    // Once it's no longer held, the reasons go.
+    const after = threadItems(events, [message], [], undefined, true, undefined, quiet, { ...task, status: "done" as never });
+    expect(after.some((i) => i.kind === "stage" && !!i.held)).toBe(false);
+  }
 });

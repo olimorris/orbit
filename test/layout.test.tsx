@@ -41,8 +41,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
   if (node.visible === false) return out;
   const name = node.constructor.name;
-  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line, and a walkthrough step's title.
-  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$|^walk-title$/.test(node.id ?? "");
+  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line, a walkthrough step's title and a held PR's reason.
+  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$|^walk-title$|^held-reason-/.test(node.id ?? "");
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
@@ -115,8 +115,10 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   orbit: { setup: (m) => m.openOrbit() },
   "orbit thread": { setup: (m) => { m.openThread("T2"); m.openOrbit(); } },
   "orbit short": { setup: (m) => m.openOrbit(), height: 20 },
-  // The dock: a held PR (T2), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
-  held: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); } },
+  // The dock: a held PR (T17), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
+  // Taller: the held PR's reasons are under the merge heading, above its card.
+  held: { setup: (m) => { m.setQuiet(false); m.openThread("T17"); }, height: 60 },
+  "held quiet": { setup: (m) => m.openThread("T17"), height: 60 },
   block: { setup: (m) => m.openThread("T8") },
   "revised spec": { setup: (m) => m.openThread("T7") },
   working: { setup: (m) => { m.setQuiet(false); m.openThread("T24"); } },
@@ -247,18 +249,24 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
           expect(f).toMatch(/\n[^\n]*│ {3}review ready/);
         }
       }
-      if (name === "held") {
+      if (name.startsWith("held")) {
         const f = t.captureCharFrame();
         // The bar, the ask and its sender, then a row for each piece of evidence.
-        expect(f).toMatch(/┃ review ready · from Reviewers and the orchestrator/);
+        expect(f).toMatch(/┃ PR waiting · from Orbit/);
         expect(f).toMatch(/┃ size {6}148 files · 12k lines/);
         expect(f).toMatch(/┃ checks {4}2 passed · 2 failed \(/);
-        expect(f).toMatch(/┃ reviews {3}[✓✗] (codex|claude)\S* +(changes|pass) · (low|medium) risk/);
+        expect(f).toMatch(/┃ reviews {3}[✓✗] (codex|claude)\S* +approve · low risk/);
         // The reviewers carry the risk, so there is no risk row of its own.
         expect(f).not.toMatch(/┃ risk {6}/);
-        // Why it's held leads, as sentences that wrap. Then the evidence.
-        expect(f).toMatch(/┃ Checks test \(ubuntu-latest/);
-        expect(f).not.toMatch(/┃ held by/);
+        // Several reviewers, so one row under them says the reviews are old. It stays readable.
+        expect(f).toMatch(/┃ {11}before the latest changes/);
+        expect(f).toMatch(/┃ PR {8}↗\s#215/);
+        // Why it's held is under the merge heading, once, not in the dock.
+        expect(f).not.toContain("x expand");
+        expect(f.split("\n").filter((l) => l.includes("┃")).join("\n")).not.toContain("merge.maxLines");
+        expect(f.match(/merge\.maxLines/g)).toHaveLength(1);
+        expect(f).toMatch(/── merge [^\n]*──[^\n]*\n[^\n]*\n +Checks? test \(ubuntu-latest/);
+        expect(f).not.toContain("Held because");
         // Lists stop at 3. Each cut ends in …, and the rest is counted.
         expect(f.match(/┃ {11}\+ \d+ more · l for the full log/g)).toHaveLength(1);
         expect(f).toMatch(/┃ {1,}.*…/);

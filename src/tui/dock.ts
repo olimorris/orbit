@@ -2,7 +2,7 @@ import { MAX_ROUNDS } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { reasonText } from "../merge/gate.ts";
 import { isQuestion } from "../tasks/thread.ts";
-import { clip } from "./tools.ts";
+import { clip, prLinks } from "./tools.ts";
 import { icons, padIcon, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import type { Message, Task, ThreadEvent } from "./model.ts";
@@ -15,7 +15,13 @@ export const LABEL_WIDTH = 10;
 
 export type Tone = "text" | "dim" | "pass" | "fail";
 /** One evidence row: a label (blank on a list's later rows), then one line of text. mark: a glyph before the text, in its own tone. */
-export type DockRow = { label: string; text: string; tone: Tone; mark?: { text: string; tone: Tone } };
+export type DockRow = {
+  label: string; text: string; tone: Tone; mark?: { text: string; tone: Tone };
+  /** Said after the text, or on a line of its own under it when it doesn't fit. */
+  note?: string;
+  /** The PR links the text draws as "#N", which a click opens. */
+  urls?: string[];
+};
 /** The pinned open ask: what it is, who sent it, and the evidence under it. */
 /** lead: why it's waiting on you, in a sentence or two. It wraps, and comes before the evidence. */
 export type Dock = { tone: "needsYou" | "blocked"; ask: string; from: string; lead?: string; /** False for a question, whose lead never folds. */ foldable?: boolean; rows: DockRow[] };
@@ -54,6 +60,7 @@ const short = shortTokens;
 const RISKS = ["low", "medium", "high"];
 /** The widest a reviewer's name gets in the dock's review column before it's cut. */
 const REVIEWER_WIDTH = 24;
+const BEFORE_CHANGES = "before the latest changes";
 
 /** Whether a reviewer's verdict lets the work through: approve or pass. */
 export const passes = (verdict: string) => /^(approve|pass)/i.test(verdict);
@@ -84,10 +91,18 @@ function reviewRows(task: Task, events: ThreadEvent[]): DockRow[] {
   // Both icons take the wider one's room, so the reviewers stay in a column.
   const mark = (icon: string) => padIcon(icon, widest("done", "dropped"));
   verdicts.slice(0, LIST_MAX).forEach((v, i) => (reviews[i]!.mark = passes(v.verdict) ? { text: mark(icons.done), tone: "pass" } : { text: mark(icons.dropped), tone: "fail" }));
+  // Commits no reviewer saw. One reviewer's row says so itself. Under several, it's a row of its own, so it covers them all.
+  if (reviews.length && g?.commits?.length) {
+    if (reviews.length === 1) reviews[0]!.note = BEFORE_CHANGES;
+    else reviews.push({ label: "", text: BEFORE_CHANGES, tone: "dim" });
+  }
   rows.push(...reviews);
-  // The reviewers' rows carry the risk, and the lead says when it holds the PR. With no reviews, the task's own risk is the row.
+  // The reviewers' rows carry the risk, and the thread says when it holds the PR. With no reviews, the task's own risk is the row.
   if (!verdicts.length && task.risk) rows.push({ label: "risk", text: task.risk, tone: task.risk === "high" ? "fail" : "text" });
-  if (task.pr) rows.push({ label: "PR", text: task.pr, tone: "dim" });
+  if (task.pr) {
+    const pr = prLinks(task.pr);
+    rows.push({ label: "PR", text: pr.text, tone: "dim", ...(pr.urls.length ? { urls: pr.urls } : {}) });
+  }
   return rows;
 }
 
@@ -193,14 +208,22 @@ const sentence = (s: string) => {
   return head + (/[.!?]$/.test(t) ? "" : ".");
 };
 
+/** Why the merge gate holds the task's PR, a sentence a reason. None once it's no longer held. The thread shows them. */
+export function heldReasons(task: Partial<Pick<Task, "stage" | "status" | "gate">>): string[] {
+  return task.stage === "merge" && task.status === "needs-you" ? (task.gate?.reasons ?? []).map((r) => sentence(reasonText(r))) : [];
+}
+
+/** A held PR's message without its "Held because" section, as the thread lists those reasons under the merge heading. */
+export const withoutReasons = (text: string) => text.replace(/^### Held because\n[\s\S]*?(?=^### |(?![\s\S]))/m, "");
+
 /**
- * Why the ask is waiting on you, from what Orbit saved: what held the PR, or what stopped the task. A failed check
+ * Why the ask is waiting on you, from what Orbit saved: what stopped the task. A failed check
  * says it in its rows. A question is its whole message, since in quiet this is the only place its options are. Any
  * other ask with no evidence of its own is its message. The dock folds a long lead to 3 lines (x).
  */
 export function leadOf(kind: Kind | undefined, task: Task, message: Message): string | undefined {
-  if (kind === "spec") return undefined;
-  if (kind === "review") return task.gate?.reasons.length ? task.gate.reasons.map((r) => sentence(reasonText(r))).join(" ") : undefined;
+  // A held PR's reasons are in the thread.
+  if (kind === "spec" || kind === "review") return undefined;
   if (kind === "block") return task.failure ? undefined : task.note ? sentence(task.note) : undefined;
   if (isQuestion(message)) return message.summary.trim();
   return message.summary.trim() || undefined;

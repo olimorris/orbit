@@ -2933,10 +2933,7 @@ export class Engine {
     // No record: a reload or restart cut the fix round off, or an older Orbit ran it. build.md may be from before the review.
     const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
     let did = "Orbit has no record of a fix round after it";
-    if (changed !== undefined) {
-      const said = trim(((await this.store.read(task.id, "build.md")) ?? "").trim(), 500);
-      did = `${changed ? "the worker made changes without another review" : "the worker kept the code, with no further review"}. It said: "${said}"`;
-    }
+    if (changed !== undefined) did = changed ? "the worker made changes without another review" : "the worker kept the code, with no further review";
     const passed = several ? "the last review passed before later changes" : "the last review passed before a send-back";
     const last = verdicts.length && combine(verdicts).pass ? passed : "the reviewers wanted changes on their last review";
     const cap = several ? `the ${stage.name} stage's maxReviews` : "review.maxReviews";

@@ -1,6 +1,6 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
-import { ActivityLine, AgentLine, CodeBlock, Item, Keys, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
+import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
@@ -21,7 +21,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveText, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, prNumber, liveText, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -52,8 +52,8 @@ type ThreadEntry =
   | { kind: "brief"; text: string; skills?: string }
   /** The worker's reply to your message to it (hands-on). */
   | { kind: "worker"; text: string }
-  /** review: the review round this heading leads, so it can be marked and opened. */
-  | ({ kind: "stage"; stage: Stage; at: number; review?: number } & StageSays)
+  /** review: the review round this heading leads, so it can be marked and opened. held: why the PR is held, listed under it. */
+  | ({ kind: "stage"; stage: Stage; at: number; review?: number; held?: string[] } & StageSays)
   /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. */
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
@@ -170,6 +170,9 @@ export type SpecItem = {
 /** How the orchestrator's send-back starts, as the answer to the message it settled. */
 const SENT_BACK = "the orchestrator sent back: ";
 
+/** What a thread's items read from the task: its stages, and whether its PR is held. */
+type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status" | "gate">>;
+
 /**
  * A thread's events as items, in time order, but for a reply: one that a stage started ahead of goes above that stage's
  * heading, so it stays with your message. A stage move is a stage heading, and the round's replies and the current
@@ -177,13 +180,14 @@ const SENT_BACK = "the orchestrator sent back: ";
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
+ * A held PR's reasons go under the latest merge heading, which quiet always keeps.
  * Once the ask has shrunk, its details are where it was asked, in place of the message at the end.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: Pick<Task, "lifecycle">): ThreadItem[] {
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: ShownTask): ThreadItem[] {
   return markReviews(buildItems(events, messages, feed, since, showTools, tokens, quiet, task));
 }
 
-function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since: number | undefined, showTools: boolean, tokens: Task["tokens"] | undefined, quiet: boolean, task?: Pick<Task, "lifecycle">): ThreadItem[] {
+function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since: number | undefined, showTools: boolean, tokens: Task["tokens"] | undefined, quiet: boolean, task?: ShownTask): ThreadItem[] {
   const out: ThreadItem[] = [];
   const lines = stageLines(events, tokens, task);
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
@@ -279,6 +283,9 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     if (e.kind === "result" || (e.kind === "move" && /^(Done|Dropped)(: |$)/.test(e.text))) over();
   }
   if (newest && moved.has(newest)) newest.tail = true;
+  const held = task ? heldReasons(task) : [];
+  const merge = held.length ? out.findLast((x): x is Extract<ThreadItem, { kind: "stage" }> => x.kind === "stage" && kindOf(task, x.stage) === "merge") : undefined;
+  if (merge) merge.held = held;
   const tools = feed.filter((x) => x.kind === "tool");
   if (quiet) {}
   else if (showTools) {
@@ -301,14 +308,16 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
   // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
-  const kept = (i: ThreadItem) => i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask";
+  const holds = (i: ThreadItem) => i.kind === "stage" && !!i.held;
+  const kept = (i: ThreadItem) => holds(i) || i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask";
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
   // A shrunk ask asked before that round still shows, with what followed it.
   const asked = shown.findIndex((i) => i.kind === "ask");
   const from = Math.max(0, round);
-  return shown.slice(asked < 0 ? from : Math.min(from, asked)).filter((i) => i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i));
+  const start = asked < 0 ? from : Math.min(from, asked);
+  return shown.filter((i, n) => holds(i) || (n >= start && (i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i))));
 }
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
@@ -773,6 +782,9 @@ export function Breakdown(props: { task: Task; width: number }) {
   );
 }
 
+/** The message's text as the thread draws it: a held PR's reasons are under the merge heading, so they're left out. */
+const cardText = (task: Task | undefined, m: Message) => (task && heldReasons(task).length ? withoutReasons(m.summary) : m.summary);
+
 /**
  * The message waiting on you, last in the thread: a "Needs you" label on a rail in the needs-you colour. A failed check
  * folds to its label line, since the pinned ask below shows the command, errors and cause.
@@ -786,7 +798,7 @@ function MessageCard(props: { message?: Message; task?: Task; width: number; bar
           <box flexDirection="column" marginTop={1} border={["left"]} borderColor={colour.needsYou} paddingLeft={1}>
             <CardLabel message={m()} task={props.task} width={props.width} note={folded() ? " · see below" : ""} />
             {/* The spec is in the thread as its own block, so its card doesn't say it again. */}
-            <Show when={!folded() && !(props.bare && m().stage === "spec")}><Md text={m().summary} width={props.width - 2} marginTop={1} /></Show>
+            <Show when={!folded() && !(props.bare && m().stage === "spec")}><Md text={cardText(props.task, m())} width={props.width - 2} marginTop={1} /></Show>
           </box>
         );
       }}
@@ -810,7 +822,7 @@ function AskDetails(props: { model: Model; taskId: string; id: string; full: boo
   const body = () => {
     const m = message()!;
     if (!props.full || askKind(m) === "block" || (props.spec && m.stage === "spec")) return undefined;
-    return m.summary.trim() === dock()?.lead ? undefined : m.summary;
+    return m.summary.trim() === dock()?.lead ? undefined : cardText(task(), m);
   };
   return (
     <Show when={dock()}>
@@ -971,7 +983,21 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
         )}
       </Match>
       <Match when={props.item.kind === "stage" && props.item}>
-        {(it) => <StageLine id={id()} {...(it() as Extract<ThreadItem, { kind: "stage" }>)} kind={kindOf(task(), (it() as { stage: Stage }).stage)} width={props.width} first={props.index === 0} marked={props.marked} />}
+        {(it) => {
+          const s = () => it() as Extract<ThreadItem, { kind: "stage" }>;
+          return (
+            <>
+              <StageLine id={id()} {...s()} kind={kindOf(task(), s().stage)} width={props.width} first={props.index === 0} marked={props.marked} />
+              <Show when={s().held}>
+                {(held) => (
+                  <box flexDirection="column" flexShrink={0} marginTop={1} paddingLeft={2}>
+                    <Index each={held()}>{(reason, n) => <text id={"held-reason-" + n} fg={colour.text} wrapMode="word">{reason()}</text>}</Index>
+                  </box>
+                )}
+              </Show>
+            </>
+          );
+        }}
       </Match>
       <Match when={props.item.kind === "outcome" && props.item}>
         {(it) => {
@@ -1409,18 +1435,28 @@ function AskLine(props: { dock: DockView }) {
   );
 }
 
-/** An ask's evidence, one line a row in `width` columns, label first. */
+/** An ask's evidence, one line a row in `width` columns, label first. A row's note goes under it when the two don't fit. */
 function EvidenceRows(props: { rows: DockRow[]; width: number }) {
   const room = () => props.width - LABEL_WIDTH;
   return (
     <Index each={props.rows}>
-      {(r) => (
-        <text fg={colour.dim} wrapMode="none">
-          {r().label.padEnd(LABEL_WIDTH)}
-          <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>
-          <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, room() - (r().mark ? Bun.stringWidth(r().mark!.text) + 1 : 0))}</span>
-        </text>
-      )}
+      {(r) => {
+        const space = () => room() - (r().mark ? Bun.stringWidth(r().mark!.text) + 1 : 0);
+        const inline = () => !!r().note && Bun.stringWidth(r().text + " · " + r().note) <= space();
+        return (
+          <>
+            <Show when={!r().urls} fallback={<LinkedText lead={{ text: r().label.padEnd(LABEL_WIDTH), fg: colour.dim }} text={clip(r().text, room())} urls={r().urls!} fg={colour.dim} wrapMode="none" />}>
+              <text fg={colour.dim} wrapMode="none">
+                {r().label.padEnd(LABEL_WIDTH)}
+                <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>
+                <span style={{ fg: toneColour(r().tone) }}>{clip(r().text, space())}</span>
+                {inline() ? " · " + r().note : ""}
+              </text>
+            </Show>
+            <Show when={r().note && !inline()}><text fg={colour.dim} wrapMode="none">{" ".repeat(LABEL_WIDTH) + clip(r().note!, room())}</text></Show>
+          </>
+        );
+      }}
     </Index>
   );
 }
