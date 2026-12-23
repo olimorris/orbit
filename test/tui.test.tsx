@@ -6872,3 +6872,83 @@ test("quiet keeps the merge heading and its reasons when the last round's work c
     expect(after.some((i) => i.kind === "stage" && !!i.held)).toBe(false);
   }
 });
+
+/** The lines drawn under your message "use a map" in a thread, trimmed. With `unread`, the bar is taken off each. */
+async function underYou(after: ThreadEvent[], o: { width?: number; quiet?: boolean; unread?: boolean; prepare?: (model: ReturnType<typeof createModel>) => void } = {}) {
+  const model = createModel({ quiet: o.quiet ?? false });
+  model.upsertTask({ id: "T1", title: "a", stage: "build", status: "working", owned: [] });
+  model.addThread("T1", { kind: "move", at: 1, stage: "build", text: "Moved to build" });
+  model.addThread("T1", { kind: "say", at: 2, from: "you", text: "use a map" });
+  for (const e of after) model.addThread("T1", e);
+  o.prepare?.(model);
+  if (o.unread) model.loadSeen({ T1: 2 });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: o.width ?? 100, height: 40 });
+  await settle(t);
+  const lines = t.captureCharFrame().split("\n");
+  t.renderer.destroy();
+  const at = lines.findIndex((l) => l.includes("use a map"));
+  expect(at).toBeGreaterThan(-1);
+  return lines.slice(at + 1).map((l) => (o.unread ? l.trim().replace(/^│/, "") : l).trim());
+}
+const built = (at: number, text = "It is a map now."): ThreadEvent => ({ kind: "result", at, stage: "build", role: "implement", text });
+const reviewed = (at: number, reviewer: string): ThreadEvent => ({ kind: "result", at, stage: "build", role: "review", reviewer, verdict: "pass", risk: "low", text: "Fine." });
+const TIME = /\d\d:\d\d$/;
+
+for (const quiet of [true, false]) for (const unread of [true, false]) {
+  const view = `${quiet ? "quiet" : "full"}${unread ? ", unread" : ""}`;
+
+  test(`a hand-in after your message has its own heading, label or verdict (${view})`, async () => {
+    const build = await underYou([built(3)], { quiet, unread });
+    expect(build.slice(0, 3)).toEqual(["", expect.stringMatching(/^Worker  \d\d:\d\d$/), "It is a map now."]);
+    for (const [role, label] of [["research", "Research notes"], ["design", "Design"]] as const) {
+      const report = await underYou([{ kind: "result", at: 3, stage: "build", role, text: "Found it." }], { quiet, unread });
+      expect(report.slice(0, 3)).toEqual(["", label, "Found it."]);
+    }
+    const review = await underYou([reviewed(3, "codex")], { quiet, unread });
+    expect(review.slice(0, 3)).toEqual(["", expect.stringMatching(/^. codex · pass · low risk$/), "Fine."]);
+    const reviews = await underYou([reviewed(3, "codex"), reviewed(4, "claude")], { quiet, unread });
+    expect(reviews.slice(0, 2)).toEqual(["", expect.stringMatching(/^. codex · pass · low risk$/)]);
+    for (const from of ["orchestrator", "worker"] as const) {
+      const said = await underYou([{ kind: "say", at: 3, from, text: "On it." }, built(4)], { quiet, unread });
+      const rest = said.slice(said.indexOf("On it.") + 1);
+      // The worker's own heading already covers its summary.
+      expect(rest.slice(0, 3)).toEqual(from === "worker" ? ["", "It is a map now.", ""] : ["", expect.stringMatching(/^Worker  \d\d:\d\d$/), "It is a map now."]);
+    }
+  });
+}
+
+test("a build summary keeps its heading when a marked line comes between it and your message", async () => {
+  const between: ThreadEvent[] = [
+    { kind: "progress", at: 3, stage: "build", role: "implement", text: "Running the tests" },
+    { kind: "answer", at: 3, id: "T1-merge-a", answer: { kind: "handled", text: "noted" } },
+  ];
+  for (const e of between) {
+    const lines = await underYou([e, built(4)]);
+    expect(lines.slice(0, 4)).toEqual([expect.stringMatching(TIME), "", expect.stringMatching(/^Worker  \d\d:\d\d$/), "It is a map now."]);
+  }
+});
+
+test("everything else that can follow your message has its own heading, label or mark", async () => {
+  const card = (model: ReturnType<typeof createModel>) => model.message({ id: "T1-merge-a", taskId: "T1", stage: "merge", from: "Orbit", title: "PR held for you", summary: "held" });
+  const move = (text: string, stage: "build" | "review" = "build"): ThreadEvent => ({ kind: "move", at: 3, stage, text });
+  const cases: [string, ThreadEvent[], RegExp[], Parameters<typeof underYou>[1]?][] = [
+    ["brief", [{ kind: "brief", at: 3, text: "Do a." }], [/^$/, /^Brief from the orchestrator$/]],
+    ["orchestrator", [{ kind: "say", at: 3, from: "orchestrator", text: "On it." }], [/^$/, /^Orchestrator  \d\d:\d\d$/]],
+    ["worker", [{ kind: "say", at: 3, from: "worker", text: "On it." }], [/^$/, /^Worker  \d\d:\d\d$/]],
+    ["stage", [move("Moved to review", "review")], [/^$/, /^── review ─/]],
+    ["outcome", [move("Done")], [/^✓ Done/]],
+    ["switch", [move("Switched to bugfix")], [/^· Switched to bugfix/]],
+    ["note", [move("The push failed.")], [/^› The push failed\./]],
+    ["progress", [{ kind: "progress", at: 3, stage: "build", role: "implement", text: "Running the tests" }], [/^› Running the tests/]],
+    ["answered", [{ kind: "answer", at: 3, id: "T1-merge-a", answer: { kind: "handled", text: "noted" } }], [/^· Noted/]],
+    ["spec", [{ kind: "result", at: 3, stage: "build", role: "spec", text: "## What to build\nA map.", owned: ["a.ts"] }], [/^$/, /^Spec v1/]],
+    ["shot", [{ kind: "result", at: 3, stage: "build", role: "implement", text: "It is a map now.", shots: [{ name: "the map", path: "/tmp/map.png" }] }], [/^$/, /^Worker  \d\d:\d\d$/]],
+    ["message card", [], [/^$/, /PR held for you|Needs you|held/], { prepare: card }],
+    ["tool calls", [], [/^$/, /^│ . Read a\.ts/], { prepare: (m) => m.feed("T1", { kind: "tool", id: "1", title: "Read a.ts" }) }],
+  ];
+  for (const [name, after, expected, options] of cases) {
+    const lines = await underYou(after, options);
+    expected.forEach((line, i) => expect(lines[i], name).toMatch(line));
+  }
+});

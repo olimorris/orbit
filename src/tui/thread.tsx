@@ -60,7 +60,7 @@ type ThreadEntry =
   /** How a stage ended without moving on: "Merged by Orbit, as you approved." or a drop. */
   | { kind: "outcome"; text: string; at: number; dropped: boolean }
   /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
-  | { kind: "result"; label: string; text: string; review?: ReviewShown }
+  | { kind: "result"; label: string; text: string; at: number; review?: ReviewShown }
   /** One screenshot a build handed in. A click opens its PNG. */
   | { kind: "shot"; label: string; path: string }
   | SpecItem
@@ -265,7 +265,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e.stage) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e.stage) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && /^Switched to \S+$/.test(e.text)) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
@@ -967,7 +967,7 @@ function SpecBlock(props: { item: SpecItem; width: number; id?: string; marked?:
   );
 }
 
-function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean; marked?: boolean; margin?: boolean; onOpenUrl?: (url: string) => void }) {
+function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean; after?: Voice; marked?: boolean; margin?: boolean; onOpenUrl?: (url: string) => void }) {
   const task = () => props.model.state.tasks.find((t) => t.id === props.taskId);
   const id = () => SECTION_ID + props.index;
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
@@ -1027,24 +1027,31 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "result" && props.item}>
         {(it) => {
           const r = () => it() as Extract<ThreadItem, { kind: "result" }>;
+          // The stage's heading names a build summary and holds a lone review's verdict, until a message comes between.
+          const build = () => r().label === "Build summary";
+          const solo = () => !!r().review?.solo && !props.after;
           // A review folds: its verdict line (unless the heading holds it), up to 2 lines of its summary, then the hint.
-          const summary = () => wrapLines(parseReview(r().text).summary, props.width - (r().review?.solo ? 0 : 2), 2);
+          const summary = () => wrapLines(parseReview(r().text).summary, props.width - (solo() ? 0 : 2), 2);
           return (
             <box id={id()} flexDirection="column">
-              <Show when={r().review} fallback={<Show when={r().label !== "Build summary"}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
-                {(v) => (
-                  <>
-                    <Show when={!v().solo}><Markable marked={props.marked} margin={props.margin} width={props.width}>{(w) => <ReviewLine review={v()} width={w} />}</Markable></Show>
-                    <Show when={summary().length}>
-                      <box flexDirection="column" paddingLeft={v().solo ? 0 : 2} marginTop={v().solo ? 1 : 0}>
-                        <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
-                      </box>
-                    </Show>
-                    <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review"}</text></Show>
-                  </>
-                )}
-              </Show>
-              <Show when={!r().review}><Md text={r().text} width={props.width} /></Show>
+              {/* SectionLine brings its own blank line. */}
+              <Show when={props.after && build() && props.after !== "worker"}><SectionLine name={voiceName.worker} fg={voiceColour("worker")} at={r().at} parts={[]} width={props.width} /></Show>
+              <box flexDirection="column" marginTop={props.after && (!build() || props.after === "worker") ? 1 : 0}>
+                <Show when={r().review} fallback={<Show when={!build()}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
+                  {(v) => (
+                    <>
+                      <Show when={!solo()}><Markable marked={props.marked} margin={props.margin} width={props.width}>{(w) => <ReviewLine review={v()} width={w} />}</Markable></Show>
+                      <Show when={summary().length}>
+                        <box flexDirection="column" paddingLeft={solo() ? 0 : 2} marginTop={solo() ? 1 : 0}>
+                          <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
+                        </box>
+                      </Show>
+                      <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review"}</text></Show>
+                    </>
+                  )}
+                </Show>
+                <Show when={!r().review}><Md text={r().text} width={props.width} /></Show>
+              </box>
             </box>
           );
         }}
@@ -1141,6 +1148,15 @@ const voiceName: Record<Voice, string> = { you: "You", orchestrator: "Orchestrat
 const voiceColour = (v: Voice) => (v === "you" ? stageColour.spec : v === "orchestrator" ? stageColour.review : stageColour.build);
 const voiceOf = (k: string): Voice | undefined => (k === "you" || k === "orchestrator" || k === "worker" ? k : undefined);
 
+/** One-line records with a mark of their own, and the "new" marker: a hand-in under one still follows what's above. */
+const PASSED_OVER = ["new", "progress", "answered", "outcome"];
+
+/** Whose message item `at` follows, if it follows one. A hand-in there needs its own heading, or it reads as theirs. */
+function saidAbove(items: ThreadItem[], at: number): Voice | undefined {
+  for (let i = at - 1; i >= 0; i--) if (!PASSED_OVER.includes(items[i]!.kind)) return voiceOf(items[i]!.kind);
+  return undefined;
+}
+
 /**
  * Item groups, with a run of one speaker's conversation items merged into one group that carries its speaker. The
  * "new" marker doesn't end a run: what follows it is its own group, since it has the unread bar, but `continued`
@@ -1221,7 +1237,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
         {(g) => (
           <Gutter at={g().items[0]!} items={items()} width={props.width}>
             {(width, margin) => (
-              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} marked={markedAt() === g().items[0]} margin={margin} onOpenUrl={props.onOpenUrl} />}>
+              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} after={saidAbove(items(), g().items[0]!)} marked={markedAt() === g().items[0]} margin={margin} onOpenUrl={props.onOpenUrl} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} task={props.taskId} />}</Index>
                 </box>
