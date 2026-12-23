@@ -263,3 +263,14 @@ export function liveParts(task: Task, now: number): string[] {
   const step = task.step && task.step !== task.stage ? task.step : undefined;
   return [...(step ? [step] : []), `round ${(task.rounds ?? 0) + 1}`, ...(task.stepAt ? [onStep(now - task.stepAt)] : [])];
 }
+
+/**
+ * The live line's text in `width` columns: the agent, then its parts. A short line cuts the agent with `…` first, then
+ * drops it, so the round and time stay readable. Then the parts are cut.
+ */
+export function liveText(task: Task, now: number, agent: string | undefined, width: number): string {
+  const rest = liveParts(task, now).join(" · ");
+  const room = width - Bun.stringWidth(rest) - 3;
+  const label = !agent ? "" : room >= Bun.stringWidth(agent) ? agent : room >= 3 ? clip(agent, room) : "";
+  return clip(label ? label + " · " + rest : rest, width);
+}

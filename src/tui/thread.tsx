@@ -21,7 +21,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveText, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -1408,12 +1408,12 @@ export function LifecyclePicker(props: { view: LifecycleView; width: number }) {
   );
 }
 
-/** The live line: where a working task is, in one line. It ticks each second. */
-export function LiveLine(props: { task: Task; width: number }) {
+/** The live line: who's working a task and where it is, in one line. It ticks each second. */
+export function LiveLine(props: { task: Task; agent?: string; width: number }) {
   const [now, setNow] = createSignal(Date.now());
   const timer = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(timer));
-  const text = () => clip(liveParts(props.task, now()).join(" · "), props.width - iconWidth(mark.working) - 1);
+  const text = () => liveText(props.task, now(), props.agent, props.width - iconWidth(mark.working) - 1);
   return (
     <text fg={colour.dim} wrapMode="none" flexShrink={0} marginTop={1}>
       <span style={{ fg: markColour(props.task) }}>{mark.working + " "}</span>

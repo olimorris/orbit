@@ -258,7 +258,7 @@ The open **Message** pinned above the key row in a **Task**'s thread, with its e
 _Avoid_: footer, banner, pinned message
 
 **Live line**:
-The **Dock**'s place while a **Task** is being worked and nothing waits on the **User**: one line with the round and time on the step, led by the step when its name differs from the **Stage**'s.
+The **Dock**'s place while a **Task** is being worked and nothing waits on the **User**: one line with the agent and model doing the work, the round and time on the step. The step comes before the round when its name differs from the **Stage**'s.
 _Avoid_: status bar, spinner line
 
 **Move**:

@@ -302,7 +302,9 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "working") {
         const f = t.captureCharFrame();
         // The live line: round and time on the step, in the full view. No dock.
-        expect(f).toMatch(/▸ round 2 · \d+m\d\ds(?! ·)/);
+        expect(f).toMatch(/▸ claude \(opus\), codex \(gpt-6\.2\) · round 2 · \d+m\d\ds(?! ·)/);
+        // The header doesn't name the agent a second time.
+        expect(f.split("\n")[2]!.split("│")[0]).not.toContain("claude");
         expect(f).not.toContain("┃");
       }
       if (name === "plan") {
