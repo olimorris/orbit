@@ -5,6 +5,7 @@ import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { mark, markColour } from "./panel.tsx";
 import { icons, iconWidth } from "./icons.ts";
+import { keyOf, type ActionName } from "./keys.ts";
 import { overlayId } from "./overlays.ts";
 import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
@@ -20,7 +21,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, SWITCH_KEY, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, prNumber, liveParts, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -931,7 +932,7 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
                         <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
                       </box>
                     </Show>
-                    <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>o</span>{" open the review"}</text></Show>
+                    <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review"}</text></Show>
                   </>
                 )}
               </Show>
@@ -1207,47 +1208,61 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
   );
 }
 
+/** One key of the key row: what it does, so rows are told apart by that and never by the letter the user gave it. */
+type AnswerKey = [key: string, label: string, does?: ActionName];
+type AnswerProps = { message?: Message; task?: Task; autonomy?: Autonomy; lifecycle?: LifecycleView; writing?: boolean };
+
 /**
  * The answer keys that fit `room`: with the full labels, then "reply" alone, then the plain a and r. A question's are
  * its picker's keys: move, pick, its letters and write your own, then the same shorter. writing: the row you write on has the highlight.
  */
-export function answerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; lifecycle?: LifecycleView; writing?: boolean }, room = Infinity): [string, string][] {
+function answerRow(props: AnswerProps, room: number): AnswerKey[] {
   const to = props.task ? recipientOf(props.task, props.autonomy, !!props.message && isQuestion(props.message)) : "orchestrator";
   const options = questionRows(props.message && !props.message.answer && isQuestion(props.message) ? props.message.summary : "").rows;
-  const wide = (ks: [string, string][]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
-  const walk: [string, string][] = walkthroughOf(props.task) ? [["w", "walkthrough"]] : [];
+  const wide = (ks: AnswerKey[]) => ks.map(([k, l]) => Bun.stringWidth(k + " " + l)).reduce((a, b) => a + b, 0) + 3 * (ks.length - 1);
+  const key = (does: ActionName, label: string): AnswerKey => [keyOf(does), label, does];
+  const walk: AnswerKey[] = walkthroughOf(props.task) ? [key("openWalkthrough", "walkthrough")] : [];
   if (options.length) {
     if (props.writing) {
-      const typing: [string, string][][] = [[["enter", "send"], ["esc", "back"], ["↑/↓", "move"]], [["enter", "send"], ["esc", "back"]]];
+      const typing: AnswerKey[][] = [[["enter", "send"], ["esc", "back"], ["↑/↓", "move"]], [["enter", "send"], ["esc", "back"]]];
       return typing.find((ks) => wide(ks) <= room) ?? typing[1]!;
     }
     const letters = options.map(([k]) => k).filter((k) => !NEVER_ANSWER.includes(k));
     const listed = letters.length > 3 ? letters[0] + "-" + letters.at(-1) : letters.join("/");
-    const keys = (move: boolean, own: string): [string, string][] => [...(move ? [["↑/↓", "move"] as [string, string]] : []), ["enter", "pick"], ...(letters.length ? [[listed, "answer"] as [string, string]] : []), ...walk, ["i", own]];
+    // The picker's own `i`, whatever reply's key is.
+    const keys = (move: boolean, own: string): AnswerKey[] => [...(move ? [["↑/↓", "move"] as AnswerKey] : []), ["enter", "pick"], ...(letters.length ? [[listed, "answer"] as AnswerKey] : []), ...walk, ["i", own, "reply"]];
     const forms = [keys(true, "write your own"), keys(true, "write"), keys(false, "write")];
     return forms.find((ks) => wide(ks) <= room) ?? forms.at(-1)!;
   }
   // A question's letters come first, so the switch key isn't one of its keys.
-  const swap: [string, string][] = props.lifecycle?.others.length ? [[SWITCH_KEY, "switch lifecycle"]] : [];
-  const full: [string, string][] = props.message && !isQuestion(props.message)
-    ? [["a", props.message.actions?.[0] ?? "approve"],
-      ...(props.message.actions && !props.message.actions[1] ? [] : [["r", props.message.actions?.[1] ?? "reject"] as [string, string]]),
-      ...(props.message.actions?.[2] ? [["e", props.message.actions[2]] as [string, string]] : []), ...walk, ...swap, ["i", keyLabel(to)]]
-    : [...walk, ...swap, ["i", keyLabel(to)]];
-  const short: [string, string][] = full.map(([k, l]) => (k === "i" ? [k, "reply"] : [k, l]));
-  const plain: [string, string][] = full.map(([k, l]) => (k === "a" ? [k, l === "dismiss" ? l : "approve"] : k === "r" ? [k, "reject"] : k === "e" ? [k, "recheck"] : k === SWITCH_KEY ? [k, "lifecycle"] : k === "w" ? [k, l] : [k, "reply"]));
+  const swap: AnswerKey[] = props.lifecycle?.others.length ? [key("switchLifecycle", "switch lifecycle")] : [];
+  const reply = key("reply", keyLabel(to));
+  const full: AnswerKey[] = props.message && !isQuestion(props.message)
+    ? [key("approve", props.message.actions?.[0] ?? "approve"),
+      ...(props.message.actions && !props.message.actions[1] ? [] : [key("reject", props.message.actions?.[1] ?? "reject")]),
+      ...(props.message.actions?.[2] ? [key("runChecksAgain", props.message.actions[2])] : []), ...walk, ...swap, reply]
+    : [...walk, ...swap, reply];
+  const short = full.map(([k, l, does]): AnswerKey => [k, does === "reply" ? "reply" : l, does]);
+  const plainLabel: Partial<Record<ActionName, string>> = { reject: "reject", runChecksAgain: "recheck", switchLifecycle: "lifecycle", reply: "reply" };
+  const plain = full.map(([k, l, does]): AnswerKey => [k, does === "approve" ? (l === "dismiss" ? l : "approve") : plainLabel[does!] ?? l, does]);
   return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 
+const shownKeys = (row: AnswerKey[]): [string, string][] => row.map(([k, l]) => [k, l]);
+
+export function answerKeys(props: AnswerProps, room = Infinity): [string, string][] {
+  return shownKeys(answerRow(props, room));
+}
+
 /** The key row while a spec or review is highlighted. */
-const HIGHLIGHT_KEYS: [string, string][] = [["↑/↓", "move"], ["space", "open"], ["esc", "back"]];
+const highlightKeys = (): [string, string][] => [["↑/↓", "move"], [keyOf("openMarked"), "open"], ["esc", "back"]];
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
 export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView; writing?: boolean; comment?: Model["state"]["comment"]; highlighted?: boolean }) {
   return (
     <Show when={props.task}>
       <box flexShrink={0} marginTop={1}>
-        <Keys dim keys={props.comment ? (props.comment.typing ? NOTE_KEYS : PICK_KEYS) : props.highlighted ? HIGHLIGHT_KEYS : answerKeys(props, props.width ?? Infinity)} />
+        <Keys dim keys={props.comment ? (props.comment.typing ? NOTE_KEYS : PICK_KEYS) : props.highlighted ? highlightKeys() : answerKeys(props, props.width ?? Infinity)} />
       </box>
     </Show>
   );
@@ -1278,10 +1293,10 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
                 const fold = () => foldedLead(l(), props.width - 2, d().foldable !== false);
                 return (
                   <Show when={fold().hidden} fallback={<Md text={l()} width={props.width - 2} />}>
-                    <Show when={!props.expanded} fallback={<><Md text={l()} width={props.width - 2} /><text fg={colour.dim} wrapMode="none">{clip("x fold", props.width - 2)}</text></>}>
+                    <Show when={!props.expanded} fallback={<><Md text={l()} width={props.width - 2} /><text fg={colour.dim} wrapMode="none">{clip(keyOf("expandDock") + " fold", props.width - 2)}</text></>}>
                       <box flexDirection="column">
                         <For each={fold().lines}>{(line) => <text fg={colour.text} wrapMode="none">{line}</text>}</For>
-                        <text fg={colour.dim} wrapMode="none">{clip(`+ ${fold().hidden} more lines · x expand`, props.width - 2)}</text>
+                        <text fg={colour.dim} wrapMode="none">{clip(`+ ${fold().hidden} more lines · ${keyOf("expandDock")} expand`, props.width - 2)}</text>
                       </box>
                     </Show>
                   </Show>
@@ -1337,7 +1352,7 @@ function FoldedDock(props: { dock: DockView; task: Task; message?: Message; auto
     const room = props.width - 2;
     const mk = props.dock.tone === "blocked" ? icons.blocked : icons.needsYou;
     const head = mk + " " + props.dock.ask + (prNumber(props.task) ? (props.shrunk ? " · PR #" : " · #") + prNumber(props.task) : "");
-    const forms = (r: number): [string, string][] => props.shrunk ? [] : answerKeys({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([k]) => k !== "i");
+    const forms = (r: number): [string, string][] => props.shrunk ? [] : shownKeys(answerRow({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([, , does]) => does !== "reply"));
     let keys = forms(Infinity);
     const text = (ks: [string, string][]) => ks.map(([k, l]) => k + " " + l).join("   ");
     // The key row's shortening, using what the ask leaves.

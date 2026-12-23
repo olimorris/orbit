@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { midCut } from "./dock.ts";
 import { icons, iconWidth, widest } from "./icons.ts";
+import { keyOf } from "./keys.ts";
 
 /** Shortens s to n columns with an ellipsis. */
 const graphemes = new Intl.Segmenter();
@@ -145,10 +146,10 @@ export type Span = { text: string; tone?: "ok" | "fail" };
 
 /**
  * The fold line, which never wraps. While a call runs: the spinner frame `spin` and the latest running call. Then the done icon
- * and how many calls there were, or the dropped one and the latest call when that one failed. Each ends ` · ctrl+t`.
+ * and how many calls there were, or the dropped one and the latest call when that one failed. Each ends with toggleTools' key: ` · ctrl+t`.
  */
 export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts & { spin?: string } = {}): Span[] {
-  const hint: Span = { text: " · ctrl+t" };
+  const hint: Span = { text: " · " + keyOf("toggleTools") };
   const running = tools.findLast((t) => toolState(t.status) === "run");
   const shown = running ?? tools[tools.length - 1];
   if (!shown) return [hint];

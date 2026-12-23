@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, tuiIcons, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -224,6 +224,23 @@ test("a bad tui.icons entry is reported by file, key and what's allowed, and the
     expect(message).toStartWith("~/.config/orbit/config.json: tui.icons is ");
     expect(message).toContain("must be an object");
   }
+});
+
+test("tui.keys is read from the personal config only, and each bad entry is reported by file, entry and fault", async () => {
+  expect(tuiKeys((await setup()).home)).toEqual({});
+  const team = await setup({ team: { tui: { keys: { openSpec: "p", nope: "x" } } } });
+  expect(tuiKeys(team.home)).toEqual({});
+  expect((await checkConfig(team.repo, team.home)).skipped).toEqual([]);
+  const r = await setup({ mine: { tui: { keys: { openSpec: "p", nope: "x", toggleQuiet: "enter", toggleTools: "z", openCost: "d" } } } });
+  expect(tuiKeys(r.home)).toEqual({ openSpec: "p" });
+  const found = await checkConfig(r.repo, r.home);
+  expect(found.lifecycle).toEqual([]);
+  const skipped = found.skipped.map((p) => p.message);
+  expect(skipped).toHaveLength(4);
+  ["nope", "toggleQuiet", "toggleTools", "openCost"].forEach((key, i) => expect(skipped[i]).toStartWith(`~/.config/orbit/config.json: tui.keys.${key} `));
+  const bad = await setup({ mine: { tui: { keys: ["s"] } } });
+  expect(tuiKeys(bad.home)).toEqual({});
+  expect((await checkConfig(bad.repo, bad.home)).skipped.map((p) => p.message)).toEqual(['~/.config/orbit/config.json: tui.keys is ["s"]. It must be an object of action names and keys, so the default keys are used.']);
 });
 
 test("owned.alsoEditable loads as a list of strings, defaults to the test globs, and a bad shape is skipped with a warning", async () => {

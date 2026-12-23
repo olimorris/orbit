@@ -294,9 +294,11 @@ A working task with no open message has no dock. It has one line in the dock's p
 
 ### Key list
 
+The user can change keys with `tui.keys`, and this file names the defaults. A hint that names a changeable key takes it from `src/tui/keys.ts` when it's drawn, never writes the letter. Code that tells hints apart goes by the action's name, as a user's letters can be anything.
+
 `?` or `/keys` opens a box over the screen with only the keys for where you are: that screen's own group (Chat, Tasks or Orbit), then Anywhere. Chat and Tasks name `ctrl+r`, `show or hide tasks`. Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box, so a row the rail shares with Tasks (`q quit`, `d`, `l`) shows under the first group only. Rows that only act on one screen sit in that screen's group. Labels are short.
 
-The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
+The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. With the user's keys longer than the defaults, a list that would wrap in two columns is one column instead, and scrolls when it's too tall. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
 
 ### Window
 

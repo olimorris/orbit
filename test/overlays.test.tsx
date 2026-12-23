@@ -8,6 +8,7 @@ import { OVERLAYS, overlayId, type OverlayId } from "../src/tui/overlays.ts";
 import type { PickerState } from "../src/tui/picker.ts";
 import { useMode } from "../src/tui/theme.ts";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
+import { ACTIONS, setKeys, type ActionName, type Keys } from "../src/tui/keys.ts";
 import { pollUntil, renderUntil } from "./poll.ts";
 
 // No window runs past the terminal's last row (design-system.md, Overflow). Each overlay in the registry opens at 80x24
@@ -108,6 +109,39 @@ test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 13
       expect(t.captureCharFrame(), `${id} ${width}`).toContain(" keys ");
     }
   }
+});
+
+// Every action on a long key of its own, then only a few, as a user's ctrl+ keys would be.
+const longKeys: Partial<Keys> = Object.fromEntries((Object.keys(ACTIONS) as ActionName[]).map((name, i) => [name, "ctrl+alt+shift+" + String.fromCodePoint(0x61 + (i % 26))]));
+const someKeys: Partial<Keys> = { quit: "ctrl+shift+q", openCost: "ctrl+pagedown", halfPageUp: "ctrl+shift+pageup", halfPageDown: "ctrl+shift+pagedown", scrollToTop: "ctrl+shift+home", jumpToTop: "ctrl+shift+t", orbitLeft: "ctrl+alt+h" };
+
+test("the key list with long keys stays on screen with its last line, at 80x24 and 130x50", async () => {
+  try {
+    for (const own of [longKeys, someKeys]) for (const size of sizes) for (const id of ["keys-chat", "keys-tasks", "keys-orbit"] as const) {
+      setKeys(own);
+      useMode("dark");
+      const model = createModel({ planning: false });
+      loadHeavyDemo(model);
+      model.setBusy(false);
+      model.setLifecycles([{ name: "a", when: "" }, { name: "b", when: "" }]);
+      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { ...size, kittyKeyboard: true });
+      open.push(t);
+      await drawn(t);
+      openers[id].open(model);
+      // The input is empty, so showKeys opens the list from it, as from a thread.
+      await t.renderOnce();
+      if (own.showKeys) t.mockInput.pressKey(own.showKeys.at(-1)!, { ctrl: true, meta: true, shift: true });
+      else t.mockInput.pressKey("?");
+      const shown = id === "keys-chat" && size.width === 130 ? "keys-chat-rail" : id;
+      await boxShown(t, shown, "any key closes this");
+      const box = find(t.renderer.root as unknown as Node, overlayId(shown))!;
+      const at = `${id} ${size.width}x${size.height}`;
+      expect(box.y + box.height, at).toBeLessThanOrEqual(size.height);
+      const frame = t.captureCharFrame();
+      expect(frame, at).toContain("any key closes this");
+      expect(frame, at).toContain(" keys ");
+    }
+  } finally { setKeys(); }
 });
 
 test("the key list in one column on a short screen ends above the last row, with its footer", async () => {
