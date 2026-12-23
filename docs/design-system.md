@@ -65,6 +65,8 @@ Under `NO_COLOR` every glyph still says its state.
 
 Every default glyph is one cell wide, and none is an emoji. The link icon sits before a link a click opens, with one space after it. Only the link text after it is underlined, not the icon or its space.
 
+In Orbit's chat lines (notices, records and warnings) a GitHub PR's URL is drawn as `↗ #113`. A click on `#113` opens the PR. The space after the icon is a no-break one, so the two wrap together. Only the drawing changes: the saved text, the log and what the orchestrator gets keep the URL. A wrapped notice or record lines up under its text, not under its mark.
+
 The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui.icons` in their personal config. One of theirs may be one or two cells wide, so measure it in every width budget and clip, and never assume one cell. Take it from `src/tui/icons.ts`, never write the character. A rail row's mark takes the width of the widest state icon, so IDs line up. Where this file shows one of these glyphs, it means the user's icon for that state.
 
 ## Layout
