@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -731,6 +731,18 @@ test("a skills entry with no name or roles that isn't a list is skipped, and an 
   expect(said[1]).toContain("skills[1] (a) is skipped: roles isn't a list");
   expect(said[2]).toContain('skills[2] (b) names "boss"');
   expect(said[3]).toContain("~/.config/orbit/config.json: skills isn't a list");
+});
+
+test("a task's skills go to the worker unless roles are named, and a name given twice is one entry", () => {
+  expect(taskSkills(undefined)).toEqual([]);
+  expect(taskSkills([{ name: "pdf" }, { name: "tdd", roles: [] }, { name: "review", roles: ["reviewer"] }, { name: "pdf", roles: ["reviewer", "worker"] }])).toEqual([
+    { name: "pdf", roles: ["worker", "reviewer"] }, { name: "tdd", roles: ["worker"] }, { name: "review", roles: ["reviewer"] },
+  ]);
+  const bad: [unknown, string][] = [
+    ["pdf", "must be a list"], [["pdf"], "has no name"], [[{ name: " " }], "has no name"], [[{ name: "../pdf" }], "isn't one"],
+    [[{ name: "a, b" }], "isn't one"], [[{ name: "pdf", roles: "worker" }], "aren't a list"], [[{ name: "pdf", roles: ["boss"] }], '"boss"'],
+  ];
+  for (const [raw, why] of bad) expect(() => taskSkills(raw)).toThrow(why);
 });
 
 test("a stage's instructions.skills reads back from its instructions text", async () => {

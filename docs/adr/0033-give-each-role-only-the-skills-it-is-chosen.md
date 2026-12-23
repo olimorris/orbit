@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-21. Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md).
+Accepted, 2026-12-21. Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md). [0043](0043-give-a-task-its-own-skills.md) adds skills for one task.
 
 ## Context
 

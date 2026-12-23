@@ -2276,6 +2276,22 @@ test("the header's title and ladder stay put in the cost view and as the thread 
   expect(top()).toEqual(before);
 });
 
+test("a task's skills show as one line under its brief, and a task with none has no line", async () => {
+  for (const skills of [undefined, [{ name: "pdf", roles: ["worker" as const] }, { name: "code-review", roles: ["reviewer" as const] }]]) {
+    const model = createModel({ planning: false });
+    model.setTasks([{ id: "T1", title: "a", stage: "spec", status: "working", owned: [] }]);
+    model.addThread("T1", { kind: "brief", text: "Do a.", ...(skills ? { skills } : {}) });
+    model.openThread("T1");
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+    await settle(t);
+    const frame = t.captureCharFrame();
+    t.renderer.destroy();
+    expect(frame).toContain("Do a.");
+    if (skills) expect(frame).toMatch(/Skills: pdf \(worker\), code-review \(reviewer\)/);
+    else expect(frame).not.toContain("Skills:");
+  }
+});
+
 test("results and progress lines show under their round's stage heading", async () => {
   const { threadItems } = await import("../src/tui/thread.tsx");
   const events = [

@@ -594,7 +594,7 @@ export async function startRuntime(opts: {
     card: (c) => model.message(c),
     plan: (q) => model.setPlan(q),
     planClosed: (reason) => { model.closePlan(); note(`The orchestrator closed its plan question: ${oneLine(reason)}`); },
-    brief: (id, text) => { chunks.flush(); model.addThread(id, { kind: "brief", text }); },
+    brief: (id, text, skills) => { chunks.flush(); model.addThread(id, { kind: "brief", text, ...(skills ? { skills } : {}) }); },
     thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
     said: (id, text) => { chunks.flush(); model.addThread(id, { kind: "say", from: "worker", text }); },

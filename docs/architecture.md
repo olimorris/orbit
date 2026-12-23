@@ -83,6 +83,8 @@ The agent registry (`src/acp/agents.ts`) lists every agent Orbit runs: its start
 
 A Claude session also gets a trimmed built-in tool list in `_meta.claudeCode.options.tools`, chosen in `session.ts` from its `access`: read, search, `Bash`, `Skill` and web tools, plus the edit tools for `workspace-write`. Sub-agent, notebook and other tools no role uses are left out, which saves about 7k start-up tokens a stage session. `Skill` stays, as ADR 0017 keeps the user's skills (docs/findings.md, "Trimmed Claude tool sets per role"). Agents without `_meta` are unchanged.
 
+A stage session's skills come from two places. `skillsFor` gives the ones the config has for its role (ADR 0033). `create_task`'s `skills` adds the task's own, saved in `task.json` as `skills` with their roles (ADR 0043). `openSession` puts the task's on the list only when the agent can limit skills (`filtersSkills`), and adds a "Use these skills" line to the instructions either way. It does that after `instructionSkills` has read the stage's instructions, so the task's line never lands in the list of an agent that would refuse to start with one. `createTask` checks each skill first, with `skillProblem` in `session.ts`, against every agent the task's lifecycle can run for the named roles.
+
 A prompt is plain text that the engine writes. It carries all the agent needs:
 
 - the task's **Brief** and **Spec**, and its **Owned paths**

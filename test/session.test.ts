@@ -8,7 +8,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { AGENTS, type Guard } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
@@ -311,6 +311,23 @@ test("a Claude session sends the skills its role is given, and drops Skill when 
     expect(all.skills).toBeUndefined();
     expect(all.tools).toContain("Skill");
   }
+});
+
+test("a skill is found in the user's folder or the repo's, by its folder or its SKILL.md name", async () => {
+  const user = await mkdtemp(join(tmpdir(), "orbit-user-")), repo = await mkdtemp(join(tmpdir(), "orbit-repo-"));
+  await Bun.write(join(user, "skills/pdf/SKILL.md"), "Reads PDFs");
+  await Bun.write(join(repo, ".claude/skills/review/SKILL.md"), '---\ndescription: x\nname: "code-review"\n---\nname: body\n');
+  await Bun.write(join(repo, ".claude/skills/other/SKILL.md"), "---\ndescription: x\n---\nname: body\n");
+  await Bun.write(join(repo, ".claude/skills/empty/notes.md"), "no SKILL.md");
+  const folders = skillFolders(repo, user);
+  const why = (name: string, ...agents: ("claude" | "codex" | "antigravity")[]) => skillProblem(name, agents, folders);
+  for (const name of ["pdf", "review", "code-review", "other"]) expect(why(name, "claude")).toBeUndefined();
+  for (const name of ["PDF", "empty", "body", "nope"]) expect(why(name, "claude")).toContain(folders.join(" or "));
+  // An agent that keeps all its skills can't be checked, unless one that limits them also runs the role.
+  expect(why("nope", "codex", "antigravity")).toBeUndefined();
+  expect(why("nope", "codex", "claude")).toContain("it isn't in");
+  expect(why("tools:lint", "codex")).toContain("plugin");
+  expect(why("tools:lint")).toContain("plugin");
 });
 
 test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {

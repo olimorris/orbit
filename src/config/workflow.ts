@@ -107,6 +107,32 @@ const isSkillRole = (r: unknown): r is SkillRole => (SKILL_ROLES as readonly unk
 /** One skills entry. No roles: every stage role (not the orchestrator). */
 export type SkillRule = { name: string; roles?: SkillRole[] };
 
+/** The roles a task's own skills can go to: every stage role. */
+export const TASK_SKILL_ROLES = SKILL_ROLES.filter((r) => r !== "orchestrator");
+export type TaskSkillRole = Exclude<SkillRole, "orchestrator">;
+/** A skill the orchestrator gave one task, and the roles that get it (ADR 0043). */
+export type TaskSkill = { name: string; roles: TaskSkillRole[] };
+
+/** create_task's skills as a task saves them: no roles is the worker, and a name given twice is one entry. Throws on a bad one. */
+export function taskSkills(raw: unknown): TaskSkill[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Error("skills must be a list of { name, roles? }.");
+  const byName = new Map<string, TaskSkill>();
+  raw.forEach((e, i) => {
+    const name = e?.name;
+    if (typeof name !== "string" || !name.trim()) throw new Error(`skills[${i}] has no name. Send each skill as { name, roles? }.`);
+    // The name goes into a comma-separated line of the agent's instructions, and names a folder.
+    if (/[\s,/\\]/.test(name)) throw new Error(`The skill name ${JSON.stringify(name)} isn't one: it has a space, a comma or a slash. Send the skill's name alone, like "pdf", with one entry for each skill.`);
+    const roles = e.roles ?? [];
+    if (!Array.isArray(roles)) throw new Error(`The skill "${name}" has roles that aren't a list. Roles are ${TASK_SKILL_ROLES.join(", ")}.`);
+    const unknown = roles.filter((r) => !(TASK_SKILL_ROLES as readonly unknown[]).includes(r));
+    if (unknown.length) throw new Error(`The skill "${name}" names ${unknown.map((r) => JSON.stringify(r)).join(", ")}, which a task's skill can't go to. Roles are ${TASK_SKILL_ROLES.join(", ")}.`);
+    const had = byName.get(name)?.roles ?? [];
+    byName.set(name, { name, roles: [...new Set([...had, ...(roles.length ? roles : ["worker" as const])])] });
+  });
+  return [...byName.values()];
+}
+
 /** The skills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
 function readSkills(layer: any): { rules: SkillRule[]; problems: string[] } {
   const list = layer?.skills;
@@ -173,6 +199,8 @@ async function readIf(path: string): Promise<string | undefined> {
 }
 
 const SKILLS_LINE = "Use these skills: ";
+/** The line that tells an agent to use these skills. */
+export const skillsLine = (names: string[]) => SKILLS_LINE + names.join(", ") + ".";
 /** The skills a stage's instructions name (its instructions.skills), read back from the text instructionsText wrote. */
 export function instructionSkills(text?: string): string[] {
   const found: string[] = [];
@@ -187,7 +215,7 @@ function instructionsText(raw: any): string | undefined {
   if (!raw) return undefined;
   if (typeof raw === "string") return raw;
   const lines: string[] = [];
-  if (raw.skills?.length) lines.push(SKILLS_LINE + raw.skills.join(", ") + ".");
+  if (raw.skills?.length) lines.push(skillsLine(raw.skills));
   for (const [kind, rules] of Object.entries(raw.rules ?? {})) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
   if (raw.prompt) lines.push(raw.prompt);
   return lines.join("\n") || undefined;

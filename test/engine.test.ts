@@ -3531,6 +3531,118 @@ test("with no skills entries a stage session gets no skills", async () => {
   for (const s of seen) expect(s).toEqual([]);
 });
 
+/** A repo with these skills in its .claude/skills. */
+async function skilledRepo(...names: string[]) {
+  const repo = await tempRepo();
+  for (const n of names) await Bun.write(join(repo, ".claude/skills", n, "SKILL.md"), `---\nname: ${n}\n---\n`);
+  return repo;
+}
+/** Agents that record what each role's first session started with. */
+function recorded(inner = fakeAgents({ write: ["a.txt"] })) {
+  const seen = new Map<string, { skills: unknown; instructions: string }>();
+  const agents: StartAgent = async (o) => { if (!seen.has(o.role!)) seen.set(o.role!, { skills: o.skills, instructions: o.instructions ?? "" }); return inner(o); };
+  return { seen, agents };
+}
+
+test("a task's skills reach only its named roles, on top of the config's and with no duplicates", async () => {
+  const repo = await skilledRepo("pdf", "house", "code-review");
+  const { seen, agents } = recorded();
+  const h = harness(repo, agents);
+  h.engine.skillRules = () => [{ name: "house" }];
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }, { name: "house", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  expect(seen.get("spec")).toEqual({ skills: ["house"], instructions: "You are a spec agent" });
+  expect(seen.get("implement")!.skills).toEqual(["house", "pdf"]);
+  expect(seen.get("implement")!.instructions).toEndWith("\n\nUse these skills: pdf, house.");
+  expect(seen.get("review")).toEqual({ skills: ["house", "code-review"], instructions: "You are a reviewer\n\nUse these skills: code-review." });
+
+  // Another task gets what the config gives and nothing more.
+  seen.clear();
+  const other = await h.engine.createTask({ title: "Add b", brief: "x", owned: ["a.txt"] });
+  expect((await h.store.load(other.id))!).not.toHaveProperty("skills");
+  await h.engine.decide(await h.specCard(other.id), "approve");
+  await h.reach(other.id, "done");
+  expect([...seen.keys()].sort()).toEqual(["implement", "review", "spec"]);
+  for (const s of seen.values()) {
+    expect(s.skills).toEqual(["house"]);
+    expect(s.instructions).not.toContain("Use these skills:");
+  }
+});
+
+test("a task's skills for the spec and report roles reach the spec agent, research and design", async () => {
+  const repo = await skilledRepo("map");
+  const instructions: string[] = [];
+  const h = stepHarness(repo, { research: { agent: "claude", checks: [] }, design: { agent: "claude", checks: [] } }, [], undefined, undefined, undefined, instructions);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "map", roles: ["spec", "report"] }] });
+  await until(() => instructions.some((i) => i.includes("You are a reviewer")));
+  const has = (who: string) => instructions.filter((i) => i.includes(who)).map((i) => i.includes("Use these skills: map."));
+  expect(has("You are a spec agent")).toEqual([true]);
+  expect(has("researching")).toEqual([true]);
+  expect(has("designing")).toEqual([true]);
+  expect(has("You are a worker")).toEqual([false]);
+  expect(has("You are a reviewer")).not.toContain(true);
+});
+
+test("on an agent that can't limit skills, a task's skills are named but not listed, and a config entry still is", async () => {
+  const repo = await tempRepo();
+  const { seen, agents } = recorded();
+  const h = harness(repo, agents, 3, undefined, {}, offline, [], { implement: { agent: "codex" } });
+  const run = async () => {
+    seen.clear();
+    // Orbit can't see which skills Codex has, so it passes the name on.
+    const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "not-in-any-folder" }] });
+    await h.engine.decide(await h.specCard(t.id), "approve");
+    await h.reach(t.id, "done");
+    return seen.get("implement")!;
+  };
+  h.engine.skillRules = () => [];
+  const plain = await run();
+  expect(plain.skills).toEqual([]);
+  expect(plain.instructions).toContain("Use these skills: not-in-any-folder.");
+  // The list a session refuses to start with is the config's alone.
+  h.engine.skillRules = () => [{ name: "house", roles: ["worker"] }];
+  expect((await run()).skills).toEqual(["house"]);
+});
+
+test("a skill the agent can't load is refused, and no task is created", async () => {
+  const repo = await skilledRepo("pdf");
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { implement: { agent: "codex" }, reviewers: [{ agent: "codex" }], reviewFallback: { agent: "claude" } });
+  const refused = (name: string, roles?: string[]) => h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }, { name, ...(roles ? { roles } : {}) }] }).then(() => "", (e: Error) => e.message);
+  // A plugin's skill, whichever agent runs the role, and with no stage for it.
+  expect(await refused("tools:lint")).toMatch(/"tools:lint" can't be given to the worker: it comes from a plugin.*No task was created.*create the task without it/);
+  expect(await refused("tools:lint", ["report"])).toContain("it comes from a plugin");
+  // The review's fallback limits skills, so the name is checked though the reviewer itself doesn't.
+  const missing = await refused("no-such-skill", ["worker", "reviewer"]);
+  expect(missing).toContain('"no-such-skill" can\'t be given to the worker or reviewer: it isn\'t in');
+  expect(missing).toContain(join(repo, ".claude/skills"));
+  expect(await refused("no-such-skill", ["spec"])).toContain("it isn't in");
+  expect(await refused("pdf", ["orchestrator"])).toContain('names "orchestrator"');
+  expect(await h.store.list()).toEqual([]);
+  expect(h.briefs).toEqual([]);
+});
+
+test("a task's skills are saved, so a new Orbit's sessions get them, and so does a recreated copy", async () => {
+  const repo = await skilledRepo("pdf", "code-review");
+  const skills = [{ name: "pdf" }, { name: "code-review", roles: ["reviewer", "worker"] }];
+  const old = harness(repo, fakeAgents({ write: ["a.txt"] }));
+  await old.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills });
+  await old.specCard("T1");
+
+  const { seen, agents } = recorded();
+  const next = harness(repo, agents);
+  next.engine.skillRules = () => [];
+  await next.engine.resume();
+  await next.engine.decide(await next.specCard("T1"), "approve");
+  await next.reach("T1", "done");
+  expect(seen.get("implement")!.skills).toEqual(["pdf", "code-review"]);
+  expect(seen.get("review")!.skills).toEqual(["code-review"]);
+
+  await next.engine.createTask({ title: "Add b", brief: "x", owned: ["b.txt"], skills });
+  const { copy } = await next.engine.recreateTask("T2", "fresh start");
+  expect((await next.store.load(copy.id))!.skills).toEqual([{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer", "worker"] }]);
+});
+
 /** Runs the default postMerge on a merged T9, with the sync coming back as given. */
 async function mergedWith(h: ReturnType<typeof harness>, extra: object) {
   const task: Task = { id: "T9", title: "b", stage: "merge", status: "done", owned: [] };

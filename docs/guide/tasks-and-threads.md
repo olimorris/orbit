@@ -6,6 +6,16 @@ A thread's header is the task's title, then its ladder of stages. A task that is
 
 Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
 
+## A task's skills
+
+Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. It can also pick one itself when it clearly fits. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:
+
+```
+Skills: pdf (worker), code-review (reviewer)
+```
+
+The line shows and hides with the brief, so press `f` if the quiet view hides it. A task with no skills of its own has no line. A recreated task keeps its skills. [Configuration](configuration.md) says which skills an agent can load.
+
 ## Opening an older spec or review
 
 Press `space` in a thread. A `›` marks the newest spec or review:

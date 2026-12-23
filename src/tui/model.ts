@@ -4,7 +4,7 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { choiceOrder, isQuestion, resultLabel, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
+import { choiceOrder, isQuestion, resultLabel, skillsGiven, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
 import { cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
 import type { ResumeChat, ResumeState } from "./resume.ts";
@@ -675,7 +675,7 @@ export function createModel(init: Partial<State> = {}) {
     history(taskId: string, n = 12): string {
       const when = (e: ThreadEvent) => e.kind === "message" ? `From ${e.message.from}: ${e.message.title}\n${e.message.summary.slice(0, 1500)}` : "";
       const lines = (state.threads[taskId] ?? []).flatMap((e) => {
-        if (e.kind === "brief") return ["Brief: " + e.text];
+        if (e.kind === "brief") return ["Brief: " + e.text + (e.skills?.length ? "\n\n" + skillsGiven(e.skills) : "")];
         if (e.kind === "message") return state.messages.some((x) => x.id === e.message.id) ? [when(e)] : [];
         if (e.kind === "answer") return [e.answer.kind === "reply" ? "You replied: " + e.answer.text : e.answer.kind === "handled" ? e.answer.text.replace(/^./, (c) => c.toUpperCase()) : "You " + e.answer.text];
         if (e.kind === "say") return [(e.from === "you" ? "You" : e.from === "worker" ? "The worker" : "The orchestrator") + ": " + e.text];

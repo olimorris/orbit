@@ -361,3 +361,6 @@ _Avoid_: daemon, server mode
 
 **Skills list**:
 The top-level `skills` in `config.json`: which of your skills each role gets. Stage agents get none unless it names them (ADR 0033).
+
+**Task's skills**:
+The skills the **Orchestrator** gave one **Task** with `create_task`, and the roles that get them: the worker, unless it names others. They add to the **Skills list** (ADR 0043).

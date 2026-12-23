@@ -7,6 +7,7 @@ import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
+import type { TaskSkill } from "../config/workflow.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
 /** Tokens a stage used. Cache reads are kept apart and don't count against budgets. */
@@ -46,6 +47,8 @@ export type Task = {
   /** The commit type and scope the orchestrator set, checked against commits: in workflow.yaml. Missing type falls back to the word rules, missing scope is empty. */
   type?: string;
   scope?: string;
+  /** The skills the orchestrator gave this task, on top of what the config gives each role (ADR 0043). Missing when it gave none. */
+  skills?: TaskSkill[];
   branch?: string;
   /** The branch its PR targets. Set when the PR opens: the task it builds on while that one's PR is still open, else the repo's base branch. */
   prBase?: string;
