@@ -3,7 +3,9 @@
  * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, add an entry.
  */
 
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** How an agent is kept to its owned paths: Claude's PreToolUse hook, a sandbox set through its "mode" config option, or not at all. */
 export type Guard = "hook" | "sandbox" | "none";
@@ -11,7 +13,7 @@ export type Guard = "hook" | "sandbox" | "none";
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
   label: string;
-  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin name: `agentCommand` swaps in the PATH copy, or else the bundled one in node_modules/.bin. */
+  /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin name: `agentCommand` swaps in the PATH copy, or else the bundled one. */
   command: string[];
   /** The npm package of the adapter. Pinned exactly in package.json: the bundled fallback and the version Orbit is tested against (ADR 0035). A copy on PATH runs first, and doctor warns when it isn't the pin. None: the command comes from PATH. */
   package?: string;
@@ -63,19 +65,36 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
 /** The names as a sentence list: "claude, codex or gemini". */
 export const agentList = () => `${agentNames.slice(0, -1).join(", ")} or ${agentNames.at(-1)}`;
 
-/** The bundled copy of a packaged adapter's bin, in Orbit's own node_modules/.bin. */
-export function bundledBin(kind: AgentKind): string {
-  return new URL(`../../node_modules/.bin/${AGENTS[kind].command[0]}`, import.meta.url).pathname;
+/** Orbit's own folder: a clone, or the package an npm install unpacked. */
+export const ORBIT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** The node_modules folder an npm install sits in. Undefined for a clone. */
+export function installedIn(root = ORBIT_ROOT): string | undefined {
+  for (let dir = dirname(root); dir !== dirname(dir); dir = dirname(dir)) if (basename(dir) === "node_modules") return dir;
+  return undefined;
+}
+
+/** The node_modules holding a dependency: Orbit's own, or in an npm install the one Orbit sits in, where Bun puts it. */
+export function modulesDir(pkg: string, root = ORBIT_ROOT): string {
+  const own = join(root, "node_modules");
+  const outer = installedIn(root);
+  return outer && !existsSync(join(own, pkg, "package.json")) ? outer : own;
+}
+
+/** The bundled copy of a packaged adapter's bin, in the .bin beside its package. */
+export function bundledBin(kind: AgentKind, root = ORBIT_ROOT): string {
+  const { command, package: pkg } = AGENTS[kind] as AgentSpec;
+  return join(pkg ? modulesDir(pkg, root) : join(root, "node_modules"), ".bin", command[0]!);
 }
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
-/** A packaged adapter's bin found on PATH, or undefined when there is none or the hit is Orbit's own node_modules/.bin (as under `bun run`). */
-export function pathBin(kind: AgentKind, path: string | undefined = process.env.PATH): string | undefined {
+/** A packaged adapter's bin found on PATH, or undefined when there is none or the hit is the bundled copy (as under `bun run`). */
+export function pathBin(kind: AgentKind, path: string | undefined = process.env.PATH, root = ORBIT_ROOT): string | undefined {
   if (!(AGENTS[kind] as AgentSpec).package || !path) return undefined;
   const found = Bun.which(AGENTS[kind].command[0], { PATH: path });
   if (!found) return undefined;
-  const bundled = bundledBin(kind);
+  const bundled = bundledBin(kind, root);
   return found === bundled || real(found) === real(bundled) ? undefined : found;
 }
 

@@ -4,7 +4,11 @@
 set -e
 root=$(dirname "$(dirname "$(realpath "$0")")")
 bun=$(realpath "$(command -v bun)")
-named="$root/node_modules/.cache/orbit/orbit"
+# An npm install's folder is replaced on upgrade, and /reload and /restart still need the copy then.
+case "$root" in
+  */node_modules/*) named="${XDG_CACHE_HOME:-$HOME/.cache}/orbit/orbit" ;;
+  *) named="$root/node_modules/.cache/orbit/orbit" ;;
+esac
 # A hard link costs nothing. A copy is the fallback across disks, refreshed when bun is upgraded.
 if ! [ "$named" -ef "$bun" ] && ! [ "$named" -nt "$bun" ]; then
   mkdir -p "$(dirname "$named")"

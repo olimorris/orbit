@@ -60,8 +60,8 @@ const reviewNitsRule: Record<ReviewNits, string> = {
 
 /** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Orbit's own repo. */
 async function fitRepo(text: string, cwd: string, shared: string[]) {
-  // Orbit's own repo is the one whose package.json is named orbit.
-  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === "orbit", () => false);
+  // Orbit's own repo is the one whose package.json has Orbit's package name.
+  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === pkg.name, () => false);
   const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Orbit sorts out their merge conflicts.` : "";
   return text.replace("{{shared}}", () => docs).replace(/^\{\{orbit-repo\}\}(.*\n)/m, own ? "$1" : "");
 }

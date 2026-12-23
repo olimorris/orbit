@@ -1028,3 +1028,11 @@ Live check: `probeAgent("claude")` through the PATH adapter, which is a real `se
 - `default` has `name: "Default (recommended)"` and the real model in `description` (`Opus 5.5`).
 - Full IDs (`claude-opus-4-8`, `claude-haiku-4-5-20251001`) have names like `Opus 4.8`, `Haiku 4.5`.
 - `liveModelName` in `session.ts` turns these into `opus-5.5`. It reads Claude only and returns undefined for other agents, so the input rule keeps the config's label.
+
+## A global install from npm (T203, Bun 1.4.5)
+
+- `bun install -g` puts Orbit's dependencies beside the package, not inside it: the adapters are in `<global>/node_modules`, their bins in `<global>/node_modules/.bin`.
+- An upgrade replaces the package folder. Anything Orbit writes there, such as the named copy of bun, is lost while it runs.
+- The adapters' bins start with `#!/usr/bin/env node`. With no `node` on PATH, doctor says each agent "couldn't start" with "ACP connection closed".
+- `bun pm pack` leaves `bun.lock` out even when `files` lists it.
+- With `XDG_CACHE_HOME` set but empty, Bun writes its transpiler cache to `bun/` in the current folder.

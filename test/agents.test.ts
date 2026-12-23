@@ -379,3 +379,30 @@ test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("the bundled adapters are in a clone's own node_modules, and beside the package in an npm install", async () => {
+  const { bundledBin, modulesDir, pathBin } = await import("../src/acp/agents.ts");
+  const { chmod, realpath } = await import("node:fs/promises");
+  const tmp = await realpath(await mkdtemp(join(tmpdir(), "orbit-layout-")));
+  const adapters = [["claude", "@agentclientprotocol/claude-agent-acp", "claude-agent-acp"], ["codex", "@agentclientprotocol/codex-acp", "codex-acp"]] as const;
+  try {
+    const clone = join(tmp, "clone");
+    const global = join(tmp, "g/node_modules");
+    const installed = join(global, "@olimorris/orbit");
+    for (const [kind, pkg, bin] of adapters) {
+      expect(bundledBin(kind, clone)).toBe(join(clone, "node_modules/.bin", bin));
+      await Bun.write(join(global, pkg, "package.json"), "{}");
+      await Bun.write(join(global, ".bin", bin), "#!/bin/sh\n");
+      await chmod(join(global, ".bin", bin), 0o755);
+      expect(bundledBin(kind, installed)).toBe(join(global, ".bin", bin));
+      expect(existsSync(bundledBin(kind, installed))).toBe(true);
+      // The bundled copy on PATH is still the bundled copy.
+      expect(pathBin(kind, join(global, ".bin"), installed)).toBeUndefined();
+      // A copy Bun had to nest inside the package wins, as it does for an import.
+      await Bun.write(join(installed, "node_modules", pkg, "package.json"), "{}");
+      expect(modulesDir(pkg, installed)).toBe(join(installed, "node_modules"));
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
