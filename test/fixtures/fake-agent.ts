@@ -69,7 +69,9 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
   }
   // "call:<tool>:<json arguments>" calls a tool on the first MCP server the session was given, over HTTP, and says the result. "tools" says the names it lists.
   if (text.startsWith("call:") || text === "tools") {
-    const url = (sessionParams as { mcpServers?: { url: string }[] } | undefined)?.mcpServers?.[0]?.url;
+    // Like the Claude adapter, it also takes servers from the request's _meta options.
+    const given = sessionParams as { mcpServers?: { url: string }[]; _meta?: { claudeCode?: { options?: { mcpServers?: Record<string, { url: string }> } } } } | undefined;
+    const url = (given?.mcpServers?.[0] ?? Object.values(given?._meta?.claudeCode?.options?.mcpServers ?? {})[0])?.url;
     const rpc = async (method: string, params: object) => (await (await fetch(url!, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as any;
     if (text === "tools") { const r = await rpc("tools/list", {}); say(sessionId, r.error ? "error:" + r.error.message : "tools:" + r.result.tools.map((t: any) => t.name).join(",")); }
     else {

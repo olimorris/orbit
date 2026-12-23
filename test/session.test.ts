@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import { decidePermission, headlessEnv, keepsAgentMcp, killAgents, probeAgent, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
@@ -220,6 +220,28 @@ test("a session passes its extra environment, and headless strips the terminal's
   expect(seen.env.rex).toBe("tab");
 });
 
+test("Orbit's server gets a timeout longer than it holds a call on Claude, and reaches Codex over ACP alone", async () => {
+  const seen = async (agent: "claude" | "codex") => {
+    const { session, text, until } = await start({ agent, mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
+    await session.prompt("params");
+    await until(() => text().includes("env"));
+    return JSON.parse(text()).session;
+  };
+  const claude = await seen("claude");
+  // The adapter prefers an ACP server of the same name, which can't carry a timeout.
+  expect(claude.mcpServers.map((s: { name: string }) => s.name)).toEqual(["docs"]);
+  expect(Object.keys(claude._meta.claudeCode.options.mcpServers)).toEqual(["orbit"]);
+  expect(claude._meta.claudeCode.options.mcpServers.orbit.timeout).toBeGreaterThan(toolCallWaitMs("claude"));
+  const codex = await seen("codex");
+  expect(codex.mcpServers.map((s: { name: string }) => s.name)).toEqual(["orbit", "docs"]);
+  expect(codex._meta).toBeUndefined();
+});
+
+test("isChecksCall knows run_checks by its whole title", () => {
+  for (const title of ["orbit: run_checks", "mcp__orbit__run_checks", "Tool: orbit/run_checks"]) expect(isChecksCall(title)).toBe(true);
+  for (const title of ["orbit: submit_build", "echo orbit: run_checks", "run_checks", "other: run_checks"]) expect(isChecksCall(title)).toBe(false);
+});
+
 test("a Claude session passes its instructions, settings and MCP servers to the adapter through _meta", async () => {
   // A lean session (the default) turns off the user's plugins, other MCP servers and claude.ai connectors.
   const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
@@ -231,10 +253,10 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
-    expect(seen.session.mcpServers).toEqual([{ type: "http", name: "orbit", url: "http://127.0.0.1:1/mcp", headers: [] }]);
+    expect(seen.session.mcpServers).toEqual([]);
     const { settings, ...rest } = seen.session._meta.claudeCode.options;
     expect(seen.session._meta).toMatchObject({ systemPrompt: { append: "BE BRIEF" } });
-    expect(rest).toEqual({ strictMcpConfig: true });
+    expect(rest).toEqual({ strictMcpConfig: true, mcpServers: { orbit: { type: "http", url: "http://127.0.0.1:1/mcp", timeout: ORBIT_SERVER_TIMEOUT_MS } } });
     expect(settings.enabledPlugins).toEqual({ "a@m": false });
     // The registry says Claude's guard is the hook, so the session builds it from the owned paths.
     expect(JSON.stringify(settings.hooks)).toContain("PreToolUse");
@@ -314,7 +336,8 @@ test("agentMcp keeps the agent's own MCP servers and connectors, with plugins st
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
-    expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["orbit", "docs"]);
+    expect(seen.session.mcpServers.map((s: { name: string }) => s.name)).toEqual(["docs"]);
+    expect(seen.session._meta.claudeCode.options.mcpServers.orbit.url).toBe("http://127.0.0.1:1/mcp");
     expect(seen.session._meta.claudeCode.options.settings.enabledPlugins).toEqual({ "a@m": false });
     expect(seen.session._meta.claudeCode.options.strictMcpConfig).toBeUndefined();
     expect(seen.env.connectors).toBeUndefined();
@@ -702,7 +725,7 @@ test("a saved session ID is resumed with the current options, and the session sa
   await session.prompt("params");
   await until(() => events.some((e) => e.kind === "done"));
   const said = JSON.parse(text());
-  expect(said.session).toMatchObject({ sessionId: "s7", mcpServers: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
+  expect(said.session).toMatchObject({ sessionId: "s7", _meta: { claudeCode: { options: { mcpServers: { orbit: { url: "http://127.0.0.1:1/stage/new" } } } } } });
   expect(said.model).toBe("fake-large");
   flushLog(); stopLog();
   const lines = await events_of(file);

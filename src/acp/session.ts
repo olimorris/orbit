@@ -39,11 +39,19 @@ export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).ke
 export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).meta;
 
 /**
- * The longest one MCP tool call may hold on this agent, in ms, with room to spare (docs/findings.md, "MCP tool-call
- * timeouts"). Claude Code waits about 27.8 hours by default, so its limit is 24 hours. Codex stops a call at 60 seconds,
- * so its limit is 50. Any other agent gets Codex's short limit.
+ * The longest one MCP tool call may hold on this agent, in ms. On Claude Code 2.1.355 a call was held for 31
+ * minutes in a live run and still got its answer, on a server with its own timeout, so its limit is that. Orbit's server
+ * has one: ORBIT_SERVER_TIMEOUT_MS below.
+ * Codex stops a call at 60 seconds, so its limit is 50. Any other agent gets Codex's short limit.
  */
-export const toolCallWaitMs = (kind: AgentKind) => (({ claude: 24 * 3_600_000, codex: 50_000 }) as Record<string, number | undefined>)[kind] ?? 50_000;
+export const toolCallWaitMs = (kind: AgentKind) => (({ claude: 31 * 60_000, codex: 50_000 }) as Record<string, number | undefined>)[kind] ?? 50_000;
+
+/**
+ * The tool-call timeout Orbit's own MCP server gets, on an agent that reads its options from _meta. Without one, Claude
+ * Code gives up on an HTTP response after 60 seconds ("The operation timed out."), and on a silent call after 300. This
+ * lifts both. MCP_TOOL_TIMEOUT lifts only the first, and would cover the user's servers too.
+ */
+export const ORBIT_SERVER_TIMEOUT_MS = 60 * 60_000;
 
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
 export type McpServer =
@@ -240,6 +248,9 @@ type PermissionParams = {
 // The whole title must be the tool's name, so a shell command that merely mentions one ("echo orbit: submit_spec") never passes.
 const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise)\s*$/i.test(title);
 
+/** Whether a tool call's title is Orbit's run_checks, however the agent writes it. */
+export const isChecksCall = (title: string) => /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)run_checks\s*$/i.test(title);
+
 /** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Orbit's own tools. */
 export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
   const subject = params.subject;
@@ -388,6 +399,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }
       if (Object.keys(settings).length) options.settings = settings;
+      // ACP has no field for a server's timeout, so Orbit's own server goes in the options. The adapter prefers an ACP server of the same name, so it goes only there.
+      const own = (opts.mcp ?? []).find((m): m is Extract<McpServer, { url: string }> => m.name === "orbit" && !!m.url);
+      if (own) {
+        options.mcpServers = { orbit: { type: "http", url: own.url, ...(own.headers ? { headers: own.headers } : {}), timeout: ORBIT_SERVER_TIMEOUT_MS } };
+        request.mcpServers = mcpServers.filter((m) => m.name !== "orbit");
+      }
       // A list limits the session to those skills, and [] hides them all. "all" and unset leave the CLI's default, which is every skill.
       const skills = Array.isArray(opts.skills) ? opts.skills : undefined;
       if (skills) options.skills = skills;

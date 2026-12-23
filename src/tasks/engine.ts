@@ -2,7 +2,7 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { liveModelName, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
+import { isChecksCall, liveModelName, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, taskLifecycle, type AgentRef, type SkillRole, type SkillRule, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
@@ -1836,7 +1836,7 @@ export class Engine {
   /** Remembers which agent a session runs, and whether its turn reported tokens. */
   private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void, stage = grant.role as string): (e: AgentEvent) => void {
     this.agents.set(grant, agent);
-    const loop: Loop = { watch: new RepeatWatch(), stage };
+    const loop: Loop = { watch: new RepeatWatch((title) => isChecksCall(title) && this.checkRuns.waited(grant.task)), stage };
     this.loops.set(grant, loop);
     return (e) => {
       if (e.kind === "tokens") this.metered.add(grant);

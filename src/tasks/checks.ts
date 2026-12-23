@@ -5,16 +5,18 @@ import * as git from "./git.ts";
 import { Paused } from "./reload.ts";
 
 /**
- * How long one run_checks call holds before it says the checks are still running. Claude Code's MCP tool-call timeout
- * is about 27.8 hours (1e8 ms), so 30 minutes is far under it. Codex stops a call at 60 seconds, so its sessions use
- * a shorter limit (toolCallWaitMs in src/acp/session.ts). See docs/findings.md, "MCP tool-call timeouts".
+ * How long one run_checks call holds before it says the checks are still running. An agent that ends a call sooner has
+ * a shorter limit (toolCallWaitMs in src/acp/session.ts), and the call answers at that.
  */
 export const RUN_CHECKS_WAIT_MS = 30 * 60_000;
 
 export type CheckResult = { cmd: string; ok: boolean; output: string };
 
 /** tree: the worktree's files as the run started. */
-type Run = { done: Promise<{ tree: string; ran: CheckResult[] }>; settled: boolean };
+type Result = { tree: string; ran: CheckResult[] };
+
+/** result: set once the run ends without an error. owed: the last call on it ended with no result, so the next one gets it. */
+type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Result };
 
 /** Each task's latest run_checks run. */
 export class CheckRuns {
@@ -25,18 +27,32 @@ export class CheckRuns {
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
-   * when it's still going. It carries on either way.
+   * when it's still going. It carries on either way. A run that ended between two calls answers the second, unless the
+   * worktree's files have changed since it started.
    */
   async run(task: string, worktree: string, commands: string[], wait: number): Promise<CheckResult[] | undefined> {
-    let run = this.latest.get(task);
-    if (!run || run.settled) this.latest.set(task, (run = this.start(task, worktree, commands)));
+    const run = await this.current(task, worktree, commands);
+    run.owed = false;
     const late = Promise.withResolvers<undefined>();
     const timer = setTimeout(() => late.resolve(undefined), wait);
     try {
-      return (await Promise.race([run.done, late.promise]))?.ran;
+      const got = await Promise.race([run.done, late.promise]);
+      if (!got) run.owed = true;
+      return got?.ran;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * A run_checks call ended on the agent's side. Says whether it only waited: it was told the run was still going, or
+   * the agent gave up on it before the run ended.
+   */
+  waited(task: string): boolean {
+    const run = this.latest.get(task);
+    if (!run) return false;
+    if (!run.settled) run.owed = true;
+    return run.owed;
   }
 
   /**
@@ -51,13 +67,26 @@ export class CheckRuns {
 
   forget(task: string) { this.latest.delete(task); }
 
+  /** The run a call waits on: the one in flight, one whose result nobody got, or a new one. */
+  private async current(task: string, worktree: string, commands: string[]): Promise<Run> {
+    const last = this.latest.get(task);
+    if (last && !last.settled) return last;
+    if (last?.owed && last.result && last.result.tree === (await git.worktreeTree(worktree))) return last;
+    // Another call may have started one while the files were compared.
+    const now = this.latest.get(task);
+    if (now && now !== last) return now;
+    const run = this.start(task, worktree, commands);
+    this.latest.set(task, run);
+    return run;
+  }
+
   private start(task: string, worktree: string, commands: string[]): Run {
-    const run = { settled: false } as Run;
+    const run = { settled: false, owed: false } as Run;
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
       const ran: CheckResult[] = [];
       for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop)) });
-      return { tree, ran };
+      return (run.result = { tree, ran });
     })().finally(() => { run.settled = true; });
     // A call that stopped waiting leaves nobody to hear a failure.
     run.done.catch(() => {});

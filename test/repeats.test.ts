@@ -55,6 +55,17 @@ test("a completed edit resets the counts, and is not counted itself", () => {
   expect(all).not.toContain("stop");
 });
 
+test("a call that only waited isn't counted, and one that got its answer is", () => {
+  let waiting = true;
+  const w = new RepeatWatch((title) => title === "orbit: run_checks" && waiting);
+  const checks = (status: string) => () => call("orbit: run_checks", {}, { status });
+  expect([...run(w, 10, checks("completed")), ...run(w, 10, checks("failed"))].filter(Boolean)).toEqual([]);
+  // Another tool counts as ever meanwhile.
+  expect(run(w, 4, () => call("bun test")).at(-1)).toBe("nudge");
+  waiting = false;
+  expect(run(w, 8, checks("completed"))).toEqual([undefined, undefined, undefined, "nudge", undefined, undefined, undefined, "stop"]);
+});
+
 test("a failed edit does not reset the counts", () => {
   const w = new RepeatWatch();
   run(w, 3, () => call("bun test"));
