@@ -2851,9 +2851,10 @@ test("a plan question is saved in a file, refused twice, and shows on a fresh en
 
 /**
  * A task whose one done check records each run in a file outside the worktree, and passes unless the worktree has
- * fail.txt. The worker writes src/a.ts, then does what `turn` says before it hands in. Ignores *.log.
+ * fail.txt. The worker writes src/a.ts, then does what `turn` says before it hands in, or ends its first turn there when
+ * `turn` returns false. Ignores *.log.
  */
-async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void>, o: { check?: string; wait?: number; agent?: "codex"; cap?: number } = {}) {
+async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void | false>, o: { check?: string; wait?: number; agent?: "codex"; cap?: number } = {}) {
   const repo = await tempRepo();
   await $`echo '*.log' > .gitignore && mkdir src && echo t > src/tracked.ts && git add . && git commit -qm ignore`.cwd(repo);
   const file = await runsFile();
@@ -2867,8 +2868,9 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
       if (s.instructions?.includes("You are a reviewer")) await callTool(s, "submit_verdict", verdictArgs());
       else {
         await $`mkdir -p src && echo x >> src/a.ts`.cwd(s.cwd);
-        if (!turns++) await turn(s as StageSessionOptions, { runs, release });
-        else await $`rm -f src/fail.txt`.cwd(s.cwd);
+        if (!turns++) {
+          if (await turn(s as StageSessionOptions, { runs, release }) === false) return s.onEvent({ kind: "done", stopReason: "end_turn" });
+        } else await $`rm -f src/fail.txt`.cwd(s.cwd);
         await callTool(s, "submit_build", { summary: "Done." });
       }
       s.onEvent({ kind: "done", stopReason: "end_turn" });
@@ -2883,14 +2885,19 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
   const log = join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl");
   initLog(repo, {}, log);
   onTestFinished(() => stopLog());
-  /** Runs the task until its build is committed, and returns the log's check lines. */
+  let note: string | undefined;
+  const lines = async () => (await Bun.file(log).text()).trim().split("\n").map((l) => JSON.parse(l));
+  /** The log's repeat lines. Call it after built. */
+  const repeats = async () => (await lines()).filter((l) => l.event.startsWith("repeat_"));
+  /** Runs the task until its build is committed or blocked, and returns the log's check lines. */
   const built = async () => {
     const t = await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
-    await engine.moves.next(t.id, (x) => x.stage !== "spec" && x.stage !== "build");
+    await engine.moves.next(t.id, (x) => x.status === "blocked" || (x.stage !== "spec" && x.stage !== "build"));
+    note = (await store.load(t.id))?.note;
     stopLog();
-    return (await Bun.file(log).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "check");
+    return (await lines()).filter((l) => l.src === "check");
   };
-  return { built, runs };
+  return { built, runs, repeats, note: () => note };
 }
 const reused = (lines: { event: string }[]) => lines.filter((l) => l.event === "reused").length;
 
@@ -2985,6 +2992,66 @@ test("a hand-in waits for a run_checks still going, and reuses it", async () => 
   const lines = await h.built();
   expect(h.runs()).toBe(1);
   expect(reused(lines)).toBe(1);
+});
+
+/** A worker's run_checks as Claude reports it: the call, then how it ended. */
+let checksCall = 0;
+const ended = (o: StageSessionOptions, status = "completed") => o.onEvent({ kind: "tool", id: `checks-${checksCall++}`, title: "orbit: run_checks", input: {}, status });
+
+test("run_checks calls that only waited on one run never count as repeating", async () => {
+  let last = "";
+  const h = await ownChecking(async (o, { runs, release }) => {
+    // Orbit says it's still running.
+    for (let i = 0; i < 10; i++) { expect((await callTool(o, "run_checks", {})).text).toContain("still running"); ended(o); }
+    // The agent gives up on the call while Orbit still holds it.
+    const left: Promise<unknown>[] = [];
+    for (let i = 0; i < 10; i++) { left.push(callTool(o, "run_checks", {})); await Bun.sleep(1); ended(o, "failed"); }
+    await Promise.all(left);
+    expect(runs()).toBe(1);
+    await release();
+    while (!last.includes("passed")) { last = (await callTool(o, "run_checks", {})).text; ended(o); }
+  }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 50 });
+  await h.built();
+  expect(last).toContain("passed");
+  expect(h.runs()).toBe(1);
+  expect(await h.repeats()).toEqual([]);
+});
+
+test("a run that ends between two run_checks calls answers the second, unless a file changed", async () => {
+  for (const edited of [false, true]) {
+    const said: string[] = [];
+    const h = await ownChecking(async (o, { release }) => {
+      said.push((await callTool(o, "run_checks", {})).text);
+      await release();
+      await Bun.sleep(500);
+      if (edited) await $`echo y >> src/a.ts`.cwd(o.cwd);
+      said.push((await callTool(o, "run_checks", {})).text);
+    }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 200 });
+    await h.built();
+    expect(said[0]).toContain("still running");
+    expect(h.runs()).toBe(edited ? 2 : 1);
+    if (!edited) expect(said[1]).toContain("passed");
+  }
+});
+
+test("run_checks again after each finished run, with no edit between, is nudged at 4", async () => {
+  const h = await ownChecking(async (o) => {
+    for (let i = 0; i < 4; i++) { await callTool(o, "run_checks", {}); ended(o); }
+    return false;
+  });
+  await h.built();
+  expect(await h.repeats()).toMatchObject([{ event: "repeat_nudge", title: "orbit: run_checks", count: 4 }]);
+});
+
+test("run_checks again after each finished run, with no edit between, is stopped at 8", async () => {
+  const h = await ownChecking(async (o) => {
+    for (let i = 0; i < 8; i++) { await callTool(o, "run_checks", {}); ended(o); }
+    return false;
+  });
+  await h.built();
+  expect(h.runs()).toBe(8);
+  expect(await h.repeats()).toMatchObject([{ event: "repeat_stop", title: "orbit: run_checks", count: 8 }]);
+  expect(h.note()).toContain(`ran "orbit: run_checks" 8 times with the same input`);
 });
 
 test("a run_checks after one finished runs the checks afresh", async () => {
