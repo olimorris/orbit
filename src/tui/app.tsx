@@ -20,7 +20,7 @@ import { Rail, askOf, fitIds, railSize, railWidth, RAIL_MIN_COLUMNS } from "./pa
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
-import { dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
+import { dockOf, foldLead, onStep, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -622,6 +622,16 @@ function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
       <For each={spans()}>{(s) => <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>{s.text}</span>}</For>
     </text>
   );
+}
+
+/** A running helper, on one dim line: the shared spinner, its title and its time. A long title is cut, never the time. */
+function HelperLine(props: { helper: { title: string; at: number }; width: number }) {
+  onCleanup(holdToolTick());
+  const line = () => {
+    const mark = spinnerFrames[toolTick()]! + " ", time = " · " + onStep(Date.now() - props.helper.at);
+    return mark + clip(props.helper.title, Math.max(1, props.width - mark.length - time.length)) + time;
+  };
+  return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{line()}</text>;
 }
 
 /** What opens a PR clicked in the chat. Without one, the browser does. */
@@ -2349,6 +2359,11 @@ export function App(props: AppProps) {
                 }}
               </For>
               <box flexShrink={0} height={rowsBelow()} />
+              <Show when={s.helpers.length}>
+                <box flexDirection="column" flexShrink={0} marginTop={1} paddingLeft={2}>
+                  <For each={s.helpers}>{(h) => <HelperLine helper={h} width={chatWidth() - 2} />}</For>
+                </box>
+              </Show>
             </scrollbox>
           </box>
           <Show when={slash().length}>

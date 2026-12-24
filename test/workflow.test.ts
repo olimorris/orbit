@@ -131,6 +131,7 @@ const unknown: [string, { workflow?: string; team?: object; mine?: object }, str
   ["reviewer", { workflow: "stages:\n  review:\n    reviewers:\n      - agent: claude\n      - agent: aider\n" }, ".orbit/workflow.yaml", "reviewer 2"],
   ["review fallback", { workflow: "stages:\n  review:\n    fallback:\n      agent: aider\n" }, ".orbit/workflow.yaml", "review.fallback"],
   ["team orchestrator", { team: { orchestrator: { agent: "aider" } }, mine: { orchestrator: { agent: "claude" } } }, ".orbit/config.json", "orchestrator"],
+  ["team helper", { team: { helper: { agent: "aider" } }, mine: { helper: { agent: "claude" } } }, ".orbit/config.json", "helper"],
   ["personal orchestrator", { mine: { orchestrator: { agent: "aider" } } }, "~/.config/orbit/config.json", "orchestrator"],
   ["defaultAgent", { team: { defaultAgent: "aider" } }, ".orbit/config.json", "defaultAgent"],
 ];

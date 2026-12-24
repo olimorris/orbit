@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
 import { proposeFiles, savePendingFiles, settlePending } from "../config/files.ts";
 import { defaultSettings, TASK_SKILL_ROLES } from "../config/workflow.ts";
+import { HELPER_TOOLS, type Helpers } from "../helpers/helpers.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
@@ -58,7 +59,7 @@ const REPLACEMENT = {
 /** Posts a line in the chat. */
 type Say = (line: string) => void;
 
-function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, say: Say): Tool[] {
+function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, say: Say, helpers?: Helpers): Tool[] {
   /**
    * Rewrites the roadmap for a task that now exists. It reads and writes synchronously, so two calls in one turn
    * can't lose each other's line. A failure says the task was created, so the orchestrator doesn't create it again.
@@ -118,6 +119,20 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, reviewSpec: args.reviewSpec === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
+      },
+    },
+    {
+      name: "start_helper",
+      description: "Start a helper: a read-only agent that works in the background, for longer reading that changes no code, like an audit, research or finding a bug's cause. It can't see this chat. It returns at once, and Orbit wakes you with a summary and the path of the full findings.",
+      properties: {
+        title: { type: "string", description: "A few words, like 'Architecture review'" },
+        brief: { type: "string", description: "What to find out, what for, where to look and what's already known" },
+        skills: { type: "array", description: "Names of skills it should use, like ['pdf']. Leave out for none." },
+      },
+      required: ["title", "brief"],
+      async run(args) {
+        if (!helpers) throw new Error("This Orbit can't start helpers.");
+        return helpers.start(args as { title: string; brief: string; skills?: string[] });
       },
     },
     {
@@ -496,6 +511,11 @@ function stageTools(grant: Grant): Tool[] {
   });
 }
 
+/** What a helper's session sees: submit_findings, report_blocked and the knowledge tools. */
+function helperTools(helper: NonNullable<ReturnType<Helpers["find"]>>): Tool[] {
+  return Object.entries(HELPER_TOOLS).map(([name, def]) => ({ name, ...def, stage: true, run: async (args: Args) => helper.call(name, args) }));
+}
+
 function checkArgs(tool: Tool, args: unknown): Args {
   if (typeof args !== "object" || args === null || Array.isArray(args)) throw new RpcError(-32602, "arguments must be an object");
   const a = args as Args;
@@ -516,9 +536,9 @@ function checkArgs(tool: Tool, args: unknown): Args {
  * Grant gives its own submit tool, report_blocked, report_progress, a worker's run_checks and the knowledge tools, and
  * ties every call to its task and role.
  */
-export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap, home = homedir(), say: Say = () => {}) {
+export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap, home = homedir(), say: Say = () => {}, helpers?: Helpers) {
   const grant = typeof scope === "object" ? scope : undefined;
-  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap, home, say), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
+  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap, home, say, helpers), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
   return rpcServer(list, grant);
 }
 
@@ -595,23 +615,25 @@ function closedLink(message: any) {
 
 /**
  * Answers a JSON-RPC message by its path, with no HTTP. /knowledge has only the knowledge tools. /stage/<token> has
- * that grant's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
+ * that grant's or that helper's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
  * tool. No body means the message takes no answer, which is a 202.
  */
-export function createRouter(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say) {
-  const server = createServer(engine, store, "all", roadmap, home, say);
+export function createRouter(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say, helpers?: Helpers) {
+  const server = createServer(engine, store, "all", roadmap, home, say, helpers);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
   async function handle(path: string, message: any): Promise<{ status: number; body?: object }> {
     let target = path === "/knowledge" ? agents : server;
     if (path.startsWith("/stage/")) {
-      const grant = engine.stages.find(path.slice("/stage/".length));
-      if (!grant) {
-        return closedLink(message);
-      }
-      let s = staged.get(grant);
-      if (!s) staged.set(grant, (s = createServer(engine, store, grant)));
-      target = s;
+      const token = path.slice("/stage/".length);
+      const grant = engine.stages.find(token);
+      const helper = grant ? undefined : helpers?.find(token);
+      if (grant) {
+        let s = staged.get(grant);
+        if (!s) staged.set(grant, (s = createServer(engine, store, grant)));
+        target = s;
+      } else if (helper) target = rpcServer([...helperTools(helper), ...knowledgeTools(store.repo)]);
+      else return closedLink(message);
     }
     const body = await target.respond(message);
     return body ? { status: 200, body } : { status: 202 };
@@ -642,8 +664,8 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
-export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say): { url: string; agentUrl: string; stop(): void } {
-  const { base, stop } = listen(createRouter(engine, store, roadmap, home, say).handle);
+export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say, helpers?: Helpers): { url: string; agentUrl: string; stop(): void } {
+  const { base, stop } = listen(createRouter(engine, store, roadmap, home, say, helpers).handle);
   engine.stages.base = base;
   return { url: `${base}/mcp`, agentUrl: `${base}/knowledge`, stop };
 }

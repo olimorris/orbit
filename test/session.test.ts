@@ -890,6 +890,18 @@ test("v1: a permission request is answered by decidePermission, between requires
   expect(await ask(false, edit)).toEqual({ outcome: "allow", denied: [] });
 });
 
+test("a session's permission requests are held to its guardRole, not only its role", async () => {
+  // git add is fine for a stage agent and refused for a session that only reads the repo.
+  const ask = async (opts: object) => {
+    const { session, text } = await startV1(opts);
+    await session.prompt(`perm:${JSON.stringify({ title: "Run it", kind: "execute", rawInput: { command: "git add a.ts" } })}`);
+    return JSON.parse(text().replace("outcome:", "")).optionId;
+  };
+  expect(await ask({ role: "implement" })).toBe("allow");
+  expect(await ask({ role: "helper", guardRole: "orchestrator" })).toBe("reject");
+  expect(await ask({ role: "orchestrator" })).toBe("reject");
+});
+
 test("v1: HTTP and stdio MCP servers reach the agent, and an HTTP one it can't take fails the start", async () => {
   const http = { name: "docs", url: "https://example.com/mcp", headers: { Authorization: "x" } };
   const stdio = { name: "files", command: "/bin/server", args: ["a"], env: { KEY: "v" } };

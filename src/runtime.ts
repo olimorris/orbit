@@ -18,6 +18,7 @@ import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine, guardRefusal } from "./tasks/engine.ts";
 import { wrapSession } from "./tasks/live.ts";
 import { Reload } from "./tasks/reload.ts";
+import { Helpers } from "./helpers/helpers.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
@@ -59,9 +60,9 @@ const reviewNitsRule: Record<ReviewNits, string> = {
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
-/** Whether the orchestrator picks skills for a task itself (orchestrator.useRelevantSkills). */
+/** Whether the orchestrator picks skills for a task or a helper itself (orchestrator.useRelevantSkills). */
 const relevantSkillsRule = (on: boolean) => on
-  ? "Pick one yourself, unasked, only when it clearly fits this task's work. Most tasks need few or none, because each skill costs tokens."
+  ? "Pick one yourself, unasked, only when it clearly fits the work. Most tasks and helpers need few or none, because each skill costs tokens."
   : "Pass on only the skills the user names. Don't pick any yourself, however well one fits.";
 
 /** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Orbit's own repo. */
@@ -157,7 +158,8 @@ const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["
 
 /** An orchestrator turn that hasn't started. No text: a wake-up, which only carries news. */
 type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean };
-type News = { text: string; task?: string; hold?: string; stopped?: string };
+/** helper: the record of the helper it tells the outcome of. */
+type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
 type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string; /** The turn is a compact: its text and tools stay out of the chat. */ compact?: boolean } };
 
@@ -272,6 +274,13 @@ const toldNoCompactFor = (repo: string, session: string | undefined) => {
 
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
+/** What a wake-up asks for. A helper's news says for itself what to do with it, since the user hasn't seen that. */
+function wakeUp(news: News[]): string {
+  const helpers = news.filter((n) => n.helper).length;
+  if (helpers && helpers === news.length) return "Answer in a few lines.";
+  return `Tell the user in a line or two what ${helpers ? "the other updates mean" : "this means"} and what happens next, if anything. Orbit's own ${helpers ? "notes about those are" : "note about it is"} already in front of them, so don't repeat ${helpers ? "them" : "it"}.`;
+}
+
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
 const restartNotice = (files: string[]) =>
   files.length ? `Reloaded. The supervisor changed too (${files.join(", ")}). Run /restart to use it.` : undefined;
@@ -314,8 +323,8 @@ export async function startRuntime(opts: {
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
-  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec] = await Promise.all([
-    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"),
+  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt] = await Promise.all([
+    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"), prompt("helper"),
   ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
   // A reload keeps what /model picked. Any other start goes back to workflow.yaml's settings.
@@ -545,6 +554,7 @@ export async function startRuntime(opts: {
         compacting = compact;
         running = { thread, ...(compact ? { compact } : {}) };
         save();
+        for (const u of news) if (u.helper) helpers?.told(u.helper);
         const header = news.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
         // Read now, so a change by another repo's orchestrator or by hand is picked up. A command goes exactly as typed.
         const memory = command ? undefined : readMemory(opts.cwd, home);
@@ -553,7 +563,7 @@ export async function startRuntime(opts: {
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
         let ended = false;
-        await orchestrator.prompt(remind + header + (userText ?? where + "Tell the user in a line or two what this means and what happens next, if anything. Orbit's own note about it is already in front of them, so don't repeat it."), images, { command })
+        await orchestrator.prompt(remind + header + (userText ?? where + wakeUp(news)), images, { command })
           // A slash command may run no model, so it has no tokens to report.
           .then(() => { ended = true; if (memory !== undefined) memoryGiven = memory; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
@@ -628,13 +638,21 @@ export async function startRuntime(opts: {
   };
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
+  const helpers = opts.demo ? undefined : new Helpers({
+    repo: opts.cwd, store, reload: inFlight, links: engine.stages, start: startWithKnowledge,
+    agent: settings.helper, servers: settings.allServers, prompt: helperPrompt,
+    usage: () => engine.usage(),
+    unmetered: (agent) => engine.unmetered(agent, "run"),
+    news: ({ text, helper, wake }) => { updates.push({ text, helper }); if (wake) void turn(); else save(); },
+    changed: (running) => model.setHelpers(running),
+  });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
   // MCP calls the supervisor delivered and Orbit hasn't answered yet.
   const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
   const hosted = () => {
-    const router = createRouter(engine, store, settings.roadmap, home, note);
+    const router = createRouter(engine, store, settings.roadmap, home, note, helpers);
     const base = host!.welcome.mcp;
     engine.stages.base = base;
     engine.stages.onOpen = (path) => void openPath(path);
@@ -647,7 +665,7 @@ export async function startRuntime(opts: {
     });
     return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
   };
-  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home, note);
+  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home, note, helpers);
   const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
@@ -679,7 +697,7 @@ export async function startRuntime(opts: {
     halted = now;
     model.setHalted(now);
     log("tui", now ? "halted" : "halt_lifted");
-    if (now) { engine.halt(); note("Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on."); }
+    if (now) { engine.halt(); helpers?.halt(); note("Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on."); }
     else void engine.lifted();
   }), 2000);
 
@@ -853,12 +871,16 @@ export async function startRuntime(opts: {
       };
     },
   });
+  // Helpers whose news the last runtime left in the queue.
+  const toldNext = new Set(saved.news.flatMap((n) => n.helper ?? []));
   if (host) {
     // Its answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has arrived.
     await opened;
-    await engine.resume(host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession));
+    const kept = host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession);
+    helpers?.resume(kept.filter((s) => s.meta.role === "helper"), toldNext);
+    await engine.resume(kept.filter((s) => s.meta.role !== "helper"));
     host.ready();
-  }
+  } else helpers?.resume([], toldNext);
 
   // The TUI names lifecycles and offers a switch only when the repo has them. The demo loads its own.
   if (!opts.demo && workflow.lifecycles) model.setLifecycles(Object.entries(workflow.lifecycles).map(([name, l]) => ({ name, when: l.when })));
@@ -1331,6 +1353,7 @@ export async function startRuntime(opts: {
       log("engine", "restart_cancelled");
       note("Restart cancelled. Work carries on.");
       void engine.undrain().catch((e) => logError("engine", "undrain", e));
+      helpers?.carryOn();
       return true;
     },
     /** Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. */
@@ -1346,7 +1369,7 @@ export async function startRuntime(opts: {
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
-      if (!(supervisor && reloading)) { engine.closeAll(); orchestrator?.close(); }
+      if (!(supervisor && reloading)) { engine.closeAll(); helpers?.closeAll(); orchestrator?.close(); }
       if (supervisor && !reloading) rmSync(queueFile(opts.cwd), { force: true });
       killAgents(); stopChecks(); mcp?.stop();
       log("engine", "exit");

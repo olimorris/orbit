@@ -22,7 +22,7 @@ export type Status = {
   halted: boolean;
   /** A message is waiting that you haven't replied to. `orbit wait` returns on it. */
   needsYou: boolean;
-  /** Every task is done, dropped or blocked, nothing is running and the orchestrator is idle. */
+  /** Every task is done, dropped or blocked, no helper is running and the orchestrator is idle. */
   settled: boolean;
   /** Set while the supervisor's own files have changed: /restart loads them. */
   notice?: string;
@@ -59,7 +59,7 @@ export function status(rt: Runtime): Status {
     // What waits with no signal (a held PR at hands-off) counts only once nothing is running.
     // A spec the orchestrator is reading first (hands-off) keeps its card, so a and r still win, but it isn't yours yet.
     needsYou: waiting.some((m) => !replied(m) && !model.state.delegated.includes(m.taskId) && (!m.waits || quiet)),
-    settled: waiting.length === 0 && idle && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
+    settled: waiting.length === 0 && idle && !model.state.helpers.length && tasks.every((t) => ["done", "dropped", "blocked"].includes(t.status)),
   };
 }
 

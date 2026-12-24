@@ -1104,3 +1104,9 @@ Live with `agy` 1.6.4 as the only reviewer, through `orbit serve` in scaffolded 
 - In two runs whose brief never mentioned the file, the review prompt named its path once. The reviewer's first reads after that prompt included `AGENTS.md`, and they completed before `submit_verdict`. `.orbit/state/log.jsonl` shows it as a `tool_call` named `File AGENTS.md` with the role `review`.
 - Both verdicts were approve, and their summaries named the closing line that only `AGENTS.md` asks for.
 - The work followed the file's rule both times, so these runs don't show a reviewer catching a broken rule. There was also no run without the paragraph to compare with.
+
+## The read-only guard allows writes under `/tmp` (T257, 24 Dec 2026)
+
+- A live helper ran `echo hi > made-by-helper.txt` in its repo and nothing refused it. The scaffold repo was in `/tmp`, and `SAFE_PLACES` in `src/guard/commands.ts` lets the `orchestrator` guard role write anywhere under `/tmp` and the temp folder.
+- The same command with the repo anywhere else is refused, and so was a live write to a path outside `/tmp`.
+- So a worker's live test, which always runs in `$TMPDIR`, can't show that a read-only session is kept out of its own repo. Have it write to a path outside `/tmp` that doesn't exist, such as `/nonexistent-orbit/x.txt`.

@@ -120,6 +120,88 @@ test("a stage agent hands in after a reload, to the same link", async () => {
   expect(spec.closed).toBe(false);
 });
 
+/** Starts a helper, and returns its session once its brief is sent, with what the orchestrator has been told of it. */
+async function helper(s: Awaited<ReturnType<typeof serve>>) {
+  const orchestrator = s.sessions[0]!;
+  await rpc(orchestrator.options.mcp![0]!.url!, "tools/call", { name: "start_helper", arguments: { title: "Audit", brief: "Look" } });
+  const found = () => s.sessions.find((x) => x.options.role === "helper");
+  await until(() => found()?.prompts.length);
+  const link = found()!.options.mcp![0]!.url!;
+  return {
+    session: found()!,
+    submit: () => rpc(link, "tools/call", { name: "submit_findings", arguments: { summary: "FOUND", findings: "All of it" } }),
+    told: () => orchestrator.prompts.filter((p) => p.includes('The helper "Audit"')),
+  };
+}
+/** Reloads into a start that fails, runs fn while no reloadable part is up, then lets one start. */
+async function whileDown(dir: string, fn: () => unknown) {
+  writeFileSync(join(dir, "broken"), "");
+  await remote(dir, "reload", []);
+  await until(() => existsSync(join(dir, "tries")));
+  await fn();
+  rmSync(join(dir, "broken"));
+  await until(() => runningServe(dir) !== undefined);
+}
+
+test("a helper survives a reload, and its result arrives once", async () => {
+  const s = await serve();
+  const h = await helper(s);
+  await reload(s.dir);
+  expect(h.session.closed).toBe(false);
+  expect((await h.submit()).result.isError).toBeFalsy();
+  h.session.end("Done.");
+  await until(() => h.told().length);
+  expect(h.told()[0]).toContain("FOUND");
+  expect(h.session.prompts).toHaveLength(1);
+  s.sessions[0]!.end("Noted.");
+  await reload(s.dir);
+  await Bun.sleep(300);
+  expect(h.told()).toHaveLength(1);
+});
+
+test("a helper that hands in and ends its turn while Orbit is reloading still delivers once", async () => {
+  const s = await serve();
+  const h = await helper(s);
+  let answer: Promise<any>;
+  // The hand-in is held until the new part is up, as a real one would be. The turn's end comes while it's down.
+  await whileDown(s.dir, async () => { answer = h.submit(); await Bun.sleep(100); });
+  expect((await answer!).result.isError).toBeFalsy();
+  h.session.end("Done.");
+  await until(() => h.told().length);
+
+  const again = await serve();
+  const early = await helper(again);
+  await early.submit();
+  await whileDown(again.dir, () => early.session.end("Done."));
+  await until(() => early.told().length);
+  await Bun.sleep(300);
+  for (const x of [h, early]) {
+    expect(x.told()).toHaveLength(1);
+    expect(x.told()[0]).toContain("FOUND");
+    expect(x.session.prompts).toHaveLength(1);
+    expect(x.session.closed).toBe(true);
+  }
+});
+
+test("a helper that ends its turn with no hand-in while Orbit is reloading is reminded", async () => {
+  const s = await serve();
+  const h = await helper(s);
+  await whileDown(s.dir, () => h.session.end("Done."));
+  await until(() => h.session.prompts.length === 2);
+  expect(h.session.prompts[1]).toContain("You ended without calling submit_findings");
+  expect(h.told()).toEqual([]);
+});
+
+test("a halt while Orbit is reloading stops the helper, and the next start doesn't wake the orchestrator", async () => {
+  const s = await serve();
+  const h = await helper(s);
+  await whileDown(s.dir, async () => { halt(s.dir); await until(() => h.session.closed); });
+  await Bun.sleep(300);
+  expect(s.sessions.flatMap((x) => x.prompts).filter((p) => p.includes('The helper "Audit"'))).toEqual([]);
+  void remote(s.dir, "say", ["hello", "--timeout", "1"]);
+  await until(() => s.sessions.some((x) => x.prompts.some((p) => p.includes('The helper "Audit" stopped before it finished'))));
+});
+
 test("a failed start keeps the agents and tries again", async () => {
   const { dir, sessions, done } = await serve();
   writeFileSync(join(dir, "broken"), "");

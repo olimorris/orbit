@@ -7,12 +7,14 @@ export const PROTOCOL = 1;
 
 /** What the reloadable part needs to take a session over again. The supervisor keeps it and never reads it. */
 export type SessionMeta = {
-  /** The orchestrator has none. */
+  /** The orchestrator and a helper have none. */
   task?: string;
-  role: StageRole | "orchestrator";
+  role: StageRole | "orchestrator" | "helper";
   label: string;
   /** A stage session's way to hand in its work. waiting: its step is waiting for the hand-in. */
   grant?: { token: string; task: string; role: StageRole; context: GrantContext; waiting: boolean };
+  /** A helper's record, and the token of its link to hand in on. */
+  helper?: { id: string; token: string };
 };
 
 /** A request carries req, and its ok or failed repeats it. */

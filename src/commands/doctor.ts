@@ -26,7 +26,7 @@ const run: Exec = async (cmd, cwd) => {
 export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
 /** at: where the role is written in workflow.yaml, as a path. A `lifecycle:` list is read by `orbit config` from the same path under stages. */
-export type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write"; at?: (string | number)[]; /** The role a skills entry names for it. */ skill: SkillRole; /** What the stage's instructions.skills names: Orbit turns those on for it too. */ instructions?: string };
+export type Role = { label: string; ref: AgentRef; access: "read-only" | "workspace-write"; at?: (string | number)[]; /** The role a skills entry names for it. A helper has none: it gets only the skills start_helper names. */ skill?: SkillRole; /** What the stage's instructions.skills names: Orbit turns those on for it too. */ instructions?: string };
 
 /** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
 function stageRoles(lifecycle: string, stages: Stage[]): Role[] {
@@ -51,10 +51,12 @@ function stageRoles(lifecycle: string, stages: Stage[]): Role[] {
 /** Every role a run starts an agent for, with what it may do to the files. */
 export function rolesOf(w: Workflow, s: Settings): Role[] {
   const orchestrator: Role = { label: "Orchestrator", ref: s.orchestrator, access: "read-only", at: ["orchestrator"], skill: "orchestrator" };
+  const helper: Role = { label: "Helper", ref: s.helper, access: "read-only", at: ["helper"] };
   const named = Object.entries(w.lifecycles ?? {}).flatMap(([name, l]) => stageRoles(name, l.stages));
-  if (named.length) return [orchestrator, ...named];
+  if (named.length) return [orchestrator, helper, ...named];
   return [
     orchestrator,
+    helper,
     { label: "Spec agent", ref: w.spec, access: "read-only", at: ["stages", "spec"], skill: "spec", instructions: w.spec.instructions },
     ...(w.research ? [{ label: "Research", ref: w.research, access: "read-only" as const, at: ["stages", "build", "research"], skill: "report" as const, instructions: w.research.instructions }] : []),
     ...(w.design ? [{ label: "Design", ref: w.design, access: "read-only" as const, at: ["stages", "build", "design"], skill: "report" as const, instructions: w.design.instructions }] : []),
@@ -145,7 +147,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     // Skills: Claude limits each role to its list. An agent that can only keep all or none fails when a role on it is given skills.
     for (const kind of new Set(roles.map((r) => r.ref.agent))) {
       if (filtersSkills(kind)) { add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: names them"); continue; }
-      const limited = roles.filter((r) => r.ref.agent === kind).filter((r) => { const got = skillsFor(skills, r.skill, instructionSkills(r.instructions)); return got !== "all" && got.length > 0; });
+      const limited = roles.filter((r) => r.ref.agent === kind).filter((r) => { const got = r.skill ? skillsFor(skills, r.skill, instructionSkills(r.instructions)) : []; return got !== "all" && got.length > 0; });
       if (limited.length) add(false, `Skills (${kind})`, `${limited.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. Take the skills entries off ${limited.length === 1 ? "that role" : "those roles"}, or give ${limited.length === 1 ? "it" : "them"} another agent.`);
       else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind} stops it starting.`);
     }

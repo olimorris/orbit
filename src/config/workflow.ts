@@ -74,13 +74,15 @@ export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === 
 export type ReviewNits = "ignore" | "roadmap" | "task";
 export const reviewNitsOf = (v: unknown): ReviewNits => (v === "ignore" || v === "task" ? v : "roadmap");
 /** The roles an MCP server can be limited to. report is research and design, worker is build and fixing review findings. */
-export const MCP_ROLES = ["orchestrator", "spec", "report", "worker", "reviewer"] as const;
+export const MCP_ROLES = ["orchestrator", "helper", "spec", "report", "worker", "reviewer"] as const;
 export type McpRole = (typeof MCP_ROLES)[number];
 export type RoleServer = McpServer & { roles?: McpRole[] };
 
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
   orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
+  /** Which agent runs the orchestrator's helpers (ADR 0045). */
+  helper: AgentRef;
   workers: { max: number };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
@@ -191,7 +193,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -624,13 +626,15 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const skills = mergeSkills(team, mine);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
-  const orchestrator = [team.orchestrator, mine.orchestrator].reduce((acc, layer) => {
+  const merged = (layers: any[], start: Record<string, any>) => layers.reduce((acc, layer) => {
     if (!layer || typeof layer !== "object") return acc;
     const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
-  }, { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) } as Record<string, any>);
+  }, start);
+  const orchestrator = merged([team.orchestrator, mine.orchestrator], { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) });
   return {
     orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, useRelevantSkills: orchestrator.useRelevantSkills === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
+    helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
     workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
@@ -806,6 +810,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
+    named(shown, "helper", c.helper?.agent);
     const own = c.orchestrator?.agentMcpServers;
     if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
     const picks = c.orchestrator?.useRelevantSkills;

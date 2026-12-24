@@ -48,13 +48,23 @@ test("config shows each role's agent, model and effort", async () => {
     workflow: "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n",
   });
   const roles = group("Roles").rows.filter((x) => !x.indent).map((x) => x.label);
-  expect(roles).toEqual(["Orchestrator", "Spec agent", "Implement", "Reviewer 1", "Reviewer 2"]);
+  expect(roles).toEqual(["Orchestrator", "Helper", "Spec agent", "Implement", "Reviewer 1", "Reviewer 2"]);
   expect(at("Roles", "agent", "Orchestrator")).toBe("claude | the default");
   expect(at("Roles", "model", "Orchestrator")).toBe("opus | .orbit/config.json");
   expect(at("Roles", "effort", "Orchestrator")).toBe("the agent's own | the default");
   expect(at("Roles", "agent", "Implement")).toBe("codex | .orbit/workflow.yaml");
   expect(at("Roles", "model", "Implement")).toBe("gpt-x | .orbit/workflow.yaml");
   expect(group("Roles").rows.some((x) => x.label === "images")).toBe(false);
+});
+
+test("config shows the helper's agent, and the file that set it", async () => {
+  const { at } = await groups({ team: { helper: { agent: "codex", model: "gpt-x" } }, mine: { helper: { agent: "claude", effort: "high" } } });
+  expect(at("Roles", "agent", "Helper")).toBe("claude | ~/.config/orbit/config.json");
+  // The personal file picked another agent, so the team's model goes with the team's agent.
+  expect(at("Roles", "model", "Helper")).toBe("the agent's own | the default");
+  expect(at("Roles", "effort", "Helper")).toBe("high | ~/.config/orbit/config.json");
+  const plain = await groups({ team: { defaultAgent: "codex", orchestrator: { agent: "claude" } } });
+  expect(plain.at("Roles", "agent", "Helper")).toBe("codex | .orbit/config.json");
 });
 
 test("config reads defaultAgent as a role's agent, with the file that set it", async () => {
