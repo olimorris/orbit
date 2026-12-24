@@ -7,7 +7,7 @@ import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
-import type { TaskSkill } from "../config/workflow.ts";
+import type { AgentRef, TaskSkill } from "../config/workflow.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
 /** Tokens a stage used. Cache reads are kept apart and don't count against budgets. */
@@ -109,9 +109,48 @@ export type Task = {
   tokens?: Record<string, Tokens>;
   /** What ran each stage, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
   models?: Record<string, string[]>;
-  /** The short model name each stage session actually runs, by seat label, read once when it opened. For the thread's header. */
+  /** The short model name each stage session actually runs, by seat label. For the thread's header. Follows `running`. */
   live?: Record<string, { agent: string; name: string }>;
+  /** What you picked with changeModel for this task's workers and reviewers, by workerKey or reviewerKey. From models.json. */
+  picks?: Record<string, AgentRef>;
+  /** What each stage session runs now, or ran last, by seat label. From models.json. */
+  running?: Record<string, Running>;
 };
+
+/** What a stage session runs: its stage, what it was started on or switched to, and the model's short name when it has one. */
+export type Running = AgentRef & { stage: string; name?: string };
+/** A task's models.json. ran: the models sessions were switched to in place, by stage, which Task.models includes. */
+export type TaskModels = Pick<Task, "picks" | "running"> & { ran?: Record<string, string[]> };
+
+/** An agent and model as names and the cost view write them: `claude/opus`, or `claude` with no model set. */
+export const refName = (r: AgentRef) => (r.model ? `${r.agent}/${r.model}` : r.agent);
+/** Where a pick for a build stage's worker is kept. */
+export const workerKey = (stage: string) => stage;
+/** Where a pick for a reviewer is kept. No stage name has a space, so it's never a worker's. */
+export const reviewerKey = (stage: string, reviewer: string) => `${stage} ${reviewer}`;
+
+type BuildStage = Extract<LifecycleStage, { kind: "build" }>;
+type ReviewStage = Extract<LifecycleStage, { kind: "review" }>;
+
+/** The build stage whose worker acts for a task at this place in its list: the one it's on, else the nearest before it, else the first. */
+export function buildStageAt(stages: LifecycleStage[], at: number): BuildStage {
+  const build = (s: LifecycleStage): s is BuildStage => s.kind === "build";
+  return stages.slice(0, at + 1).findLast(build) ?? stages.find(build)!;
+}
+
+/**
+ * A review stage's reviewers by name. The name keys a reviewer's session, verdict and overrule, so it comes from what the
+ * task started with and a pick never changes it. Two on the same agent and model are numbered. With several review
+ * stages, the stage goes first, so no two stages share a session or a verdict.
+ */
+export function reviewerSeats(stages: LifecycleStage[], stage: ReviewStage): { name: string; ref: AgentRef }[] {
+  const names = stage.reviewers.map(refName);
+  const prefix = stages.filter((s) => s.kind === "review").length > 1 ? `${stage.name}:` : "";
+  return stage.reviewers.map((ref, n) => {
+    const earlier = names.slice(0, n).filter((other) => other === names[n]).length;
+    return { name: prefix + (earlier ? `${names[n]}#${earlier + 1}` : names[n]!), ref };
+  });
+}
 
 /** The task's stages: the ones it started with, else the workflow's for a task that saved none. */
 export function lifecycleOf(task: Pick<Task, "lifecycle">, workflow: { lifecycle: LifecycleStage[] }): LifecycleStage[] {
@@ -147,6 +186,7 @@ export function spent(t: Pick<Task, "tokens">): number {
 }
 
 const WARNING = "warning.md";
+const MODELS = "models.json";
 
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
@@ -158,6 +198,7 @@ export class TaskStore {
 
   async save(task: Task) {
     await mkdir(this.dir(task.id), { recursive: true });
+    this.withModels(task);
     // Write beside it and rename over it. Two reviewers save the same task at once, and a load must never read half a file.
     const file = join(this.dir(task.id), "task.json");
     const tmp = `${file}.${process.pid}.${++saves}.tmp`;
@@ -171,7 +212,35 @@ export class TaskStore {
     const t = renamed(JSON.parse(text));
     // Before "dropped" existed, a dropped task was saved as done with a note saying so.
     if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
-    return t;
+    return this.withModels(t);
+  }
+  /** The task as saved, read at once. For showing a change made outside the task's own flow. */
+  current(id: string): Task | undefined {
+    try { return this.withModels(renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8")))); } catch { return undefined; }
+  }
+  /**
+   * What you picked for a task's workers and reviewers, and what each session runs. Its own file, so no save of an older
+   * copy of the task loses a pick. Every load and save puts it on the task. Missing or unreadable counts as empty.
+   */
+  models(id: string): TaskModels {
+    try { return JSON.parse(readFileSync(join(this.dir(id), MODELS), "utf8")); } catch { return {}; }
+  }
+  patchModels(id: string, change: (m: TaskModels) => void) {
+    const m = this.models(id);
+    const was = JSON.stringify(m);
+    change(m);
+    if (JSON.stringify(m) !== was) this.replace(id, MODELS, JSON.stringify(m, null, 2) + "\n");
+  }
+  private withModels(task: Task): Task {
+    const { picks, running, ran } = this.models(task.id);
+    if (picks && Object.keys(picks).length) task.picks = picks; else delete task.picks;
+    if (running) task.running = running; else delete task.running;
+    for (const [label, r] of Object.entries(running ?? {})) {
+      if (r.name) (task.live ??= {})[label] = { agent: r.agent, name: r.name };
+      else if (task.live) delete task.live[label];
+    }
+    for (const [stage, labels] of Object.entries(ran ?? {})) (task.models ??= {})[stage] = [...new Set([...(task.models[stage] ?? []), ...labels])];
+    return task;
   }
   async list(): Promise<Task[]> {
     const root = join(this.repo, ".orbit/state/tasks");

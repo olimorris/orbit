@@ -163,6 +163,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
+      onChangeModel={(taskId) => void rt.changeModelCommand(taskId)}
       onPick={(pick) => void rt.pickModel(pick)}
       onResume={(acp) => rt.resumeSession(acp)}
       // The demo writes nothing, so its prompts last only while it runs.

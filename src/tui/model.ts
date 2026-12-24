@@ -6,7 +6,7 @@ import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { choiceOrder, isQuestion, resultLabel, skillsGiven, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
-import { cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
+import { chooseSeat, cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
 import type { ResumeChat, ResumeState } from "./resume.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 export type Tone = "good" | "bad";
@@ -96,6 +96,8 @@ export type State = {
   agent?: string;
   /** The open /model picker. Not saved. */
   modelPicker?: PickerState;
+  /** A short line about what you just did, on the input's rule for a moment. Not saved. */
+  hint?: string;
   /** The open /resume picker: the past conversations and the cursor's row. Not saved. */
   resumePicker?: ResumeState;
   items: ChatItem[];
@@ -216,7 +218,8 @@ export function createModel(init: Partial<State> = {}) {
   const pickerTo = (p: PickerState, row: number) => {
     if (!listSize(p)) return;
     const to = Math.min(listSize(p) - 1, Math.max(0, row));
-    if (p.view === "agents") set("modelPicker", "agent", p.groups[to]!.agent);
+    if (p.view === "seats") set("modelPicker", "task", "at", to);
+    else if (p.view === "agents") set("modelPicker", "agent", p.groups[to]!.agent);
     else set("modelPicker", "row", to);
   };
 
@@ -443,6 +446,7 @@ export function createModel(init: Partial<State> = {}) {
     /** Opens the /model and /agents picker, on its view. */
     openModelPicker(picker: PickerState) { set("modelPicker", picker); },
     closeModelPicker() { set("modelPicker", undefined); },
+    setHint(text: string | undefined) { set("hint", text); },
     /** Opens the /resume picker on its past conversations, newest first. */
     openResumePicker(chats: ResumeChat[]) { set("resumePicker", { chats, row: 0 }); },
     closeResumePicker() { set("resumePicker", undefined); },
@@ -459,15 +463,18 @@ export function createModel(init: Partial<State> = {}) {
     moveModelPicker(by: number) { const p = state.modelPicker; if (p) pickerTo(p, cursorOf(p) + by); },
     /** Moves to row n (1-based), kept to the list. */
     jumpModelPicker(n: number) { const p = state.modelPicker; if (p) pickerTo(p, n - 1); },
-    /** → in the agents view: opens the agent's models, unless it's checking or can't run. */
+    /** → in the agents view: opens the agent's models, unless it's checking or can't run. In a task's list, the models of the worker or reviewer. */
     openPickerModels() {
       const p = state.modelPicker;
+      const seat = p && chooseSeat(p);
+      if (seat) return set("modelPicker", seat);
       if (!p || p.view !== "agents" || groupFor(p, p.agent)?.state !== "ready") return;
       set("modelPicker", { view: "models", row: undefined, more: false });
     },
-    /** ← in the models view: back to the agents, on the agent. */
+    /** ← in the models view: back to the agents, on the agent. From a task's agents, back to its workers and reviewers. */
     closePickerModels() {
-      if (state.modelPicker?.view === "models") set("modelPicker", { view: "agents", row: undefined, more: false });
+      if (state.modelPicker?.task && state.modelPicker.view === "agents") set("modelPicker", { view: "seats" });
+      else if (state.modelPicker?.view === "models") set("modelPicker", { view: "agents", row: undefined, more: false });
     },
     /** enter in the models view: on a model, its pick; on "More models", unfolds the rest and moves to the first new row. */
     enterPickerRow(): ModelPick | undefined {

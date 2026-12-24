@@ -55,7 +55,7 @@ type ThreadEntry =
   | { kind: "worker"; text: string }
   /** review: the review round this heading leads, so it can be marked and opened. held: why the PR is held, listed under it. */
   | ({ kind: "stage"; stage: Stage; at: number; review?: number; held?: string[] } & StageSays)
-  /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. */
+  /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. A model you changed stays too. */
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
   /** How a stage ended without moving on: "Merged by Orbit, as you approved." or a drop. */
@@ -273,7 +273,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     }
     else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e.stage) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
-    else if (e.kind === "move" && /^Switched to \S+$/.test(e.text)) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
+    else if (e.kind === "move" && (/^Switched to \S+$/.test(e.text) || e.text.startsWith(MODEL_CHANGED))) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && e.stage === section) {
       const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
@@ -325,6 +325,9 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   const start = asked < 0 ? from : Math.min(from, asked);
   return shown.filter((i, n) => holds(i) || (n >= start && (i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i))));
 }
+
+/** How the engine's line about a changed worker or reviewer starts. */
+const MODEL_CHANGED = "Model changed: ";
 
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
 /**
@@ -1017,6 +1020,16 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       <Match when={props.item.kind === "answered" && props.item}>
         {(it) => {
           const a = () => it() as { answer: Answer["kind"]; text: string; at: number };
+          // Its end says when the change takes over, so this one wraps where the others are cut.
+          if (a().text.startsWith(MODEL_CHANGED)) return (
+            <box flexDirection="row">
+              <text fg={answerColour(a().answer)} wrapMode="none" flexShrink={0}>{answerMark(a().answer) + " "}</text>
+              <text fg={colour.text} wrapMode="word" width={Math.max(1, props.width - iconWidth(answerMark(a().answer)) - 1)}>
+                {a().text}
+                <span style={{ fg: colour.dim }}>{"  " + clock(a().at)}</span>
+              </text>
+            </box>
+          );
           return (
             <text fg={colour.text} wrapMode="none">
               <span style={{ fg: answerColour(a().answer) }}>{answerMark(a().answer) + " "}</span>

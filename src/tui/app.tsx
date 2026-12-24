@@ -55,6 +55,8 @@ export type AppProps = {
   onReply?: (taskId: string, text: string, images?: Image[]) => void;
   /** You picked another lifecycle for a task at spec. */
   onLifecycle?: (taskId: string, name: string) => void;
+  /** The key that changes a model of the open task: opens the picker on its workers and reviewers. */
+  onChangeModel?: (taskId: string) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
   agentFor?: (task: Task) => string | undefined;
   /** Runs a command for !, in the repo root. Without it, Orbit runs it in the current directory. */
@@ -84,6 +86,9 @@ export type AppProps = {
   /** The input changed: sent, cleared or edited. */
   onDraftChange?: () => void;
 };
+
+/** How long a hint stays on the input's rule. */
+const HINT_MS = 5000;
 
 /** Orbit's commands as / offers them: the model's, with /mcp ahead of keys. */
 const keysAt = BASE_COMMANDS.findIndex((c) => c.name === "keys");
@@ -1833,8 +1838,8 @@ export function App(props: AppProps) {
       { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
       { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
       { key: keys.toggleQuiet, cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
-      { key: keys.openSpec, cmd: toggleSpec, desc: "open the latest spec", group: "Tasks" },
-      { key: keys.openWalkthrough, cmd: toggleWalkthrough, desc: "open the walkthrough", group: "Tasks" },
+      { key: keys.openSpec, cmd: toggleSpec, desc: "open spec/walkthrough", group: "Tasks" },
+      { key: keys.openWalkthrough, cmd: toggleWalkthrough, desc: "open spec/walkthrough", group: "Tasks" },
       { key: keys.commentOnLine, cmd: startPicking, desc: "comment on a line", group: "Tasks" },
       { key: keys.openCost, cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
       { key: keys.openReview, cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
@@ -1845,6 +1850,7 @@ export function App(props: AppProps) {
       { key: keys.runChecksAgain, cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
       ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
+      { key: keys.changeModel, cmd: () => { const t = openedTask(); if (!t) return false; props.onChangeModel?.(t.id); }, desc: "change a model", group: "Tasks" },
       { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Tasks" },
@@ -1913,7 +1919,7 @@ export function App(props: AppProps) {
     // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
     keymap.intercept("key", ({ event: e }) => { if (!isLetterPress(e, jump.key)) gPending = false; }, { priority: 130 }),
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
-    // The /model and /agents picker takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
+    // The /model and /agents picker, a task's too, takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept("key", (ctx) => {
       if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
       const name = ctx.event.name;
@@ -1925,7 +1931,7 @@ export function App(props: AppProps) {
       else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
       else if (name === "escape") m.closeModelPicker();
       else if (name === "return" || name === "enter") {
-        if (m.state.modelPicker.view === "agents") m.openPickerModels();
+        if (m.state.modelPicker.view !== "models") m.openPickerModels();
         else {
           const pick = m.enterPickerRow();
           if (pick) { m.closeModelPicker(); props.onPick?.(pick); }
@@ -2007,7 +2013,12 @@ export function App(props: AppProps) {
     const room = chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0);
     return long.length <= room ? long : "tasks need 96 columns";
   };
-  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : tooNarrow() ? narrowNotice() : undefined);
+  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : tooNarrow() ? narrowNotice() : s.hint ? clip(s.hint, chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0)) : undefined);
+  createEffect(on(() => s.hint, (hint) => {
+    if (!hint) return;
+    const timer = setTimeout(() => m.setHint(undefined), HINT_MS);
+    onCleanup(() => clearTimeout(timer));
+  }));
 
   return (
     <MarkdownStyle.Provider value={mdStyle}>

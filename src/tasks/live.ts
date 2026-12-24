@@ -7,6 +7,14 @@ import type { Handoff } from "./stages.ts";
 /** A stage session. setMeta is there when something else keeps the session, and needs its meta kept current. */
 export type StageSession = AgentSession & { setMeta?(meta: SessionMeta): unknown };
 
+/**
+ * A session with more on it. Spreading one copies its options once, and setOption changes them later, so options stays a
+ * read of the session underneath.
+ */
+export function wrapSession<S extends AgentSession, M extends object>(session: S, more: M): S & M {
+  return Object.defineProperty({ ...session, ...more }, "options", { get: () => session.options, enumerable: true, configurable: true });
+}
+
 /** What the engine gives StartAgent: the session's options, and the meta that lets a later engine take it over. */
 export type StageSessionOptions = SessionOptions & { meta?: SessionMeta };
 

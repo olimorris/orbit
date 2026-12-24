@@ -84,6 +84,36 @@ for (const size of sizes) {
   }
 }
 
+test("a task's picker fits both sizes on its workers and reviewers, and shows the last of many", async () => {
+  for (const size of sizes) {
+    useMode("dark");
+    const model = createModel({ planning: false });
+    loadHeavyDemo(model);
+    model.setBusy(false);
+    setFallbackLifecycle(defaultWorkflow.lifecycle);
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
+    open.push(t);
+    await drawn(t);
+    model.openThread("T7");
+    const seats = Array.from({ length: 40 }, (_, i) => ({ key: `s${i}`, name: `Reviewer security:claude/model-${i + 1}`, who: `reviewer ${i + 1}`, running: picker.running, next: { agent: "codex", model: "a-long-model-name", effort: "high" }, own: {} }));
+    model.openModelPicker({ ...picker, view: "seats", task: { id: "T7", seats, at: 0 } });
+    const fits = async (footer: string) => {
+      await boxShown(t, "model", footer);
+      const box = find(t.renderer.root as unknown as Node, overlayId("model"))!;
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+    };
+    await fits("→/enter models · esc close");
+    expect(t.captureCharFrame()).toContain("Select worker or reviewer");
+    for (let i = 0; i < 39; i++) t.mockInput.pressArrow("down");
+    await renderUntil(t, (f) => f.includes("40. Reviewer"));
+    await fits("→/enter models · esc close");
+    t.mockInput.pressArrow("right");
+    await fits("enter use");
+    t.mockInput.pressArrow("left");
+    await fits("← workers");
+  }
+});
+
 test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 130 columns", async () => {
   for (const width of [80, 130]) {
     for (const id of ["keys-chat", "keys-tasks"] as const) {

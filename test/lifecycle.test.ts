@@ -12,9 +12,11 @@ import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+import { quickGit } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
+quickGit();
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

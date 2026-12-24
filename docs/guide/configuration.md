@@ -180,6 +180,7 @@ Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as
 | `reject` | `r` | Reject | A thread |
 | `runChecksAgain` | `e` | Run checks again | A thread |
 | `switchLifecycle` | `s` | Switch lifecycle | A thread |
+| `changeModel` | `m` | [Change the model](tui.md#changing-a-tasks-model) of a worker or reviewer | A thread |
 | `reply` | `i` | Reply | A thread |
 | `quit` | `q` | Quit | A thread, the task list, Orbit |
 | `orbitLeft` | `h` | Task to the left | Orbit |
@@ -328,7 +329,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |
-| `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail | Unset, so the same worker carries on |
+| `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail, unless you [picked the worker's model](tui.md#changing-a-tasks-model) in the task's thread | Unset, so the same worker carries on |
 | `stages.review.reviewers` | A list of `agent`, `model`, `effort` | Two on the default agent |
 | `stages.review.fallback` | `agent`, `model`, `effort` | Unset |
 | `stages.review.maxReviews` | A whole number above 0. Each [review bot](merging.md#review-bot) round adds one for that task | `3` |

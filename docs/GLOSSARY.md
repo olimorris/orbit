@@ -169,7 +169,7 @@ _Avoid_: client (only in the wire code), child
 A command typed after `/` in the chat's input, such as `/reload`. It goes to Orbit, never to the **Orchestrator**.
 
 **Model pick**:
-What `/model` and `/agents` set for the **Orchestrator**: its **Agent**, model and effort, for this run of Orbit. It survives `/reload` and `/new` and is never written to config, so a fresh start uses the config again.
+An **Agent**, model and effort you choose in the picker. It's never written to config. `/model` and `/agents` set the **Orchestrator**'s, for this run of Orbit: it survives `/reload` and `/new`, and a fresh start uses the config again. `m` in a **Thread** sets one of that **Task**'s workers or reviewers: it's kept with the task, so it survives a restart too. A pick **waits** when the running session can't switch, until that worker or reviewer's next session.
 _Avoid_: model switch, saved model
 
 **Image**:

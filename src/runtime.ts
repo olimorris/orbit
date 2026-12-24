@@ -2,8 +2,8 @@ import { createModel, recordDecision, recordReply, agentCommand, namesOption, ty
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
-import { AGENTS, agentNames, isAgent, roleRefusal, type AgentKind } from "./acp/agents.ts";
-import type { PickChoice, PickGroup, Pick as ModelPick } from "./tui/picker.ts";
+import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
+import type { PickChoice, PickGroup, PickSeat, Pick as ModelPick } from "./tui/picker.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
@@ -15,13 +15,14 @@ import { dirname, join } from "node:path";
 import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
 import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
-import { Engine } from "./tasks/engine.ts";
+import { Engine, guardRefusal } from "./tasks/engine.ts";
+import { wrapSession } from "./tasks/live.ts";
 import { Reload } from "./tasks/reload.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
-import { TaskStore, counted } from "./tasks/store.ts";
+import { TaskStore, buildStageAt, counted, reviewerKey, reviewerSeats, workerKey } from "./tasks/store.ts";
 import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
@@ -90,26 +91,33 @@ const agentLabel = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort
 
 /**
  * The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. A seat whose
- * session has opened shows the model it really runs (`task.live`), else the config's label.
+ * session has opened shows what it really runs (`task.running`, and `task.live` for the model's name). Before that it shows
+ * your pick for it, else the label of the stage the task started with, else the config's.
  */
-export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pick<Task, "live" | "step">>, workflow: Workflow, settings: Settings): string | undefined {
+export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pick<Task, "live" | "step" | "lifecycle" | "picks" | "running">>, workflow: Workflow, settings: Settings): string | undefined {
   if (t.stage === "plan") return agentName(settings.orchestrator);
   const own = taskLifecycle(workflow, t.lifecycleName);
   if (!own) return undefined;
-  const seat = (r: AgentRef, labels: string[]) => {
-    const live = labels.map((l) => t.live?.[l]).find((l) => l && l.agent === r.agent);
-    return agentName(r, live?.name);
+  const stages = t.lifecycle ?? own.stages;
+  const at = Math.max(1, stages.findIndex((s) => s.name === t.step));
+  const seat = (r: AgentRef, label: string, stage: string, key?: string) => {
+    const running = t.running?.[label];
+    if (running?.stage === stage) return agentName(running, running.name);
+    const pick = key ? t.picks?.[key] : undefined;
+    if (pick) return agentName(pick);
+    // Saved by an Orbit that kept only the name.
+    const live = running ? undefined : t.live?.[label];
+    return agentName(r, live?.agent === r.agent ? live.name : undefined);
   };
-  const ref = (r: AgentRef) => (r.model ? `${r.agent}/${r.model}` : r.agent);
-  return t.stage === "spec" ? seat(own.spec, ["spec agent"])
-    : t.stage === "build" ? seat(own.implement, ["worker"])
-    : t.stage === "review" ? own.reviewers.map((r, i) => {
-      const n = ref(r);
-      const earlier = own.reviewers.slice(0, i).filter((o) => ref(o) === n).length;
-      const name = earlier ? `${n}#${earlier + 1}` : n;
-      return seat(r, [name, ...(t.step ? [`${t.step}:${name}`] : [])]);
-    }).join(", ")
-    : undefined;
+  if (t.stage === "spec") return seat(t.lifecycle?.[0]?.kind === "spec" ? t.lifecycle[0] : own.spec, "spec agent", stages[0]!.name);
+  if (t.stage === "build") {
+    const build = buildStageAt(stages, at);
+    return seat(t.lifecycle ? build : own.implement, "worker", build.name, workerKey(build.name));
+  }
+  if (t.stage !== "review") return undefined;
+  const reviews = stages.filter((s) => s.kind === "review");
+  const review = reviews.find((s) => s.name === t.step) ?? reviews[0];
+  return review && reviewerSeats(stages, review).map(({ name, ref }) => seat(ref, name, review.name, reviewerKey(review.name, name))).join(", ");
 }
 
 /** The orchestrator's list of the repo's lifecycles to pick from. Empty in a repo without lifecycles:. */
@@ -586,7 +594,7 @@ export async function startRuntime(opts: {
     const session = (await supervisor.start(o)) as ClientSession;
     const setMeta = (meta: SessionInfo["meta"]) => supervisor.setMeta(session.id, meta).catch((e) => logError("acp", "set_meta", e, o.task));
     if (o.meta) await setMeta(o.meta);
-    return { ...session, setMeta };
+    return wrapSession(session, { setMeta });
   });
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
   const startWithKnowledge: StartAgent = (o) => launch({ ...o, mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
@@ -840,7 +848,7 @@ export async function startRuntime(opts: {
         else turn.reject(new Error(error));
       });
       return {
-        session: { ...session, setMeta: (next: SessionInfo["meta"]) => host!.setMeta(id, next).catch((e) => logError("acp", "set_meta", e, next.task)) },
+        session: wrapSession(session, { setMeta: (next: SessionInfo["meta"]) => host!.setMeta(id, next).catch((e) => logError("acp", "set_meta", e, next.task)) }),
         turn: running !== undefined || ended ? turn.promise : undefined,
       };
     },
@@ -980,11 +988,9 @@ export async function startRuntime(opts: {
 
   /** What can't run the orchestrator, in a line, or undefined when it can. */
   const cantRun = (kind: AgentKind): string | undefined => {
-    const a = AGENTS[kind] as { label: string; guard: string };
-    if (a.guard === "none") return `${a.label} can't be kept in bounds, so it can't run the orchestrator.`;
-    const refused = roleRefusal(kind, "orchestrator");
+    const refused = guardRefusal(kind, "orchestrator");
     if (refused) return refused;
-    if (agentMcp && !keepsAgentMcp(kind)) return `${a.label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
+    if (agentMcp && !keepsAgentMcp(kind)) return `${AGENTS[kind].label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
   };
 
   let pickerRun = 0;
@@ -997,22 +1003,72 @@ export async function startRuntime(opts: {
     const now = orchestratorNow();
     // The demo reads no agent: it shows sample ones, and pick refuses to apply.
     if (opts.demo) return model.openModelPicker({ groups: demoPickGroups, view, agent: demoRunning.agent, efforts: {}, running: demoRunning });
+    model.openModelPicker({ groups: checking(), view, agent: now.agent, efforts: {}, running: now });
+    fillGroups(run, cantRun, (kind) => (kind === now.agent ? orchestrator?.options : undefined));
+  };
+  /** Every agent, none of them read yet. */
+  const checking = () => agentNames.map((kind): PickGroup => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
+  /** Fills the open picker's agents: why one can't run, what's known of it already, or what its probe says. */
+  const fillGroups = (run: number, refused: (kind: AgentKind) => string | undefined, known: (kind: AgentKind) => OfferedOption[] | undefined) => {
     const probe = opts.probe ?? ((kind: AgentKind) => probeAgent(kind, opts.cwd));
-    const groups: PickGroup[] = agentNames.map((kind) => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
-    model.openModelPicker({ groups, view, agent: now.agent, efforts: {}, running: now });
     const show = (kind: AgentKind, patch: Partial<PickGroup>) => { if (run === pickerRun) model.setModelGroup(kind, patch); };
     for (const kind of agentNames) {
-      const why = cantRun(kind);
+      const why = refused(kind);
       if (why) { show(kind, { state: "unavailable", reason: why }); continue; }
-      if (kind === now.agent && orchestrator?.options?.length) { show(kind, groupOf(kind, orchestrator.options)); continue; }
+      const options = known(kind);
+      if (options?.length) { show(kind, groupOf(kind, options)); continue; }
       probe(kind).then((p) => show(kind, groupOf(kind, p.options)), (e) => show(kind, { state: "unavailable", reason: oneLine(e instanceof Error ? e.message : String(e)) }));
     }
+  };
+
+  /** An agent that can't take a role, as a picker row. */
+  const refusedGroup = (kind: AgentKind, reason: string): PickGroup => ({ agent: kind, label: AGENTS[kind].label, state: "unavailable", reason, models: [], efforts: [] });
+  /** The workers and reviewers the demo shows: sample ones, on what the sample orchestrator runs. */
+  const demoSeats = (): PickSeat[] => ([["Worker", "the worker", "implement"], ["Reviewer claude/opus", "reviewer claude/opus", "review"]] as const).map(([name, who, role]) => ({
+    key: name, name, who, running: demoRunning,
+    own: Object.fromEntries(agentNames.flatMap((kind) => { const why = guardRefusal(kind, role); return why ? [[kind, refusedGroup(kind, why)]] : []; })),
+  }));
+
+  /** changeModel in a task's thread: the picker on its workers and reviewers with work left. It opens whatever the orchestrator is doing. */
+  const changeModelCommand = async (taskId: string) => {
+    if (reloading) return model.setHint("Orbit is reloading. Try again once it's back.");
+    const open = (groups: PickGroup[], seats: PickSeat[]) => model.openModelPicker({ groups, view: "seats", task: { id: taskId, seats, at: 0 }, agent: seats[0]!.running.agent, efforts: {}, running: seats[0]!.running });
+    if (opts.demo) {
+      const status = model.state.tasks.find((t) => t.id === taskId)?.status;
+      return status === "done" || status === "dropped" ? model.setHint(`${taskId} is ${status}, so its models can't change`) : open(demoPickGroups, demoSeats());
+    }
+    const found = await engine.openAgents(taskId);
+    if ("why" in found) return model.setHint(found.why);
+    const run = ++pickerRun;
+    const { agents } = found;
+    open(checking(), agents.map((a) => {
+      const own: Record<string, PickGroup> = {};
+      for (const kind of agentNames) {
+        const why = a.refused[kind];
+        if (why) own[kind] = refusedGroup(kind, why);
+        // Its live session knows its agent's models already.
+        else if (kind === a.now.agent && a.options?.length) own[kind] = { ...refusedGroup(kind, ""), reason: undefined, ...groupOf(kind, a.options) };
+      }
+      return { key: a.key, name: a.name, who: a.who, running: a.now, ...(a.next ? { next: a.next } : {}), own };
+    }));
+    // An agent none of them can use isn't started to read its models.
+    fillGroups(run, (kind) => (agents.every((a) => a.refused[kind]) ? agents[0]!.refused[kind] : undefined), (kind) => agents.find((a) => a.now.agent === kind && a.options?.length)?.options);
+  };
+
+  /** Enter on a model for a task's worker or reviewer. The thread says what happened. A refusal goes in the chat too, since the hint is brief. */
+  const pickForTask = async (pick: ModelPick, seat: NonNullable<ModelPick["seat"]>) => {
+    const refuse = (why: string) => { model.setHint(why); note(why, "bad"); };
+    if (opts.demo) return refuse("The demo can't change a task's model.");
+    if (reloading) return refuse("Orbit is reloading. Pick again once it's back.");
+    try { await engine.changeModel(seat.task, seat.key, pick); }
+    catch (e) { refuse(e instanceof Error ? e.message : String(e)); }
   };
   const modelCommand = () => openPicker("models", "model");
   const agentsCommand = () => openPicker("agents", "agents");
 
-  /** Enter in the /model picker: changes the orchestrator for this run of Orbit, and writes no config. */
+  /** Enter in the picker: changes a task's worker or reviewer, or the orchestrator for this run of Orbit. Neither writes config. */
   const pickModel = async (pick: ModelPick) => {
+    if (pick.seat) return pickForTask(pick, pick.seat);
     const refuse = (why: string) => note(why, "bad");
     if (opts.demo) return refuse("The demo can't change the orchestrator's model.");
     if (reloading) return refuse("Orbit is reloading. Run /model once it's back.");
@@ -1144,6 +1200,7 @@ export async function startRuntime(opts: {
     model,
     modelCommand,
     agentsCommand,
+    changeModelCommand,
     pickModel,
     mcpCommand,
     newCommand,

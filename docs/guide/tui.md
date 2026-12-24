@@ -9,13 +9,14 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | Key | What it does |
 | --- | --- |
 | `tab` | Go round the tabs: Chat, Tasks, Orbit |
-| `shift+tab` | Go round the tabs the other way: Chat, Orbit, Tasks. In the `/model` and `/agents` picker it changes effort |
+| `shift+tab` | Go round the tabs the other way: Chat, Orbit, Tasks. In the model picker it changes effort |
 | `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. Any key closes the list |
 | `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
 | `r` | Reject, in Tasks, such as drop or leave it |
 | `e` | Run checks again, in Tasks, on a message that offers it |
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
+| `m` | [Change the model](#changing-a-tasks-model) of one of a task's workers or reviewers, in Tasks |
 | `i` / `enter` | Start a reply in Tasks. On Chat, [go back to typing](#leaving-the-chats-input) once you've left the input |
 | `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat close the `/` list, then [leave the input](#leaving-the-chats-input) |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
@@ -51,6 +52,25 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
 
 **cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
+
+## Changing a task's model
+
+Say a worker is stuck on a model that's too small for the job. Open its task and press `m`.
+
+1. Pick the worker or a reviewer. Only those that still have work are listed, each with what it runs now.
+2. Pick a model. `tab` changes the effort, and `←` goes back to the other agents.
+3. `enter` applies it. `esc` closes the picker and changes nothing.
+
+It works while the orchestrator is busy, and while the worker is mid-turn.
+
+- If the session can switch, it does so at once and carries on.
+- If it can't, or you picked another agent, the turn in hand finishes on the old model. The next turn starts a new session on your pick. A new worker gets the spec, and a new reviewer gets the full review prompt.
+
+One line in the thread says which happened. The thread's header shows the model that's really running, so it stays on the old one while a pick waits.
+
+The pick is for this task only and no config file changes. It survives a reload and a restart. A stage that hasn't started runs your pick from its first session. Switching the task's lifecycle clears its picks.
+
+An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `m` says so on the line above the input.
 
 ## The orbit
 

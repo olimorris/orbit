@@ -192,6 +192,10 @@ test("the thread header shows the model a stage session really runs, per seat, a
   expect(taskAgent({ stage: "spec", lifecycleName: "feature", live }, differ, defaultSettings)).toBe("claude (big-spec)");
   // A different agent ran the seat (a fallback): its name isn't used.
   expect(taskAgent({ stage: "build", lifecycleName: "feature", live: { worker: { agent: "codex", name: "x-1" } } }, differ, defaultSettings)).toBe("claude (big-build)");
+  // Your pick shows before the seat's session has opened. After that, what really runs does.
+  const picks = { build: { agent: "codex" as const, model: "gpt-5", effort: "high" } };
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", picks }, differ, defaultSettings)).toBe("codex (gpt-5, high)");
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", picks, running: { worker: { stage: "build", agent: "claude", model: "big-build", name: "sonnet-5.5" } } }, differ, defaultSettings)).toBe("claude (sonnet-5.5)");
   // Each reviewer falls back on its own.
   const two: Workflow = { ...differ, lifecycles: { feature: { when: "x", stages: differ.lifecycles!.feature!.stages.map((st): Stage => st.kind === "review" ? { ...st, reviewers: [{ agent: "claude", model: "a" }, { agent: "claude", model: "b" }] } : st) } } };
   const header = taskAgent({ stage: "review", lifecycleName: "feature", live: { "claude/a": { agent: "claude", name: "opus-5.5" } } }, two, defaultSettings);

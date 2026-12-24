@@ -9,6 +9,7 @@ import { startRuntime } from "../src/runtime.ts";
 import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
 import { roleRefusal, type AgentKind } from "../src/acp/agents.ts";
 import { modelRows } from "../src/tui/picker.ts";
+import { TaskStore, reviewerKey, workerKey, type Task } from "../src/tasks/store.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 
@@ -59,6 +60,8 @@ async function setup(opts: { fixed?: boolean; supervisor?: Parameters<typeof sta
   const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: orchestrator.start }, supervisor: opts.supervisor, probe: opts.probe ?? (async (k) => { if (k === "codex") return codexProbe; throw new Error("not logged in"); }) });
   live.push(rt);
   await rt.ready;
+  // Not the skills installed on this machine, which Codex can't be kept to.
+  rt.engine.skillRules = () => [];
   const notices = () => rt.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
   const picker = () => rt.model.state.modelPicker!;
   const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -233,4 +236,74 @@ test("the pick survives a reload, and a fresh start goes back to workflow.yaml",
   expect(fresh.rt.model.state.agent).toBeUndefined();
   expect(fresh.orchestrator.started[0]).toMatchObject({ agent: "claude", model: "opus", effort: "medium" });
   expect(existsSync(pick)).toBe(false);
+});
+
+const task = (patch: Partial<Task> = {}): Task => ({ id: "T1", title: "Add a", stage: "spec", status: "working", owned: ["a.ts"], ...patch });
+
+test("changeModel opens the picker on a task's worker and reviewers, even while the orchestrator is busy", async () => {
+  const t = await setup();
+  await new TaskStore(t.dir).save(task());
+  void t.rt.say("work");
+  await t.until(() => t.rt.model.state.busy);
+  await t.rt.changeModelCommand("T1");
+  const p = t.plain(t.picker());
+  expect(p).toMatchObject({ view: "seats", task: { id: "T1", at: 0 } });
+  expect(p.task!.seats[0]).toMatchObject({ key: workerKey("build"), name: "Worker", who: "the worker" });
+  expect(p.task!.seats.length).toBeGreaterThan(1);
+  // Antigravity can review and never build. Gemini can do neither, for its own reason.
+  expect(p.task!.seats[0]!.own.antigravity).toMatchObject({ state: "unavailable", reason: expect.stringContaining("can only review") });
+  expect(p.task!.seats[1]!.own.antigravity).toBeUndefined();
+  expect(p.task!.seats[1]!.own.gemini!.reason).toBe("Gemini can't be kept in bounds, so it can't run a reviewer.");
+  await t.until(() => t.group("codex").state === "ready");
+});
+
+test("a pick for a task's worker is saved with the task, and leaves the config and the orchestrator alone", async () => {
+  const t = await setup();
+  const store = new TaskStore(t.dir);
+  await store.save(task());
+  const before = readFileSync(t.workflow, "utf8");
+  await t.rt.changeModelCommand("T1");
+  const { seats } = t.plain(t.picker()).task!;
+  await t.rt.pickModel({ agent: "codex", model: "gpt-5", effort: "high", seat: { task: "T1", key: seats[0]!.key } });
+  expect(t.rt.model.state.hint).toBeUndefined();
+  await t.rt.pickModel({ agent: "claude", model: "sonnet", seat: { task: "T1", key: seats[1]!.key } });
+  expect((await store.load("T1"))!.picks).toEqual({ [seats[0]!.key]: { agent: "codex", model: "gpt-5", effort: "high" }, [seats[1]!.key]: { agent: "claude", model: "sonnet" } });
+  expect(readFileSync(t.workflow, "utf8")).toBe(before);
+  expect([t.orchestrator.started.length, t.orchestrator.set]).toEqual([1, []]);
+  // Opened again, the list says what each will run.
+  await t.rt.changeModelCommand("T1");
+  expect(t.plain(t.picker()).task!.seats[0]!.running).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
+});
+
+test("changeModel says so in one line when nothing on the task is open, and a refused pick says why", async () => {
+  const t = await setup();
+  const store = new TaskStore(t.dir);
+  await store.save(task({ status: "done", stage: "merge" }));
+  await t.rt.changeModelCommand("T1");
+  expect(t.rt.model.state.modelPicker).toBeUndefined();
+  expect(t.rt.model.state.hint).toBe("T1 is done, so its models can't change");
+  await store.save(task({ id: "T2", stage: "merge" }));
+  await t.rt.changeModelCommand("T2");
+  expect(t.rt.model.state.modelPicker).toBeUndefined();
+  expect(t.rt.model.state.hint).toBe("No worker or reviewer on T2 has work left");
+  await t.rt.pickModel({ agent: "claude", model: "opus", seat: { task: "T2", key: workerKey("build") } });
+  expect(t.rt.model.state.hint).toContain("has finished its build stage");
+  expect(t.notices().at(-1)).toBe(t.rt.model.state.hint);
+  expect((await store.load("T2"))!.picks).toBeUndefined();
+  void t.rt.reload();
+  await t.rt.changeModelCommand("T2");
+  expect(t.rt.model.state.hint).toBe("Orbit is reloading. Try again once it's back.");
+});
+
+test("the demo opens a task's picker with sample agents, and refuses to apply a pick", async () => {
+  const demo = await startRuntime({ cwd: await mkdtemp(join(tmpdir(), "orbit-pick-")), demo: true });
+  live.push(demo);
+  const open = demo.model.state.tasks.find((x) => x.status !== "done" && x.status !== "dropped")!;
+  await demo.changeModelCommand(open.id);
+  expect(demo.model.state.modelPicker).toMatchObject({ view: "seats", task: { id: open.id } });
+  await demo.pickModel({ agent: "claude", model: "opus", seat: { task: open.id, key: reviewerKey("review", "claude/opus") } });
+  expect(demo.model.state.hint).toBe("The demo can't change a task's model.");
+  demo.model.closeModelPicker();
+  await demo.changeModelCommand(demo.model.state.tasks.find((x) => x.status === "done")!.id);
+  expect(demo.model.state.modelPicker).toBeUndefined();
 });

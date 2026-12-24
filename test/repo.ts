@@ -14,10 +14,10 @@ export const offline: Exec = async (cmd, cwd) => {
 
 /**
  * For a file that drives many git repos: while its tests run, git starts no maintenance process after each commit and
- * fetch, and syncs nothing to disk. The repos are thrown away. Set through the environment, so no git call is added.
+ * fetch, syncs nothing to disk and skips your own global gitignore, which may hold .orbit/. The repos are thrown away. Set through the environment, so no git call is added.
  */
 export function quickGit() {
-  const config = { "maintenance.auto": "false", "gc.auto": "0", "core.fsync": "none" };
+  const config = { "maintenance.auto": "false", "gc.auto": "0", "core.fsync": "none", "core.excludesFile": "/dev/null" };
   const before = { ...process.env };
   const set: string[] = [];
   beforeAll(() => {

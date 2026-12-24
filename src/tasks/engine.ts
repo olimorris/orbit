@@ -2,7 +2,8 @@ import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filtersSkills, isChecksCall, liveModelName, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type SessionOptions } from "../acp/session.ts";
+import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
+import { filtersSkills, isChecksCall, liveModelName, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
@@ -22,7 +23,7 @@ import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, ty
 import { errorLines, failureOf } from "./failure.ts";
 import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
-import { lifecycleOf, spent, workerMessagesSection, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
+import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -35,7 +36,7 @@ import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
 import { Paused, Reload } from "./reload.ts";
-import type { LiveEvent, LiveSession, ReviewFlow, SeatRecord, SpecFlow, StageSession, StageSessionOptions, StepFlow, TurnRecord, WorkerFlow } from "./live.ts";
+import { wrapSession, type LiveEvent, type LiveSession, type ReviewFlow, type SeatRecord, type SpecFlow, type StageSession, type StageSessionOptions, type StepFlow, type TurnRecord, type WorkerFlow } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 import { takePrDescription, templateLine } from "./pr-template.ts";
 import { buildWalkthrough, takeWalkthrough } from "./walkthrough.ts";
@@ -184,6 +185,29 @@ export class SetupError extends Error {}
 const unclearable = (e: unknown) => e instanceof BudgetError || e instanceof SetupError || limitOf(e) !== undefined;
 
 export { MAX_ROUNDS };
+
+/** How a thread line about a pick starts. The thread keeps such a line in its quiet view. */
+const MODEL_CHANGED = "Model changed: ";
+/** What to do about a worker or reviewer whose agent or model is wrong. */
+const CHANGE_IT = "press m in its thread (tui.keys calls it changeModel) to give it another.";
+/** How long a live session gets to take a new model or effort. */
+const SWITCH_MS = 20_000;
+
+/** One of a task's workers or reviewers. key: where its pick is kept. label: its session's name. ref: what it runs with no pick. */
+type TaskSeat = { key: string; role: "implement" | "review"; stage: BuildStage | ReviewStage; label: string; ref: AgentRef; open: boolean; name: string; who: string };
+/** A worker or reviewer whose model you can change. name: its row. who: it in a sentence. next: a pick that waits for its next session. options: its live session's. refused: why an agent can't take it. */
+export type OpenAgent = { key: string; name: string; who: string; now: AgentRef; next?: AgentRef; options?: OfferedOption[]; refused: Partial<Record<AgentKind, string>> };
+
+const sameRun = (a: AgentRef | undefined, b: AgentRef) => !!a && a.agent === b.agent && a.model === b.model && a.effort === b.effort;
+const modelOption = (options?: OfferedOption[]) => options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
+const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.find((o) => o.id === AGENTS[agent].effortId);
+
+/** Why this agent's guard rules out a role, or undefined when it covers it. */
+export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "orchestrator"): string | undefined {
+  const { label, guard } = AGENTS[kind] as { label: string; guard: string };
+  if (guard === "none") return `${label} can't be kept in bounds, so it can't run ${{ implement: "a worker", review: "a reviewer", orchestrator: "the orchestrator" }[role]}.`;
+  return roleRefusal(kind, role);
+}
 
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
@@ -362,7 +386,7 @@ export class Engine {
     this.startAgent = async (o) => {
       const s = await start(o);
       this.live.add(s);
-      return { ...s, close: () => { this.live.delete(s); s.close(); } };
+      return wrapSession(s, { close: () => { this.live.delete(s); s.close(); } });
     };
   }
 
@@ -382,9 +406,7 @@ export class Engine {
 
   /** The build stage whose worker acts for the task now: the one it's on, else the nearest before it. */
   private buildStageOf(task: Task): BuildStage {
-    const stages = this.stagesOf(task);
-    const build = (s: LifecycleStage): s is BuildStage => s.kind === "build";
-    return stages.slice(0, this.at(task) + 1).findLast(build) ?? stages.find(build)!;
+    return buildStageAt(this.stagesOf(task), this.at(task));
   }
 
   /** Whether the task is on a review stage. */
@@ -722,6 +744,8 @@ export class Engine {
       this.store.patchState(id, (s) => { delete s.draft; delete s.seats?.["spec agent"]; });
       if (draft !== undefined) await this.store.write(id, "spec.md", draft);
       await this.store.write(id, SWITCHED, JSON.stringify({ draft, reply } satisfies Switched));
+      // The picks were for the stages this replaces.
+      this.store.patchModels(id, (m) => { delete m.picks; delete m.running; });
 
       const task = (await this.store.load(id))!;
       // Under a halt nothing starts: the new spec stage runs when it's lifted.
@@ -1744,6 +1768,7 @@ export class Engine {
    * first in the prompt.
    */
   private async turnOf(task: Task, text: string, flow: WorkerFlow, extra: string[] = [], optional?: string): Promise<string | undefined> {
+    text = await this.onPick(task, text, flow, extra);
     const w = this.workers.get(task.id)!;
     if (!w.join) {
       const owed = this.unsentMessages(task.id);
@@ -1758,6 +1783,182 @@ export class Engine {
     this.turning.add(task.id);
     try { return await this.runTurn(task, text, flow, extra, optional); }
     finally { this.turning.delete(task.id); }
+  }
+
+  /**
+   * Before a worker's turn: with a pick waiting, the worker's session closes and one on the pick takes the turn. It's new
+   * to the task, so the spec goes in front, unless the turn's text has it. Returns the turn's text. A turn from before a
+   * reload whose prompt never went out goes to the new session too.
+   */
+  private async onPick(task: Task, text: string, flow: WorkerFlow, extra: string[]): Promise<string> {
+    const w = this.workers.get(task.id)!;
+    const unsent = w.join?.attempt === 0 && !flow.putBack ? w.join.unsent : undefined;
+    if ((w.join && !unsent) || !this.owesPick(task.id, workerKey(w.stage), "worker")) return text;
+    if (unsent) text = unsent.text;
+    const stages = this.stagesOf(task);
+    const at = stages.findIndex((s) => s.name === w.stage);
+    const outside = extra.filter((f) => !isOwned(task.worktree!, f, task.owned));
+    w.session.close();
+    this.workers.delete(task.id);
+    await this.startWorker(task, stages[at] as BuildStage, undefined, [...new Set([...w.extra, ...outside])]);
+    if (text.includes(`# Task ${task.id}: `)) return text;
+    const heard = workerMessagesSection("The user's messages to the worker", this.store.workerMessages(task.id).filter((m) => m.sent));
+    return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}${await this.handed(task, at)}${heard}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nAnother agent worked on this task before you. Its work is in this worktree, so carry on from it.\n\n${text}`;
+  }
+
+  /** Whether a pick waits for this seat's next session: what the seat runs isn't it. Never while draining, when no session starts. */
+  private owesPick(id: string, key: string, label: string): boolean {
+    if (this.reload.draining) return false;
+    const { picks, running } = this.store.models(id);
+    const pick = picks?.[key];
+    return !!pick && !sameRun(running?.[label], pick);
+  }
+
+  /** Every worker and reviewer in the task's list, and whether each still has work to do where the task is now. */
+  private seatsOf(task: Task): TaskSeat[] {
+    const stages = this.stagesOf(task);
+    const at = task.stage === "spec" ? 0 : this.at(task);
+    const left = task.stage !== "merge" && task.status !== "done" && task.status !== "dropped";
+    const several = stages.filter((s) => s.kind === "build").length > 1;
+    return stages.flatMap((stage, i): TaskSeat[] => {
+      if (stage.kind === "build") {
+        const open = left && !stages.some((s, j) => s.kind === "build" && j > i && j <= at);
+        return [{ key: workerKey(stage.name), role: "implement", stage, label: "worker", ref: (this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage, open, name: several ? `Worker (${stage.name})` : "Worker", who: several ? `the ${stage.name} worker` : "the worker" }];
+      }
+      if (stage.kind !== "review") return [];
+      return reviewerSeats(stages, stage).map(({ name, ref }) => ({ key: reviewerKey(stage.name, name), role: "review", stage, label: name, ref, open: left && at <= i, name: `Reviewer ${name}`, who: `reviewer ${name}` }));
+    });
+  }
+
+  /** The seat's open session, if it has one. */
+  private sessionOf(id: string, seat: TaskSeat): AgentSession | undefined {
+    if (seat.role === "review") return this.reviewers.get(id)?.get(seat.label)?.seat.session;
+    const w = this.workers.get(id);
+    return w?.stage === seat.stage.name ? w.session : undefined;
+  }
+
+  /** What a seat runs now: its open session's own word, else what it ran last, else what its first session will run. */
+  private runs(id: string, seat: TaskSeat): AgentRef {
+    const { picks, running } = this.store.models(id);
+    const last = running?.[seat.label];
+    const ref = last?.stage === seat.stage.name ? last : picks?.[seat.key] ?? seat.ref;
+    const options = this.sessionOf(id, seat)?.options;
+    const model = modelOption(options)?.current ?? ref.model;
+    const effort = effortOption(ref.agent, options)?.current ?? ref.effort;
+    return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+
+  /** Why each agent that can't take the seat can't: its guard, or a list of skills it can't be kept to. */
+  private refusals(seat: TaskSeat): Partial<Record<AgentKind, string>> {
+    const skills = skillsFor(this.skillRules(), SKILL_ROLE[seat.role], instructionSkills(seat.stage.instructions)) as string[];
+    const out: Partial<Record<AgentKind, string>> = {};
+    for (const kind of Object.keys(AGENTS) as AgentKind[]) {
+      const why = guardRefusal(kind, seat.role) ?? (skills.length && !filtersSkills(kind) ? `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.` : undefined);
+      if (why) out[kind] = why;
+    }
+    return out;
+  }
+
+  /** The task's workers and reviewers that still have work to do, for the model picker, or why there are none. */
+  async openAgents(id: string): Promise<{ agents: OpenAgent[] } | { why: string }> {
+    const task = await this.store.load(id);
+    if (!task) return { why: `There's no task ${id}` };
+    if (task.status === "done" || task.status === "dropped") return { why: `${id} is ${task.status}, so its models can't change` };
+    const seats = this.seatsOf(task).filter((s) => s.open);
+    if (!seats.length) return { why: `No worker or reviewer on ${id} has work left` };
+    return { agents: seats.map((seat) => {
+      const now = this.runs(id, seat);
+      const pick = task.picks?.[seat.key];
+      const last = task.running?.[seat.label];
+      const waits = pick && last?.stage === seat.stage.name && !sameRun(last, pick) && !this.fallen.has(`${id} ${seat.label}`);
+      return { key: seat.key, name: seat.name, who: seat.who, now, ...(waits ? { next: pick } : {}), options: this.sessionOf(id, seat)?.options, refused: this.refusals(seat) };
+    }) };
+  }
+
+  /** Picks in hand, by task: one at a time, so two for the same session can't cross. */
+  private picking = new Map<string, Promise<unknown>>();
+
+  /**
+   * The user's move: another agent, model or effort for one of the task's workers or reviewers, for this task only. A
+   * session that can switch does so at once, mid-turn or not. Otherwise the pick waits, the turn in hand finishes, and the
+   * seat's next turn starts a session on it. Returns the thread's line. Throws with why when it can't, having changed nothing.
+   */
+  changeModel(id: string, key: string, pick: { agent: string; model: string; effort?: string }): Promise<string> {
+    const next = (this.picking.get(id) ?? Promise.resolve()).then(() => this.reload.around("flow", id, () => this.pickFor(id, key, pick)));
+    this.picking.set(id, next.catch(() => {}));
+    return next;
+  }
+
+  private async pickFor(id: string, key: string, pick: { agent: string; model: string; effort?: string }): Promise<string> {
+    if (this.reload.draining || this.reload.closing) throw new Error("Orbit is reloading or restarting. Pick again once it's back.");
+    const task = await this.store.load(id);
+    if (!task) throw new Error(`There's no task ${id}.`);
+    const seat = this.seatsOf(task).find((s) => s.key === key);
+    if (task.status === "done" || task.status === "dropped") throw new Error(`${id} is ${task.status}, so its models can't change.`);
+    if (!seat) throw new Error(`${id} has no such worker or reviewer.`);
+    if (!seat.open) throw new Error(`${id} has finished its ${seat.stage.name} stage, so ${seat.who} can't change.`);
+    if (!isAgent(pick.agent)) throw new Error(`Orbit doesn't run the agent "${pick.agent}".`);
+    const refused = this.refusals(seat)[pick.agent];
+    if (refused) throw new Error(refused);
+
+    const now = this.runs(id, seat);
+    const session = this.sessionOf(id, seat);
+    const same = pick.agent === now.agent;
+    let ref: AgentRef = { agent: pick.agent, model: pick.model };
+    const effort = pick.effort ?? (same ? now.effort : undefined);
+    if (effort) ref.effort = effort;
+    const set = session && same ? await this.switchLive(id, session, now, ref) : undefined;
+    // The seat may have moved to another session meanwhile. Then the pick waits for the one after it.
+    const live = !!set?.ok && this.sessionOf(id, seat) === session;
+    if (set?.ok) ref = set.ref;
+    this.store.patchModels(id, (m) => {
+      (m.picks ??= {})[key] = ref;
+      if (this.sessionOf(id, seat) !== session || !set) return;
+      const at = (m.running ??= {});
+      const name = liveModelName(ref.agent, session!.options);
+      // A switch that failed half way and couldn't be undone left the session on the new model.
+      if (live || set.model) at[seat.label] = { stage: seat.stage.name, ...(live ? ref : { ...now, model: set.model }), ...(name ? { name } : {}) };
+      if (!live) return;
+      const ran = ((m.ran ??= {})[seat.stage.name] ??= []);
+      if (!ran.includes(refName(ref))) ran.push(refName(ref));
+    });
+    // A pick is newer than a usage limit's handover, so the reviewer leaves the fallback.
+    if (seat.role === "review" && this.fallen.delete(`${id} ${seat.label}`)) await this.store.write(id, FALLBACKS, JSON.stringify(this.fallenOf(id)));
+    const text = `${MODEL_CHANGED}${seat.who} runs ${AGENTS[ref.agent].label} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
+    log("engine", "model_changed", { seat: seat.label, stage: seat.stage.name, ...ref, live }, id);
+    await this.store.event(id, { type: "model", seat: seat.label, stage: seat.stage.name, ...ref, live });
+    // Read again at once: the task's own flow may have saved it since.
+    const saved = this.store.current(id) ?? task;
+    this.on.task(saved);
+    this.threadLine(saved, text);
+    this.on.update?.(`The user changed a model on ${id}. ${text}`, false, id);
+    return text;
+  }
+
+  /**
+   * Sets the model and effort on a live session. ok: it runs ref now. An effort the new model has no option for is left out
+   * of ref. When it fails after the model changed, the old model is put back, and `model` names the new one if that failed too.
+   */
+  private async switchLive(id: string, session: AgentSession, now: AgentRef, ref: AgentRef): Promise<{ ok: boolean; ref: AgentRef; model?: string }> {
+    const set = async (what: "model" | "effort", value: string) => {
+      if (!session.setOption) throw new Error("The session can't change it.");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`The agent didn't answer within ${SWITCH_MS / 1000}s.`)), SWITCH_MS); });
+      try { await Promise.race([session.setOption(what, value), late]); } finally { clearTimeout(timer); }
+    };
+    let changed = false;
+    try {
+      if (ref.model !== now.model) { await set("model", ref.model!); changed = true; }
+      const option = effortOption(ref.agent, session.options);
+      if (changed && session.options?.length && !option) return { ok: true, ref: { agent: ref.agent, model: ref.model } };
+      if (ref.effort && ref.effort !== (option?.current ?? now.effort)) await set("effort", ref.effort);
+      return { ok: true, ref };
+    } catch (e) {
+      log("engine", "model_switch_failed", { ...ref, error: String(e instanceof Error ? e.message : e) }, id);
+      if (!changed) return { ok: false, ref };
+      const back = now.model ? await set("model", now.model).then(() => true, () => false) : false;
+      return { ok: false, ref, ...(back ? {} : { model: ref.model }) };
+    }
   }
 
   private async runTurn(task: Task, text: string, flow: WorkerFlow, extra: string[], optional?: string): Promise<string | undefined> {
@@ -2158,11 +2359,11 @@ export class Engine {
   /**
    * Before a fix round after failed checks or a failed review: with the build stage's escalate set, the first such round
    * closes the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context
-   * for a worker that's new to it, else "". needsWorker: start a worker if the stage's isn't running (a retry that resumed at review).
+   * for a worker that's new to it, else "". A pick for the stage's worker takes escalate's place. needsWorker: start a worker if the stage's isn't running (a retry that resumed at review).
    */
   private async escalate(task: Task, needsWorker = false, extra: string[] = []): Promise<string> {
     const stage = this.buildStageOf(task);
-    const ref = stage.escalate;
+    const ref = this.store.models(task.id).picks?.[workerKey(stage.name)] ? undefined : stage.escalate;
     const first = ref && !this.escalated.has(`${task.id} ${stage.name}`);
     if (!first && (this.workers.get(task.id)?.stage === stage.name || !needsWorker)) return "";
     this.reload.stopIfHandingOver();
@@ -2186,9 +2387,9 @@ export class Engine {
     return `You own: ${task.owned.join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.` : "");
   }
 
-  /** Starts a build stage's worker, on its escalate agent once the stage has escalated. */
+  /** Starts a build stage's worker: on your pick for it, else on its escalate agent once the stage has escalated. */
   private async startWorker(task: Task, stage: BuildStage, escalateTo?: AgentRef, extra: string[] = []) {
-    const ref = escalateTo ?? ((this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage);
+    const ref = this.store.models(task.id).picks?.[workerKey(stage.name)] ?? escalateTo ?? ((this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage);
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
@@ -2635,7 +2836,7 @@ export class Engine {
       const { session, turn } = l.attach(this.meter(grant, agent, onEvent, stage));
       turn?.catch(() => {});
       this.live.add(session);
-      seat.session = { ...session, close: () => { grant.close(); this.live.delete(session); session.close(); this.unsave(task.id, label, seatOf.sessionId); } };
+      seat.session = wrapSession(session, { close: () => { grant.close(); this.live.delete(session); session.close(); this.unsave(task.id, label, seatOf.sessionId); } });
       if (turnOf) {
         const unsent = turnOf.prompt === undefined ? undefined : { text: turnOf.prompt, images: turnOf.images };
         const error = turnOf.ended?.error;
@@ -2989,10 +3190,6 @@ export class Engine {
       + (docs.length ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.` : "");
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
     this.reviewers.set(task.id, open);
-    // A reviewer's session, verdict and overrule are keyed by its name, so two on the same agent and model are numbered.
-    // With several review stages, the stage goes first, so no two stages share a session or a verdict.
-    const names = stage.reviewers.map((r) => (r.model ? `${r.agent}/${r.model}` : r.agent));
-    const prefix = this.reviewStages(task).length > 1 ? `${stage.name}:` : "";
     // The reviewers mustn't hear that a check passed when it was only excused.
     const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
     const passed = [...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task, i)])];
@@ -3005,25 +3202,32 @@ export class Engine {
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
     const shots = readShots(join(this.store.dir(task.id), "shots"));
     const shotsText = shots.length ? shots.map((s) => `- ${shotLabel(s)}: ${s.path}`).join("\n") : "None were handed in.";
-    const runs = stage.reviewers.map(async (r, n) => {
-      const earlier = names.slice(0, n).filter((other) => other === names[n]).length;
-      const name = prefix + (earlier ? `${names[n]}#${earlier + 1}` : names[n]!);
+    const runs = reviewerSeats(stages, stage).map(async ({ name, ref: r }) => {
       const judged = saved?.done[name];
       if (judged) return judged;
       const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = stage.fallback;
-      const spareName = spare && (spare.model ? `${spare.agent}/${spare.model}` : spare.agent);
+      const spareName = spare && refName(spare);
       const handed = `usage limit, handed to ${spareName}`;
       /** What the feed line adds once the fallback has the review. */
       const by = () => (spare && this.fallen.has(slot) ? ` (${handed})` : "");
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name + by(), status: "in_progress" });
       // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the task blocks.
       let failure = "";
+      const key = reviewerKey(stage.name, name);
+      /** A pick waits for this reviewer's next session. One on the fallback stays there: only a new pick moves it. */
+      const owed = () => !this.fallen.has(slot) && this.owesPick(task.id, key, name);
       const first = open.get(name)?.seat;
       for (let attempt = first?.join ? (first.flow as ReviewFlow).attempt : 0; attempt < 2; attempt++) {
         let seat = open.get(name);
         let prompt = full;
+        // The turn in hand ended, or never went out before a reload, so a waiting pick takes over in a new session.
+        const join = seat?.seat.join;
+        if (seat && (!join || (join.unsent && join.attempt === 0)) && owed()) {
+          open.delete(name); seat.seat.session.close();
+          seat = undefined;
+        }
         if (seat?.seat.join) seat.task = task;
         else if (seat) {
           // A re-review carries on in the reviewer's own session, so it gets only what changed since its last verdict.
@@ -3037,12 +3241,14 @@ export class Engine {
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
           const opened = await this.openSession(task, stage.name, "review", name, {
-            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || this.store.models(task.id).picks?.[key] || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
           seat = holder;
           open.set(name, seat);
+          // Picked while this session was starting, and it hasn't been prompted.
+          if (owed()) { attempt--; continue; }
         }
         let got: Handoff;
         seat.seat.flow = { attempt };
@@ -3051,6 +3257,8 @@ export class Engine {
           if (this.reload.handedOver(e)) throw e;
           open.delete(name); seat.seat.session.close();
           const limit = limitOf(e);
+          // The limit was the old model's, and a pick is waiting: it reviews instead, without using up a try.
+          if (!this.reload.closing && limit !== undefined && owed()) { attempt--; continue; }
           // The first limit hands the review to the fallback, without using up a try. The fallback's own limit blocks the
           // task, and a retry starts with the reviewer again.
           if (!this.reload.closing && limit !== undefined && spare && !this.fallen.delete(slot)) {
@@ -3083,7 +3291,7 @@ export class Engine {
         log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
       }
       this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
-      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), fix .orbit/workflow.yaml and recreate the task: a task keeps the reviewers it started with.`);
+      throw new Error(`Reviewer ${name}${by()} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), ${CHANGE_IT}`);
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -3162,7 +3370,7 @@ export class Engine {
     const w = this.workers.get(task.id);
     const outside = files.filter((f) => !isOwned(task.worktree!, f, task.owned));
     const stage = this.buildStageOf(task);
-    if (w && w.stage === stage.name && outside.every((f) => w.extra.includes(f))) { w.task = task; return ""; }
+    if (w && w.stage === stage.name && outside.every((f) => w.extra.includes(f)) && !this.owesPick(task.id, workerKey(stage.name), "worker")) { w.task = task; return ""; }
     this.reload.stopIfHandingOver();
     w?.session.close();
     this.workers.delete(task.id);
@@ -3417,7 +3625,10 @@ export class Engine {
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);
-      const resume = before && before.agent === opts.agent && before.stage === stage ? before : undefined;
+      const { picks, running } = this.store.models(task.id);
+      // A pick that was waiting starts a new session, never the old one on another model.
+      const waited = !!picks?.[role === "review" ? reviewerKey(stage, label) : workerKey(stage)] && !!running?.[label] && !sameRun(running[label], opts);
+      const resume = before && before.agent === opts.agent && before.stage === stage && !waited ? before : undefined;
       if (resume) options.resume = resume.sessionId;
       const session = await this.startAgent(options);
       this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent, stage, ...(session.sessionId ? { sessionId: session.sessionId } : {}) }; });
@@ -3430,11 +3641,15 @@ export class Engine {
         this.threadLine(task, `Couldn't resume the ${label}'s session: ${why}. Started a fresh one.`);
       }
       // The caller doesn't hold the session yet, so a failed save has to close it here.
-      // The real model name, read once now. Saved on the task so the thread's header follows it.
-      const name = liveModelName(opts.agent, session.options);
-      if (name && (task.live ??= {})[label]?.name !== name) { task.live[label] = { agent: opts.agent, name }; await this.moves.update(task).catch(() => {}); }
-      await this.ran(task, stage, opts.model ? `${opts.agent}/${opts.model}` : opts.agent).catch((e) => { session.close(); this.unsave(task.id, label, session.sessionId); throw e; });
-      return { session: { ...session, close: () => { grant.close(); session.close(); this.unsave(task.id, label, session.sessionId); } }, grant };
+      // What it runs, with the real model name when the agent gives one. Saved on the task so the thread's header follows it.
+      if (!this.moves.retired(task)) {
+        const name = liveModelName(opts.agent, session.options);
+        const runs: Running = { stage, agent: opts.agent, ...(opts.model ? { model: opts.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(name ? { name } : {}) };
+        this.store.patchModels(task.id, (m) => { (m.running ??= {})[label] = runs; });
+        if (JSON.stringify(running?.[label]) !== JSON.stringify(runs)) await this.moves.update(task).catch(() => {});
+      }
+      await this.ran(task, stage, refName(opts)).catch((e) => { session.close(); this.unsave(task.id, label, session.sessionId); throw e; });
+      return { session: wrapSession(session, { close: () => { grant.close(); session.close(); this.unsave(task.id, label, session.sessionId); } }), grant };
     } catch (e) {
       grant.close();
       throw e;
@@ -3587,7 +3802,7 @@ export class Engine {
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();
-    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it. If its agent or model is wrong, fix .orbit/workflow.yaml and recreate the task: a task keeps the settings it started with.`);
+    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""} Retry it. If its agent or model is wrong, ${w.grant.role === "implement" || w.grant.role === "review" ? CHANGE_IT : "fix .orbit/workflow.yaml and recreate the task: a task keeps the settings it started with."}`);
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */
