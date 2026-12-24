@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILLED, findTemplate, headings, placeShots, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
+import { FILLED, findTemplate, headings, placeReview, placeShots, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 
 const dirs: string[] = [];
@@ -71,3 +71,29 @@ test("a Screenshots heading in a comment or code block isn't the section, and a 
   }
   expect(placeShots("## Screenshots\n<!--\n## Before\n# After\n-->\nOLD\n\n## Review\nok", section)).toBe(`${section}\n\n## Review\nok`);
 });
+
+test("the review goes at the end of the Summary section, one heading level below it", () => {
+  const place = (body: string) => placeReview(body, "Builds on T1 (x).", ["- ok"]);
+  const block = (level: string) => `Builds on T1 (x).\n\n${level} Review\n\n- ok`;
+  expect(place("## Why\nx\n\n## Summary\ny\n\n### Sub\nz\n\n## Next\nn")).toBe(`## Why\nx\n\n## Summary\ny\n\n### Sub\nz\n\n${block("###")}\n\n## Next\nn`);
+  expect(place("# SUMMARY\ny\n\n## Sub\nz\n\n# Next")).toBe(`# SUMMARY\ny\n\n## Sub\nz\n\n${block("##")}\n\n# Next`);
+  expect(place("## Intro\n\n### summary\ny\n\n## Next")).toBe(`## Intro\n\n### summary\ny\n\n${block("####")}\n\n## Next`);
+  expect(place("Summary\n---\ny\n\nNext\n===\nn")).toBe(`Summary\n---\ny\n\n${block("###")}\n\nNext\n===\nn`);
+  // Only the whole title counts, and the first one wins.
+  expect(place("## A summary\ny\n\n## Next")).toBe(`## A summary\ny\n\n${block("###")}\n\n## Next`);
+  expect(place("## Summary\na\n\n## Summary\nb")).toBe(`## Summary\na\n\n${block("###")}\n\n## Summary\nb`);
+  expect(placeReview("## Summary\ny", "", ["- a", "- b"])).toBe("## Summary\ny\n\n### Review\n\n- a\n\n- b");
+});
+
+test("with no Summary the review ends the first section, and with no headings the body", () => {
+  expect(placeReview("Intro\n\n## What\nx\n\n## Next\nn", "", ["- ok"])).toBe("Intro\n\n## What\nx\n\n### Review\n\n- ok\n\n## Next\nn");
+  expect(placeReview("# Title\n\n## What\nx", "", ["- ok"])).toBe("# Title\n\n## What\nx\n\n## Review\n\n- ok");
+  expect(placeReview("Just text.", "Builds on T1 (x).", ["- ok"])).toBe("Just text.\n\nBuilds on T1 (x).\n\n## Review\n\n- ok");
+});
+
+test("a heading in a comment or code block neither starts nor ends the review's section", () => {
+  for (const hidden of ["<!--\n## Summary\n-->", "```md\n## Summary\n```"]) {
+    expect(placeReview(`${hidden}\n\n## What\nx\n\n${hidden}\n\n## Next`, "", ["- ok"])).toBe(`${hidden}\n\n## What\nx\n\n${hidden}\n\n### Review\n\n- ok\n\n## Next`);
+  }
+});
+

@@ -96,7 +96,7 @@ This hasn't been tested against a live bot yet, so watch the first few PRs.
 
 ## Pull request description
 
-If your repo has a pull request template, the PR opens with it, filled in by the worker. Under it, Orbit adds the tasks it builds on, the review verdicts and any screenshots. When the template has its own `## Screenshots` section, the screenshots go there. The spec is left out.
+If your repo has a pull request template, the PR opens with it, filled in by the worker. Orbit adds the tasks it builds on and the review verdicts at the end of its Summary section, under a `### Review` heading for a `## Summary`. With no Summary section, they go at the end of the first section. With no headings, they go at the end. Screenshots go in the template's own `## Screenshots` section, or last when it has none. The spec is left out.
 
 Orbit looks for `pull_request_template.md` or `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. It uses the first it finds in the task's worktree. A repo with only a `PULL_REQUEST_TEMPLATE/` folder counts as having no template.
 
