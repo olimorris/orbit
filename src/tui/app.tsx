@@ -28,7 +28,8 @@ import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
 import { commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, drawnCode, markLinks, mdParts, typedBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
@@ -187,14 +188,20 @@ function createMarkdownStyle() {
 
 const diffFg = (line: string) => { const k = diffKind(line); return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
 
-/** A code block's rows, one span per line when it's a diff, so each line has its colour. Other blocks are plain text. */
-function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number; wrap?: boolean }) {
+/**
+ * A code block's rows: dim, a diff's each in its line's colour, or in the syntax colours `ink` gives a row. It's one text
+ * whichever it is, so when syntax colours arrive only the colours change.
+ */
+function CodeText(props: { rows: string[]; diff?: boolean; ink?: (row: string, i: number) => Ink[] | undefined; flexGrow?: number; wrap?: boolean }) {
+  const inks = createMemo((): Ink[] => {
+    const { rows, diff, ink } = props;
+    if (!diff && !ink) return [{ text: rows.join("\n"), fg: colour.dim }];
+    return rows.flatMap((r, i) => [...(i ? [{ text: "\n" }] : []), ...(ink?.(r, i) ?? [{ text: r, fg: diff ? diffFg(r) : colour.dim }])]);
+  });
   return (
-    <Show when={props.diff} fallback={<text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>{props.rows.join("\n")}</text>}>
-      <text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>
-        <For each={props.rows}>{(r, i) => <><span style={{ fg: diffFg(r) }}>{r}</span>{i() < props.rows.length - 1 ? "\n" : ""}</>}</For>
-      </text>
-    </Show>
+    <text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>
+      <For each={inks()}>{(k) => <span style={{ fg: k.fg }}>{k.text}</span>}</For>
+    </text>
   );
 }
 
@@ -202,17 +209,26 @@ function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number; wr
  * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
  * and counts the rest, unless it's `whole`, as a picked line of a spec's is. Two kinds wrap, show every line and copy unbroken: a `command` block, one you have
  * to run, and a block with `wrap`, as a plan question's are, since you approve what it shows.
+ * With `syntax`, one that folds and names a language takes the walkthrough's syntax colours once they're ready.
  */
-export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped. */ wrap?: boolean }) {
+export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped. */ wrap?: boolean; syntax?: boolean; /** More of it may still stream in, so it's not highlighted yet. */ growing?: boolean }) {
   const rows = createMemo(() => {
-    if (props.whole) return props.lines.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), props.width - 2));
+    if (props.whole) return props.lines.map((l) => clip(drawnCode(l), props.width - 2));
     const { rows, more } = codeRows(props.lines, props.width - 2);
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? ` · ${keyOf("openCode")} open` : ""), props.width - 2)] : rows;
+  });
+  const ink = createMemo(() => {
+    const marks = props.syntax ? codeSyntax(props.lang, props.lines, props.growing) : undefined;
+    if (!marks) return undefined;
+    const lines = props.lines;
+    // The row that counts the rest isn't code.
+    const code = foldedCode(lines) ? rows().length - 1 : rows().length;
+    return (row: string, i: number) => (i < code ? codeInks(row, marks[i] ?? [], row !== drawnCode(lines[i]!)) : undefined);
   });
   // A border is the gutter here, so it runs down every row the wrapping makes.
   if (props.wrap && props.lang !== "command") return (
     <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
-      <CodeText rows={props.lines.map((l) => l.replace(/\t/g, "  ").replace(/\s+$/, ""))} diff={props.lang === "diff"} wrap />
+      <CodeText rows={props.lines.map(drawnCode)} diff={props.lang === "diff"} wrap />
     </box>
   );
   if (props.lang === "command") return (
@@ -226,7 +242,7 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
     <Show when={rows().length}>
       <box flexDirection="row" marginTop={props.marginTop}>
         <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={colour.dim} wrapMode="none" flexShrink={0}>{rows().map(() => "│ ").join("\n")}</text>
-        <CodeText rows={rows()} diff={props.lang === "diff"} flexGrow={1} />
+        <CodeText rows={rows()} diff={props.lang === "diff"} ink={ink()} flexGrow={1} />
       </box>
     </Show>
   );
@@ -235,14 +251,16 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
 /**
  * Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of, wrapped.
  * With `collapse`, as a plan question has, a long block is one line instead, ending with `collapse`.
+ * With `syntax`, as an agent's words have, code has syntax colours. `growing` says more words may still join these, so a
+ * block whose fence hasn't closed waits for them.
  */
-export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean; collapse?: string }) {
+export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean; collapse?: string; syntax?: boolean; growing?: boolean }) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs the App's MarkdownStyle");
-  const blocks = createMemo(() => mdBlocks(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const parts = createMemo(() => mdParts(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
-      <Index each={blocks()}>
+      <Index each={parts().blocks}>
         {(b, i) => (
           <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
             <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
@@ -250,7 +268,7 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
             {(c) => {
               const summary = () => (props.collapse === undefined ? undefined : collapsedSummary(c().lines, c().lang));
               return (
-                <Show when={summary()} fallback={<CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} />}>
+                <Show when={summary()} fallback={<CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} syntax={props.syntax} growing={props.growing && parts().open && i === parts().blocks.length - 1} />}>
                   {(line) => <text fg={colour.dim} wrapMode="none" marginTop={i ? 1 : 0}>{clip("│ " + line() + props.collapse, props.width)}</text>}
                 </Show>
               );
@@ -480,20 +498,34 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
   );
 }
 
-/** Your words in a section: plain wrapped text, no band. The chat and a thread draw them the same. */
-export function YouLine(props: { text: string; marginTop: number; id?: string }) {
-  return <text id={props.id} fg={colour.text} marginTop={props.marginTop}>{props.text}</text>;
+/** Your words in a section: plain wrapped text as you typed it, no band, with fenced code as a code block. The chat and a thread draw them the same. */
+export function YouLine(props: { text: string; width: number; marginTop: number; id?: string; hint?: number }) {
+  const blocks = createMemo(() => typedBlocks(props.text));
+  return (
+    <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
+      <Index each={blocks()}>
+        {(b, i) => (
+          <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
+            <text id={props.id && props.id + "-" + i} fg={colour.text} marginTop={i ? 1 : 0}>{(b() as { text: string }).text}</text>
+          }>
+            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} syntax />}
+          </Show>
+        )}
+      </Index>
+    </box>
+  );
 }
 
-/** An agent's words in a section, as Markdown. The chat and a thread draw them the same. */
-export function AgentLine(props: { text: string; width: number; marginTop: number; streaming?: boolean; hint?: number }) {
-  return <Md text={props.text} width={props.width} marginTop={props.marginTop} streaming={props.streaming} hint={props.hint} />;
+/** An agent's words in a section, as Markdown. The chat and a thread draw them the same. growing: more words may still join them. */
+export function AgentLine(props: { text: string; width: number; marginTop: number; streaming?: boolean; growing?: boolean; hint?: number }) {
+  return <Md text={props.text} width={props.width} marginTop={props.marginTop} streaming={props.streaming} hint={props.hint} syntax growing={props.growing} />;
 }
 
 /** One thing said in a chat section. */
 function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; pick?: PickView; hint?: number; questionHint?: boolean }) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
+  const open = () => s.busy && props.entry.at === props.model.openReply();
   const gap = () => (props.prev && !(lineKind(props.prev.kind) && lineKind(props.entry.kind)) ? 1 : 0);
   return (
     <Switch>
@@ -503,7 +535,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
         </box>
       </Match>
       <Match when={item().kind === "you" && (item() as { text: string })}>
-        {(it) => <YouLine id={"said-" + props.entry.at} text={it().text} marginTop={gap()} />}
+        {(it) => <YouLine id={"said-" + props.entry.at} text={it().text} width={props.width} marginTop={gap()} hint={props.hint} />}
       </Match>
       <Match when={item().kind === "shell" && (item() as Extract<ChatItem, { kind: "shell" }>)}>
         {(it) => (
@@ -514,7 +546,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
         )}
       </Match>
       <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
-        {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={s.busy && props.entry.at === props.model.openReply()} hint={props.hint} />}
+        {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={open()} growing={open()} hint={props.hint} />}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
         {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} hint={!!props.questionHint} />}
@@ -890,29 +922,38 @@ export function codeFit(total: number, height: number) {
 }
 
 /** What the code view shows: a folded block of the Chat, or a plan question's collapsed blocks. */
-type CodeShown = { lines: string[]; lang?: string } | { blocks: CollapsedBlock[] };
+type CodeShown = { lines: string[]; lang?: string; growing?: boolean } | { blocks: CollapsedBlock[] };
 
 /** The code view's text width. */
 const codeInner = (width: number) => Math.min(HELP_WIDTH, width) - 4;
 
+/** A row of the code view. marks: its syntax, once that's ready. cut: it ends with the … of a longer line. */
+type CodeViewRow = ViewRow & { marks?: Mark[]; cut?: boolean };
+
 /** The view's rows. A chat block's line is one row, cut with …. A plan question's wraps, since you approve what it shows. */
-function viewRows(shown: CodeShown, width: number): ViewRow[] {
+function viewRows(shown: CodeShown, width: number): CodeViewRow[] {
   if ("blocks" in shown) return blockRows(shown.blocks, codeInner(width));
-  return shown.lines.map((l) => {
-    const text = clip(l.replace(/\t/g, "  ").replace(/\s+$/, "") || " ", codeInner(width));
+  const syntax = codeSyntax(shown.lang, shown.lines, shown.growing);
+  return shown.lines.map((l, i) => {
+    const code = drawnCode(l) || " ";
+    const text = clip(code, codeInner(width));
     const kind = shown.lang === "diff" ? diffKind(text) : "ctx";
-    return { text, kind: kind === "add" || kind === "del" ? kind : "code" };
+    return { text, kind: kind === "add" || kind === "del" ? kind : "code", marks: syntax?.[i], cut: text !== code };
   });
 }
 
 const rowFg = (kind: ViewRow["kind"]) => (kind === "title" ? colour.text : kind === "add" ? stageColour.merge : kind === "del" ? colour.blocked : colour.dim);
 
 /** A folded or collapsed block, in full. c copies it, esc closes it, and a tall one scrolls. */
-function CodeView(props: { rows: ViewRow[]; heading: string; width: number; height: number; scroll: number }) {
+function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; height: number; scroll: number }) {
   const fit = () => codeFit(props.rows.length, props.height);
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
   const below = () => props.rows.length - top() - fit().visible;
   const shown = () => props.rows.slice(top(), top() + fit().visible);
+  const inks = createMemo(() => shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
+    ...(i ? [{ text: "\n" }] : []),
+    ...(r.marks ? codeInks(r.text, r.marks, !!r.cut) : [{ text: r.text, fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }]),
+  ]));
   const boxWidth = () => Math.min(HELP_WIDTH, props.width);
   const inner = () => codeInner(props.width);
   const more = (n: number) => `${n} more line${n === 1 ? "" : "s"}`;
@@ -922,7 +963,7 @@ function CodeView(props: { rows: ViewRow[]; heading: string; width: number; heig
       <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(props.heading, inner())}</text>
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${more(top())}` : " "}</text></Show>
       <text fg={colour.dim} wrapMode="none">
-        <For each={shown()}>{(r, i) => <><span style={{ fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }}>{r.text}</span>{i() < shown().length - 1 ? "\n" : ""}</>}</For>
+        <For each={inks()}>{(k) => <span style={{ fg: k.fg, attributes: k.attributes ?? 0 }}>{k.text}</span>}</For>
       </text>
       <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${more(below())}` : " "}</text></Show>
       <text fg={colour.faint} wrapMode="none">{clip(fit().tall ? "c copy · ↑/↓ scroll · esc close" : "c copy · esc close", inner())}</text>
@@ -1241,21 +1282,22 @@ export function App(props: AppProps) {
     measureInput();
   };
   const [copied, setCopied] = createSignal(false);
-  /** The newest folded code block in the Chat: the orchestrator's message, the block's place in it and its lines. */
+  /** The newest folded code block in the Chat: the message it's in, yours or the orchestrator's, the block's place in it and its lines. */
   // Each message's fold is kept by its text, so a streamed chunk parses the open message only, not every one above it (T155).
   const blockCache = new Map<number, { text: string; blocks: CollapsedBlock[] }>();
-  const foldCache = new Map<number, { text: string; fold: { block: number; lines: string[]; lang?: string } | undefined }>();
-  const foldOf = (i: number, text: string) => {
+  type Fold = { block: number; lines: string[]; lang?: string; /** Its fence hasn't closed. */ open: boolean };
+  const foldCache = new Map<number, { text: string; yours: boolean; fold: Fold | undefined }>();
+  const foldOf = (i: number, text: string, yours: boolean) => {
     const hit = foldCache.get(i);
-    if (hit?.text === text) return hit.fold;
-    const bs = mdBlocks(text);
-    let fold: { block: number; lines: string[]; lang?: string } | undefined;
+    if (hit?.text === text && hit.yours === yours) return hit.fold;
+    const { blocks: bs, open } = yours ? { blocks: typedBlocks(text), open: false } : mdParts(text);
+    let fold: Fold | undefined;
     for (let j = bs.length - 1; j >= 0 && !fold; j--) {
       const b = bs[j]!;
       const lines = b.kind === "code" ? foldedLines(b.lines) : undefined;
-      if (lines) fold = { block: j, lines, lang: (b as { lang?: string }).lang };
+      if (lines) fold = { block: j, lines, lang: (b as { lang?: string }).lang, open: open && j === bs.length - 1 };
     }
-    foldCache.set(i, { text, fold });
+    foldCache.set(i, { text, yours, fold });
     return fold;
   };
   const questionBlocks = (i: number, text: string) => {
@@ -1267,7 +1309,7 @@ export function App(props: AppProps) {
   };
   /**
    * What openCode opens, and where it is in the chat: the open plan question's collapsed blocks, else the newest folded
-   * block of the orchestrator's or answered question's collapsed ones. Only that one names the key.
+   * block of yours or the orchestrator's, or an answered question's collapsed ones. Only that one names the key.
    */
   const newestFold = createMemo((): { at: number; block?: number; shown: CodeShown } | undefined => timed("chat fold", () => {
     if (s.plan) {
@@ -1280,9 +1322,9 @@ export function App(props: AppProps) {
         const blocks = questionBlocks(i, it.text);
         if (blocks.length) return { at: i, shown: { blocks } };
       }
-      if (it.kind !== "orchestrator") continue;
-      const f = foldOf(i, it.text);
-      if (f) return { at: i, block: f.block, shown: { lines: f.lines, lang: f.lang } };
+      if (it.kind !== "orchestrator" && it.kind !== "you") continue;
+      const f = foldOf(i, it.text, it.kind === "you");
+      if (f) return { at: i, block: f.block, shown: { lines: f.lines, lang: f.lang, ...(f.open && s.busy && i === m.openReply() ? { growing: true } : {}) } };
     }
     return undefined;
   }), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });

@@ -176,6 +176,9 @@ export const TOOLS_SHOWN = 12;
 /** A code block past this many lines folds. */
 export const FOLD_AFTER = 8;
 
+/** A line of code as it's drawn: tabs as two spaces, and nothing trailing. */
+export const drawnCode = (line: string) => line.replace(/\t/g, "  ").replace(/\s+$/, "");
+
 /** A code block's lines without its trailing blank lines, as the fold counts them. */
 export function trimmedCode(lines: string[]): string[] {
   const all = [...lines];
@@ -218,7 +221,7 @@ export function prParts(shown: string, urls: string[]): { text: string; url?: st
 export function codeRows(lines: string[], width: number): { rows: string[]; more: number } {
   const all = trimmedCode(lines);
   const shown = all.length > FOLD_AFTER ? all.slice(0, 6) : all;
-  return { rows: shown.map((l) => clip(l.replace(/\t/g, "  ").replace(/\s+$/, ""), width)), more: all.length - shown.length };
+  return { rows: shown.map((l) => clip(drawnCode(l), width)), more: all.length - shown.length };
 }
 
 /** How a diff line is drawn: added, removed, a header, or context. */
@@ -275,7 +278,7 @@ export type ViewRow = { text: string; kind: "title" | "add" | "del" | "code" };
 /** Collapsed blocks as the code view draws them: each under its title, long lines wrapped to `width`. */
 export function blockRows(blocks: CollapsedBlock[], width: number): ViewRow[] {
   const wrap = (line: string, kind: ViewRow["kind"]): ViewRow[] =>
-    Bun.wrapAnsi(line.replace(/\t/g, "  ").replace(/\s+$/, ""), Math.max(1, width), { hard: true, trim: false }).split("\n").map((text) => ({ text: text || " ", kind }));
+    Bun.wrapAnsi(drawnCode(line), Math.max(1, width), { hard: true, trim: false }).split("\n").map((text) => ({ text: text || " ", kind }));
   return blocks.flatMap((b, i) => {
     const kinds = b.lang === "diff" ? diffKinds(b.lines) : [];
     return [
@@ -291,7 +294,6 @@ export const blockText = (blocks: CollapsedBlock[]) => blocks.map((b) => [b.titl
 
 export type MdBlock = { kind: "prose"; text: string } | { kind: "code"; lines: string[]; lang?: string };
 
-/** Splits Markdown at its fenced code blocks. A fence that never closes runs to the end, as a streaming reply's does. */
 /** A list item's first line: "- ", "* ", "+ " or "1. ". */
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 
@@ -305,19 +307,74 @@ export function tightLists(lines: string[]): string[] {
   });
 }
 
-export function mdBlocks(text: string): MdBlock[] {
+/** A run of text or a fenced block. `raw` is the block with its fences, and `open` says it was never closed. */
+type Piece = { kind: "prose"; lines: string[] } | { kind: "code"; lines: string[]; lang?: string; raw: string[]; open: boolean };
+
+/** The line that opens a fence, with its marks and its language. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
+/** The same in your message, where a line with more backticks after the first ones, such as ```npm test```, is only text. */
+const TYPED_FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})\s*([^\s`]*)/;
+
+/** Splits text at its fenced code blocks. A fence that never closes runs to the end, as a streaming reply's does. */
+function pieces(text: string, fence: RegExp): Piece[] {
+  const out: Piece[] = [];
+  let code: Extract<Piece, { kind: "code" }> | undefined;
+  let close = /$/;
+  for (const line of text.split("\n")) {
+    if (code) {
+      code.raw.push(line);
+      if (close.test(line)) { code.open = false; code = undefined; } else code.lines.push(line);
+      continue;
+    }
+    const open = fence.exec(line);
+    if (open) {
+      code = { kind: "code", lines: [], ...(open[2] ? { lang: open[2] } : {}), raw: [line], open: true };
+      close = new RegExp(`^ {0,3}${open[1]![0]}{${open[1]!.length},}\\s*$`);
+      out.push(code);
+      continue;
+    }
+    const last = out.at(-1);
+    if (last?.kind === "prose") last.lines.push(line); else out.push({ kind: "prose", lines: [line] });
+  }
+  return out;
+}
+
+const codeBlock = (p: Extract<Piece, { kind: "code" }>): MdBlock => ({ kind: "code", lines: p.lines, ...(p.lang ? { lang: p.lang } : {}) });
+const blank = (line: string) => !line.trim();
+
+/** Markdown's prose and fenced code blocks. `open` says the last block's fence hasn't closed, so it may still grow. */
+export function mdParts(text: string): { blocks: MdBlock[]; open: boolean } {
+  const all = pieces(text, FENCE);
+  const last = all.at(-1);
+  return {
+    blocks: all.flatMap((p): MdBlock[] => (p.kind === "code" ? [codeBlock(p)] : p.lines.every(blank) ? [] : [{ kind: "prose", text: tightLists(p.lines).join("\n") }])),
+    open: last?.kind === "code" && last.open,
+  };
+}
+
+/** Splits Markdown at its fenced code blocks. */
+export const mdBlocks = (text: string): MdBlock[] => mdParts(text).blocks;
+
+/**
+ * Splits your message at its fenced code blocks. The text around them stays as typed, but for the blank lines next to a
+ * block, which its margin stands in for. A block with no code in it is text too, so no message draws as nothing.
+ */
+export function typedBlocks(text: string): MdBlock[] {
   const out: MdBlock[] = [];
   let prose: string[] = [];
-  let code: string[] | undefined;
-  let fence = "", lang: string | undefined;
-  const flush = () => { if (prose.some((l) => l.trim())) out.push({ kind: "prose", text: tightLists(prose).join("\n") }); prose = []; };
-  for (const line of text.split("\n")) {
-    if (!code) {
-      const open = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(line);
-      if (open) { flush(); code = []; fence = open[1]!; lang = open[2] || undefined; } else prose.push(line);
-    } else if (new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(line)) { out.push({ kind: "code", lines: code, ...(lang ? { lang } : {}) }); code = undefined; }
-    else code.push(line);
+  /** Adds the text so far. What's before it is always a block, and so is what's after it unless it's the message's end. */
+  const flush = (end: boolean) => {
+    let from = 0, to = prose.length;
+    if (out.length) while (from < to && blank(prose[from]!)) from++;
+    if (!end) while (to > from && blank(prose[to - 1]!)) to--;
+    if (to > from) out.push({ kind: "prose", text: prose.slice(from, to).join("\n") });
+    prose = [];
+  };
+  for (const p of pieces(text, TYPED_FENCE)) {
+    if (p.kind === "prose") prose.push(...p.lines);
+    else if (p.lines.every(blank)) prose.push(...p.raw);
+    else { flush(false); out.push(codeBlock(p)); }
   }
-  if (code) out.push({ kind: "code", lines: code, ...(lang ? { lang } : {}) }); else flush();
+  flush(true);
   return out;
 }

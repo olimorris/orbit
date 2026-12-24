@@ -1221,6 +1221,8 @@ export function foldedLead(lead: string, width: number, foldable = true): { line
 
 /** A run of one speaker's conversation in a thread: their name and the first message's time, then its lines as the chat draws them. */
 function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; model: Model; width: number; first: boolean; continued?: boolean }) {
+  // The words the orchestrator's next ones join. A thread can hold more under them, such as its tool calls or an ask.
+  const growing = (i: number) => props.voice === "orchestrator" && props.model.state.busy && (!!props.items[i]?.tail || i === props.items.findLastIndex((x) => x.kind === "orchestrator"));
   return (
     <>
       <Show when={!props.continued}><SectionLine name={voiceName[props.voice]} fg={voiceColour(props.voice)} at={(props.items[props.at[0]!] as { at?: number }).at} parts={[]} width={props.width} first={props.first} /></Show>
@@ -1228,8 +1230,8 @@ function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; 
         {(i, n) => {
           const it = () => props.items[i()] as { text: string; tail?: true };
           return (
-            <Show when={props.voice === "you"} fallback={<AgentLine text={it().text} width={props.width} marginTop={n > 0 || props.continued ? 1 : 0} streaming={(!!it().tail || i() === props.items.length - 1) && props.model.state.busy} />}>
-              <YouLine text={it().text} marginTop={n > 0 || props.continued ? 1 : 0} />
+            <Show when={props.voice === "you"} fallback={<AgentLine text={it().text} width={props.width} marginTop={n > 0 || props.continued ? 1 : 0} streaming={(!!it().tail || i() === props.items.length - 1) && props.model.state.busy} growing={growing(i())} />}>
+              <YouLine text={it().text} width={props.width} marginTop={n > 0 || props.continued ? 1 : 0} />
             </Show>
           );
         }}

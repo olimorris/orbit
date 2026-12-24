@@ -1,12 +1,13 @@
 // A walkthrough's diff lines: line number, sign, a green or red background, syntax colours and the changed words.
 // Orbit draws them itself, one row a line, so the walkthrough and the line picker draw a line the same way.
-import { getTreeSitterClient, pathToFiletype, TextAttributes, type SimpleHighlight, type TextRenderable } from "@opentui/core";
+// The syntax colours are shared with the chat's code blocks, which CodeBlock in app.tsx draws.
+import { getTreeSitterClient, infoStringToFiletype, pathToFiletype, TextAttributes, type SimpleHighlight, type TextRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
 import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
 import type { Highlighter, Parsers } from "./parsers.ts";
 import { colour, mix, readable, stageColour, syntaxColour } from "./theme.ts";
-import { clip } from "./tools.ts";
+import { clip, drawnCode, trimmedCode } from "./tools.ts";
 
 /** The languages OpenTUI brings a parser for. */
 const BUILT_IN = new Set(["typescript", "typescriptreact", "javascript", "javascriptreact", "markdown", "zig"]);
@@ -20,7 +21,7 @@ const highlighterFor = async (filetype: string): Promise<Highlighter | undefined
   BUILT_IN.has(filetype) ? getTreeSitterClient() : downloaded?.(filetype);
 
 /** A line's code as it's drawn, without its sign. */
-const codeOf = (line: string) => line.slice(1).replace(/\t/g, "  ").replace(/\s+$/, "");
+const codeOf = (line: string) => drawnCode(line.slice(1));
 
 /** A part of a line, from and to in its code. */
 export type Range = [from: number, to: number];
@@ -89,33 +90,75 @@ export function changedWords(lines: string[]): Map<number, Range[]> {
 }
 
 /** A highlighted part of a line, with its tree-sitter group. */
-type Mark = [from: number, to: number, group: string];
+export type Mark = [from: number, to: number, group: string];
 
-/**
- * Each line's syntax, by the line's index. The old side and the new side are each highlighted whole, since a line such as
- * one inside a multi-line string can't be coloured from its own text.
- */
-async function highlight(lines: string[], filetype: string): Promise<Mark[][] | undefined> {
+/** Lines of code highlighted as one text, by the line's index. Undefined when the filetype has no parser, or it can't be loaded. */
+async function highlightCode(code: string[], filetype: string): Promise<Mark[][] | undefined> {
   const client = await highlighterFor(filetype);
   if (!client) return undefined;
-  const out: Mark[][] = lines.map(() => []);
-  // Context lines are on both sides, and take the new side's colours.
-  for (const sign of ["-", "+"]) {
-    const side = lines.flatMap((l, i) => (l.startsWith(sign) || l.startsWith(" ") ? [{ i, code: codeOf(l) }] : []));
-    const r = await client.highlightOnce(side.map((l) => l.code).join("\n"), filetype);
-    // A parser that can't be loaded comes back as a warning.
-    const error = r.error ?? r.warning;
-    if (error) log("tui", "diff_highlight_failed", { filetype, error });
-    // The widest first, so a narrower part inside it wins. Parts as wide keep the query's order, where the later wins.
-    const found: SimpleHighlight[] = [...(r.highlights ?? [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
-    let start = 0;
-    for (const { i, code } of side) {
-      if (sign === "+" || lines[i]!.startsWith("-"))
-        out[i] = found.flatMap(([from, to, group]): Mark[] => (from < start + code.length && to > start ? [[Math.max(0, from - start), Math.min(code.length, to - start), group]] : []));
-      start += code.length + 1;
+  const r = await client.highlightOnce(code.join("\n"), filetype);
+  // A parser that can't be loaded comes back as a warning.
+  const error = r.error ?? r.warning;
+  if (error) log("tui", "highlight_failed", { filetype, error });
+  if (!r.highlights) return undefined;
+  // The widest first, so a narrower part inside it wins. Parts as wide keep the query's order, where the later wins.
+  const found: SimpleHighlight[] = [...r.highlights].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+  const starts: number[] = [];
+  let at = 0;
+  for (const line of code) { starts.push(at); at += line.length + 1; }
+  const out: Mark[][] = code.map(() => []);
+  for (const [from, to, group] of found) {
+    // The last line that starts at or before the part.
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid]! <= from) lo = mid; else hi = mid - 1; }
+    for (let i = lo; i < starts.length && starts[i]! < to; i++) {
+      const start = Math.max(0, from - starts[i]!), end = Math.min(code[i]!.length, to - starts[i]!);
+      if (start < end) out[i]!.push([start, end, group]);
     }
   }
   return out;
+}
+
+/**
+ * Each diff line's syntax, by the line's index. The old side and the new side are each highlighted whole, since a line such as
+ * one inside a multi-line string can't be coloured from its own text.
+ */
+async function highlight(lines: string[], filetype: string): Promise<Mark[][]> {
+  const out: Mark[][] = lines.map(() => []);
+  // Context lines are on both sides, and take the new side's colours.
+  for (const sign of ["-", "+"]) {
+    const side = lines.flatMap((l, i) => (l.startsWith(sign) || l.startsWith(" ") ? [i] : []));
+    const marks = await highlightCode(side.map((i) => codeOf(lines[i]!)), filetype);
+    if (!marks) continue;
+    side.forEach((i, k) => { if (sign === "+" || lines[i]!.startsWith("-")) out[i] = marks[k]!; });
+  }
+  return out;
+}
+
+/** The syntax of each code block drawn so far, the one drawn last at the end, so drawing one again doesn't highlight it again. */
+const codeSeen = new Map<string, Accessor<Mark[][] | undefined>>();
+const CODE_SEEN = 500;
+
+/**
+ * The syntax of a fenced code block, by the line's index. It reads a signal: undefined at first, and for good when the
+ * language has no parser. A block that's still `growing` isn't highlighted, since the next chunk would do it again.
+ */
+export function codeSyntax(lang: string | undefined, lines: string[], growing = false): Mark[][] | undefined {
+  const filetype = lang && infoStringToFiletype(lang);
+  const code = trimmedCode(lines).map(drawnCode);
+  if (!filetype || !code.length) return undefined;
+  const key = JSON.stringify([filetype, code]);
+  let syntax = codeSeen.get(key);
+  if (!syntax) {
+    if (growing) return undefined;
+    const [marks, setMarks] = createSignal<Mark[][]>();
+    syntax = marks;
+    highlightCode(code, filetype).then(setMarks, (e) => log("tui", "highlight_failed", { filetype, error: String(e) }));
+  }
+  codeSeen.delete(key);
+  codeSeen.set(key, syntax);
+  if (codeSeen.size > CODE_SEEN) codeSeen.delete(codeSeen.keys().next().value!);
+  return syntax();
 }
 
 type Block = { words: Map<number, Range[]>; syntax: Accessor<Mark[][] | undefined>; digits: number };
@@ -132,7 +175,7 @@ function analyse(block: WalkthroughBlock): Block {
   const made = { words: changedWords(block.lines), syntax, digits: block.numbers?.length ? String(Math.max(...block.numbers)).length : 0 };
   if (seen.size > 500) seen.clear();
   seen.set(key, made);
-  if (filetype) highlight(block.lines, filetype).then(setSyntax, (e) => log("tui", "diff_highlight_failed", { filetype, error: String(e) }));
+  if (filetype) highlight(block.lines, filetype).then(setSyntax, (e) => log("tui", "highlight_failed", { filetype, error: String(e) }));
   return made;
 }
 
@@ -143,6 +186,32 @@ function groupColour(group: string): string | undefined {
     if (found) return found;
   }
   return undefined;
+}
+
+/** The colour of each character in a line of code: its syntax's, else the text colour. */
+function codeInk(length: number, marks: Mark[]): (string | undefined)[] {
+  const fg: (string | undefined)[] = Array(length).fill(colour.text);
+  for (const [from, to, group] of marks) {
+    const c = groupColour(group);
+    if (c) fg.fill(c, from, to);
+  }
+  return fg;
+}
+
+/** Text in one colour. */
+export type Ink = { text: string; fg?: string };
+
+/** A line of a code block as shown, in its syntax colours. `cut`: it ends with the `…` of a longer line, which is dim. */
+export function codeInks(shown: string, marks: Mark[], cut: boolean): Ink[] {
+  const fg = codeInk(shown.length, marks);
+  if (cut) fg[shown.length - 1] = colour.dim;
+  const out: Ink[] = [];
+  for (let i = 0; i < shown.length; i++) {
+    const last = out.at(-1);
+    if (last && last.fg === fg[i]) last.text += shown[i]!;
+    else out.push({ text: shown[i]!, fg: fg[i] });
+  }
+  return out;
 }
 
 type Part = { text: string; fg?: string; bg: string; attributes: number };
@@ -172,11 +241,7 @@ export function DiffLine(props: { block: WalkthroughBlock; index: number; width:
     const code = codeOf(line());
     const shown = clip(sign() + code, props.width - gutter().length);
     const marks = block().syntax()?.[props.index] ?? [];
-    const fg: (string | undefined)[] = Array(code.length).fill(colour.text);
-    for (const [from, to, group] of marks) {
-      const c = groupColour(group);
-      if (c) fg.fill(c, from, to);
-    }
+    const fg = codeInk(code.length, marks);
     const word: boolean[] = Array(code.length).fill(false);
     if (!props.picked) for (const [from, to] of block().words.get(props.index) ?? []) word.fill(true, from, to);
     const out: Part[] = [];
