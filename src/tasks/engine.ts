@@ -1967,7 +1967,7 @@ export class Engine {
         return await this.review(task);
       }
       if (carry) {
-        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Orbit commits for you. Finish with submit_build." + fromOrchestrator(note), { then: "build" });
+        const reply = await this.turn(task, "The orchestrator sent your work back. Fix it. Orbit commits for you. Finish with submit_build." + templateLine(task.worktree, true) + fromOrchestrator(note), { then: "build" });
         this.unfinished.delete(task.id);
         return await this.afterBuild(task, reply);
       }
@@ -2101,7 +2101,7 @@ export class Engine {
     if ((task.rounds ?? 0) >= MAX_ROUNDS) throw new Error(`The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
     await this.forgetReports(task, to);
     await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1, step: this.stagesOf(task)[to]!.name });
-    const fix = `Orbit's checks failed at the ${from} stage. Fix these. Orbit commits for you. Finish with submit_build:\n\n` + problems.join("\n\n");
+    const fix = `Orbit's checks failed at the ${from} stage. Fix these. Orbit commits for you. Finish with submit_build:\n\n` + problems.join("\n\n") + templateLine(task.worktree, true);
     this.unfinished.set(task.id, { fix, then: "build" });
     const intro = await this.escalate(task, true);
     const reply = await this.turn(task, intro + fix, { then: "build" });
@@ -2122,7 +2122,7 @@ export class Engine {
       }
       await this.startWorker(task, stage);
     }
-    const reply = await this.turn(task, `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}${templateLine(task.worktree)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
+    const reply = await this.turn(task, `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}${templateLine(task.worktree, !!note)}` + fromOrchestrator(note) + "\n\nWhen you're done, call submit_build.", { then: "build" });
     this.unfinished.delete(task.id);
     await this.afterBuild(task, reply);
   }
@@ -2330,7 +2330,7 @@ export class Engine {
           return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
         }
         await this.moves.update(task, { rounds: (task.rounds ?? 0) + 1 });
-        const fix = "Orbit's checks failed. Fix these. Orbit commits for you. Finish with submit_build:\n\n" + problems.join("\n\n");
+        const fix = "Orbit's checks failed. Fix these. Orbit commits for you. Finish with submit_build:\n\n" + problems.join("\n\n") + templateLine(task.worktree, true);
         this.unfinished.set(task.id, { fix, then: "build" });
         const intro = await this.escalate(task);
         reply = await this.turn(task, intro + fix, { then: "build" });
@@ -2882,7 +2882,7 @@ export class Engine {
       if ((task.rounds ?? 0) >= MAX_ROUNDS) return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
       await this.store.write(task.id, REFIX, "1");
       await this.moves.update(task, { stage: "build", status: "working", rounds: (task.rounds ?? 0) + 1 });
-      const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Orbit commits for you. Finish with submit_build:\n\n" + findings;
+      const fix = "The reviewers asked for changes. Fix what you agree with, say why in your submit_build summary for anything you don't. Orbit commits for you. Finish with submit_build:\n\n" + findings + templateLine(task.worktree, true);
       this.unfinished.set(task.id, { fix, then: "review" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
       const prompt = (await this.escalate(task, true)) + fix;

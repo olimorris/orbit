@@ -9,7 +9,7 @@ import { Moves, cardKind } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
 import { reasonText, tryText, type MergeConfig } from "../src/merge/gate.ts";
-import { MergeStage, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
+import { MergeStage, type Joined, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { initLog, stopLog } from "../src/log.ts";
@@ -519,6 +519,111 @@ test("an updated PR with no Screenshots section gets one added to the end of its
   await handedShots(h);
   await h.stage.run(h.task);
   expect(h.calls.described[0]).toStartWith("Edited by hand.\n\n## Screenshots\n\n![thread folded");
+});
+
+const REVIEW = (summary: string) => JSON.stringify([{ verdict: "approve", risk: "low", summary, findings: [] }]);
+const held: Setup = { merge: { maxRisk: "none" } };
+
+/** T1's PR opened by Orbit, with a forge that keeps the body as GitHub would. rework hands in a new template and verdict. */
+async function reworked(o: Setup & { shots?: boolean; template?: boolean } = {}) {
+  const h = await setup(o);
+  const pr = { body: "" };
+  h.forge.open = async (_c, _b, _t, body) => { pr.body = body; return PR; };
+  h.forge.body = async () => pr.body;
+  h.forge.describe = async (_c, _pr, body) => { h.calls.described.push(body); pr.body = body; return undefined; };
+  if (o.template !== false) await Bun.write(join(h.repo, ".github/pull_request_template.md"), "## What\n");
+  await h.store.write("T1", "spec.md", "THE SPEC");
+  if (o.shots) await handedShots(h);
+  await takePrDescription(h.store, h.task, { prDescription: "## What\nAdds a." });
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
+  await h.stage.run(await h.load());
+  const rework = async (text: string) => {
+    await takePrDescription(h.store, h.task, { prDescription: `## What\n${text}` });
+    await h.store.write("T1", "review.json", REVIEW(`reviewed ${text}`));
+    await h.stage.run(await h.load());
+  };
+  return { ...h, onPr: pr, rework };
+}
+
+test("a reworked PR's description is rewritten with the latest template and verdicts, with or without shots, again and again", async () => {
+  for (const shots of [false, true]) {
+    const h = await reworked({ ...held, shots });
+    for (const text of ["Second.", "Third."]) {
+      // GitHub can hand back other line endings and trailing space.
+      h.onPr.body = h.onPr.body.replace(/\n/g, "  \r\n") + "\r\n";
+      await h.rework(text);
+      expect(h.onPr.body).toStartWith(`## What\n${text}\n\n### Review\n\n`);
+      expect(h.onPr.body).toContain(`reviewed ${text}`);
+      expect(h.onPr.body).not.toContain("Adds a.");
+      expect(h.onPr.body.includes("## Screenshots")).toBe(shots);
+    }
+    expect(h.calls.described).toHaveLength(2);
+    expect(h.calls.opened).toBe(0);
+  }
+});
+
+test("with no template, the rewrite has the spec and the latest verdicts", async () => {
+  const h = await reworked({ ...held, template: false });
+  await h.store.write("T1", "spec.md", "THE NEW SPEC");
+  await h.rework("Second.");
+  expect(h.onPr.body).toStartWith("THE NEW SPEC\n\n## Review\n\n");
+  expect(h.onPr.body).toContain("reviewed Second.");
+});
+
+test("an edited description, or one with no record, keeps its text and gets only new Screenshots, on every rework", async () => {
+  for (const shots of [false, true]) {
+    for (const record of [true, false]) {
+      const h = await reworked({ ...held, shots });
+      if (record) h.onPr.body = h.onPr.body.replace("Adds a.", "Edited by hand.");
+      else await rm(join(h.store.dir("T1"), "pr-body.md"));
+      const theirs = h.onPr.body.split("\n\n## Screenshots")[0]!;
+      for (const text of ["Second.", "Third."]) {
+        await h.rework(text);
+        expect(h.onPr.body.split("\n\n## Screenshots")[0]).toBe(theirs);
+      }
+      expect(h.calls.described).toHaveLength(shots ? 2 : 0);
+    }
+  }
+});
+
+test("the rewrite still happens when a reload came during the worker's turn in the rebase that updates the PR", async () => {
+  const h = await reworked(held);
+  await takePrDescription(h.store, h.task, { prDescription: "## What\nRebased." });
+  const joined = { then: "rebaseCheck", merge: { path: "update", verdicts: [], branch: "main" } } as unknown as Joined;
+  await h.stage.run(await h.load(), { why: "deliver", joined });
+  expect(h.asked).toContain("unconflict T1 main");
+  expect(h.onPr.body).toStartWith("## What\nRebased.");
+});
+
+test("a merged PR's description isn't changed, with or without shots, and its title never is", async () => {
+  for (const shots of [false, true]) {
+    let merged = false;
+    const h = await reworked({ ...held, shots, view: () => (merged ? { state: "MERGED" } : {}) });
+    merged = true;
+    await h.rework("Second.");
+    expect(h.calls.described).toEqual([]);
+    expect(await h.load()).toMatchObject({ status: "done" });
+  }
+});
+
+test("a description that can't be read or updated is logged, and the PR still goes through the gate", async () => {
+  const breaks: ((forge: Forge) => void)[] = [
+    (f) => { f.body = async () => undefined; },
+    (f) => { f.body = async () => { throw new Error("no network"); }; },
+    (f) => { f.describe = async () => "refused"; },
+    (f) => { f.describe = async () => { throw new Error("no network"); }; },
+  ];
+  for (const broken of breaks) {
+    const h = await reworked(held);
+    broken(h.forge);
+    await h.store.save({ ...(await h.load()), status: "working", gate: undefined });
+    initLog(h.repo, {});
+    try { await h.rework("Second."); } finally { stopLog(); }
+    const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text()).split("\n").filter((l) => l.includes("pr_describe_failed"));
+    expect(logged).toHaveLength(1);
+    expect(await h.load()).toMatchObject({ status: "needs-you", gate: expect.anything() });
+    expect(h.asked).not.toContain("block T1");
+  }
 });
 
 test("when the shots fail to push, the PR still opens and its body lists the names", async () => {

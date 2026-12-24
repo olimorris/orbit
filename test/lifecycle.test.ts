@@ -220,6 +220,16 @@ test("a report after a build sends its failed checks back to that build, then ru
   expect(await h.committed()).toContain("fixed.txt");
 });
 
+test("in a repo with a pull request template, a report's failed checks ask the build for an updated prDescription", async () => {
+  const repo = await tempRepo();
+  await Bun.write(join(repo, "pull_request_template.md"), "## What\n");
+  await $`git add . && git ${"commit"} -qm template`.cwd(repo).quiet();
+  const h = harness(repo, list(build("api", { model: "sonnet" }), report("audit", { checks: ["test -f fixed.txt"] })), { work: fixesWhenTold });
+  await h.create();
+  await h.reviewed();
+  expect(h.prompts.find((p) => p.text.includes("checks failed at the audit stage"))!.text).toContain("Send an updated prDescription with submit_build");
+});
+
 test("a report's checks that never pass after a build use up the task's rounds, and a retry restarts that report", async () => {
   const h = harness(await tempRepo(), list(build("api", { model: "sonnet" }), report("audit", { checks: ["false"] })));
   await h.create();

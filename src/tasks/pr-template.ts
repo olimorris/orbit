@@ -7,6 +7,15 @@ import type { Task, TaskStore } from "./store.ts";
 /** The task's file: the filled template as the worker last handed it in. */
 export const FILLED = "pr-description.md";
 
+/** The task's file: the PR's body as Orbit last wrote the whole of it. */
+export const WRITTEN = "pr-body.md";
+
+/** Whether two PR bodies differ only in line endings and trailing space, which GitHub can change. */
+export function sameBody(a: string, b: string): boolean {
+  const plain = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
+  return plain(a) === plain(b);
+}
+
 /** Where a default template can be, in the order Orbit looks. */
 const FOLDERS = [".github", "", "docs"];
 /** The default template's file names, in any letter case. */
@@ -27,11 +36,14 @@ export function findTemplate(worktree: string): string | undefined {
   return undefined;
 }
 
-/** What the worker's prompt says about the template, or "" when the repo has none. */
-export function templateLine(worktree: string | undefined): string {
+/** What the worker's prompt says about the template, or "" when the repo has none. rework: the worker is sent back to its work. */
+export function templateLine(worktree: string | undefined, rework = false): string {
   const path = worktree && findTemplate(worktree);
   if (!path) return "";
-  return `\n\nThis repo has a pull request template: ${path}. Fill it in for your change and send the whole text as submit_build's prDescription. Keep its headings and their order. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked.`;
+  const ask = rework
+    ? "Send an updated prDescription with submit_build: the whole template, filled in for your change as it now stands."
+    : "Fill it in for your change and send the whole text as submit_build's prDescription.";
+  return `\n\nThis repo has a pull request template: ${path}. ${ask} Keep its headings and their order. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked.`;
 }
 
 /**

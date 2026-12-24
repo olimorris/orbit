@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILLED, findTemplate, headings, placeReview, placeShots, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
+import { FILLED, findTemplate, headings, placeReview, placeShots, sameBody, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 
 const dirs: string[] = [];
@@ -97,3 +97,15 @@ test("a heading in a comment or code block neither starts nor ends the review's 
   }
 });
 
+
+test("two bodies are the same whatever their line endings and trailing space, and differ on anything else", () => {
+  expect(sameBody("## A\nx\n\ny", "## A  \r\nx\t\r\n\r\ny\r\n\r\n  ")).toBe(true);
+  for (const other of ["## A\nx\ny", "## A\n x\n\ny", "## A\nx\n\nz", "## A\nx\n\n\ny", ""]) expect(sameBody("## A\nx\n\ny", other)).toBe(false);
+});
+
+test("a worker sent back is asked for an updated prDescription", async () => {
+  const dir = await tmp();
+  expect(templateLine(dir, true)).toBe("");
+  await Bun.write(join(dir, "pull_request_template.md"), "## What\n");
+  expect(templateLine(dir, true)).toContain("template: pull_request_template.md. Send an updated prDescription with submit_build");
+});

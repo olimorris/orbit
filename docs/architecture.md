@@ -228,6 +228,9 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 3. When the turn ends, the engine keeps it in `pr-description.md` in the task's state folder. A later one replaces it. A hand-in without one leaves it.
 4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, with the "Builds on" line and the review at the end of its Summary section. That's the first heading titled "Summary", in any letter case and at any level, or else the first heading. The section runs to the next heading of its level or above, and the Review heading is one level below it. With no headings, both go at the end, under `## Review`. The shots go in the template's own `## Screenshots` section if it has one, or else last.
 5. With no template, the body is the "Builds on" line, the spec, `## Review` and `## Screenshots`. An unusable filled template gives the same body, and `pr_template_unused` in the log says why.
+6. When Orbit opens the PR, it keeps the body in `pr-body.md` in the task's state folder.
+7. Each time the task reaches the merge stage with that PR still open, the stage reads the PR's body. If it matches `pr-body.md`, ignoring CRLF and trailing space, the stage writes the body a new PR would get now and saves it to `pr-body.md`. Otherwise it replaces only the `## Screenshots` section and saves nothing. This includes a `/reload` during the worker's turn in the rebase that updates the PR. A failure is logged as `pr_describe_failed`, and the PR still goes through the merge gate.
+8. The prompts that send a worker back ask for an updated `prDescription`: the orchestrator's send-back (with failed PR checks and the review bot's comments), the reviewers' changes and both failed-check prompts.
 
 ### News for the orchestrator
 

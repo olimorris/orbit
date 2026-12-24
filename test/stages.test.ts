@@ -267,6 +267,52 @@ test("a repo's pull request template is named in the build prompt, and the fille
   expect(told.replace(line, "")).toBe(plain);
 });
 
+test("in a repo with a pull request template, a worker sent back for failed checks or by the reviewers is asked for an updated prDescription", async () => {
+  const run = async (template: boolean, how: "checks" | "review") => {
+    const repo = await tempRepo();
+    if (template) {
+      await Bun.write(`${repo}/.github/PULL_REQUEST_TEMPLATE.md`, "## What\n");
+      await $`git add .github && git ${"commit"} -qm template`.cwd(repo).quiet();
+    }
+    let reviews = 0;
+    const prompts: string[] = [];
+    const h = harness(repo, scripted({
+      worker: async (_n, o) => { await edit(o); await callTool(o, "submit_build", { summary: "Built it." }); },
+      reviewer: async (_n, o) => { await callTool(o, "submit_verdict", ++reviews === 1 && how === "review" ? { verdict: "changes", risk: "low", summary: "no", findings: ["fix it"] } : { verdict: "approve", risk: "low", summary: "ok", findings: [] }); },
+    }, prompts), how === "checks" ? { ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: ["test ! -f src.txt || test $(grep -c x src.txt) -ge 2"] } } : undefined);
+    await start(h);
+    await until(() => h.tasks.get("T1")?.status === "done");
+    return prompts.find((p) => p.includes(how === "checks" ? "Orbit's checks failed" : "The reviewers asked for changes"))!;
+  };
+  for (const how of ["checks", "review"] as const) {
+    expect(await run(true, how)).toContain("Send an updated prDescription with submit_build");
+    expect(await run(false, how)).not.toContain("prDescription");
+  }
+});
+
+test("in a repo with a pull request template, the orchestrator's send-back asks for an updated prDescription", async () => {
+  for (const template of [true, false]) {
+    const repo = await tempRepo();
+    if (template) {
+      await Bun.write(`${repo}/.github/PULL_REQUEST_TEMPLATE.md`, "## What\n");
+      await $`git add .github && git ${"commit"} -qm template`.cwd(repo).quiet();
+    }
+    const prompts: string[] = [];
+    const h = harness(repo, scripted({ worker: async (n, o) => {
+      if (n === 0) return void (await callTool(o, "report_blocked", { reason: "Stuck." }));
+      await edit(o);
+      await callTool(o, "submit_build", { summary: "Built it." });
+    } }, prompts));
+    await start(h);
+    await until(() => h.tasks.get("T1")?.status === "blocked");
+    await h.engine.sendBack("T1", "Carry on");
+    await until(() => h.tasks.get("T1")?.status === "done");
+    const sent = prompts.find((p) => p.startsWith("The orchestrator sent your work back."))!;
+    expect(sent).toEndWith("## From the orchestrator\nCarry on");
+    expect(sent.includes("Send an updated prDescription with submit_build")).toBe(template);
+  }
+});
+
 test("a worker that ends without calling submit_build gets one reminder in the same session, then the task goes on", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];
