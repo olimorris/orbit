@@ -1,4 +1,4 @@
-// How a repo's CONTRIBUTING.md reaches the orchestrator, spec agent, worker and reviewers.
+// How a repo's CONTRIBUTING.md reaches the orchestrator, spec agent, worker and reviewers, and its AGENTS.md the reviewers.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdirSync } from "node:fs";
@@ -6,7 +6,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSettings, defaultWorkflow } from "../src/config/workflow.ts";
-import { contributingRule, findContributing } from "../src/contributing.ts";
+import { agentsRule, contributingRule, findContributing } from "../src/contributing.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { fillOrchestratorPrompt } from "../src/runtime.ts";
 import type { Forge } from "../src/merge/forge.ts";
@@ -118,4 +118,28 @@ test("with no file, every role's instructions are unchanged", async () => {
   // The file adds its paragraph at the end and changes nothing before it.
   const withFile = await folder(["CONTRIBUTING.md"]);
   expect(await orchestrator(withFile)).toBe(`${without.trimEnd()}\n\n${contributingRule("orchestrator", withFile)}`);
+});
+
+test("a reviewer is told the path of the root AGENTS.md, and no other role is", async () => {
+  const got = await run(["AGENTS.md"]);
+  expect(got.reviewer).toContain("`AGENTS.md`");
+  expect(got.reviewer).toContain("Read it before you review, and check the change against it.");
+  expect(got.reviewer).toContain("Don't ask for changes over steps Orbit does itself, such as commits and opening the PR.");
+  expect(got.reviewer).toEndWith(WINS);
+  expect({ spec: got.spec, worker: got.worker }).toEqual({ spec: "You are a spec agent", worker: "You are a worker" });
+  for (const text of [got.reviewer, ...got.prompts]) expect(text).not.toContain(TEXT);
+  expect(await orchestrator(await folder(["AGENTS.md"]))).toBe(await orchestrator(await folder([])));
+});
+
+test("with no AGENTS.md at the root, there's no rule for it", async () => {
+  expect(agentsRule(await folder([]))).toBeUndefined();
+  expect(agentsRule(await folder(["src/AGENTS.md", ".github/AGENTS.md", "docs/AGENTS.md"]))).toBeUndefined();
+});
+
+test("with both files, a reviewer gets both rules and the other roles only CONTRIBUTING.md's", async () => {
+  const got = await run(["AGENTS.md", "CONTRIBUTING.md"]);
+  const cwd = await folder(["AGENTS.md", "CONTRIBUTING.md"]);
+  expect(got.reviewer).toBe(["You are a reviewer", contributingRule("reviewer", cwd), agentsRule(cwd)].join("\n\n"));
+  expect(got.spec).toBe(`You are a spec agent\n\n${contributingRule("spec", cwd)}`);
+  expect(got.worker).toBe(`You are a worker\n\n${contributingRule("worker", cwd)}`);
 });

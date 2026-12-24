@@ -1096,3 +1096,11 @@ Live check: `probeAgent("claude")` through the PATH adapter, which is a real `se
 - The adapters' bins start with `#!/usr/bin/env node`. With no `node` on PATH, doctor says each agent "couldn't start" with "ACP connection closed".
 - `bun pm pack` leaves `bun.lock` out even when `files` lists it.
 - With `XDG_CACHE_HOME` set but empty, Bun writes its transpiler cache to `bun/` in the current folder.
+
+## Antigravity reads AGENTS.md when told to (T249, 24 Dec 2026)
+
+Live with `agy` 1.6.4 as the only reviewer, through `orbit serve` in scaffolded repos with an `AGENTS.md` at the root. Claude was the orchestrator and worker.
+
+- In two runs whose brief never mentioned the file, the review prompt named its path once. The reviewer's first reads after that prompt included `AGENTS.md`, and they completed before `submit_verdict`. `.orbit/state/log.jsonl` shows it as a `tool_call` named `File AGENTS.md` with the role `review`.
+- Both verdicts were approve, and their summaries named the closing line that only `AGENTS.md` asks for.
+- The work followed the file's rule both times, so these runs don't show a reviewer catching a broken rule. There was also no run without the paragraph to compare with.

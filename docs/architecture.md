@@ -118,6 +118,8 @@ A repo's CONTRIBUTING.md reaches four roles through their session's instructions
 
 Report stages and `orbit run` sessions don't get it.
 
+A repo's AGENTS.md reaches reviewers the same way, and only them. `agentsRule` in `src/contributing.ts` looks for it at the root of the task's worktree. Its paragraph gives the path, says to check the change against the file, and says Orbit's own rules win. It's the same for every agent, because not every agent loads AGENTS.md by itself. With no file, the instructions don't change.
+
 ### Walking the stage list
 
 A task saves its **Lifecycle** when it's created (`task.lifecycle`), and the engine runs from that list, not from `workflow.yaml`. `task.step` names the stage it's on. `task.stage` is the coarse one: `spec`, `build`, `review` or `merge`, with a report shown as `build`. The merge policy is the exception: it's read from the config as it is now.
