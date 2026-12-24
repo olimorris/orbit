@@ -339,6 +339,9 @@ Example, the `/model` and `/agents` picker:
 - **Models view.** The heading names the current agent. Rows are numbered models. The rest fold under `More models (N)`. An effort line sits below them: `tab` cycles low, medium, high, and `shift+tab` goes back. The footer reads `↑/↓ move · ← agents · enter use · esc cancel`.
 - **Agents view.** Lists each agent with its model count.
 - Picking an agent opens its models. The switch happens only when a model is picked there.
+- **Workers and reviewers view.** Only when opened from a task with `m`, and first there. The heading is `Select worker or reviewer`. Each row names one and says what it runs, then a pick that waits: `Worker  claude/opus at high effort, then codex/gpt-5`. `→` or `enter` opens the models of its agent. The pages are workers ← agents ← models. The subtitles of the other two views name the worker or reviewer and the task: `Pick a Claude model for the worker, on T4 only.`
+- With no worker or reviewer to change, no window opens. The reason shows on the input's rule for 5 seconds.
+- The thread's line about the change wraps, where other one-line records are cut. Its end says whether it's now or from the next session.
 
 ### Key row
 

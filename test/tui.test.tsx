@@ -6705,7 +6705,7 @@ test("changed thread keys do their jobs, and the old keys no longer do", () => w
   t.renderer.destroy();
 }));
 
-test("changed decision, reply and dock keys work, and the key row shows them", () => withKeys({ approve: "y", reject: "u", reply: "m", quit: "z", expandDock: "p" }, async () => {
+test("changed decision, reply and dock keys work, and the key row shows them", () => withKeys({ approve: "y", reject: "u", reply: "b", quit: "z", expandDock: "p" }, async () => {
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "blocked", owned: [], note: "a reason " + "far too long ".repeat(40) });
   model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "x" });
@@ -6719,7 +6719,7 @@ test("changed decision, reply and dock keys work, and the key row shows them", (
   expect(f).toContain("p expand");
   expect(f).toContain("y approve");
   expect(f).toContain("u reject");
-  expect(f).toContain("m reply to the");
+  expect(f).toContain("b reply to the");
   await press("x"); expect(model.state.leadOpen).toBeUndefined();
   await press("p"); expect(t.captureCharFrame()).toContain("p fold");
   await press("a"); await press("r"); await press("i");
@@ -6727,11 +6727,11 @@ test("changed decision, reply and dock keys work, and the key row shows them", (
   expect(model.state.replying).toBe(false);
   await press("q"); expect(quits).toBe(0);
   await press("z"); expect(quits).toBe(1);
-  await press("m"); expect(model.state.replying).toBe(true);
+  await press("b"); expect(model.state.replying).toBe(true);
   // Replying, the dock is one line with the ask's keys and no reply key.
   const dockLine = t.captureCharFrame().split("\n").find((l) => l.includes("┃"))!;
   expect(dockLine).toContain("y approve   u reject");
-  expect(dockLine).not.toContain("m reply");
+  expect(dockLine).not.toContain("b reply");
   t.mockInput.pressEscape(); await Bun.sleep(50); await settle(t);
   await press("y"); await press("u");
   expect(decided).toContain("approve");
@@ -7052,6 +7052,17 @@ test("a build summary keeps its heading when a marked line comes between it and 
   }
 });
 
+test("a changed model's line wraps in a narrow thread, so its end still says when it takes over", async () => {
+  const model = createModel();
+  model.setTasks([{ id: "T1", title: "Add a", stage: "build", status: "working", owned: [] }]);
+  model.addThread("T1", { kind: "move", stage: "build", text: "Model changed: reviewer claude/haiku runs Claude sonnet at high effort from its next session." });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 24 });
+  for (let i = 0; i < 3; i++) { await Bun.sleep(20); await t.renderOnce(); }
+  expect(t.captureCharFrame().replace(/\s+/g, " ")).toContain("· Model changed: reviewer claude/haiku runs Claude sonnet at high effort from its next session.");
+  t.renderer.destroy();
+});
+
 test("everything else that can follow your message has its own heading, label or mark", async () => {
   const card = (model: ReturnType<typeof createModel>) => model.message({ id: "T1-merge-a", taskId: "T1", stage: "merge", from: "Orbit", title: "PR held for you", summary: "held" });
   const shrunk = (model: ReturnType<typeof createModel>) => { card(model); model.addThread("T1", { kind: "say", from: "you", text: "and test it" }); };
@@ -7063,6 +7074,7 @@ test("everything else that can follow your message has its own heading, label or
     ["stage", [move("Moved to review", "review")], [/^$/, /^── review ─/]],
     ["outcome", [move("Done")], [/^✓ Done/]],
     ["switch", [move("Switched to bugfix")], [/^· Switched to bugfix/]],
+    ["model", [move("Model changed: the worker runs Claude opus now.")], [/^· Model changed: the worker runs Claude opus now\./], { quiet: true }],
     ["note", [move("The push failed.")], [/^› The push failed\./]],
     ["progress", [{ kind: "progress", at: 3, stage: "build", role: "implement", text: "Running the tests" }], [/^› Running the tests/]],
     ["answered", [{ kind: "answer", at: 3, id: "T1-merge-a", answer: { kind: "handled", text: "noted" } }], [/^· Noted/]],

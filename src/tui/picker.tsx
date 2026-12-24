@@ -12,7 +12,7 @@ const CHROME = 9;
 /** The panel's top row: a little below the header, or at the top on a short screen. */
 export const pickerTop = (height: number) => (height < 30 ? 1 : 3);
 
-/** The /model and /agents picker: modelled on Claude Code's, in Orbit's colours. It sits over the chat, and the App handles its keys. It's never taller than the screen: the list scrolls inside it. */
+/** The /model and /agents picker, which a task's workers and reviewers use too: modelled on Claude Code's, in Orbit's colours. It sits over the chat or the thread, and the App handles its keys. It's never taller than the screen: the list scrolls inside it. */
 export function Picker(props: { picker: PickerState; width: number; height: number }) {
   const width = () => Math.min(PICKER_WIDTH, props.width);
   const inner = () => width() - 2;

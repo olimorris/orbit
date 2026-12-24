@@ -236,3 +236,127 @@ test("typing /model opens the command, not a message to the agent", async () => 
   expect(commands).toEqual(["model"]);
   expect(sent).toEqual([]);
 });
+
+/** A task's picker: a worker on claude/opus, and a reviewer on codex, whose next session is a pick. */
+const taskState = (): PickerState => {
+  const base = state();
+  return { ...base, view: "seats", groups: base.groups.map((g) => (g.agent === "codex" ? { ...g, state: "ready" as const, models: [{ value: "gpt-5", name: "GPT-5" }] } : g)).concat({ agent: "antigravity", label: "Antigravity", state: "ready", models: [{ value: "pro", name: "Pro" }], efforts: [] }), task: { id: "T4", at: 0, seats: [
+    { key: "build", name: "Worker", who: "the worker", running: { agent: "claude", model: "opus", effort: "medium" }, own: { antigravity: { agent: "antigravity", label: "Antigravity", state: "unavailable", reason: "Antigravity can only review", models: [], efforts: [] } } },
+    { key: "review claude/opus", name: "Reviewer claude/opus", who: "reviewer claude/opus", running: { agent: "codex", model: "gpt-5" }, next: { agent: "claude", model: "sonnet", effort: "high" }, own: {} },
+  ] } };
+};
+
+test("a task's picker lists its workers and reviewers with what each runs, and leads to models and agents that name the one chosen", async () => {
+  const t = await setup(taskState());
+  let f = await t.frame();
+  expect(f).toContain("Select worker or reviewer");
+  expect(f).toContain("Change what one runs, for T4 only.");
+  expect(f).toMatch(/❯ 1\. Worker +claude\/opus at medium effort/);
+  expect(f).toMatch(/2\. Reviewer claude\/opus +codex\/gpt-5, then claude\/sonnet at high effort/);
+  t.mockInput.pressEnter();
+  f = await t.frame();
+  expect(f).toContain("Pick a Claude model for the worker, on T4 only.");
+  expect(f).toMatch(/❯ 1\. opus ✓/);
+  expect(f).not.toContain("orchestrator's model");
+  t.mockInput.pressArrow("left");
+  f = await t.frame();
+  expect(f).toContain("Pick an agent for the worker, on T4 only.");
+  expect(f).toMatch(/4\. Antigravity +Antigravity can only review/);
+  // Its guard doesn't cover a worker, so it can't be opened.
+  t.mockInput.pressKey("4");
+  t.mockInput.pressEnter();
+  expect(await t.frame()).toContain("Select agent");
+  t.mockInput.pressArrow("left");
+  expect(await t.frame()).toContain("Select worker or reviewer");
+  // A reviewer can use it.
+  t.mockInput.pressArrow("down");
+  t.mockInput.pressArrow("right");
+  expect(await t.frame()).toContain("Pick a Codex model for reviewer claude/opus, on T4 only.");
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressKey("4");
+  t.mockInput.pressArrow("right");
+  expect(await t.frame()).toContain("Pick an Antigravity model for reviewer claude/opus, on T4 only.");
+  t.mockInput.pressEnter();
+  await t.frame();
+  expect(t.picks).toEqual([{ agent: "antigravity", model: "pro", seat: { task: "T4", key: "review claude/opus" } }]);
+  expect(t.model.state.modelPicker).toBeUndefined();
+});
+
+test("esc closes a task's picker from any view with no pick, and tab sets the effort", async () => {
+  for (const presses of [0, 1, 2]) {
+    const t = await setup(taskState());
+    if (presses) t.mockInput.pressEnter();
+    if (presses > 1) t.mockInput.pressArrow("left");
+    await t.frame();
+    t.mockInput.pressEscape();
+    await t.frame();
+    expect(t.model.state.modelPicker).toBeUndefined();
+    expect(t.picks).toEqual([]);
+  }
+  const t = await setup(taskState());
+  t.mockInput.pressEnter();
+  t.mockInput.pressTab();
+  t.mockInput.pressEnter();
+  await t.frame();
+  expect(t.picks).toEqual([{ agent: "claude", model: "opus", effort: "high", seat: { task: "T4", key: "build" } }]);
+});
+
+test("choosing another worker or reviewer keeps nothing of the one before: not its model, its effort or the effort you tabbed", async () => {
+  const s = taskState();
+  // The same agent, with no model or effort of its own.
+  s.task!.seats.push({ key: "review claude", name: "Reviewer claude", who: "reviewer claude", running: { agent: "claude" }, own: {} });
+  const t = await setup(s);
+  const p = () => JSON.parse(JSON.stringify(t.model.state.modelPicker!)) as PickerState;
+  t.mockInput.pressEnter();
+  t.mockInput.pressTab();
+  await t.frame();
+  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "high" } });
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressKey("3");
+  t.mockInput.pressEnter();
+  const f = await t.frame();
+  expect(p().running).toEqual({ agent: "claude" });
+  expect(p().efforts).toEqual({});
+  expect(f).toContain("for reviewer claude, on T4 only.");
+  expect(f).not.toContain("✓");
+  // Going back, the worker is as it was, with no tabbed effort.
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressKey("1");
+  t.mockInput.pressEnter();
+  await t.frame();
+  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "medium" } });
+  expect(p().task!.seats.map((x) => x.running)).toEqual(taskState().task!.seats.map((x) => x.running).concat({ agent: "claude" }));
+});
+
+test("a worker's models view says its agent is checking, or why it can't list any", async () => {
+  const s = taskState();
+  s.groups = s.groups.map((g) => (g.agent === "codex" ? { ...g, state: "checking" as const, models: [] } : g));
+  s.task!.at = 1;
+  const t = await setup(s);
+  t.mockInput.pressEnter();
+  expect(await t.frame()).toContain("checking…");
+  t.model.setModelGroup("codex", { state: "unavailable", reason: "not logged in" });
+  expect(await t.frame()).toContain("not logged in");
+});
+
+test("m in a thread asks for that task's picker, listed under ? and nowhere else, and does nothing on Chat", async () => {
+  useMode("dark");
+  const model = createModel();
+  const asked: string[] = [];
+  model.setTasks([{ id: "T1", title: "Add a", stage: "build", status: "working", owned: [] }]);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onChangeModel={(id) => asked.push(id)} />, { width: 100, height: 30 });
+  const frame = async () => { await Bun.sleep(60); await t.renderOnce(); return t.captureCharFrame(); };
+  await frame();
+  model.openThread("T1");
+  expect(await frame()).not.toContain("change a model");
+  t.mockInput.pressKey("m");
+  await frame();
+  expect(asked).toEqual(["T1"]);
+  // The line it answers with when nothing is open.
+  model.setHint("No worker or reviewer on T1 has work left");
+  expect(await frame()).toContain("No worker or reviewer on T1 has work left");
+  t.mockInput.pressKey("?");
+  expect(await frame()).toMatch(/m +change a model/);
+});

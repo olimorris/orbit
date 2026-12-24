@@ -42,6 +42,19 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 The pick is applied to the runtime's orchestrator settings and saved to `orchestrator-pick.json`. No config file is written.
 
+### A task's workers and reviewers
+
+`changeModel` (`m`) in a thread opens the same picker on a first view, the task's workers and reviewers. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open.
+
+- **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
+- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before a seat's next prompt the engine checks for one (`owesPick`). If there is one, it closes the session and opens another on the pick, with the spec or the full review prompt.
+
+Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file because several flows hold copies of a task and save them. A save from an older copy can't lose a pick. `TaskStore` merges the file onto the task at each load and save.
+
+A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
+
+A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back. A newer one does. Switching the lifecycle clears the picks.
+
 ## What survives a reload
 
 | What | Where it's kept |
@@ -51,6 +64,7 @@ The pick is applied to the runtime's orchestrator settings and saved to `orchest
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
 | Tasks and Threads | `.orbit/state/tasks/` |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
+| A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 

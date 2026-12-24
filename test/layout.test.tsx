@@ -104,6 +104,15 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
       { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator, and this reason runs on well past any width", models: [], efforts: [] },
     ] });
   } },
+  // A task's workers and reviewers, with long names and a pick that waits.
+  "seat picker": { setup: (m) => {
+    m.openThread("T2");
+    const running = { agent: "claude", model: "a-model-with-a-very-long-name-indeed", effort: "medium" };
+    m.openModelPicker({ view: "seats", agent: "claude", running, efforts: {}, groups: [{ agent: "claude", label: "Claude", state: "ready", efforts: [], models: [{ value: "opus", name: "opus" }] }], task: { id: "T2", at: 0, seats: [
+      { key: "build", name: "Worker", who: "the worker", running, own: {} },
+      { key: "review", name: "Reviewer a-very-long-stage-name:claude/a-model-with-a-very-long-name-indeed", who: "a reviewer", running, next: running, own: {} },
+    ] } });
+  } },
   "agents picker": { setup: (m) => {
     m.openModelPicker({ view: "agents", agent: "claude", running: { agent: "claude", model: "opus", effort: "medium" }, efforts: {}, groups: [
       { agent: "claude", label: "Claude", state: "ready", efforts: [], models: [{ value: "opus", name: "opus" }] },
@@ -516,7 +525,7 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
   await Bun.sleep(20);
   await t.renderOnce();
   const f = t.captureCharFrame();
-  expect(f).toContain("open the walkthrough");
+  expect(f).toContain("open spec/walkthrough");
   expect(f).toContain("any key closes this");
 });
 
