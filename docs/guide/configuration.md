@@ -198,7 +198,6 @@ Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as
 | `switchLifecycle` | `s` | Switch lifecycle | A thread |
 | `changeModel` | `m` | [Change the model](tui.md#changing-a-tasks-model) of a worker or reviewer | A thread |
 | `reply` | `i` | Reply | A thread |
-| `quit` | `q` | Quit | A thread, the task list, Orbit |
 | `orbitLeft` | `h` | Task to the left | Orbit |
 | `orbitDown` | `j` | Task below | Orbit |
 | `orbitUp` | `k` | Task above | Orbit |

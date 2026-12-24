@@ -569,14 +569,14 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
     for (const ch of "anykeyclosesthis") at = footer.indexOf(ch, at) + 1 || Infinity;
     expect(at).toBeLessThan(Infinity);
     expect(f).toContain("Anywhere");
-    expect(f).toContain("ctrl+c");
-    // Ring dots and task marks can show through the box's blank cells, so read them as spaces.
-    const plain = f.replace(/[\u2800-\u28ff◆■▸◉]/g, " ");
-    for (const [name, mark] of Object.entries(KEY_MARKS)) expect(plain.includes(mark)).toBe(name === screen);
+    // What's under the box can show through its blank cells, so any one character counts as a row's space.
+    expect(f).toMatch(/ctrl\+c.{6}clear,.or.quit.x2/u);
+    expect(f).not.toMatch(/q.{8,14}quit/u);
+    for (const [name, mark] of Object.entries(KEY_MARKS)) expect(new RegExp(mark.replaceAll(" ", "."), "u").test(f), name).toBe(name === screen);
     // The rail has no keys.
     expect(f).not.toContain("go in, or");
     // No key and label pair twice.
-    for (const row of [/\bq +quit/g, /\bd +show or fold done/g, /\bl +orbit/g, /move between tasks/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
+    for (const row of [/\bd +show or fold done/g, /\bl +orbit/g, /move between tasks/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
   });
 }
 
@@ -670,6 +670,27 @@ test("ctrl+c twice quits", async () => {
   expect(t.captureCharFrame()).toContain("ctrl+c again to quit");
   t.mockInput.pressKey("c", { ctrl: true });
   expect(quit).toBe(true);
+});
+
+test("q doesn't quit from a thread, the narrow task list or the Orbit tab", async () => {
+  for (const [place, width] of [["thread", 130], ["list", 80], ["orbit", 130]] as const) {
+    const model = createModel();
+    model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
+    let quit = false;
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => (quit = true)} />, { width, height: 24, exitOnCtrlC: false });
+    if (place === "thread") model.openThread("T1");
+    else if (place === "list") { model.openTab("tasks"); model.list(); }
+    else model.openTab("orbit");
+    await settle(t);
+    // Nothing is being typed, so q reaches the place's own keys.
+    expect(model.typing(), place).toBe(false);
+    expect(model.state.screen, place).toBe(place === "orbit" ? "orbit" : "tasks");
+    expect(model.state.listed, place).toBe(place === "list");
+    t.mockInput.pressKey("q");
+    await settle(t);
+    expect(quit, place).toBe(false);
+    t.renderer.destroy();
+  }
 });
 
 test("ctrl+c clears an input with text and disarms quitting, then twice on the empty input quits", async () => {
@@ -6839,14 +6860,13 @@ test("changed thread keys do their jobs, and the old keys no longer do", () => w
   t.renderer.destroy();
 }));
 
-test("changed decision, reply and dock keys work, and the key row shows them", () => withKeys({ approve: "y", reject: "u", reply: "b", quit: "z", expandDock: "p" }, async () => {
+test("changed decision, reply and dock keys work, and the key row shows them", () => withKeys({ approve: "y", reject: "u", reply: "b", expandDock: "p" }, async () => {
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "build", step: "build", status: "blocked", owned: [], note: "a reason " + "far too long ".repeat(40) });
   model.message({ id: "T3-blocked-a", taskId: "T3", stage: "build", from: "Orbit", title: "T3 Add a - blocked", summary: "x" });
   model.openThread("T3");
   const decided: string[] = [];
-  let quits = 0;
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => { quits++; }} onDecide={(_, choice) => { decided.push(choice); }} />, { width: 100, height: 40 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(_, choice) => { decided.push(choice); }} />, { width: 100, height: 40 });
   const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
   await settle(t);
   const f = t.captureCharFrame();
@@ -6859,8 +6879,6 @@ test("changed decision, reply and dock keys work, and the key row shows them", (
   await press("a"); await press("r"); await press("i");
   expect(decided).toEqual([]);
   expect(model.state.replying).toBe(false);
-  await press("q"); expect(quits).toBe(0);
-  await press("z"); expect(quits).toBe(1);
   await press("b"); expect(model.state.replying).toBe(true);
   // Replying, the dock is one line with the ask's keys and no reply key.
   const dockLine = t.captureCharFrame().split("\n").find((l) => l.includes("┃"))!;
@@ -6933,7 +6951,7 @@ test("jumpToTop as a doubled letter counts two presses of it, with nothing in be
   t.renderer.destroy();
 }));
 
-for (const action of ["quit", "commentOnLine"] as const) {
+for (const action of ["openReview", "commentOnLine"] as const) {
   test(`an option's letter answers a question even when ${action} has that key`, () => withKeys({ [action]: "b" }, async () => {
     for (const view of [false, true]) {
       const t = await openQuestion(["keep it", "warn", "remove it"]);

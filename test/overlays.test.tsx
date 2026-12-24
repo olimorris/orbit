@@ -143,7 +143,7 @@ test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 13
 
 // Every action on a long key of its own, then only a few, as a user's ctrl+ keys would be.
 const longKeys: Partial<Keys> = Object.fromEntries((Object.keys(ACTIONS) as ActionName[]).map((name, i) => [name, "ctrl+alt+shift+" + String.fromCodePoint(0x61 + (i % 26))]));
-const someKeys: Partial<Keys> = { quit: "ctrl+shift+q", openCost: "ctrl+pagedown", halfPageUp: "ctrl+shift+pageup", halfPageDown: "ctrl+shift+pagedown", scrollToTop: "ctrl+shift+home", jumpToTop: "ctrl+shift+t", orbitLeft: "ctrl+alt+h" };
+const someKeys: Partial<Keys> = { openReview: "ctrl+shift+q", openCost: "ctrl+pagedown", halfPageUp: "ctrl+shift+pageup", halfPageDown: "ctrl+shift+pagedown", scrollToTop: "ctrl+shift+home", jumpToTop: "ctrl+shift+t", orbitLeft: "ctrl+alt+h" };
 
 test("the key list with long keys stays on screen with its last line, at 80x24 and 130x50", async () => {
   try {
