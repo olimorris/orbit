@@ -52,14 +52,23 @@ test("a walkthrough is a list of steps, each with a title, why and refs", () => 
 
 test("a range takes its new lines, with the removed lines next to them", () => {
   const diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,5 +1,4 @@\n a\n-b\n+B\n c\n-d\n e\n";
-  expect(pickLines(diff, 2, 2)).toEqual(["-b", "+B"]);
-  expect(pickLines(diff, 1, 3)).toEqual([" a", "-b", "+B", " c", "-d"]);
+  expect(pickLines(diff, 2, 2)?.lines).toEqual(["-b", "+B"]);
+  expect(pickLines(diff, 1, 3)?.lines).toEqual([" a", "-b", "+B", " c", "-d"]);
   // A removal sits between new lines 3 and 4, so either side names it.
-  expect(pickLines(diff, 3, 3)).toEqual([" c", "-d"]);
-  expect(pickLines(diff, 4, 4)).toEqual(["-d", " e"]);
+  expect(pickLines(diff, 3, 3)?.lines).toEqual([" c", "-d"]);
+  expect(pickLines(diff, 4, 4)?.lines).toEqual(["-d", " e"]);
   // Nothing changed in the range, and a path alone is only for a deleted file.
   expect(pickLines(diff, 1, 1)).toBeUndefined();
   expect(pickLines(diff)).toBeUndefined();
+});
+
+test("each line has its number, the old file's for a removed one", () => {
+  // Three lines added at the top, so the old and new numbers differ from there on.
+  const diff = "@@ -1,6 +1,8 @@\n+x\n+y\n+z\n a\n b\n-c\n-d\n+D\n e\n-f\n";
+  expect(pickLines(diff, 4, 7)?.numbers).toEqual([4, 5, 3, 4, 6, 7, 6]);
+  // A ref that starts partway through a change keeps every removed line's own number.
+  expect(pickLines("@@ -10,3 +20,3 @@\n-a\n+x\n+y\n b\n", 21, 21)).toEqual({ lines: ["-a", "+y"], numbers: [10, 21] });
+  expect(pickLines("deleted file mode 100644\n@@ -1,2 +0,0 @@\n-a\n-b\n")).toEqual({ lines: ["-a", "-b"], numbers: [1, 2] });
 });
 
 test("the lines come from the commit, and a ref that names no change is left out", async () => {
@@ -74,8 +83,8 @@ test("the lines come from the commit, and a ref that names no change is left out
   expect(value).toEqual({ summary: "s" } as never);
   await buildWalkthrough(store, task);
   expect(JSON.parse((await store.read("T1", SAVED))!).steps).toEqual([
-    { title: "Shout", why: "Louder.", blocks: [{ path: "src.txt", lines: ["-two", "+TWO"] }] },
-    { title: "Trim", why: "Less.", blocks: [{ path: "src.txt", lines: [" seven", "-eight", " nine"] }, { path: "old.txt", lines: ["-gone", "-for good"] }] },
+    { title: "Shout", why: "Louder.", blocks: [{ path: "src.txt", lines: ["-two", "+TWO"], numbers: [2, 2] }] },
+    { title: "Trim", why: "Less.", blocks: [{ path: "src.txt", lines: [" seven", "-eight", " nine"], numbers: [7, 8, 8] }, { path: "old.txt", lines: ["-gone", "-for good"], numbers: [1, 2] }] },
   ]);
   expect(await store.read("T1", PENDING)).toBeUndefined();
 });
@@ -130,7 +139,7 @@ test("a file a rebase changes after the hand-in loses its refs, not shows other 
   await takeWalkthrough(store, task, { walkthrough: [{ title: "Shout", why: "Louder.", refs: ["src.txt:8-10", "own.txt:1"] }] });
   await sh(repo, "git add -A && GIT_EDITOR=true git rebase --continue");
   await buildWalkthrough(store, task);
-  expect(JSON.parse((await store.read("T1", SAVED))!).steps).toEqual([{ title: "Shout", why: "Louder.", blocks: [{ path: "own.txt", lines: ["-x", "+X"] }] }]);
+  expect(JSON.parse((await store.read("T1", SAVED))!).steps).toEqual([{ title: "Shout", why: "Louder.", blocks: [{ path: "own.txt", lines: ["-x", "+X"], numbers: [1, 1] }] }]);
 });
 
 // The whole path: the worker hands in refs, Orbit commits, opens the PR and holds or merges it.
@@ -183,7 +192,7 @@ const step = [{ title: "Shout", why: "Louder.", refs: ["src.txt:2"] }];
 test("a held PR carries the walkthrough, until a later commit brings no new one", async () => {
   const h = await engineRun("none", [step, undefined]);
   await h.held();
-  const shown = [{ title: "Shout", why: "Louder.", blocks: [{ path: "src.txt", lines: ["-two", "+TWO"] }] }];
+  const shown = [{ title: "Shout", why: "Louder.", blocks: [{ path: "src.txt", lines: ["-two", "+TWO"], numbers: [2, 2] }] }];
   expect(h.tasks.get("T1")!.walkthrough).toEqual(shown);
   // Saved on the task, so a restart keeps it.
   expect((await new TaskStore(h.repo).load("T1"))!.walkthrough).toEqual(shown);
@@ -197,7 +206,7 @@ test("a new walkthrough in a later hand-in replaces the saved one", async () => 
   await h.held();
   await h.engine.sendBack("T1", "Add a line.");
   await h.held(2);
-  expect(h.tasks.get("T1")!.walkthrough).toEqual([{ title: "More", why: "And more.", blocks: [{ path: "src.txt", lines: ["+more"] }] }]);
+  expect(h.tasks.get("T1")!.walkthrough).toEqual([{ title: "More", why: "And more.", blocks: [{ path: "src.txt", lines: ["+more"], numbers: [4] }] }]);
 });
 
 test("a hand-in with no walkthrough, a malformed one or a bad ref never stops the task", async () => {

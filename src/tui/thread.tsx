@@ -15,6 +15,7 @@ import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
+import { DiffBlock, DiffLine } from "./diff.tsx";
 import { isQuestion, resultLabel, skillsGiven } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
@@ -658,7 +659,9 @@ function PickRows(props: { rows: Row[]; at: number; width: number }) {
       case "file": return <text fg={colour.text} wrapMode="none">{clip(r.text, props.width)}</text>;
       case "raw": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
       case "prose": return <box paddingLeft={r.indent} flexDirection="column"><Md text={r.text} width={props.width - r.indent} /></box>;
-      case "code": case "diff": return <CodeBlock lines={[r.text]} width={props.width} lang={r.kind === "diff" ? "diff" : undefined} whole />;
+      case "code": return <CodeBlock lines={[r.text]} width={props.width} whole />;
+      // A diff row always has its block, which its colours are worked out from.
+      case "diff": return <DiffLine block={r.pick!.diff!.block} index={r.pick!.diff!.index} width={props.width} picked={r.pick!.n === props.at} />;
       case "criterion": return <CriterionRow item={r} labelWidth={r.labelWidth} width={props.width} gutter={gutter(r.mark)} />;
       case "path": return <SpecLine gutter={gutter(r.mark)} text={r.text} fg={colour.text} width={props.width} />;
       case "check": return <SpecLine gutter={gutter(r.mark)} text={r.text} fg={colour.dim} width={props.width} />;
@@ -712,7 +715,7 @@ export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number
               {(b) => (
                 <box flexDirection="column" flexShrink={0} marginTop={1}>
                   <text fg={colour.text} wrapMode="none">{clip(b().path, props.width)}</text>
-                  <CodeBlock lines={b().lines} width={props.width} lang="diff" whole />
+                  <DiffBlock block={b()} width={props.width} />
                 </box>
               )}
             </Index>

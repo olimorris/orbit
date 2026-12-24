@@ -5280,7 +5280,8 @@ test("w does nothing with no walkthrough, and the view closes when the PR stops 
 });
 
 test("a walkthrough's removed -- line is red and its added ++ line green, not dim like a file header", async () => {
-  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  const { colour, stageColour, mix, useMode } = await import("../src/tui/theme.ts");
+  useMode("dark");
   const t = await setup(130, 40);
   const task = t.model.state.tasks.find((x) => x.id === "T9")!;
   t.model.upsertTask({ ...task, walkthrough: [{ title: "Count", why: "Up.", blocks: [{ path: "a.sql", lines: ["--- old comment", "+++i;"] }] }] });
@@ -5288,9 +5289,91 @@ test("a walkthrough's removed -- line is red and its added ++ line green, not di
   await settle(t);
   t.mockInput.pressKey("w");
   await settle(t);
-  const fg = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes(text))!.fg.toInts();
-  expect(fg("--- old comment")).toEqual(RGBA.fromHex(colour.blocked).toInts());
-  expect(fg("+++i;")).toEqual(RGBA.fromHex(stageColour.merge).toInts());
+  // The sign and the row's background carry the colour. The code is in the text colour, as this type has no parser.
+  const spans = (text: string) => t.captureSpans().lines.find((l) => l.spans.map((x) => x.text).join("").includes(text))!.spans;
+  for (const [line, tone] of [["--- old comment", colour.blocked], ["+++i;", stageColour.merge]] as const) {
+    const sign = spans(line).find((x) => x.text.endsWith("│ " + line[0]))!;
+    expect(sign.fg.toInts()).toEqual(RGBA.fromHex(tone).toInts());
+    expect(sign.bg.toInts()).toEqual(RGBA.fromHex(mix(colour.background!, tone, 0.18)).toInts());
+    expect(spans(line).find((x) => x.text.includes(line.slice(1)))!.fg.toInts()).toEqual(RGBA.fromHex(colour.text!).toInts());
+  }
+});
+
+/** The walkthrough of T9 with these blocks, open, and a wait until its syntax colours are in. */
+async function walkthroughWith(blocks: { path: string; lines: string[]; numbers?: number[] }[], coloured: string) {
+  const { useMode, syntaxColour } = await import("../src/tui/theme.ts");
+  useMode("dark");
+  const t = await setup(130, 40);
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, walkthrough: [{ title: "Change", why: "Why.", blocks }] });
+  t.model.openThread("T9");
+  await settle(t);
+  t.mockInput.pressKey("w");
+  const spans = () => t.captureSpans().lines.flatMap((l) => l.spans);
+  // A string and an added line's sign are the same green, so a capture can join the two.
+  const find = (text: string) => spans().find((x) => x.text === text) ?? spans().find((x) => x.text.endsWith("+" + text));
+  const is = (text: string, group: string) => String(find(text)?.fg.toInts()) === String(RGBA.fromHex(syntaxColour[group]!).toInts());
+  for (let i = 0; i < 100 && !is(coloured, "keyword") && !is(coloured, "string"); i++) { await Bun.sleep(50); await settle(t); }
+  await settle(t);
+  return { ...t, find, is, rows: () => t.captureCharFrame().split("\n").map((l) => l.trimEnd()) };
+}
+
+test("a walkthrough's diff has line numbers, full-width backgrounds, syntax colours and the changed words", async () => {
+  const { colour, stageColour, mix } = await import("../src/tui/theme.ts");
+  const t = await walkthroughWith([{ path: "a.ts", lines: [" const a = 1;", "-const total = count(first);", "+const total = count(second);"], numbers: [8, 9, 120] }], "const");
+  expect(t.is("const", "keyword")).toBe(true);
+  const rows = t.rows().filter((r) => r.includes("const")).map((r) => r.slice(r.indexOf("│ ")));
+  expect(rows.map((r) => r.slice(0, 7))).toEqual(["│   8  ", "│   9 -", "│ 120 +"]);
+  const bg = (hex: string) => String(RGBA.fromHex(hex).toInts());
+  for (const [word, tone] of [["first", colour.blocked], ["second", stageColour.merge]] as const) {
+    expect(String(t.find(word)!.bg.toInts())).toBe(bg(mix(colour.background!, tone, 0.45)));
+    // The rest of the line, to the diff's last column, is the lighter tint.
+    const line = t.captureSpans().lines.find((l) => l.spans.some((s) => s.text === word))!.spans;
+    const tinted = line.filter((s) => String(s.bg.toInts()) === bg(mix(colour.background!, tone, 0.18)));
+    expect(tinted.some((s) => s.text.includes("count"))).toBe(true);
+    expect(tinted.at(-1)!.text.length).toBeGreaterThan(30);
+  }
+});
+
+for (const [path, line, keyword] of [
+  ["a.tsx", "const a = <b>x</b>;", "const"], ["a.js", "const a = 1;", "const"], ["a.lua", "local a = 1", "local"], ["a.py", "def f(): pass", "def"],
+  ["a.zig", "const a = 1;", "const"],
+  // Markdown colours the code fenced inside it.
+  ["a.md", "```ts\nconst a = 1;\n```", "const"],
+] as const) {
+  test(`a walkthrough's ${path} diff has syntax colours`, async () => {
+    const t = await walkthroughWith([{ path, lines: line.split("\n").map((l) => "+" + l) }], keyword);
+    expect(t.is(keyword, "keyword")).toBe(true);
+    // A walkthrough saved before lines had numbers draws with everything else.
+    expect(t.rows().some((r) => r.includes("│ +" + line.split("\n")[0]))).toBe(true);
+  });
+}
+
+test("a line inside a multi-line string is coloured as one, and picking changes only the picked line", async () => {
+  const { colour, useMode } = await import("../src/tui/theme.ts");
+  const t = await walkthroughWith([{ path: "a.lua", lines: [" local s = [[", "+inside it", " ]]"], numbers: [1, 2, 3] }], "inside it");
+  expect(t.is("inside it", "string")).toBe(true);
+  const rows = () => t.captureSpans().lines.filter((l) => new RegExp("local|inside|\\]\\]").test(l.spans.map((s) => s.text).join("")))
+    .map((l) => l.spans.map((s) => [s.text, String(s.fg.toInts()), String(s.bg.toInts())]));
+  const before = rows();
+  expect(before).toHaveLength(3);
+  t.mockInput.pressKey("n");
+  await settle(t);
+  // The first line in view is the step's title, so the diff's lines are all unpicked.
+  expect(rows()).toEqual(before);
+  for (let i = 0; i < 4; i++) t.mockInput.pressKey("j");
+  await settle(t);
+  const band = () => String(RGBA.fromHex(colour.band!).toInts());
+  expect(String(t.find("inside it")!.bg.toInts())).toBe(band());
+  expect(String(t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes("│ 2 +"))!.bg.toInts())).toBe(band());
+  expect([rows()[0], rows()[2]]).toEqual([before[0], before[2]]);
+  // A switch to light while it's open repaints the colours.
+  const dark = band();
+  useMode("light");
+  await settle(t);
+  expect(band()).not.toBe(dark);
+  expect(String(t.find("inside it")!.bg.toInts())).toBe(band());
+  expect(t.is("inside it", "string")).toBe(true);
+  useMode("dark");
 });
 
 /** The picked line's rows: the ones drawn on the selection band, without the rail. */
@@ -5435,7 +5518,7 @@ test("n picks any line of a walkthrough, and a comment on it names the step and 
   await t.press("n");
   expect(t.band()).toEqual(["1. Say why a task waits"]);
   await t.press("j", "j", "j", "j");
-  expect(t.band()).toEqual(["│ -  return tasks.find((t) => ready(t));"]);
+  expect(t.band()).toEqual(["│ 13 -  return tasks.find((t) => ready(t));"]);
   await t.press("enter");
   expect(t.captureCharFrame()).toContain("comment on T9");
   await t.mockInput.typeText("Why drop this?");

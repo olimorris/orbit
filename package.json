@@ -13,7 +13,8 @@
     "bin/",
     "src/",
     "prompts/",
-    "docs/guide/"
+    "docs/guide/",
+    "assets/parsers/"
   ],
   "packageManager": "bun@1.4.5",
   "type": "module",

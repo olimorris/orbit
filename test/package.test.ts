@@ -18,9 +18,11 @@ test("the package is publishable as @olimorris/orbit, with the orbit command", a
 test("the packed file holds only what an install needs", async () => {
   const out = await $`bun pm pack --dry-run`.cwd(root).text();
   const files = [...out.matchAll(/^packed \S+ (.+)$/gm)].map((m) => m[1]!);
-  expect(files.filter((f) => !/^(package\.json$|README\.md$|LICEN[CS]E$|bin\/|src\/|prompts\/|docs\/guide\/)/.test(f))).toEqual([]);
+  expect(files.filter((f) => !/^(package\.json$|README\.md$|LICEN[CS]E$|bin\/|src\/|prompts\/|docs\/guide\/|assets\/parsers\/)/.test(f))).toEqual([]);
   for (const f of ["package.json", "README.md", "LICENSE", "bin/orbit", "src/cli.ts", "prompts/orchestrator.md"]) expect(files).toContain(f);
   expect(files.some((f) => f.startsWith("docs/guide/"))).toBe(true);
+  // The Lua and Python parsers, which an installed copy reads with no download.
+  for (const l of ["lua", "python"]) for (const f of [`tree-sitter-${l}.wasm`, "highlights.scm", "LICENSE"]) expect(files).toContain(`assets/parsers/${l}/${f}`);
 });
 
 test("bin/orbit keeps its named copy of bun in a clone, and outside the package in an npm install", async () => {

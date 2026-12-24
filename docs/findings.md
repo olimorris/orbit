@@ -199,6 +199,13 @@ Also found:
 - Agent text arrives as many small chunks. The log joins them into one `agent_text` line, written when a tool call, stop or prompt follows. A turn that dies mid-text still logs what arrived, but only at the next event.
 - The log is not checked against a live agent: which session updates the adapters really send (beyond text, tool calls and usage) shows up as `update` lines with their `sessionUpdate` name.
 
+## Tree-sitter highlighting outside `<markdown>` (T238)
+
+- `getTreeSitterClient().highlightOnce(code, filetype)` returns `[from, to, group]` in string indices, injections included (markdown's fenced code and inline styles). Where ranges overlap, the narrower one and then the later one should win.
+- A local parser is added with `addDefaultParsers` before the client starts: absolute paths to the `.wasm` and `highlights.scm`, and nothing is downloaded. Lua's and Python's come from their grammars' GitHub releases (tree-sitter-lua 0.5.0, tree-sitter-python 0.25.0).
+- `DiffRenderable` has no changed-word colours and takes a whole unified diff, so it can't draw one picked line or a block that skips lines. `src/tui/diff.tsx` draws its own rows.
+- `captureSpans` joins neighbouring cells with the same colours, so two `<text>`s can come back as one span.
+
 ## Theme changes
 
 - OpenTUI emits `theme_mode` (`CliRenderEvents.THEME_MODE`) when the terminal reports a light or dark switch (mode 2031 reports), and clears its own palette cache first. The event carries only the mode, not colours, so Orbit queries `getPalette` again. It still calls `clearPaletteCache()` before, which is harmless. Terminals that don't send the report never switch live. Not checked in a live terminal.
