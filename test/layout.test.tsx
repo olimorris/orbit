@@ -197,7 +197,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         // Each stage round is a section: its heading in capitals, with what it handed in.
         const f = lines.join("\n");
         // The thread sticks to the bottom, so the earliest rounds may be scrolled off.
-        expect(f).toMatch(/^[^│]*── build · round 2 · implement ─+ 3\.4M tokens · \d\d:\d\d ──/m);
+        expect(f).toMatch(/^[^│]*── build · round 2 · implement ─+ \d\d:\d\d ──/m);
         expect(f).toMatch(/── review(?: · round \d+)? · \d reviewers ─/);
         // A divider ends at its time.
         for (const l of lines.filter((l) => /── (build|review) ·/.test(l))) expect(l.split("│")[0]!.trimEnd()).toMatch(/\d\d:\d\d ──$/);

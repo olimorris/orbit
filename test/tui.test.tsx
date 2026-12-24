@@ -1440,11 +1440,11 @@ test("a thread is stage headings by round, answered messages as one line, and th
   // Quiet with an ask open is the last round's work and what was said since: the ask is in the dock.
   const withProgress = [...events, { kind: "progress", at: 8, stage: "build", role: "implement", text: "working" }, { kind: "result", at: 9, stage: "build", role: "implement", text: "Done." }] as const;
   for (const showTools of [true, false]) {
-    const kinds = threadItems([...withProgress], messages, feed, undefined, showTools, undefined, true).map((i) => i.kind);
+    const kinds = threadItems([...withProgress], messages, feed, undefined, showTools, true).map((i) => i.kind);
     expect(kinds).toEqual(["stage", "orchestrator", "result"]);
     // With nothing open, quiet drops tool calls, the folded-tools line and progress lines, and keeps the rest.
     const answered = messages.map((m) => ({ ...m, answer: { kind: "yes" as const, text: "approved" } }));
-    expect(threadItems([...withProgress], answered, feed, undefined, showTools, undefined, true).map((i) => i.kind)).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "result"]);
+    expect(threadItems([...withProgress], answered, feed, undefined, showTools, true).map((i) => i.kind)).toEqual(["brief", "answered", "stage", "stage", "orchestrator", "result"]);
   }
   expect(threadItems([...withProgress], messages, feed).map((i) => i.kind)).toContain("progress");
 });
@@ -3945,7 +3945,7 @@ test("a task saved with no stage list draws the default one, or the repo's once 
   } finally { setFallbackLifecycle(defaultWorkflow.lifecycle); }
 });
 
-test("a written stage's heading is its name in its kind's colour, and counts its own tokens", async () => {
+test("a written stage's heading is its name in its kind's colour, and shows no tokens", async () => {
   const { stageColour } = await import("../src/tui/theme.ts");
   const model = createModel({ planning: false, quiet: false });
   const x = { input: 2000, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -3959,9 +3959,8 @@ test("a written stage's heading is its name in its kind's colour, and counts its
   await t.renderOnce();
   const f = t.captureCharFrame();
   expect(f).toMatch(/── threat-model .*\d\d:\d\d ──/);
-  // Research has its own heading, so the build's doesn't count its tokens again.
-  expect(f).toMatch(/── build ─+ 2k tokens · \d\d:\d\d ──/);
-  expect(f).toMatch(/── security · codex ✓ pass · low risk ─+ 2k tokens · \d\d:\d\d ──/);
+  expect(f).toMatch(/── build ─+ \d\d:\d\d ──/);
+  expect(f).toMatch(/── security · codex ✓ pass ─+ \d\d:\d\d ──/);
   const spans = t.captureSpans().lines.flatMap((l) => l.spans);
   for (const [name, kind] of [["threat-model", "report"], ["build", "build"], ["security", "review"]] as const)
     expect(spans.find((s) => s.text.trim() === name)!.fg.toInts()).toEqual(RGBA.fromHex(stageColour[kind]).toInts());
@@ -4090,12 +4089,12 @@ test("a worker's reply is its own Worker item in the build colour, and quiet kee
     { kind: "say", at: 4, from: "worker", text: "Done, it's a map now." },
   ];
   const { threadItems } = await import("../src/tui/thread.tsx");
-  expect(threadItems(events, [], [], undefined, true, undefined, false).map((i) => i.kind)).toContain("worker");
-  expect(threadItems(events, [], [], undefined, true, undefined, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
+  expect(threadItems(events, [], [], undefined, true, false).map((i) => i.kind)).toContain("worker");
+  expect(threadItems(events, [], [], undefined, true, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
   // Kept with an ask open too.
   const ask = { id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "x", summary: "y" } as never;
   const withAsk = [...events.slice(0, 2), { kind: "message", at: 5, message: ask } as ThreadEvent, ...events.slice(2)];
-  expect(threadItems(withAsk, [ask], [], undefined, true, undefined, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
+  expect(threadItems(withAsk, [ask], [], undefined, true, true).map((i) => i.kind)).toEqual(expect.arrayContaining(["you", "worker"]));
 
   const t = await openAt("hands-on", {});
   for (const e of events.slice(2)) t.model.addThread("T3", e as never);
@@ -4137,25 +4136,29 @@ test("a folded review with one reviewer is a heading, a 2-line summary and the h
   const long = "Meets the spec and nothing else, which is why this summary runs on for a good while so that it wraps. ".repeat(4);
   const { t } = await reviewThread([{ reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText(long, "src/a.ts:1 one.", "src/b.ts:2 two.", "three.") }]);
   const lines = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-  const at = lines.findIndex((l) => /── review · claude\/opus ✓ approve · medium risk · 3 notes ─+ \d\d:\d\d ──/.test(l));
+  const at = lines.findIndex((l) => /── review · claude\/opus ✓ approve · medium risk ─+ \d\d:\d\d ──/.test(l));
   expect(at).toBeGreaterThan(-1);
   expect(lines[at + 1]).toBe("");
   expect(lines[at + 2]).toMatch(/^ {3}Meets the spec/);
   expect(lines[at + 3]).toMatch(/…$/);
   expect(lines[at + 4]).toBe("");
-  expect(lines[at + 5]).toMatch(/^ {3}o open the review/);
+  expect(lines[at + 5]).toBe("   o open the review · 3 notes");
   // The verdict isn't said again, and the notes aren't listed.
   expect(lines.filter((l) => l.includes("✓ claude/opus"))).toEqual([]);
   expect(lines.join("\n")).not.toContain("src/a.ts:1");
   t.renderer.destroy();
 });
 
-test("a review's heading says 1 note, and no notes when there are none", async () => {
+test("a review's hint counts the notes, and its heading says risk only when it's medium or high", async () => {
   const one = await reviewThread([{ reviewer: "codex", verdict: "changes", risk: "low", text: reviewText("Close.", "src/a.ts:1 one.") }]);
-  expect(one.t.captureCharFrame()).toMatch(/codex ✗ changes · low risk · 1 note ─{2,}/);
+  expect(one.t.captureCharFrame()).toMatch(/── review · codex ✗ changes ─+ \d\d:\d\d ──/);
+  expect(one.t.captureCharFrame()).toMatch(/o open the review · 1 note\b/);
+  const hint = one.t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes("1 note"))!;
+  expect(hint.fg.toInts()).toEqual(RGBA.fromHex(colour.dim!).toInts());
   one.t.renderer.destroy();
-  const none = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }]);
-  expect(none.t.captureCharFrame()).toMatch(/codex ✓ pass · low risk ─{2,}/);
+  const none = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "high", text: "Fine." }]);
+  expect(none.t.captureCharFrame()).toMatch(/── review · codex ✓ pass · high risk ─+ \d\d:\d\d ──/);
+  expect(none.t.captureCharFrame()).toMatch(/o open the review *(│|$)/m);
   expect(none.t.captureCharFrame()).not.toContain("note");
   none.t.renderer.destroy();
 });
@@ -4163,12 +4166,13 @@ test("a review's heading says 1 note, and no notes when there are none", async (
 test("a folded review with several reviewers has a line each and one hint", async () => {
   const { t } = await reviewThread([
     { reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText("Good.", "src/a.ts:1 x.", "src/b.ts:2 y.") },
-    { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: "Not yet." },
+    { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: reviewText("Not yet.", "test/b.test.ts:3 another.") },
   ]);
   const f = t.captureCharFrame();
   expect(f).toMatch(/── review · 2 reviewers ─/);
-  expect(f).toMatch(/^ {3}✓ claude\/opus · approve · medium risk · 2 notes/m);
-  expect(f).toMatch(/^ {3}✗ codex\/gpt · changes · low risk *$/m);
+  expect(f).toMatch(/^ {3}✓ claude\/opus · approve · medium risk *$/m);
+  expect(f).toMatch(/^ {3}✗ codex\/gpt · changes *$/m);
+  expect(f).toMatch(/^ {3}o open the review · 3 notes *$/m);
   expect(f.match(/o open the review/g)?.length).toBe(1);
   t.renderer.destroy();
 });
@@ -6865,10 +6869,10 @@ test("quiet keeps the merge heading and its reasons when the last round's work c
     { kind: "message", at: 3, message },
   ];
   for (const quiet of [true, false]) {
-    const items = threadItems(events, [message], [], undefined, true, undefined, quiet, task);
+    const items = threadItems(events, [message], [], undefined, true, quiet, task);
     expect(items.flatMap((i) => (i.kind === "stage" && i.held ? [i.held] : []))).toEqual([['merge.maxRisk is "none", so you merge every PR.']]);
     // Once it's no longer held, the reasons go.
-    const after = threadItems(events, [message], [], undefined, true, undefined, quiet, { ...task, status: "done" as never });
+    const after = threadItems(events, [message], [], undefined, true, quiet, { ...task, status: "done" as never });
     expect(after.some((i) => i.kind === "stage" && !!i.held)).toBe(false);
   }
 });
@@ -6906,9 +6910,9 @@ for (const quiet of [true, false]) for (const unread of [true, false]) {
       expect(report.slice(0, 3)).toEqual(["", label, "Found it."]);
     }
     const review = await underYou([reviewed(3, "codex")], { quiet, unread });
-    expect(review.slice(0, 3)).toEqual(["", expect.stringMatching(/^. codex · pass · low risk$/), "Fine."]);
+    expect(review.slice(0, 3)).toEqual(["", expect.stringMatching(/^. codex · pass$/), "Fine."]);
     const reviews = await underYou([reviewed(3, "codex"), reviewed(4, "claude")], { quiet, unread });
-    expect(reviews.slice(0, 2)).toEqual(["", expect.stringMatching(/^. codex · pass · low risk$/)]);
+    expect(reviews.slice(0, 2)).toEqual(["", expect.stringMatching(/^. codex · pass$/)]);
     for (const from of ["orchestrator", "worker"] as const) {
       const said = await underYou([{ kind: "say", at: 3, from, text: "On it." }, built(4)], { quiet, unread });
       const rest = said.slice(said.indexOf("On it.") + 1);
