@@ -341,7 +341,7 @@ test("a worker's models view says its agent is checking, or why it can't list an
   expect(await t.frame()).toContain("not logged in");
 });
 
-test("m in a thread asks for that task's picker, listed under ? and nowhere else, and does nothing on Chat", async () => {
+test("/model in a thread asks for that task's picker, and m does nothing and isn't listed under ?", async () => {
   useMode("dark");
   const model = createModel();
   const asked: string[] = [];
@@ -350,13 +350,22 @@ test("m in a thread asks for that task's picker, listed under ? and nowhere else
   const frame = async () => { await Bun.sleep(60); await t.renderOnce(); return t.captureCharFrame(); };
   await frame();
   model.openThread("T1");
-  expect(await frame()).not.toContain("change a model");
+  await frame();
   t.mockInput.pressKey("m");
+  await frame();
+  expect(asked).toEqual([]);
+  expect(model.typing()).toBe(false);
+  t.mockInput.pressKey("/");
+  await frame();
+  await t.mockInput.typeText("model");
+  t.mockInput.pressEnter();
   await frame();
   expect(asked).toEqual(["T1"]);
   // The line it answers with when nothing is open.
   model.setHint("No worker or reviewer on T1 has work left");
   expect(await frame()).toContain("No worker or reviewer on T1 has work left");
   t.mockInput.pressKey("?");
-  expect(await frame()).toMatch(/m +change a model/);
+  const keyList = await frame();
+  expect(keyList).toContain("any key closes this");
+  expect(keyList).not.toContain("change a model");
 });

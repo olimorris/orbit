@@ -46,7 +46,6 @@ export const ACTIONS = {
   reject: action("r", "thread"),
   runChecksAgain: action("e", "thread"),
   switchLifecycle: action("s", "thread"),
-  changeModel: action("m", "thread"),
   openEditor: action("E", "thread"),
   reply: action("i", "thread"),
   orbitLeft: action("h", "orbit"),
@@ -90,8 +89,11 @@ const types = (key: string) => !/(ctrl|alt)\+/.test(key) && /^(shift\+)?(space|.
 /** The key an action holds in its places: a doubled letter uses up that letter. */
 const held = (value: string) => doubled(value) ?? value;
 
-/** `space` also opens a task from the task list and on Orbit, whatever the actions' keys are. */
-const FIXED_USES: { key: string; places: Place[] }[] = [{ key: "space", places: ["list", "orbit"] }];
+/** Keys with a fixed job in some places, whatever the actions' keys are. `job` finishes "the fixed key that". */
+const FIXED_USES: { key: string; places: Place[]; job: string }[] = [
+  { key: "space", places: ["list", "orbit"], job: "opens a task" },
+  { key: "/", places: ["thread"], job: "lists a task's commands" },
+];
 
 const share = (a: Place[], b: Place[]) => a.some((p) => b.includes(p));
 
@@ -156,7 +158,7 @@ export function readKeys(raw: unknown): { own: Partial<Keys>; problems: string[]
     const clashes = (Object.keys(own) as ActionName[]).flatMap((name) => {
       const { places } = ACTIONS[name];
       const by: string[] = NAMES.filter((other) => other !== name && now(other) === now(name) && share(places, ACTIONS[other].places));
-      if (FIXED_USES.some((f) => f.key === now(name) && share(places, f.places))) by.push("the fixed key that opens a task");
+      for (const f of FIXED_USES) if (f.key === now(name) && share(places, f.places)) by.push("the fixed key that " + f.job);
       return by.length ? [{ name, by }] : [];
     });
     if (!clashes.length) return { own, problems };

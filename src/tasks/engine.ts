@@ -189,7 +189,7 @@ export { MAX_ROUNDS };
 /** How a thread line about a pick starts. The thread keeps such a line in its quiet view. */
 const MODEL_CHANGED = "Model changed: ";
 /** What to do about a worker or reviewer whose agent or model is wrong. */
-const CHANGE_IT = "press m in its thread (tui.keys calls it changeModel) to give it another.";
+const CHANGE_IT = "type /model in its thread to give it another.";
 /** How long a live session gets to take a new model or effort. */
 const SWITCH_MS = 20_000;
 

@@ -12,7 +12,7 @@ import { fonts } from "@opentui/core";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import { applyColours, colour, rainbow, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
 import { layoutOf, visibleRange, wrappedRows } from "./chat-window.ts";
-import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand } from "./model.ts";
+import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, TASK_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand, type TaskCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
 import { openInBrowser } from "./browser.ts";
@@ -56,7 +56,7 @@ export type AppProps = {
   onReply?: (taskId: string, text: string, images?: Image[]) => void;
   /** You picked another lifecycle for a task at spec. */
   onLifecycle?: (taskId: string, name: string) => void;
-  /** The key that changes a model of the open task: opens the picker on its workers and reviewers. */
+  /** /model in a task's thread: opens the picker on its workers and reviewers. */
   onChangeModel?: (taskId: string) => void;
   /** The key that opens a task's changed files in your editor. With at, only that file, at its line. */
   onOpenEditor?: (task: Task, at?: Place) => void;
@@ -126,6 +126,12 @@ export function slashWord(text: string, cursor = text.length): { start: number; 
   while (end < text.length && !/\s/.test(text[end]!)) end++;
   if (start === 0 || text[start] !== "/") return undefined;
   return { start, end, word: text.slice(start + 1, end) };
+}
+
+/** The task commands a reply could mean: any that start with its one word, after a /. Any other reply is only text. */
+export function taskMatches(text: string): TaskCommand[] {
+  const word = /^\/(\S*)\s*$/.exec(text)?.[1];
+  return word === undefined ? [] : TASK_COMMANDS.filter((c) => c.name.startsWith(word));
 }
 
 /** The match highlighted until you move: the one typed in full, or the first. */
@@ -891,7 +897,7 @@ export function App(props: AppProps) {
   const [inputLines, setInputLines] = createSignal(1);
   /** The line starts with !, so it's a shell command and the rule says so. */
   const [bang, setBang] = createSignal(false);
-  /** The input's text while on the chat, for the slash commands it could mean, shown above it. */
+  /** The input's text, for the slash commands it could mean, shown above it. */
   const [line, setLine] = createSignal("");
   const prompts = props.prompts ?? memoryPrompts();
   /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
@@ -901,7 +907,15 @@ export function App(props: AppProps) {
   const [cursor, setCursor] = createSignal(0);
   /** esc closed the / list. Any edit opens it again. */
   const [dismissed, setDismissed] = createSignal(false);
-  const slash = createMemo(() => (recalled() || dismissed() ? [] : slashMatches(line(), s.commands, cursor())));
+  /** The task whose thread you're writing a reply in. Not while you write a line comment's note, where / is plain text. */
+  const replyingTo = () => (s.screen === "tasks" && s.replying && !s.comment ? openedTask() : undefined);
+  /** The task commands a reply could mean, less any that can't run on the open task now. */
+  const runnable = (text: string) => taskMatches(text).filter((c) => taskCommands[c.name].can());
+  const slash = createMemo((): SlashMatch[] => {
+    if (dismissed() || !line()) return [];
+    if (s.screen !== "tasks") return recalled() ? [] : slashMatches(line(), s.commands, cursor());
+    return replyingTo() ? runnable(line()) : [];
+  });
   /** How far up / down have moved the highlight. Any edit puts it back. */
   const [moved, setMoved] = createSignal(0);
   /** The highlighted row of the / list, which tab completes and Enter runs. It wraps at both ends. */
@@ -985,6 +999,7 @@ export function App(props: AppProps) {
     if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
     const typed = raw.trim();
     if (!typed) return;
+    if (replyingTo() && runTyped(raw)) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
     if (talking() && typed !== "!") prompts.add(typed);
     const { text: shown, images } = imagesIn(typed);
@@ -1051,6 +1066,23 @@ export function App(props: AppProps) {
     clearInput();
     setInputLines(1);
   };
+  /** Runs the task command a reply is, or says it can't run now. False when the reply is only text. */
+  const runTyped = (raw: string) => {
+    // Only the open list completes a name. Without it, a command is its whole name.
+    const listed = dismissed() ? [] : runnable(raw);
+    const cmd = listed.length ? listed[slash().length ? highlighted() : picked(raw, listed)] : TASK_COMMANDS.find((c) => "/" + c.name === raw.trim());
+    if (!cmd) return false;
+    const id = s.thread!;
+    if (!taskCommands[cmd.name].can()) { m.setHint(`/${cmd.name} can't run on ${id} now`); return true; }
+    clearInput();
+    setInputLines(1);
+    setLine("");
+    // Starting the reply closed any open view, so a command that toggles one opens it.
+    m.setReplying(false);
+    log("tui", "slash", { name: cmd.name }, id);
+    taskCommands[cmd.name].run();
+    return true;
+  };
   // Wrapped lines count too, so a long line grows the box instead of scrolling out of sight.
   // The wrapped count is known only after layout, so measure again once the frame has drawn.
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
@@ -1070,7 +1102,7 @@ export function App(props: AppProps) {
   };
   const measureInput = () => {
     setBang(talking() && !!input?.plainText.startsWith("!"));
-    setLine(talking() ? (input?.plainText ?? "") : "");
+    setLine(input?.plainText ?? "");
     setCursor(input?.cursorOffset ?? 0);
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
@@ -1514,7 +1546,8 @@ export function App(props: AppProps) {
     return a.where === "thread" ? !viewing() && !s.highlight : s.focus === "input" && !line();
   };
   const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
-  const openPicker = () => { const t = openedTask(); if (!t || !lifecycle()?.others.length) return false; m.openPicker(t.id); };
+  const canSwitch = () => !!lifecycle()?.others.length;
+  const openPicker = () => { const t = openedTask(); if (!t || !canSwitch()) return false; m.openPicker(t.id); };
   const pick = (n: number) => {
     const to = lifecycle()?.others[n];
     const id = s.picking;
@@ -1524,7 +1557,8 @@ export function App(props: AppProps) {
     props.onLifecycle?.(id, to.name);
   };
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
-  const toggleSpec = () => { const id = openedTask()?.id; if (id && (s.specOpen || latestSpecOf(m, id))) m.toggleSpec(); };
+  const hasSpec = () => { const id = openedTask()?.id; return !!id && !!latestSpecOf(m, id); };
+  const toggleSpec = () => { if (openedTask() && (s.specOpen || hasSpec())) m.toggleSpec(); };
   const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
   /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
   const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
@@ -1613,7 +1647,8 @@ export function App(props: AppProps) {
   const viewing = () => s.breakdown || s.reviewing || s.specOpen || s.walkOpen;
   /** The thread ends with the live line. A view over the thread hides it but doesn't take it out, so the thread comes back where you left it. */
   const live = (t: Task) => t.status === "working" && !picking() && !(m.current() && !m.current()!.answer);
-  const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
+  const hasReview = () => { const id = openedTask()?.id; return !!id && !!s.threads[id]?.some((e) => e.kind === "result" && e.role === "review"); };
+  const toggleReview = () => { if (hasReview()) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
   const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
@@ -1643,10 +1678,16 @@ export function App(props: AppProps) {
     knownFinished = ids;
   });
   const doneAt = (t: Task) => finishedAt.get(t.id) ?? t.stepAt;
-  const decide = (choice: Choice) => {
+  /** The open message, when it offers this choice. */
+  const offering = (choice: Choice) => {
     const msg = m.current();
-    if (!msg || msg.answer || isQuestion(msg)) return;
-    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1])) return;
+    if (!msg || msg.answer || isQuestion(msg)) return undefined;
+    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1])) return undefined;
+    return msg;
+  };
+  const decide = (choice: Choice) => {
+    const msg = offering(choice);
+    if (!msg) return;
     const before = m.waitingTasks();
     // onDecide records the answer in the thread and the chat before it returns, so the view can move on.
     props.onDecide?.(msg.id, choice);
@@ -1692,6 +1733,25 @@ export function App(props: AppProps) {
     renderer.requestRender();
   }, { defer: true }));
   const reply = () => { if (!s.thread || listing() || s.comment?.typing) return false; m.setReplying(true); };
+  /** /: opens the reply with the task's commands listed. An unsent draft stays as it is. */
+  const replyCommand = () => {
+    if (!openedTask() || reply() === false) return false;
+    if (input && !input.plainText) { input.setText("/"); input.gotoBufferEnd(); }
+    setDismissed(false);
+    setMoved(0);
+    measureInput();
+  };
+  /** When each of the open task's commands can run, and what it does: the same code as its key. */
+  const taskCommands: Record<TaskCommand["name"], { can: () => boolean; run: () => void }> = {
+    // The engine keeps a worker open until then, so there's always one to change.
+    model: { can: () => { const t = openedTask(); return !!t && t.status !== "done" && t.status !== "dropped" && t.stage !== "merge"; }, run: () => props.onChangeModel?.(openedTask()!.id) },
+    spec: { can: hasSpec, run: toggleSpec },
+    walkthrough: { can: () => !!walkthroughOf(openedTask()), run: toggleWalkthrough },
+    review: { can: hasReview, run: toggleReview },
+    cost: { can: () => !!openedTask(), run: toggleCost },
+    lifecycle: { can: canSwitch, run: openPicker },
+    checks: { can: () => !!offering("again"), run: () => decide("again") },
+  };
   /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
   const sendReply = (id: string, text: string, images?: Image[]) => {
     props.onReply?.(id, text, images);
@@ -1807,7 +1867,7 @@ export function App(props: AppProps) {
     { enabled: () => s.screen === "chat", bindings: [
       { key: keys.openCode, cmd: openCode, desc: "open folded code", group: "Chat" },
     ] },
-    { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [
+    { enabled: () => m.typing() && slash().length > 0, bindings: [
       { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "pick a / command", group: "Chat" },
       { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "pick a / command", group: "Chat" },
     ] },
@@ -1879,10 +1939,10 @@ export function App(props: AppProps) {
       { key: keys.runChecksAgain, cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
       // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
       ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
-      { key: keys.changeModel, cmd: () => { const t = openedTask(); if (!t) return false; props.onChangeModel?.(t.id); }, desc: "change a model", group: "Tasks" },
       { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: keys.openEditor, cmd: openEditor, desc: "open files in your editor", group: "Tasks" },
+      { key: "/", cmd: replyCommand },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
@@ -1904,7 +1964,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.openTab("chat") },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
-      { key: "escape", cmd: () => (s.comment ? m.stopTyping() : m.setReplying(false)) },
+      { key: "escape", cmd: () => (s.comment ? m.stopTyping() : slash().length ? void setDismissed(true) : m.setReplying(false)) },
     ] },
     // Before the picking keys, which win if yours is one of them.
     { enabled: () => s.screen === "tasks" && s.walkOpen && !!s.comment && !s.replying, bindings: [{ key: keys.openEditor, cmd: openEditor }] },
@@ -1936,7 +1996,7 @@ export function App(props: AppProps) {
       { key: "escape", cmd: () => m.setFocus("rail") },
     ] },
     // Last, so it takes tab before an action that has it.
-    { enabled: () => talking() && m.typing() && slash().length > 0, bindings: [{ key: "tab", cmd: complete }] },
+    { enabled: () => m.typing() && slash().length > 0, bindings: [{ key: "tab", cmd: complete }] },
   ];
   // The current screen's own keys, then Anywhere.
   const helpGroups = () => keyList(layers, {
@@ -2140,7 +2200,7 @@ export function App(props: AppProps) {
             </scrollbox>
           </box>
           <Show when={slash().length}>
-            <box id={overlayId("slash")} flexDirection="column" flexShrink={0}>
+            <box id={overlayId(s.screen === "tasks" ? "slash-task" : "slash")} flexDirection="column" flexShrink={0}>
               <Index each={slashShown().rows}>
                 {(c) => (
                   <text wrapMode="none" fg={colour.text}>

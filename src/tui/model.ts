@@ -15,7 +15,7 @@ export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";
 /** A message waiting on you. waits: it's in Needs you with no signal while other work runs (a held PR at hands-off). */
 export type Waiting = Message & { waits?: boolean };
 
-/** A slash command / offers in the chat's input: Orbit's own, or one of the orchestrator agent's. */
+/** A slash command / offers: in the chat's input, Orbit's own or the orchestrator agent's. In a thread, one of the task's. */
 export type SlashCommand = { name: string; desc: string };
 
 /** Orbit's own commands. */
@@ -32,6 +32,18 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "keys", desc: "the key list" },
   { name: "quit", desc: "quit Orbit" },
 ];
+
+/** A task's commands, which / offers in its thread. Approve and reject stay keys only, so a slip in the list decides nothing. */
+export const TASK_COMMANDS = [
+  { name: "model", desc: "change a worker's or reviewer's model" },
+  { name: "spec", desc: "open the latest spec" },
+  { name: "walkthrough", desc: "open the PR's walkthrough" },
+  { name: "review", desc: "open the latest review" },
+  { name: "cost", desc: "tokens and models by stage" },
+  { name: "lifecycle", desc: "switch the task's lifecycle" },
+  { name: "checks", desc: "run the checks again" },
+] as const satisfies SlashCommand[];
+export type TaskCommand = (typeof TASK_COMMANDS)[number];
 
 /** The agent command a line runs: it starts with /name, with or without arguments. */
 export function agentCommand(text: string, commands: SlashCommand[]): SlashCommand | undefined {

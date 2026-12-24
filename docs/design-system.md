@@ -304,7 +304,7 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 `n` in the spec or walkthrough view starts picking. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the view scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends and closes the view, and the thread shows the comment at its end. `esc` steps back one level: typing, picking, view, thread. A half-written reply in the input waits while you write the note.
 
-`E` opens the task's files in the user's editor. Its results are one line on the input's rule for 5 seconds, like `m`'s. After a terminal editor, the line shows once Orbit has the screen back. The key is under `?` and never in the header or the thread's key row.
+`E` opens the task's files in the user's editor. Its results are one line on the input's rule for 5 seconds, like `/model`'s. After a terminal editor, the line shows once Orbit has the screen back. The key is under `?` and never in the header or the thread's key row.
 
 - **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. A picked diff line has the band alone, with no diff tint, and keeps its sign and syntax colours, so it can't pass for an added, removed or unchanged line. Nothing else changes while picking. The label line, removed (`-`) lines and checks can't be picked.
 - While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did, and the line at the top of the view stays there.
@@ -341,7 +341,7 @@ Example, the `/model` and `/agents` picker:
 - **Models view.** The heading names the current agent. Rows are numbered models. The rest fold under `More models (N)`. An effort line sits below them: `tab` cycles low, medium, high, and `shift+tab` goes back. The footer reads `↑/↓ move · ← agents · enter use · esc cancel`.
 - **Agents view.** Lists each agent with its model count.
 - Picking an agent opens its models. The switch happens only when a model is picked there.
-- **Workers and reviewers view.** Only when opened from a task with `m`, and first there. The heading is `Select worker or reviewer`. Each row names one and says what it runs, then a pick that waits: `Worker  claude/opus at high effort, then codex/gpt-5`. `→` or `enter` opens the models of its agent. The pages are workers ← agents ← models. The subtitles of the other two views name the worker or reviewer and the task: `Pick a Claude model for the worker, on T4 only.`
+- **Workers and reviewers view.** Only when opened with `/model` in a task's thread, and first there. The heading is `Select worker or reviewer`. Each row names one and says what it runs, then a pick that waits: `Worker  claude/opus at high effort, then codex/gpt-5`. `→` or `enter` opens the models of its agent. The pages are workers ← agents ← models. The subtitles of the other two views name the worker or reviewer and the task: `Pick a Claude model for the worker, on T4 only.`
 - With no worker or reviewer to change, no window opens. The reason shows on the input's rule for 5 seconds.
 - The thread's line about the change wraps, where other one-line records are cut. Its end says whether it's now or from the next session.
 
@@ -395,3 +395,5 @@ Quiet keeps the header, ladder, brief, one line per stage, results, messages to 
 6. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.
 
 **The `/` list** opens on a `/word` under or just before the input's cursor, so it can sit mid-line. Mid-line it lists only the agent's commands. It's the same overlay, so the same rules apply: it stays inside the terminal and scrolls to the highlighted row.
+
+In a thread the same list sits over the reply input (`slash-task` in the registry). It holds only the task's own commands, each only while it can run, and opens only on a reply's first word. A command typed in full that can't run shows a hint on the input's rule: `/spec can't run on T3 now`. Approving and rejecting are never commands.

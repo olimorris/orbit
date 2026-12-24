@@ -32,6 +32,14 @@ const openers: Record<OverlayId, Opener> = {
   model: { open: (m) => m.openModelPicker(picker), footer: "↑/↓ navigate" },
   resume: { open: (m) => m.openResumePicker(Array.from({ length: 40 }, (_, i) => ({ acp: `a${i}`, at: Date.UTC(2026, 0, 1) + i * 3600_000, first: `Message number ${i + 1} ` + "long ".repeat(30) }))), footer: "enter resume" },
   slash: { open: (m) => m.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `extra${i}`, desc: "An agent command" }))), keys: "/", footer: "more, type to narrow" },
+  // Every command but /walkthrough, which is only at merge, where /model isn't.
+  "slash-task": { open: (m) => {
+    m.setLifecycles([{ name: "a", when: "" }, { name: "b", when: "" }]);
+    m.upsertTask({ ...m.state.tasks.find((t) => t.id === "T2")!, stage: "spec", status: "needs-you", lifecycleName: "a" });
+    m.addThread("T2", { kind: "result", stage: "spec", role: "spec", text: "# A\n\n## What to build\nA thing.\n" });
+    m.message({ id: "T2-again", taskId: "T2", stage: "build", from: "Orbit", title: "T2 checks still fail", summary: "x", actions: ["open PR anyway", "stop", "run checks again"] });
+    m.openThread("T2");
+  }, keys: "/", footer: /› ?\/model[^]*\/spec[^]*\/review[^]*\/cost[^]*\/lifecycle[^]*\/checks +run the checks again/ },
   code: { open: (m) => { m.stream("```\n" + Array.from({ length: 80 }, (_, i) => "code line " + i).join("\n") + "\n```"); }, keys: "o", ctrl: true, footer: "esc close" },
   lifecycle: { open: (m) => { m.openThread("T7"); m.openPicker("T7"); }, footer: "cancel" },
 };

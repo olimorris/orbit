@@ -211,7 +211,6 @@ It's read each time you press the key, so a change counts at once. A value that 
 | `reject` | `r` | Reject | A thread |
 | `runChecksAgain` | `e` | Run checks again | A thread |
 | `switchLifecycle` | `s` | Switch lifecycle | A thread |
-| `changeModel` | `m` | [Change the model](tui.md#changing-a-tasks-model) of a worker or reviewer | A thread |
 | `openEditor` | `E` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on | A thread |
 | `reply` | `i` | Reply | A thread |
 | `orbitLeft` | `h` | Task to the left | Orbit |
@@ -228,7 +227,7 @@ Two limits:
 
 `jumpToTop` takes one key, or the same letter twice, such as `"zz"`. It's the only action that does.
 
-**Fixed keys.** `enter`, `shift+enter`, `alt+enter`, `ctrl+j`, `esc`, the arrows (`cmd+up` and `cmd+down` too) and `ctrl+c` can't be given to an action. They keep every job they have, such as `enter` to reply beside `i`. `space` also stays a second way to open a task from the task list and on Orbit.
+**Fixed keys.** `enter`, `shift+enter`, `alt+enter`, `ctrl+j`, `esc`, the arrows (`cmd+up` and `cmd+down` too) and `ctrl+c` can't be given to an action. They keep every job they have, such as `enter` to reply beside `i`. `space` also stays a second way to open a task from the task list and on Orbit. `/` always lists [a task's commands](tui.md#a-tasks-commands) in its thread, so an action that works there can't have it.
 
 Some keys don't move with an action:
 
@@ -238,7 +237,7 @@ Some keys don't move with an action:
 
 An open question's option letters win over any action.
 
-**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openSpec": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
+**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list or `/` in a thread. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openSpec": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
 
 An unknown action, a key that isn't allowed or a clash is skipped: the default is used, the other entries still count, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your keys too.
 

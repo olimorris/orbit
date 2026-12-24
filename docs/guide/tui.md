@@ -16,9 +16,8 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `e` | Run checks again, in Tasks, on a message that offers it |
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
-| `m` | [Change the model](#changing-a-tasks-model) of one of a task's workers or reviewers, in Tasks |
 | `i` / `enter` | Start a reply in Tasks. On Chat, [go back to typing](#leaving-the-chats-input) once you've left the input |
-| `esc` | Stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat close the `/` list, then [leave the input](#leaving-the-chats-input) |
+| `esc` | Close the `/` list, stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat [leave the input](#leaving-the-chats-input) |
 | `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
 | `j/k` | Scroll the chat a few lines, once you've [left its input](#leaving-the-chats-input) |
 | `gg` / `G` | Jump to the top of the chat or to its latest message, once you've [left its input](#leaving-the-chats-input). New messages follow again at the bottom |
@@ -46,16 +45,38 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `enter` | Send, in an input |
 | `shift+enter`, `alt+enter` or `ctrl+j` | Start a new line in an input |
 | `!` | Run a shell command from the chat |
-| `/` | List slash commands in the chat |
+| `/` | List slash commands in the chat, or [the task's own](#a-tasks-commands) in its thread |
 | `up` / `down` | Move through the `/` list |
 | `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
 | `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
 
 **cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
 
+## A task's commands
+
+In a task's thread, press `/`. The reply input opens with a list of what you can do to that task. Typing `/` at the start of an empty reply shows it too.
+
+| Command | What it does | Key | Listed when |
+| --- | --- | --- | --- |
+| `/model` | [Change the model](#changing-a-tasks-model) of a worker or reviewer | | The task isn't done, dropped or at merge |
+| `/spec` | Open the latest spec | `v` | The task has a spec |
+| `/walkthrough` | Open the PR's walkthrough | `w` | The PR is held for you and has one |
+| `/review` | Open the latest review | `o` | The thread has a review |
+| `/cost` | Show tokens and models by stage | `c` | Always |
+| `/lifecycle` | Switch the task's lifecycle | `s` | The task is at spec, in a repo with another lifecycle |
+| `/checks` | Run the checks again | `e` | The open message offers it |
+
+The list works like the chat's: type to filter, `↑`/`↓` to move, `tab` to complete and `enter` to run. The first `esc` closes the list and the next leaves the reply.
+
+- A command is never sent as a reply. Type one that can't run now and the line above the input says so.
+- Commands take no arguments, so `/model is too slow` is a reply. So is `/src/app.ts is wrong`.
+- `/` in a line comment or in a question's `Write your own…` row is plain text.
+- Approve and reject are keys only, so a slip in the list can't decide anything.
+- A reply you haven't sent stays in the input when you press `/`. Clear it with `ctrl+c` to see the list.
+
 ## Changing a task's model
 
-Say a worker is stuck on a model that's too small for the job. Open its task and press `m`.
+Say a worker is stuck on a model that's too small for the job. Open its task, type `/model` and press `enter`.
 
 1. Pick the worker or a reviewer. Only those that still have work are listed, each with what it runs now.
 2. Pick a model. `tab` changes the effort, and `←` goes back to the other agents.
@@ -70,7 +91,7 @@ One line in the thread says which happened. The thread's header shows the model 
 
 The pick is for this task only and no config file changes. It survives a reload and a restart. A stage that hasn't started runs your pick from its first session. Switching the task's lifecycle clears its picks.
 
-An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `m` says so on the line above the input.
+An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `/model` says so on the line above the input.
 
 ## The orbit
 
