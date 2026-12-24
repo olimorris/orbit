@@ -5337,7 +5337,7 @@ test("a walkthrough's diff has line numbers, full-width backgrounds, syntax colo
 });
 
 for (const [path, line, keyword] of [
-  ["a.tsx", "const a = <b>x</b>;", "const"], ["a.js", "const a = 1;", "const"], ["a.lua", "local a = 1", "local"], ["a.py", "def f(): pass", "def"],
+  ["a.tsx", "const a = <b>x</b>;", "const"], ["a.js", "const a = 1;", "const"],
   ["a.zig", "const a = 1;", "const"],
   // Markdown colours the code fenced inside it.
   ["a.md", "```ts\nconst a = 1;\n```", "const"],
@@ -5349,14 +5349,6 @@ for (const [path, line, keyword] of [
     expect(t.rows().some((r) => r.includes("│ +" + line.split("\n")[0]))).toBe(true);
   });
 }
-
-test("Lua and Python control flow, word operators and method names have syntax colours", async () => {
-  const t = await walkthroughWith([{ path: "a.lua", lines: ["if x then", "  a()", "elseif y then", "  b()", "else", "  for i = 1, 2 do c() end", "  while z do d() end", "  repeat e() until q", "  obj:close()", "end"].map((l) => " " + l) }], "elseif");
-  for (const word of ["if", "then", "elseif", "else", "for", "do", "while", "repeat", "until", "end"]) expect([word, t.is(word, "keyword")]).toEqual([word, true]);
-  expect(t.is("close", "function")).toBe(true);
-  const p = await walkthroughWith([{ path: "a.py", lines: [" if a and b:", "     pass"] }], "if");
-  for (const word of ["if", "and", "pass"]) expect([word, p.is(word, "keyword")]).toEqual([word, true]);
-});
 
 test("a changed word keeps a contrast of 4.5 on its tint, a string on an added line included, in light and dark", async () => {
   const { colour, contrast, usePalette, syntaxColour, stageColour } = await import("../src/tui/theme.ts");
@@ -5374,11 +5366,29 @@ test("a changed word keeps a contrast of 4.5 on its tint, a string on an added l
   }
 });
 
+test("a walkthrough's Lua and Python diffs have everything but syntax colours", async () => {
+  const { colour, stageColour, mix, useMode } = await import("../src/tui/theme.ts");
+  useMode("dark");
+  const t = await setup(130, 40);
+  const blocks = [{ path: "a.lua", lines: ["+local a = 1"], numbers: [7] }, { path: "a.py", lines: ["+def f(): pass"], numbers: [9] }];
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, walkthrough: [{ title: "Change", why: "Why.", blocks }] });
+  t.model.openThread("T9");
+  await settle(t);
+  t.mockInput.pressKey("w");
+  await settle(t);
+  for (const [number, code] of [["7", "local a = 1"], ["9", "def f(): pass"]] as const) {
+    const line = t.captureSpans().lines.find((l) => l.spans.map((s) => s.text).join("").includes(`│ ${number} +${code}`))!.spans;
+    const drawn = line.find((s) => s.text.includes(code))!;
+    expect(drawn.fg.toInts()).toEqual(RGBA.fromHex(colour.text!).toInts());
+    expect(drawn.bg.toInts()).toEqual(RGBA.fromHex(mix(colour.background!, stageColour.merge, 0.18)).toInts());
+  }
+});
+
 test("a line inside a multi-line string is coloured as one, and picking changes only the picked line", async () => {
   const { colour, useMode } = await import("../src/tui/theme.ts");
-  const t = await walkthroughWith([{ path: "a.lua", lines: [" local s = [[", "+inside it", " ]]"], numbers: [1, 2, 3] }], "inside it");
+  const t = await walkthroughWith([{ path: "a.ts", lines: [" const s = `", "+inside it", " `;"], numbers: [1, 2, 3] }], "inside it");
   expect(t.is("inside it", "string")).toBe(true);
-  const rows = () => t.captureSpans().lines.filter((l) => new RegExp("local|inside|\\]\\]").test(l.spans.map((s) => s.text).join("")))
+  const rows = () => t.captureSpans().lines.filter((l) => new RegExp("const s|inside|`;").test(l.spans.map((s) => s.text).join("")))
     .map((l) => l.spans.map((s) => [s.text, String(s.fg.toInts()), String(s.bg.toInts())]));
   const before = rows();
   expect(before).toHaveLength(3);

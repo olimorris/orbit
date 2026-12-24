@@ -1,22 +1,13 @@
 // A walkthrough's diff lines: line number, sign, a green or red background, syntax colours and the changed words.
 // Orbit draws them itself, one row a line, so the walkthrough and the line picker draw a line the same way.
-import { join } from "node:path";
-import { addDefaultParsers, getTreeSitterClient, pathToFiletype, TextAttributes, type SimpleHighlight, type TextRenderable } from "@opentui/core";
+import { getTreeSitterClient, pathToFiletype, TextAttributes, type SimpleHighlight, type TextRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
 import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
 import { colour, mix, readable, stageColour, syntaxColour } from "./theme.ts";
 import { clip } from "./tools.ts";
 
-/** OpenTUI bundles parsers for the rest. These two ship in Orbit's package, so nothing is downloaded. */
-const PARSERS = join(import.meta.dir, "../../assets/parsers");
-addDefaultParsers(["lua", "python"].map((filetype) => ({
-  filetype,
-  wasm: join(PARSERS, filetype, `tree-sitter-${filetype}.wasm`),
-  queries: { highlights: [join(PARSERS, filetype, "highlights.scm")] },
-})));
-
-const FILETYPES = new Set(["typescript", "typescriptreact", "javascript", "javascriptreact", "markdown", "zig", "lua", "python"]);
+const FILETYPES = new Set(["typescript", "typescriptreact", "javascript", "javascriptreact", "markdown", "zig"]);
 
 /** The filetype a path is coloured as. Undefined for one with no parser. */
 export function filetypeOf(path: string): string | undefined {
