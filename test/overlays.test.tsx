@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { App } from "../src/tui/app.tsx";
@@ -6,7 +6,7 @@ import { loadHeavyDemo } from "../src/tui/demo.ts";
 import { createModel, type Model } from "../src/tui/model.ts";
 import { OVERLAYS, overlayId, type OverlayId } from "../src/tui/overlays.ts";
 import type { PickerState } from "../src/tui/picker.ts";
-import { useMode } from "../src/tui/theme.ts";
+import { colour, setColour, useMode } from "../src/tui/theme.ts";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { ACTIONS, setKeys, type ActionName, type Keys } from "../src/tui/keys.ts";
 import { pollUntil, renderUntil } from "./poll.ts";
@@ -141,7 +141,7 @@ test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 13
       await boxShown(t, shown, "any key closes this");
       const box = find(t.renderer.root as unknown as Node, overlayId(shown))!;
       expect(box.y + box.height, `${id} ${width}`).toBeLessThanOrEqual(24);
-      expect(t.captureCharFrame(), `${id} ${width}`).toContain("show or hide tasks");
+      expect(t.captureCharFrame(), `${id} ${width}`).toMatch(id === "keys-chat" ? /ctrl\+r +show or hide tasks/ : /ctrl\+r +task panel/);
       expect(t.captureCharFrame(), `${id} ${width}`).toContain("ctrl+r");
       // The first row too: a box taller than the screen would lose its heading.
       expect(t.captureCharFrame(), `${id} ${width}`).toContain(" keys ");
@@ -180,6 +180,145 @@ test("the key list with long keys stays on screen with its last line, at 80x24 a
       expect(frame, at).toContain(" keys ");
     }
   } finally { setKeys(); }
+});
+
+/** Opens a screen's key list and reads its box: each column's lines without their padding, and the box's own lines. */
+async function keyBox(id: "keys-chat" | "keys-tasks" | "keys-orbit", size: { width: number; height: number }, opts: { lifecycles?: boolean; own?: Partial<Keys> } = {}) {
+  setKeys(opts.own);
+  onTestFinished(() => setKeys());
+  useMode("dark");
+  // With the terminal's colours the box is solid, so nothing under it shows through.
+  const before = { ...colour };
+  setColour({ text: "#ffffff", background: "#000000" });
+  onTestFinished(() => setColour({ text: before.text, background: before.background }));
+  const model = createModel({ planning: false });
+  loadHeavyDemo(model);
+  model.setBusy(false);
+  model.setLifecycles((opts.lifecycles === false ? undefined : [{ name: "a", when: "" }, { name: "b", when: "" }])!);
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, size);
+  open.push(t);
+  await drawn(t);
+  openers[id].open(model);
+  await t.renderOnce();
+  t.mockInput.pressKey("?");
+  const shown = id === "keys-chat" && size.width === 130 ? "keys-chat-rail" : id;
+  await boxShown(t, shown, "any key closes this");
+  const read = () => {
+    const box = find(t.renderer.root as unknown as Node, overlayId(shown)) as Node & { x: number; width: number };
+    const inner = t.captureCharFrame().split("\n").slice(box.y, box.y + box.height).map((l) => l.slice(box.x, box.x + box.width));
+    const col = Math.floor((box.width - 4) / 2);
+    const body = inner.slice(1, -1).map((l) => l.slice(2, -2));
+    const trimmed = (lines: string[]) => lines.join("\n").trimEnd().split("\n").map((l) => l.trimEnd());
+    return { box, inner, body: trimmed(body), left: trimmed(body.slice(0, -1).map((l) => l.slice(0, col))), right: trimmed(body.slice(0, -1).map((l) => l.slice(col))) };
+  };
+  return { t, read };
+}
+
+const TASKS_LEFT = [
+  "Answer",
+  " a / r       approve or reject",
+  " a, b, c…    answer a question",
+  " i           reply",
+  " n           comment on a line",
+  "",
+  "Open",
+  " v           spec",
+  " w           walkthrough",
+  " o           latest review",
+  " c           tokens and models",
+  " E           files in your editor",
+  " space       the marked item",
+  "",
+  "Change",
+  " /           commands, such as /model",
+  " e           run checks again",
+  " s           switch lifecycle",
+];
+const TASKS_RIGHT = [
+  "Move",
+  " j / k       next or previous task",
+  " ctrl+u/d    half a page",
+  " PgUp/PgDn   a page",
+  " Home/End    top or bottom",
+  " l           Orbit",
+  " esc         back to the chat",
+  "",
+  "Show or hide",
+  " f           quiet or full thread",
+  " x           full dock text",
+  " d           done tasks",
+  " ctrl+r      task panel",
+  " ctrl+t      tool calls",
+  "",
+  "Anywhere",
+  " (shift+)tab switch screen",
+  " ctrl+c      clear, or quit x2",
+];
+
+for (const width of [80, 130]) {
+  test(`the Tasks key list is grouped, whole, and ends on the last row at ${width}x24`, async () => {
+    const { box, inner, left, right } = (await keyBox("keys-tasks", { width, height: 24 })).read();
+    expect(left).toEqual(TASKS_LEFT);
+    expect(right).toEqual(TASKS_RIGHT);
+    expect(box.y + box.height).toBeLessThanOrEqual(24);
+    expect(inner[0]).toContain(" keys ");
+    expect(inner.at(-2)).toContain("any key closes this");
+    expect(inner.at(-1)).toMatch(/^└─+┘$/);
+  });
+
+  test(`the Tasks key list leaves s out of a repo with no lifecycles at ${width}x24`, async () => {
+    const { left, right } = (await keyBox("keys-tasks", { width, height: 24 }, { lifecycles: false })).read();
+    expect(left).toEqual(TASKS_LEFT.slice(0, -1));
+    expect(right).toEqual(TASKS_RIGHT);
+  });
+
+  test(`the Chat and Orbit key lists keep their rows and layout at ${width}x24`, async () => {
+    const anywhere = ["Anywhere", " (shift+)tab switch screen", " ctrl+t      fold tool calls", " ctrl+c      clear, or quit x2", " ctrl+v      paste an image", " ?           this list"];
+    const chat = (await keyBox("keys-chat", { width, height: 24 })).read();
+    expect(chat.left).toEqual(["Chat", " enter       send", " shift+enter new line", " !           run a shell command", " ctrl+u/d    scroll half a page", " PgUp/PgDn   scroll a page",
+      " cmd+up/down top or latest", " Home/gg     scroll to top", " End/G       scroll to latest", " ctrl+r      show or hide tasks", " ctrl+o      open folded code"]);
+    expect(chat.right).toEqual([" ↑/↓         pick a / command", " ↑/↓         past prompts", " esc         leave the input", " j/k         scroll a few lines", " i/enter     back to typing", "", ...anywhere]);
+    const orbit = (await keyBox("keys-orbit", { width, height: 24 })).read();
+    expect(orbit.left).toEqual(["Orbit", " h           task to the left", " j           task below", " k           task above", " l           task to the right", " enter       open a task's thread",
+      ...(width === 80 ? [" c           tokens and models by", "stage"] : [" c           tokens and models by stage"]), " o           open the latest review"]);
+    expect(orbit.right).toEqual([" i           type to the orchestrator", " esc         back to the chat", "", ...anywhere]);
+    // Both keep the blank line above the footer.
+    for (const { body } of [chat, orbit]) expect(body.slice(-2)).toEqual(["", "any key closes this"]);
+  });
+}
+
+test("the Tasks key list names every key that works in a thread", async () => {
+  // Each action on a key of its own that nothing else in the list says.
+  const names = (Object.keys(ACTIONS) as ActionName[]).filter((n) => (ACTIONS[n].places as string[]).includes("thread") && n !== "showKeys");
+  const own: Partial<Keys> = Object.fromEntries(names.map((n, i) => [n, `f${i + 1}`]));
+  const { read } = await keyBox("keys-tasks", { width: 130, height: 60 }, { own });
+  const shown: string[] = [...(read().body.join("\n").match(/\bf\d+\b/g) ?? [])];
+  expect(shown.sort()).toEqual(Object.values(own).sort());
+});
+
+test("the Tasks key list shows changed keys in their rows, in two columns while they fit", async () => {
+  const { left, right } = (await keyBox("keys-tasks", { width: 80, height: 24 }, { own: { openSpec: "p", nextTask: "ctrl+n", previousTask: "ctrl+p" } })).read();
+  expect(left).toEqual(TASKS_LEFT.map((l) => l.replace(/^ v /, " p ")));
+  expect(right).toEqual(TASKS_RIGHT.map((l) => l.replace(" j / k   ", " ctrl+n/p")));
+});
+
+test("the Tasks key list with long keys is one column, left groups first, and scrolls to its end", async () => {
+  const { t, read } = await keyBox("keys-tasks", { width: 80, height: 24 }, { own: { halfPageUp: "ctrl+shift+pageup", halfPageDown: "ctrl+shift+pagedown" } });
+  const seen: string[] = [];
+  const total = TASKS_LEFT.length + 1 + TASKS_RIGHT.length;
+  for (;;) {
+    const { box, body } = read();
+    expect(box.y + box.height).toBeLessThanOrEqual(24);
+    expect(body.at(-1)).toBe("any key closes this");
+    // The above and below lines are the first and the third from last, and a blank line sits over the footer.
+    const above = Number(/↑ (\d+) more/.exec(body[0]!)?.[1] ?? 0);
+    const rows = body.slice(1, -3);
+    rows.forEach((row, i) => { seen[above + i] = row; });
+    if (above + rows.length >= total) break;
+    await afterChange(t, () => t.mockInput.pressKey("j"));
+  }
+  const squashed = (lines: string[]) => lines.map((l) => l.trim().replace(/ {2,}/g, " "));
+  expect(squashed(seen)).toEqual(squashed([...TASKS_LEFT, "", ...TASKS_RIGHT]).map((l) => l.replace("ctrl+u/d", "ctrl+shift+PgUp/ctrl+shift+PgDn")));
 });
 
 test("the key list in one column on a short screen ends above the last row, with its footer", async () => {

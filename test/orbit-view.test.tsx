@@ -187,7 +187,7 @@ test("l is in the key list", async () => {
   // T8 has an empty thread. With no background colour set here, the list's blank cells would show a thread behind them.
   model.openThread("T8");
   await press("?");
-  expect(frame()).toMatch(/\bl\s+orbit/);
+  expect(frame()).toMatch(/\bl\s+Orbit/);
 });
 
 // The frame, without a terminal.

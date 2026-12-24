@@ -536,7 +536,7 @@ test("? lists the keys for the screen you're on, and any key closes it", async (
   await settle(t);
   const chat = t.captureCharFrame();
   expect(chat).toContain("run a shell command");
-  expect(chat).not.toContain("reply in the thread");
+  expect(chat).not.toContain("approve or reject");
   t.mockInput.pressKey("q");
   await settle(t);
   expect(t.captureCharFrame()).not.toContain("any key closes this");
@@ -544,12 +544,12 @@ test("? lists the keys for the screen you're on, and any key closes it", async (
   t.mockInput.pressKey("?");
   await settle(t);
   const tasks = t.captureCharFrame();
-  expect(tasks).toContain("reply in the thread");
+  expect(tasks).toContain("approve or reject");
   expect(tasks).not.toContain("run a shell command");
 });
 
 // Each screen's own marker row, and the rows of the screens it must not show.
-const KEY_MARKS = { chat: "scroll to latest", tasks: "reply in the thread", orbit: "type to the orch" } as const;
+const KEY_MARKS = { chat: "scroll to latest", tasks: "approve or reject", orbit: "type to the orch" } as const;
 for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] as const) {
   test(`? on ${screen} at ${width}x24 shows its group and Anywhere, whole, with no row twice`, async () => {
     const t = await setup(width, 24);
@@ -577,7 +577,7 @@ for (const width of [80, 130]) for (const screen of ["chat", "tasks", "orbit"] a
     // The rail has no keys.
     expect(f).not.toContain("go in, or");
     // No key and label pair twice.
-    for (const row of [/\bd +show or fold done/g, /\bl +orbit/g, /move between tasks/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
+    for (const row of [/\bd +done tasks/g, /\bl +Orbit/g, /next or previous task/g]) expect((f.match(row) ?? []).length).toBeLessThanOrEqual(1);
   });
 }
 
@@ -1303,11 +1303,11 @@ test("a notice takes the rule's place for a moment", async () => {
 test("the key list comes from the keymap's own bindings", async () => {
   const { keyList } = await import("../src/tui/app.tsx");
   const groups = keyList([{ enabled: () => true, bindings: [
-    { key: "j", cmd: () => {}, desc: "next or previous", group: "Tasks" },
-    { key: "k", cmd: () => {}, desc: "next or previous", group: "Tasks" },
+    { key: "j", cmd: () => {}, desc: "next or previous", group: "Orbit" },
+    { key: "k", cmd: () => {}, desc: "next or previous", group: "Orbit" },
     { key: "down", cmd: () => {} },
   ] }], { Chat: [["enter", "send"]] });
-  expect(groups.find((g) => g.title === "Tasks")!.keys).toEqual([["j/k", "next or previous"]]);
+  expect(groups.find((g) => g.title === "Orbit")!.keys).toEqual([["j/k", "next or previous"]]);
   expect(groups.find((g) => g.title === "Chat")!.keys).toEqual([["enter", "send"]]);
 });
 
@@ -2154,7 +2154,7 @@ test("the breakdown closes when you move to another task or start a reply, and ?
   t.model.setReplying(false);
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toContain("tokens and models by stage");
+  expect(t.captureCharFrame()).toMatch(/c +tokens and models/);
 });
 
 test("the breakdown has a row per step that used tokens, in lifecycle order, and a total that matches spent()", async () => {
@@ -4373,7 +4373,7 @@ test("the key list names o", async () => {
   const { t } = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }], 130);
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/o +open the latest review/);
+  expect(t.captureCharFrame()).toMatch(/o +latest review/);
   t.renderer.destroy();
 });
 
@@ -4565,7 +4565,7 @@ test("the ? list shows x", async () => {
   const t = await blockedLead(100);
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/x\s+expand dock text/);
+  expect(t.captureCharFrame()).toMatch(/x\s+full dock text/);
   t.renderer.destroy();
 });
 
@@ -5825,7 +5825,7 @@ test("E opens the task's files from its thread, is under ? and isn't in the thre
   await Bun.sleep(50);
   await settle(t);
   await t.press("?");
-  expect(t.captureCharFrame()).toMatch(/E\s+open files in your editor/);
+  expect(t.captureCharFrame()).toMatch(/E\s+files in your editor/);
 });
 
 test("openEditor can have another key", () => withKeys({ openEditor: "z" }, async () => {
@@ -6143,7 +6143,7 @@ test("the key list names space and still fits 24 rows", async () => {
   onTestFinished(() => setColour({ text: before.text, background: before.background }));
   try {
     await press("?");
-    expect(frame()).toContain("pick, open spec/review");
+    expect(frame()).toMatch(/space +the marked item/);
     expect(frame()).toContain("any key closes this");
   } finally { t.renderer.destroy(); }
 });
