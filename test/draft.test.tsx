@@ -152,6 +152,40 @@ test("the input empty for at least the quiet spell starts at once", () => {
   expect(events).toEqual(["reload"]);
 });
 
+test("a reload that comes due while an editor is open waits for it to close, then for the quiet spell", () => {
+  const clock = fakeClock();
+  const events: string[] = [];
+  let held = false;
+  const gate = reloadGate({ ...clock.opts, hasText: () => false, held: () => held, notice: () => {}, start: () => events.push("reload") });
+  gate.changed();
+  gate.request();
+  held = true;
+  clock.advance(RELOAD_QUIET_MS * 3);
+  gate.request();
+  expect(events).toEqual([]);
+  held = false;
+  gate.changed();
+  clock.advance(RELOAD_QUIET_MS - 1);
+  expect(events).toEqual([]);
+  clock.advance(1);
+  expect(events).toEqual(["reload"]);
+});
+
+test("a /restart whose wait ends while an editor is open exits once it closes", async () => {
+  const closed = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const pending = restarter({
+    demo: false, notice: () => {}, isReloading: () => false,
+    rt: { restart: () => ({ waitingFor: 0, done: Promise.resolve(true) }), cancelRestart: () => false },
+    editorClosed: () => closed.promise, saveDraft: () => { calls.push("save"); }, quit: async () => { calls.push("quit"); },
+  })(false);
+  await Bun.sleep(5);
+  expect(calls).toEqual([]);
+  closed.resolve();
+  await pending;
+  expect(calls).toEqual(["save", "quit"]);
+});
+
 test("the waiting line shows in the chat", async () => {
   const t = await mount(dir());
   await t.mockInput.typeText("draft");

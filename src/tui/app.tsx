@@ -25,7 +25,8 @@ import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
-import { commentLabel, commentText, pickId, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
+import type { Place } from "./editor.ts";
+import { commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, markLinks, mdBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
@@ -57,6 +58,8 @@ export type AppProps = {
   onLifecycle?: (taskId: string, name: string) => void;
   /** The key that changes a model of the open task: opens the picker on its workers and reviewers. */
   onChangeModel?: (taskId: string) => void;
+  /** The key that opens a task's changed files in your editor. With at, only that file, at its line. */
+  onOpenEditor?: (task: Task, at?: Place) => void;
   /** The agent and model on a task now, like "claude (opus)", for its thread's header. */
   agentFor?: (task: Task) => string | undefined;
   /** Runs a command for !, in the repo root. Without it, Orbit runs it in the current directory. */
@@ -1574,6 +1577,32 @@ export function App(props: AppProps) {
     log("tui", "comment", { source: line.source }, task.id);
     m.typeComment(quoted(line, task));
   };
+  /** The walkthrough's diff line you're on: the picked one, else the first in view. With none there, the next one down, else the last. */
+  const walkLine = () => {
+    if (s.comment) {
+      const all = picks(), at = Math.max(0, s.comment.at);
+      return (all.slice(at).find((p) => p.diff) ?? all.slice(0, at).findLast((p) => p.diff))?.diff;
+    }
+    const box = walkScroll;
+    const blocks = walkSteps().flatMap((step, n) => step.blocks.flatMap((block, i) => (block.lines.length ? [{ block, id: diffId(n, i) }] : [])));
+    if (!box || box.isDestroyed) return undefined;
+    for (const { block, id } of blocks) {
+      const el = box.content.findDescendantById(id);
+      const above = el ? Math.max(0, box.viewport.y - el.y) : Infinity;
+      if (above < block.lines.length) return { block, index: above };
+    }
+    const last = blocks.at(-1)?.block;
+    return last && { block: last, index: last.lines.length - 1 };
+  };
+  /** E: the task's changed files in your editor, or from a walkthrough only the file you're on. */
+  const openEditor = () => {
+    const task = openedTask();
+    if (!task) return false;
+    if (!s.walkOpen) return props.onOpenEditor?.(task);
+    const on = walkLine();
+    if (!on) return m.setHint("This walkthrough has no file to open");
+    props.onOpenEditor?.(task, placeOf(on, task));
+  };
   // A note that grows, or a resize, shrinks the view: the picked line stays on it.
   createEffect(on(() => [typingNote(), inputLines(), chatWidth(), dims().height], () => showPick(), { defer: true }));
   // Anything else that ends your typing (a click on the task in the rail) goes back to picking.
@@ -1853,6 +1882,7 @@ export function App(props: AppProps) {
       { key: keys.changeModel, cmd: () => { const t = openedTask(); if (!t) return false; props.onChangeModel?.(t.id); }, desc: "change a model", group: "Tasks" },
       { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
+      { key: keys.openEditor, cmd: openEditor, desc: "open files in your editor", group: "Tasks" },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
@@ -1876,6 +1906,8 @@ export function App(props: AppProps) {
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => (s.comment ? m.stopTyping() : m.setReplying(false)) },
     ] },
+    // Before the picking keys, which win if yours is one of them.
+    { enabled: () => s.screen === "tasks" && s.walkOpen && !!s.comment && !s.replying, bindings: [{ key: keys.openEditor, cmd: openEditor }] },
     // Picking a line to comment on takes the view's keys.
     { enabled: () => s.screen === "tasks" && !!s.comment && !s.replying, bindings: [
       { key: "j", cmd: () => movePick(1) },

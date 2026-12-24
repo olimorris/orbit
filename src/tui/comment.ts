@@ -220,13 +220,18 @@ function fileDiff(worktree: string, base: string, path: string): string {
   }
 }
 
+/** The file a walkthrough's diff line is in, and its number there. No line when it can't be found. */
+export function placeOf(at: { block: WalkthroughBlock; index: number }, task: { worktree?: string; base?: string }): { path: string; line?: number } {
+  const { path, lines } = at.block;
+  const diff = task.worktree && task.base ? fileDiff(task.worktree, task.base, path) : "";
+  return { path, line: diff ? lineNumber(lines, at.index, diff) : undefined };
+}
+
 /** A picked line with where it's from: a diff line's source ends in its `file:line`, or the file alone when the line can't be found. */
 export function quoted(pick: Pickable, task: { worktree?: string; base?: string }): { source: string; quote: string } {
   if (!pick.diff) return { source: pick.source, quote: pick.quote };
-  const { block, index } = pick.diff;
-  const diff = task.worktree && task.base ? fileDiff(task.worktree, task.base, block.path) : "";
-  const at = diff ? lineNumber(block.lines, index, diff) : undefined;
-  return { source: `${pick.source}, ${block.path}${at === undefined ? "" : ":" + at}`, quote: pick.quote };
+  const { path, line } = placeOf(pick.diff, task);
+  return { source: `${pick.source}, ${path}${line === undefined ? "" : ":" + line}`, quote: pick.quote };
 }
 
 /** The reply a comment is sent as. */
@@ -241,6 +246,9 @@ export const NOTE_KEYS: [string, string][] = [["enter", "send"], ["esc", "back"]
 
 /** A pickable row's element, to scroll to. */
 export const pickId = (n: number) => "pick-" + n;
+
+/** The element of a walkthrough block's diff lines, while you aren't picking. */
+export const diffId = (step: number, block: number) => `diff-${step}-${block}`;
 
 /** The element of a row. */
 export const rowId = (row: Row, index: number) => (row.pick ? pickId(row.pick.n) : "row-" + index);

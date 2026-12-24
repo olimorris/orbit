@@ -58,6 +58,18 @@ A walkthrough comment names the step, such as `On the walkthrough, step 2, src/t
 
 It's an ordinary reply, so it goes where a reply goes: to the spec agent while the task is at spec, and otherwise as [Waiting messages](#waiting-messages) says. A comment on a spec made after that doesn't reopen the spec. `esc` steps back one level: from typing to picking, from picking to the view, from the view to the thread.
 
+## Opening the files in your editor
+
+Press `E` in a task's thread to open every file it changed in your own editor, with your language server and search. The files come from the task's worktree, committed or not. Files the task deleted are left out. In an open [walkthrough](#walkthrough-of-a-waiting-pr), `E` opens only the file of the first diff line in view, at that line. While you pick a line with `n`, it's the picked line.
+
+- **A terminal editor**, such as Neovim or Vim, takes over the screen. Quit it and you're back in the same place. Agents keep working meanwhile. Orbit sends no notifications until you're back, and a reload or restart that comes due waits.
+- **An editor with its own window**, such as VS Code or Zed, opens the task's folder and the files beside Orbit.
+- **Neovim** opens read-only. From a thread, its quickfix list has an entry for each change, so `:cnext` steps through them. A walkthrough opens the one file with no list.
+
+It's for reading: Orbit doesn't pick up edits made there, and a line on the input's rule says so. The files are the ones the task's agents work on, so an edit you save can still end up in their way.
+
+With no worktree, or no changed file to open, one line says why and no editor starts. [Your editor](configuration.md#your-editor) says how to pick the editor.
+
 ## Waiting messages
 
 - The message waiting on you is pinned above the keys, in a **dock** with its evidence: a held PR's size, checks, reviewers, risk and link, a block's failing command, first errors, rounds and owned paths, or a spec's size and what changed since the last version. Why a PR is held isn't in the dock: each reason is a line in the thread, under the merge stage's heading. When the PR has commits no reviewer saw, the reviews say `before the latest changes`. Click the PR's `#N` to open it. The thread scrolls above the dock. Once you send a message in the thread, the dock shrinks to one line, like `◆ PR held for you · PR #97`, and the ask's details move into the thread where it was asked, above your message. The answer keys work as before. A new ask opens in full. A question never shrinks. A task being worked has no dock. Its thread ends with a **live line**: the agent and model working on it, the round and time on the step, like `▸ claude (opus-5.6) · round 1 · 2m51s`. In review with several reviewers it names each one. When the step's name differs from the stage's, it comes after the agent: `▸ claude (opus-5.6) · research · round 2 · 3m12s`. The live line scrolls with the thread, so it leaves the screen when you scroll up. When the thread has no live line, its header names the agent instead, at the right of the stages.
