@@ -145,6 +145,8 @@ export class Moves {
     if (stepMoved) patch = { ...patch, stepAt: Date.now() };
     // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
     if (saved && !("owned" in patch)) task.owned = saved.owned;
+    // A spec review can be asked for while the spec agent drafts, and nothing takes it back.
+    if (saved?.reviewSpec) task.reviewSpec = true;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
     // After park(), a task still working (a merge waiting on CI) stays marked, so the new Orbit carries it on.

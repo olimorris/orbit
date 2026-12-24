@@ -96,6 +96,12 @@ Agents share notes about the repo, such as findings and decisions, in `.orbit/st
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 
+## Reviewing one task's spec
+
+Specs can go straight to build (`advance: auto`) or to the orchestrator first (`advance: delegate`). To review one yourself, tell the orchestrator in the chat, such as "I want to review the spec". Say it when you ask for the task, or any time before its spec moves on.
+
+That spec then waits in the task's thread for you to approve, reject or reply. This beats `auto` and `delegate`, and a revised spec waits for you too. Other tasks carry on as your config says. Once a task is past its spec, it's too late to ask.
+
 ## The spec agent and your checkout
 
 The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Orbit leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Orbit reloads during the turn.

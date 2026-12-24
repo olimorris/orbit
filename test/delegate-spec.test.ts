@@ -320,3 +320,33 @@ test("revise_spec writes a Decided for you line naming the note and the reason",
   expect(line).toContain("Drop the extra flag");
   expect(line).toContain("scope");
 });
+
+test("a spec with a review requested goes to the user, never to the orchestrator", async () => {
+  const h = await setup();
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"], reviewSpec: true });
+  await h.engine.moves.next("T1", (t) => t.status === "needs-you");
+  await until(() => h.cards.length === 1);
+  expect(h.woke).toEqual([]);
+  for (const [tool, extra] of [["approve_spec", {}], ["revise_spec", { note: "n" }]] as const) {
+    const r = await h.call(tool, { id: "T1", reason: "r", ...extra });
+    expect(h.refused(r)).toBe(true);
+    expect(h.text(r)).toMatch(/user asked to review T1's spec/);
+  }
+  expect(await stateOf(h)).toMatchObject({ stage: "spec", status: "needs-you" });
+});
+
+test("review_spec on a held draft gives it to the user at once, and the turn's end doesn't approve it", async () => {
+  const h = await held(await setup());
+  const r = await h.call("review_spec", { id: "T1" });
+  expect(h.refused(r)).toBe(false);
+  expect(await stateOf(h)).toMatchObject({ stage: "spec", status: "needs-you", reviewSpec: true });
+  // The card posted with the hold still stands, so there's no second one.
+  expect(h.cards.length).toBe(1);
+  const refused = await h.call("approve_spec", { id: "T1", reason: "r" });
+  expect(h.refused(refused)).toBe(true);
+  expect(h.text(refused)).toMatch(/user asked to review/);
+  await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);
+  expect(await stateOf(h)).toMatchObject({ stage: "spec", status: "needs-you" });
+  await h.engine.decide(h.cards[0]!.id, "approve");
+  expect((await stateOf(h)).stage).toBe("build");
+});
