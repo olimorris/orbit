@@ -525,7 +525,7 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
   await Bun.sleep(20);
   await t.renderOnce();
   const f = t.captureCharFrame();
-  expect(f).toContain("open spec/walkthrough");
+  expect(f).toMatch(/w +walkthrough/);
   expect(f).toContain("any key closes this");
 });
 

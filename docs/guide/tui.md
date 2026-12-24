@@ -10,7 +10,7 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | --- | --- |
 | `tab` | Go round the tabs: Chat, Tasks, Orbit |
 | `shift+tab` | Go round the tabs the other way: Chat, Orbit, Tasks. In the model picker it changes effort |
-| `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. Any key closes the list |
+| `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. In Tasks they're grouped by what you're doing. Any key closes the list |
 | `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
 | `r` | Reject, in Tasks, such as drop or leave it |
 | `e` | Run checks again, in Tasks, on a message that offers it |

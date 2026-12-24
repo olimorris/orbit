@@ -320,9 +320,20 @@ A working task with no open message has no dock. Its thread's last line is the l
 
 The user can change keys with `tui.keys`, and this file names the defaults. A hint that names a changeable key takes it from `src/tui/keys.ts` when it's drawn, never writes the letter. Code that tells hints apart goes by the action's name, as a user's letters can be anything.
 
-`?` or `/keys` opens a box over the screen with only the keys for where you are: that screen's own group (Chat, Tasks or Orbit), then Anywhere. Chat and Tasks name `ctrl+r`, `show or hide tasks`. Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box, so a row the rail shares with Tasks (`d`, `l`) shows under the first group only. Rows that only act on one screen sit in that screen's group. Labels are short.
+`?` or `/keys` opens a box over the screen with only the keys for where you are. Labels are short.
 
-The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. Groups flow into two columns and a group may run over into the second. A new key row that pushes the Tasks box past 24 rows needs a shorter label or a merged row, not a taller box. With the user's keys longer than the defaults, a list that would wrap in two columns is one column instead, and scrolls when it's too tall. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
+**Chat and Orbit** show the screen's own group, then Anywhere. Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box. Rows that only act on one screen sit in that screen's group. The groups flow into two columns and a group may run over into the second.
+
+**Tasks** groups its keys by what you're doing, with a bold heading on each group and a blank line between groups. The rows and their order are `TASK_KEYS` in `src/tui/app.tsx`, which names actions, so the user's own keys show.
+
+| Column | Groups |
+| --- | --- |
+| Left, what you do to a task | **Answer**, **Open**, **Change** |
+| Right, getting around | **Move**, **Show or hide**, **Anywhere** |
+
+A Tasks group is never split between columns. `s` shows only in a repo with `lifecycles:`. A new thread key needs a row here, and a test fails without one.
+
+The box always fits 24 rows, `any key closes this` included, at 80 and at 130 columns. On Tasks each column is 18 lines with every row in, which fills the 24: three rows above the box, two borders, 18 lines and the footer. So its footer has no blank line above it in two columns. There's no row to spare, so a new Tasks key needs a merged row, not a taller box. With the user's keys longer than the defaults, a list that would wrap in two columns is one column instead, left groups first, and scrolls when it's too tall. Check it with the `testRender` tests at 24 rows and a `bun run shot --keys "type:?"` at `--size 80x24`.
 
 ### Window
 

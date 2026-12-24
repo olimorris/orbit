@@ -19,7 +19,7 @@ import { openInBrowser } from "./browser.ts";
 import { Rail, askOf, fitIds, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
-import { isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
+import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
 import { dockOf, foldLead, shortTokens, shrunkAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -697,19 +697,20 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
   );
 }
 
-export type KeyGroupTitle = "Anywhere" | "Chat" | "Tasks" | "Orbit";
+export type KeyGroupTitle = "Anywhere" | "Chat" | "Orbit";
 /** A key binding. One with a desc shows in the key list, under its group. */
 export type Bind = { key: string; cmd: () => void | false; desc?: string; group?: KeyGroupTitle };
 /** A keymap layer: its bindings work while enabled says so. */
 export type KeyLayer = { enabled: () => boolean; bindings: Bind[] };
-type HelpGroup = { title: KeyGroupTitle; keys: [string, string][] };
+/** A group in the key list. With `right` on any group, those are the right column and no group is cut in two. */
+type HelpGroup = { title: string; keys: [string, string][]; right?: boolean };
 
 /**
- * The key list, built from the same bindings the keymap runs, so it can't drift from them. Bindings that share a
- * group and a desc share a row, like j/k. Only the groups in `titles` show, in that order, and a key and label that
+ * The Chat and Orbit key lists, built from the same bindings the keymap runs, so they can't drift from them. Bindings
+ * that share a group and a desc share a row, like j/k. Only the groups in `titles` show, in that order, and a key and label that
  * an earlier group already shows is left out of a later one.
  */
-export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Tasks", "Orbit"]): HelpGroup[] {
+export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Orbit"]): HelpGroup[] {
   const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
   const seen = new Set<string>();
   return titles.map((title) => {
@@ -731,6 +732,65 @@ export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle,
     }
     return { title, keys: out };
   });
+}
+
+/** A row of the Tasks key list: the actions whose keys it shows, or a fixed key as text, then its label. */
+type TaskKeyRow = [ActionName[] | string, string];
+
+/**
+ * The Tasks key list, by what you're doing. The left column is what you do to a task, the right is getting around.
+ * Each column is 18 lines with every row in, which is all that fits 24 rows (design-system.md, Key list).
+ */
+const TASK_KEYS: { title: string; right?: boolean; rows: TaskKeyRow[] }[] = [
+  { title: "Answer", rows: [
+    [["approve", "reject"], "approve or reject"],
+    ["a, b, c…", "answer a question"],
+    [["reply"], "reply"],
+    [["commentOnLine"], "comment on a line"],
+  ] },
+  { title: "Open", rows: [
+    [["openSpec"], "spec"],
+    [["openWalkthrough"], "walkthrough"],
+    [["openReview"], "latest review"],
+    [["openCost"], "tokens and models"],
+    [["openEditor"], "files in your editor"],
+    [["openMarked"], "the marked item"],
+  ] },
+  { title: "Change", rows: [
+    ["/", "commands, such as /model"],
+    [["runChecksAgain"], "run checks again"],
+    [["switchLifecycle"], "switch lifecycle"],
+  ] },
+  { title: "Move", right: true, rows: [
+    [["nextTask", "previousTask"], "next or previous task"],
+    [["halfPageUp", "halfPageDown"], "half a page"],
+    [["pageUp", "pageDown"], "a page"],
+    [["scrollToTop", "scrollToBottom"], "top or bottom"],
+    [["openOrbit"], "Orbit"],
+    ["esc", "back to the chat"],
+  ] },
+  { title: "Show or hide", right: true, rows: [
+    [["toggleQuiet"], "quiet or full thread"],
+    [["expandDock"], "full dock text"],
+    [["toggleDone"], "done tasks"],
+    [["toggleTaskList"], "task panel"],
+    [["toggleTools"], "tool calls"],
+  ] },
+  { title: "Anywhere", right: true, rows: [
+    [["nextTab", "previousTab"], "switch screen"],
+    ["ctrl+c", "clear, or quit x2"],
+  ] },
+];
+
+/** The Tasks key list with the keys in use. `s` is a key only in a repo with `lifecycles:`. */
+function taskKeyList(lifecycles: boolean): HelpGroup[] {
+  const shown = (names: ActionName[]) => {
+    const own = names.map(keyOf);
+    return own.every((k) => k.length === 1) ? own.join(" / ") : joinKeys(own);
+  };
+  return TASK_KEYS.map(({ title, right, rows }) => ({ title, right, keys: rows
+    .filter(([key]) => lifecycles || !key.includes("switchLifecycle"))
+    .map(([key, label]): [string, string] => [typeof key === "string" ? key : shown(key), label]) }));
 }
 
 const HELP_WIDTH = 84;
@@ -756,10 +816,11 @@ export function helpFit(groups: HelpGroup[], width: number, height: number) {
   // The keys column is as wide as the longest key and a space, the same in both columns.
   const pad = Math.max(1, ...groups.flatMap((g) => g.keys.map(([k]) => k.length))) + 1;
   // Under 72 columns two columns don't fit the longest row, so it's one. So is a list with changed keys wider than the
-  // defaults whose rows would wrap in two, since a wrapped row makes the box taller than it was counted.
+  // defaults whose rows would wrap in two, since a wrapped row makes the box taller than it was counted. The Tasks list
+  // has no row to spare, so it never wraps.
   const column = Math.floor((Math.min(HELP_WIDTH, width) - 4) / 2);
   const widest = Math.max(0, ...groups.flatMap((g) => g.keys.map(([, label]) => 1 + pad + label.length)));
-  const oneColumn = width < 72 || (pad > DEFAULT_PAD && widest > column);
+  const oneColumn = width < 72 || ((pad > DEFAULT_PAD || groups.some((g) => g.right)) && widest > column);
   const total = groups.reduce((n, g) => n + 1 + g.keys.length, 0) + Math.max(0, groups.length - 1);
   const room = Math.max(3, height - 3 - 2 - 2);
   const tall = oneColumn && total > room;
@@ -768,16 +829,20 @@ export function helpFit(groups: HelpGroup[], width: number, height: number) {
 }
 
 /**
- * The key list: this screen's groups flowed into two columns, split where the columns come out most even. A group
- * can run over from one column into the next, so the box stays short (design-system.md: it fits 24 rows).
+ * The key list: this screen's groups in two columns. Tasks sets which groups go right, so each stays whole. The others
+ * flow, split where the columns come out most even, and a group can run over into the next column. Either way the box
+ * fits 24 rows (design-system.md, Key list).
  */
 function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId; scroll: number }) {
   const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
     ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },
     ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
   ]);
+  const right = () => props.groups.findIndex((g) => g.right);
   const split = () => {
     const all = lines();
+    // The gap before the first right group, which col2 drops.
+    if (right() > 0) return props.groups.slice(0, right()).reduce((n, g) => n + 1 + g.keys.length, right() - 1);
     let best = 0, cost = Infinity;
     for (let i = 1; i < all.length; i++) {
       // A gap at the top of the second column is dropped, and a cut inside a group costs a little more.
@@ -807,7 +872,8 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
         <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
       </box>
       <Show when={tall()}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${below()} more line${below() === 1 ? "" : "s"}` : " "}</text></Show>
-      <text fg={colour.faint} marginTop={1}>any key closes this</text>
+      {/* The Tasks columns need the footer's blank line to fit 24 rows. */}
+      <text fg={colour.faint} marginTop={right() > 0 && !oneColumn() ? 0 : 1}>any key closes this</text>
     </box>
   );
 }
@@ -1899,9 +1965,8 @@ export function App(props: AppProps) {
       { key: keys.toggleTools, cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
       { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
     ] },
-    // One binding for each tab, so the key list names it on Chat and on Tasks. Orbit has no rail.
-    { enabled: () => s.screen === "chat", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
-    { enabled: () => s.screen === "tasks", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Tasks" }] },
+    // Orbit has no rail.
+    { enabled: () => s.screen !== "orbit", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     // openCode (ctrl+o) opens the newest folded code block, typing or not. The input has no binding for it.
     { enabled: () => s.screen === "chat", bindings: [
@@ -1951,39 +2016,40 @@ export function App(props: AppProps) {
     { enabled: () => !m.typing(), bindings: [
       { key: keys.showKeys, cmd: () => setHelp(true) },
     ] },
+    // The key list names the Tasks keys from TASK_KEYS.
     { enabled: reading, bindings: [
-      { key: keys.nextTask, cmd: () => moveDown(1), desc: "move between tasks", group: "Tasks" },
-      { key: keys.previousTask, cmd: () => moveDown(-1), desc: "move between tasks", group: "Tasks" },
+      { key: keys.nextTask, cmd: () => moveDown(1) },
+      { key: keys.previousTask, cmd: () => moveDown(-1) },
       { key: "down", cmd: () => moveDown(1) },
       { key: "up", cmd: () => moveDown(-1) },
-      { key: keys.openMarked, cmd: pickOrOpen, desc: "pick, open spec/review", group: "Tasks" },
-      { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
-      { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))), desc: "scroll half a page", group: "Tasks" },
+      { key: keys.openMarked, cmd: pickOrOpen },
+      { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))) },
+      { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))) },
       { key: keys.pageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
       { key: keys.pageDown, cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
       { key: keys.scrollToTop, cmd: () => scroller()?.scrollTo(0) },
       { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
       { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
       { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
-      { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
-      { key: keys.toggleQuiet, cmd: () => m.toggleQuiet(), desc: "quiet or full", group: "Tasks" },
-      { key: keys.openSpec, cmd: toggleSpec, desc: "open spec/walkthrough", group: "Tasks" },
-      { key: keys.openWalkthrough, cmd: toggleWalkthrough, desc: "open spec/walkthrough", group: "Tasks" },
-      { key: keys.commentOnLine, cmd: startPicking, desc: "comment on a line", group: "Tasks" },
-      { key: keys.openCost, cmd: toggleCost, desc: "tokens and models by stage", group: "Tasks" },
-      { key: keys.openReview, cmd: toggleReview, desc: "open the latest review", group: "Tasks" },
-      { key: keys.openOrbit, cmd: openOrbit, desc: "orbit", group: "Tasks" },
-      { key: keys.expandDock, cmd: toggleLead, desc: "expand dock text", group: "Tasks" },
-      { key: keys.approve, cmd: () => decide("approve"), desc: "approve or reject", group: "Tasks" },
-      { key: keys.reject, cmd: () => decide("reject"), desc: "approve or reject", group: "Tasks" },
-      { key: keys.runChecksAgain, cmd: () => decide("again"), desc: "run checks again", group: "Tasks" },
-      // Only a repo with lifecycles: has the key, so the key list of any other is as it was.
-      ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker, desc: "switch lifecycle", group: "Tasks" as const }] : []),
-      { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
-      { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
-      { key: keys.openEditor, cmd: openEditor, desc: "open files in your editor", group: "Tasks" },
+      { key: keys.toggleDone, cmd: () => m.toggleDone() },
+      { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
+      { key: keys.openSpec, cmd: toggleSpec },
+      { key: keys.openWalkthrough, cmd: toggleWalkthrough },
+      { key: keys.commentOnLine, cmd: startPicking },
+      { key: keys.openCost, cmd: toggleCost },
+      { key: keys.openReview, cmd: toggleReview },
+      { key: keys.openOrbit, cmd: openOrbit },
+      { key: keys.expandDock, cmd: toggleLead },
+      { key: keys.approve, cmd: () => decide("approve") },
+      { key: keys.reject, cmd: () => decide("reject") },
+      { key: keys.runChecksAgain, cmd: () => decide("again") },
+      // Only a repo with lifecycles: has the key.
+      ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker }] : []),
+      { key: keys.reply, cmd: reply },
+      { key: "return", cmd: reply },
+      { key: keys.openEditor, cmd: openEditor },
       { key: "/", cmd: replyCommand },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")) },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -1993,14 +2059,14 @@ export function App(props: AppProps) {
     { enabled: reading, bindings: [..."abcdefghijklmnopqrstuvwxyz"].filter((k) => !NEVER_ANSWER.includes(k)).map((key) => ({ key, cmd: () => answerQuestion(key) })) },
     // The narrow Tasks tab is the list at full width: the rail's keys, with esc back to the chat.
     { enabled: listing, bindings: [
-      { key: "up", cmd: () => moveTask(-1), desc: "move between tasks", group: "Tasks" },
-      { key: "down", cmd: () => moveTask(1), desc: "move between tasks", group: "Tasks" },
+      { key: "up", cmd: () => moveTask(-1) },
+      { key: "down", cmd: () => moveTask(1) },
       { key: keys.previousTask, cmd: () => moveTask(-1) },
       { key: keys.nextTask, cmd: () => moveTask(1) },
-      { key: "return", cmd: openCurrent, desc: "open a task's thread", group: "Tasks" },
+      { key: "return", cmd: openCurrent },
       { key: "space", cmd: openCurrent },
-      { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
-      { key: keys.openOrbit, cmd: openOrbit, desc: "orbit", group: "Tasks" },
+      { key: keys.toggleDone, cmd: () => m.toggleDone() },
+      { key: keys.openOrbit, cmd: openOrbit },
       { key: "escape", cmd: () => m.openTab("chat") },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
@@ -2038,11 +2104,10 @@ export function App(props: AppProps) {
     // Last, so it takes tab before an action that has it.
     { enabled: () => m.typing() && slash().length > 0, bindings: [{ key: "tab", cmd: complete }] },
   ];
-  // The current screen's own keys, then Anywhere.
-  const helpGroups = () => keyList(layers, {
+  // The current screen's own keys, then Anywhere. Tasks has a layout of its own.
+  const helpGroups = () => s.screen === "tasks" ? taskKeyList(!!s.lifecycles) : keyList(layers, {
     Chat: [...INPUT_HELP, [joinKeys([keyOf("halfPageUp"), keyOf("halfPageDown")]), "scroll half a page"], [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"], ["cmd+up/down", "top or latest"], [joinKeys([keyOf("scrollToTop"), keyOf("jumpToTop")]), "scroll to top"], [joinKeys([keyOf("scrollToBottom"), keyOf("jumpToLatest")]), "scroll to latest"]],
-    Tasks: [["a, b, c…", "answer a question"], ["↑/↓ enter", "pick a question's option"], ["cmd+up/down", "top or bottom"], [joinKeys([keyOf("scrollToTop"), keyOf("scrollToBottom")]), "top or bottom"], [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"]],
-  }, [s.screen === "orbit" ? "Orbit" : s.screen === "tasks" ? "Tasks" : "Chat", "Anywhere"]);
+  }, [s.screen === "orbit" ? "Orbit" : "Chat", "Anywhere"]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
