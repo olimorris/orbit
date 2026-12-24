@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TaskStore } from "../src/tasks/store.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
 
 test("the orchestrator's tokens add up on disk, and a missing or unreadable file counts as zero", async () => {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
@@ -52,4 +52,27 @@ test("a task saved when build was called implement reads as build, with no count
   expect(saved.tokens).toEqual({ build: n(12) });
   expect(saved.step).toBe("build");
   expect(saved.models).toEqual({ build: ["claude/sonnet", "claude/opus"] });
+});
+
+test("a PR's checks are kept in their own file, so a save of an older copy of the task can't bring an earlier reading back", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const store = new TaskStore(repo);
+  await store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: [] } as Task);
+  expect(store.patchPrChecks("T1", (c) => { c.sha = "a"; c.counts = { passed: 0, failed: 0, total: 2 }; })).toBe(true);
+  const older = (await store.load("T1"))!;
+  expect(older.prChecks).toEqual({ passed: 0, failed: 0, total: 2 });
+
+  store.patchPrChecks("T1", (c) => { c.counts = { passed: 2, failed: 0, total: 2 }; });
+  await store.save(older);
+  // As a restart reads it.
+  expect((await new TaskStore(repo).load("T1"))!.prChecks).toEqual({ passed: 2, failed: 0, total: 2 });
+
+  const last = (await store.load("T1"))!;
+  expect(store.patchPrChecks("T1", (c) => { c.counts = undefined; })).toBe(true);
+  // What the task shows hasn't changed.
+  expect(store.patchPrChecks("T1", (c) => { c.sha = "b"; })).toBe(false);
+  await store.save(last);
+  expect((await store.load("T1"))!.prChecks).toBeUndefined();
+  expect(store.current("T1")!.prChecks).toBeUndefined();
+  await rm(repo, { recursive: true, force: true });
 });

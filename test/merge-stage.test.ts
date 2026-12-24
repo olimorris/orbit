@@ -7,8 +7,8 @@ import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { Card, Listener } from "../src/tasks/engine.ts";
 import { Moves, cardKind } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import type { Forge, PrView } from "../src/merge/forge.ts";
-import { reasonText, tryText, type MergeConfig } from "../src/merge/gate.ts";
+import type { Forge, PrState, PrView } from "../src/merge/forge.ts";
+import { reasonText, tryText, type Check, type MergeConfig } from "../src/merge/gate.ts";
 import { MergeStage, type Joined, type MergeDeps, type MergeWork } from "../src/merge/stage.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
@@ -54,6 +54,8 @@ type Setup = {
   tidy?: () => Promise<void>;
   /** What marking the PR ready for review does. Unset, it works. */
   ready?: () => Promise<string | undefined>;
+  /** How long the gate waits for checks. Unset, not at all. */
+  checkWait?: { total: number; every: number };
   /** The PR's body as the forge reads it, edited since it opened. */
   prBody?: string;
   /** The named lifecycles lose their review stage, as when the workflow was edited after T1 started. */
@@ -77,8 +79,10 @@ async function setup(o: Setup = {}) {
   const thread: string[] = [];
   const notices: string[] = [];
   const news: string[] = [];
+  /** Every task sent to the screen, in order. */
+  const shown: Task[] = [];
   const on: Listener = {
-    task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
+    task: (t) => { shown.push({ ...t }); }, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
     thread: (id, text) => thread.push(`${id}: ${text}`), update: (text) => news.push(text),
   };
   const calls = { reruns: 0, merged: [] as string[], ready: [] as string[], opened: 0, bodies: [] as string[], described: [] as string[] };
@@ -132,7 +136,7 @@ async function setup(o: Setup = {}) {
   const atMerge = reload.atMerge.bind(reload);
   reload.atMerge = (id) => { registered.atMerge.push(id); atMerge(id); };
   const stage = new MergeStage({
-    repo, store, moves, forge, on, rebase, work, checkWait: { total: 0, every: 1 },
+    repo, store, moves, forge, on, rebase, work, checkWait: o.checkWait ?? { total: 0, every: 1 },
     workflow: workflowFor(o),
     reload,
   });
@@ -141,7 +145,7 @@ async function setup(o: Setup = {}) {
   // The reviewers passed it: a PR with no verdict is held.
   await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
   const load = async (id = "T1") => (await store.load(id))!;
-  return { repo, store, stage, task, load, forge, calls, asked, reload, registered, cards, thread, notices, news };
+  return { repo, store, stage, task, load, forge, calls, asked, reload, registered, cards, thread, notices, news, shown };
 }
 
 const mergeCards = (cards: Card[]) => cards.filter((c) => cardKind(c.id) === "merge");
@@ -773,7 +777,7 @@ async function watched(merged: number[], o: Setup = {}) {
   let down = false;
   h.forge.states = async (_c, prs) => {
     asks.push(prs);
-    return down ? undefined : new Map(prs.map((pr) => [pr, mergedUrls.has(pr) ? "MERGED" : "OPEN"]));
+    return down ? undefined : new Map(prs.map((pr) => [pr, { state: mergedUrls.has(pr) ? "MERGED" : "OPEN" }]));
   };
   /** A task waiting at merge. T1 is the harness's own. */
   const wait = async (n: number, status: Task["status"] = "needs-you", more: Partial<Task> = {}) => {
@@ -900,3 +904,98 @@ test("a base check that finishes a merged PR on another base checks the held PRs
   expect(await h.done("T2")).toBe(true);
   expect(h.asked).toContain("unconflict T1 main");
 });
+
+const ci = (...states: Check["state"][]): Check[] => states.map((state, i) => ({ name: `c${i}`, state }));
+/** The checks each task sent to the screen had, without repeats. */
+const shownChecks = (shown: Task[]) => shown.map((t) => (t.prChecks ? `${t.prChecks.passed}/${t.prChecks.total}${t.prChecks.failed ? " failed" : ""}` : "none")).filter((c, i, all) => c !== all[i - 1]);
+
+test("each reading while the gate waits for checks reaches the screen, and is saved", async () => {
+  // The update before the gate reads the PR too, so the first answer comes more than once.
+  const views = [ci("pending", "pending"), ci("pending", "pending"), ci("pending", "pending"), ci("pass", "pending"), ci("pass", "pass")];
+  let n = 0;
+  const h = await setup({ merge: { required: ["c0", "c1"] }, checkWait: { total: 1000, every: 1 }, view: () => ({ checks: views[Math.min(n++, views.length - 1)]! }) });
+  await h.stage.run(h.task, { why: "deliver" });
+  expect(await h.load()).toMatchObject({ status: "done", prChecks: { passed: 2, failed: 0, total: 2 } });
+  expect(shownChecks(h.shown)).toEqual(["none", "0/2", "1/2", "2/2"]);
+});
+
+test("a reading that can't be saved or shown changes nothing about the merge", async () => {
+  const h = await setup();
+  h.store.patchPrChecks = () => { throw new Error("disk full"); };
+  await h.stage.run(h.task);
+  expect(await h.load()).toMatchObject({ status: "done" });
+  expect(h.calls.merged).toEqual([PR]);
+});
+
+test("waiting PRs' checks come from the one state request, and a PR merged with unread checks is still finished", async () => {
+  const h = await watched([]);
+  await h.wait(1);
+  await h.wait(2, "blocked");
+  await h.wait(3);
+  const answers: Record<number, PrState> = { 1: { state: "OPEN", sha: "a", checks: ci("pass", "fail", "pending") }, 2: { state: "OPEN", sha: "b", checks: ci("pass", "pending") }, 3: { state: "MERGED", sha: "c" } };
+  let views = 0, asks = 0;
+  const view = h.forge.view;
+  h.forge.view = async (c, pr) => { views++; return pr === prOf(3) ? { state: "MERGED", sha: "c", base: "main", checks: [] } : view(c, pr); };
+  h.forge.states = async (_c, prs) => { asks++; return new Map(prs.map((pr) => [pr, answers[[1, 2, 3].find((n) => prOf(n) === pr)!]!])); };
+  const read = async () => !!(await h.load("T1")).prChecks && !!(await h.load("T2")).prChecks;
+  // The answer for T3 is held back, so no merge makes its own calls yet.
+  const merged = answers[3]!;
+  answers[3] = { state: "OPEN", sha: "c" };
+  await h.check(read);
+  expect(views).toBe(0);
+  expect(asks).toBeGreaterThan(0);
+  expect((await h.load("T1")).prChecks).toEqual({ passed: 1, failed: 1, total: 3 });
+  expect((await h.load("T2")).prChecks).toEqual({ passed: 1, failed: 0, total: 2 });
+  expect(h.shown.map((t) => t.id).sort()).toEqual(["T1", "T2"]);
+  answers[3] = merged;
+  await h.check(() => h.done("T3"));
+});
+
+test("a new head whose checks can't be read clears the last result on screen, and the same head keeps it", async () => {
+  const h = await watched([]);
+  await h.wait(1);
+  let answer: PrState | undefined = { state: "OPEN", sha: "a", checks: ci("pass") };
+  let asks = 0;
+  h.forge.states = async () => { asks++; return answer && new Map([[PR, answer]]); };
+  const again = () => { const from = asks; return h.check(() => asks >= from + 2); };
+  await h.check(async () => !!(await h.load()).prChecks);
+  for (answer of [{ state: "OPEN", sha: "a" }, undefined]) {
+    await again();
+    expect((await h.load()).prChecks).toEqual({ passed: 1, failed: 0, total: 1 });
+  }
+  answer = { state: "OPEN", sha: "b" };
+  await again();
+  expect((await h.load()).prChecks).toBeUndefined();
+  expect(shownChecks(h.shown)).toEqual(["1/1", "none"]);
+});
+
+for (const how of ["at merge", "during the build"]) {
+  test(`a push ${how} takes the old commit's checks off, and they stay off while GitHub answers with the old head`, async () => {
+    // Held, so it's still at merge after the gate. GitHub answers with the old head until `caughtUp`.
+    let caughtUp = false, fresh = "";
+    const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: caughtUp ? fresh : old, checks: caughtUp ? ci("pending") : ci("fail") }) });
+    const old = (await sh(h.repo, "git rev-parse HEAD")).trim();
+    await h.stage.run(h.task);
+    expect((await h.load()).prChecks).toEqual({ passed: 0, failed: 1, total: 1 });
+
+    await sh(h.repo, save("fix: a", "fix.txt"));
+    if (how === "during the build") await sh(h.repo, "git push -q origin orbit/t1");
+    fresh = (await sh(h.repo, "git rev-parse HEAD")).trim();
+    h.shown.length = 0;
+    await h.stage.run(await h.load());
+    expect((await sh(h.repo, "git ls-remote origin orbit/t1")).split("\t")[0]).toBe(fresh);
+    expect(await h.load()).toMatchObject({ status: "needs-you" });
+    expect((await h.load()).prChecks).toBeUndefined();
+    expect(shownChecks(h.shown).at(-1)).toBe("none");
+
+    // The state check hears of the old head too, then of the new one.
+    let asks = 0;
+    h.forge.states = async () => { asks++; return new Map([[PR, { state: "OPEN", ...(caughtUp ? { sha: fresh, checks: ci("pass") } : { sha: old, checks: ci("fail") }) }]]); };
+    const until = async (f: () => boolean | Promise<boolean>) => { const stop = h.stage.watchStates(5, () => true); try { await settle(f); } finally { stop(); } };
+    await until(() => asks >= 2);
+    expect((await h.load()).prChecks).toBeUndefined();
+    caughtUp = true;
+    await until(async () => !!(await h.load()).prChecks);
+    expect((await h.load()).prChecks).toEqual({ passed: 1, failed: 0, total: 1 });
+  });
+}

@@ -115,7 +115,18 @@ export type Task = {
   picks?: Record<string, AgentRef>;
   /** What each stage session runs now, or ran last, by seat label. From models.json. */
   running?: Record<string, Running>;
+  /** How the checks on its PR's latest commit were going when Orbit last asked GitHub. Only for showing: the merge gate never reads it. From pr-checks.json. */
+  prChecks?: PrChecks;
 };
+
+/** A PR's checks, counted. Whatever hasn't passed or failed is still running. */
+export type PrChecks = { passed: number; failed: number; total: number };
+/**
+ * A task's pr-checks.json. sha: the PR's head commit GitHub last named, and counts: its checks, missing when there are
+ * none or they couldn't be read. pushed: the commit Orbit last pushed. old: the heads a push replaced, which GitHub can
+ * still answer with for a while.
+ */
+export type PrChecksFile = { sha?: string; counts?: PrChecks; pushed?: string; old?: string[] };
 
 /** What a stage session runs: its stage, what it was started on or switched to, and the model's short name when it has one. */
 export type Running = AgentRef & { stage: string; name?: string };
@@ -187,6 +198,7 @@ export function spent(t: Pick<Task, "tokens">): number {
 
 const WARNING = "warning.md";
 const MODELS = "models.json";
+const PR_CHECKS = "pr-checks.json";
 
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
@@ -198,7 +210,7 @@ export class TaskStore {
 
   async save(task: Task) {
     await mkdir(this.dir(task.id), { recursive: true });
-    this.withModels(task);
+    this.withPrChecks(this.withModels(task));
     // Write beside it and rename over it. Two reviewers save the same task at once, and a load must never read half a file.
     const file = join(this.dir(task.id), "task.json");
     const tmp = `${file}.${process.pid}.${++saves}.tmp`;
@@ -212,11 +224,11 @@ export class TaskStore {
     const t = renamed(JSON.parse(text));
     // Before "dropped" existed, a dropped task was saved as done with a note saying so.
     if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
-    return this.withModels(t);
+    return this.withPrChecks(this.withModels(t));
   }
   /** The task as saved, read at once. For showing a change made outside the task's own flow. */
   current(id: string): Task | undefined {
-    try { return this.withModels(renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8")))); } catch { return undefined; }
+    try { return this.withPrChecks(this.withModels(renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8"))))); } catch { return undefined; }
   }
   /**
    * What you picked for a task's workers and reviewers, and what each session runs. Its own file, so no save of an older
@@ -240,6 +252,27 @@ export class TaskStore {
       else if (task.live) delete task.live[label];
     }
     for (const [stage, labels] of Object.entries(ran ?? {})) (task.models ??= {})[stage] = [...new Set([...(task.models[stage] ?? []), ...labels])];
+    return task;
+  }
+  /**
+   * The last reading of the checks on a task's PR. Its own file for the same reason as the models: a save of an older
+   * copy of the task can't bring an earlier reading back. Missing or unreadable counts as none.
+   */
+  prChecks(id: string): PrChecksFile {
+    try { return JSON.parse(readFileSync(join(this.dir(id), PR_CHECKS), "utf8")) ?? {}; } catch { return {}; }
+  }
+  /** Changes it. Returns whether what the task shows changed. */
+  patchPrChecks(id: string, change: (c: PrChecksFile) => void): boolean {
+    const c = this.prChecks(id);
+    const was = JSON.stringify(c), shown = JSON.stringify(c.counts);
+    change(c);
+    if (JSON.stringify(c) !== was) this.replace(id, PR_CHECKS, JSON.stringify(c, null, 2) + "\n");
+    return JSON.stringify(c.counts) !== shown;
+  }
+  /** Puts the last reading on the task, or takes an earlier one off it. */
+  withPrChecks(task: Task): Task {
+    const { counts } = this.prChecks(task.id);
+    if (counts) task.prChecks = counts; else delete task.prChecks;
     return task;
   }
   async list(): Promise<Task[]> {

@@ -895,11 +895,26 @@ test("resume finishes a task at merge whose PR is already merged, and starts the
   await h.reach("T2", "queued");
 });
 
+test("a task shown after its PR's checks changed carries the newest ones", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline);
+  const task: Task = { id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["src"] };
+  await h.store.save(task);
+  const shown: Task["prChecks"][] = [];
+  const show = h.engine["on"].task;
+  h.engine["on"].task = (t) => { shown.push(t.prChecks); show(t); };
+  // The checks are read between the save and the task being shown.
+  const event = h.store.event.bind(h.store);
+  h.store.event = async (id, e) => { h.store.patchPrChecks(id, (c) => { c.counts = { passed: 1, failed: 0, total: 1 }; }); await event(id, e); };
+  await h.engine.moves.update(task, { note: "x" });
+  expect(shown).toEqual([{ passed: 1, failed: 0, total: 1 }]);
+});
+
 test("resume checks the waiting PRs' states at once, and closes the card of a task it finishes", async () => {
   const repo = await tempRepo();
   const pr = "https://example.test/pr/1";
   let asked = 0;
-  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }), states: async (_c, prs) => { asked++; return new Map(prs.map((p) => [p, "MERGED"])); } };
+  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }), states: async (_c, prs) => { asked++; return new Map(prs.map((p) => [p, { state: "MERGED" }])); } };
   const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, forge);
   await h.store.save({ id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["src"], pr, prBase: "main" });
   // Not before resume(), which restores the card from what it reads.

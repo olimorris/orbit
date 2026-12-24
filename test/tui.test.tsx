@@ -4918,6 +4918,57 @@ test("the rail's PR suffix is '· ↗ #N' with only #N underlined, and it shows 
   t.renderer.destroy();
 });
 
+test("a merging task's rail line ends in how its PR's checks are going, and no other task's does", async () => {
+  const model = createModel();
+  const urls: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} />, { width: 130, height: 60 });
+  const pr = (n: number) => "https://github.com/o/r/pull/" + n;
+  const [passed, failed, running] = [{ passed: 5, failed: 0, total: 5 }, { passed: 1, failed: 1, total: 5 }, { passed: 3, failed: 0, total: 5 }];
+  const mk = (n: number, status: Task["status"], prChecks?: Task["prChecks"], extra: Partial<Task> = {}): Task => ({ id: "T" + n, title: "Title T" + n, stage: "merge", status, owned: [], pr: pr(n), prChecks, ...extra });
+  const line = (n: number) => t.captureCharFrame().split("\n").findIndex((l) => l.slice(96).includes("#" + n));
+  const textOf = (n: number) => t.captureCharFrame().split("\n")[line(n)]!.slice(96).trim();
+  const ask = (n: number, what: string) => model.message({ id: `T${n}-merge`, taskId: "T" + n, stage: "merge", from: "Orbit", title: `T${n} Title T${n} - ${what}`, summary: "", actions: ["approve", "reject"], at: Date.now() });
+  try {
+    model.setTasks([
+      mk(41, "working", passed), mk(42, "working", failed), mk(43, "working", running), mk(44, "working"),
+      mk(45, "needs-you", passed), mk(46, "blocked", failed), mk(47, "working", passed, { stage: "build" }), mk(49, "blocked", failed, { halted: true }),
+    ]);
+    ask(45, "merge held by a rule far too long for the rail");
+    ask(46, "blocked");
+    await settle(t);
+    expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual(["merge · ↗ #41 ✓", "merge · ↗ #42 ✗", "merge · ↗ #43 3/5", "merge · ↗ #44", "blocked · ↗ #46 ✗", "build · ↗ #47"]);
+    expect(textOf(45)).toMatch(/^merge held[^\n]*… · ↗ #45 ✓$/);
+    expect(line(49)).toBe(-1);
+    const span = (n: number, text: string) => t.captureSpans().lines[line(n)]!.spans.find((s) => s.text.trim() === text)!;
+    for (const [n, text, fg] of [[41, "✓", stageColour.merge], [42, "✗", colour.blocked], [43, "3/5", colour.dim]] as const) {
+      expect(span(n, text).fg.toInts()).toEqual(RGBA.fromHex(fg).toInts());
+      expect(span(n, text).attributes & TextAttributes.UNDERLINE).toBe(0);
+      expect(span(n, "#" + n).attributes & TextAttributes.UNDERLINE).toBeTruthy();
+    }
+    // Only the number opens the PR.
+    const at = t.captureCharFrame().split("\n")[line(43)]!;
+    await t.mockMouse.click(at.indexOf("#43") + 2, line(43));
+    expect(urls).toEqual([pr(43)]);
+    await t.mockMouse.click(at.indexOf("3/5"), line(43));
+    await settle(t);
+    expect(urls).toEqual([pr(43)]);
+    expect(model.state.thread).toBe("T43");
+
+    // A done task shows none, even when its row is.
+    model.upsertTask(mk(41, "done", passed));
+    model.upsertTask(mk(42, "dropped", failed));
+    await settle(t);
+    expect([line(41), line(42)]).toEqual([-1, -1]);
+
+    setIcons({ done: "OK", dropped: "NO", link: "->" });
+    model.setTasks([mk(45, "needs-you", passed), mk(43, "working", failed)]);
+    await settle(t);
+    expect(textOf(45)).toMatch(/^merge held[^\n]*… · -> #45 OK$/);
+    expect(textOf(43)).toBe("merge · -> #43 NO");
+    expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45)]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
+  } finally { setIcons(); t.renderer.destroy(); }
+});
+
 test("a click on the rail or the chat history leaves the input focused, and typing lands in it", async () => {
   const t = await setup(130, 40);
   expect(t.model.state.focus).toBe("input");
@@ -4941,6 +4992,7 @@ import { markLinks } from "../src/tui/tools.ts";
 import { icons, setIcons } from "../src/tui/icons.ts";
 import { Rail } from "../src/tui/panel.tsx";
 import { createSignal } from "solid-js";
+import { stageColour } from "../src/tui/theme.ts";
 
 test("markLinks puts ↗ before a link's text and leaves code, images and marked links alone", () => {
   expect(markLinks("see [docs](https://x.y/z) now")).toBe("see ↗ [docs](https://x.y/z) now");

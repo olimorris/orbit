@@ -7,6 +7,9 @@ import type { Check } from "./gate.ts";
 /** mergeable is GitHub's word: MERGEABLE, CONFLICTING, or UNKNOWN while it works it out. */
 export type PrView = { state: string; sha?: string; base?: string; mergeable?: string; checks: Check[] };
 
+/** What the one request for every waiting PR says of a PR. sha is its head commit. checks is missing when they couldn't be read. */
+export type PrState = { state: string; sha?: string; checks?: Check[] };
+
 /**
  * One comment in an unresolved review thread. author is the login as GitHub's REST API writes it, so a bot's ends in
  * `[bot]` and a user account can't pass for one. line is missing on a comment about a whole file.
@@ -22,10 +25,11 @@ export type Forge = {
   open(cwd: string, branch: string, title: string, body: string, base?: string): Promise<string>;
   view(cwd: string, pr: string): Promise<PrView | undefined>;
   /**
-   * The state of each of these PRs by its URL, such as MERGED, all asked in one call. Undefined when they can't be read.
+   * The state of each of these PRs by its URL, such as MERGED, with its head commit and checks, all asked in one call.
+   * Undefined when the states can't be read. Checks that can't be read never hide a state.
    * A forge without it notices a PR merged on GitHub only once its base has moved.
    */
-  states?(cwd: string, prs: string[]): Promise<Map<string, string> | undefined>;
+  states?(cwd: string, prs: string[]): Promise<Map<string, PrState> | undefined>;
   /** Reads a PR by number or URL, for `orbit run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
   /** Adds one comment to a PR. Returns why it failed, or undefined once posted. A forge without it can't post. */
@@ -91,9 +95,10 @@ async function gh(cwd: string, args: string[], stdin = "") {
   return r;
 }
 
-async function ghJson(cwd: string, args: string[]): Promise<any> {
+/** partial: reads the answer even when gh failed. gh exits non-zero on a GraphQL answer with any errors, and still prints its data. */
+async function ghJson(cwd: string, args: string[], partial = false): Promise<any> {
   const r = await gh(cwd, args);
-  try { return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : undefined; } catch { return undefined; }
+  try { return r.exitCode === 0 || partial ? JSON.parse(r.stdout.toString()) : undefined; } catch { return undefined; }
 }
 
 /**
@@ -174,6 +179,22 @@ async function unresolvedComments(cwd: string, pr: string): Promise<ThreadCommen
   }
 }
 
+/** What the state request asks of each PR. The checks are asked as `gh pr view` asks for them, so checksOf reads both. */
+const STATE = `state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
+
+/** The checks on a PR's head in a state answer. Undefined when they couldn't be read, or not all of them. failed: the answer has an error about this PR. */
+function stateChecks(pr: any, failed: boolean): Check[] | undefined {
+  // The error can be on one field, such as a check's conclusion, and a check without it would read as failed.
+  if (failed) return undefined;
+  const commit = pr.commits?.nodes?.[0]?.commit;
+  if (!commit || commit.oid !== pr.headRefOid) return undefined;
+  // With no error, no rollup means no checks.
+  if (!commit.statusCheckRollup) return [];
+  const { nodes, pageInfo } = commit.statusCheckRollup.contexts ?? {};
+  if (!Array.isArray(nodes) || nodes.some((n) => !n) || pageInfo?.hasNextPage) return undefined;
+  return checksOf(nodes);
+}
+
 export const ghForge: Forge = {
   unresolved: unresolvedComments,
   async rerun(cwd, pr, names) {
@@ -223,11 +244,19 @@ export const ghForge: Forge = {
   },
   async states(cwd, prs) {
     const each = (f: (i: number) => string) => prs.map((_, i) => f(i));
-    const query = `query(${each((i) => `$u${i}: URI!`).join(", ")}) { ${each((i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { state } }`).join(" ")} }`;
+    const query = `query(${each((i) => `$u${i}: URI!`).join(", ")}) { ${each((i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { ${STATE} } }`).join(" ")} }`;
     // Without the PR's host, gh asks its default one, which may not be this repo's GitHub Enterprise.
     const host = URL.parse(prs[0] ?? "")?.host;
-    const v = await ghJson(cwd, ["api", "graphql", ...(host ? ["--hostname", host] : []), "-f", `query=${query}`, ...prs.flatMap((pr, i) => ["-f", `u${i}=${pr}`])]);
-    return v?.data && new Map(prs.flatMap((pr, i) => (v.data[`p${i}`]?.state ? [[pr, v.data[`p${i}`].state as string] as const] : [])));
+    const v = await ghJson(cwd, ["api", "graphql", ...(host ? ["--hostname", host] : []), "-f", `query=${query}`, ...prs.flatMap((pr, i) => ["-f", `u${i}=${pr}`])], true);
+    if (!v?.data) return undefined;
+    const errors: any[] = Array.isArray(v.errors) ? v.errors : [];
+    return new Map(prs.flatMap((pr, i): [string, PrState][] => {
+      const p = v.data[`p${i}`];
+      if (!p?.state) return [];
+      // An error that names no PR may be about any of them.
+      const checks = stateChecks(p, errors.some((e) => !e?.path?.length || e.path[0] === `p${i}`));
+      return [[pr, { state: p.state, ...(p.headRefOid ? { sha: p.headRefOid } : {}), ...(checks ? { checks } : {}) }]];
+    }));
   },
   async info(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "number,url,title,headRefOid,baseRefName,isCrossRepository"]);

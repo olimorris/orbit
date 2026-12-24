@@ -48,6 +48,15 @@ export function stageLine(t: Task): string {
   return t.stage + " · " + (fixing ? "review fixes" : t.step);
 }
 
+/** How the checks on a merging task's PR are going: the icon once they've passed or one has failed, else passed out of total. */
+export function checksMark(t: Task): { text: string; fg: string } | undefined {
+  const c = t.prChecks;
+  if (!c?.total || t.stage !== "merge" || t.halted || !["working", "needs-you", "blocked"].includes(t.status)) return undefined;
+  if (c.failed) return { text: icons.dropped, fg: colour.blocked };
+  if (c.passed === c.total) return { text: icons.done, fg: stageColour.merge };
+  return { text: `${c.passed}/${c.total}`, fg: colour.dim };
+}
+
 /** A worker is on it now. Spec work is the orchestrator's, so it doesn't count. */
 export const beingWorked = (t: Task) => t.status === "working" && t.stage !== "spec";
 
@@ -193,18 +202,20 @@ export function Rail(props: {
       return { prefix: rest ? t.slice(0, at) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
     };
     const second = () => secondOf(p.t);
-    // A stage line or an ask line ends in the link icon and "#N". The text before it is cut first.
+    // A stage line or an ask line ends in the link icon and "#N", then its checks at merge. The text before them is cut first.
     const secondParts = (s: string) => {
       const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
       const room = props.width - indent.length;
-      if (!n) return { head: clip(s, room), link: "", number: "" };
+      if (!n) return { head: clip(s, room), link: "", number: "", checks: "" };
       const link = " · " + icons.link + " ";
       const number = "#" + n;
-      const tail = Bun.stringWidth(link + number);
-      if (tail >= room) return { head: "", link: "", number: clip(link + number, room) };
-      return { head: clip(s, room - tail), link, number };
+      const mark = checksMark(p.t);
+      const checks = mark ? " " + mark.text : "";
+      const tail = Bun.stringWidth(link + number + checks);
+      if (tail >= room) return { head: "", link: "", number: clip(link + number, room - Bun.stringWidth(checks)), checks };
+      return { head: clip(s, room - tail), link, number, checks };
     };
-    // The line is spans in one text, so the number's hit area is its columns: the "#N" the line ends in.
+    // The line is spans in one text, so the number's hit area is its columns: the "#N" before any checks.
     const openPr = (e: MouseEvent) => {
       const url = p.t.pr;
       const parts = secondParts(second() ?? "");
@@ -235,10 +246,10 @@ export function Rail(props: {
         <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth(indent + clip(split().rest, props.width - indent.length), on() ? props.width : 0)}</text>
         <Show when={second()}>{(s) => {
           const parts = () => secondParts(s());
-          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth(indent + parts().head + parts().link + parts().number))) : "");
+          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth(indent + parts().head + parts().link + parts().number + parts().checks))) : "");
           return (
             <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>
-              {indent + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span>{pad()}
+              {indent + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span><span style={{ fg: checksMark(p.t)?.fg }}>{parts().checks}</span>{pad()}
             </text>
           );
         }}</Show>
