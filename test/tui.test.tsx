@@ -7971,3 +7971,48 @@ test("a merge outside Orbit is said once in the thread, as the outcome", async (
     expect(differs.map((i) => i.kind)).toEqual(["stage", "answered", "outcome"]);
   }
 });
+
+test("a click on a path's reason opens the review it came from, with every reviewer, and esc goes back", async () => {
+  const model = createModel();
+  model.setTasks([{ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] }]);
+  const move = (stage: "build" | "review" | "merge", text = "Moved to " + stage) => model.addThread("T1", { kind: "move", stage, text });
+  const review = (reviewer: string, verdict: string, text: string) => model.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", text });
+  move("build"); move("review");
+  review("claude/opus", "approve", "First round, all good."); review("codex", "changes", "First round, one bug.\n\n- src/a.ts:7: the flag is ignored.");
+  move("build"); model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Fixed." });
+  move("review"); review("claude/opus", "approve", "Second round."); review("codex", "approve", "Second round too.");
+  move("merge");
+  move("merge", "Sent back to the worker: check test failed again.");
+  move("build"); model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Fixed again." });
+  move("merge"); move("merge", "Done: Merged by Orbit: the merge gate passed.");
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 40 });
+  await settle(t);
+  const rows = () => t.captureCharFrame().split("\n").map((l) => l.trim());
+  for (const quiet of [true, false]) {
+    model.setQuiet(quiet);
+    await settle(t);
+    const at = rows().findIndex((l) => l.startsWith("✓ Merged by Orbit"));
+    expect(rows().slice(at + 1, at + 4)).toEqual(["spec → build → review ✗ → build → review ✓ → merge → build → merge", "↗ src/a.ts:7: the flag is ignored.", "check test failed again."]);
+    // A failed check has nothing to open.
+    await t.mockMouse.click(10, at + 3);
+    await settle(t);
+    expect(model.state.reviewing).toBe(false);
+    // Halfway through a reply, too: one esc still closes the review.
+    model.setReplying(true);
+    await settle(t);
+    const link = rows().findIndex((l) => l.startsWith("↗ src/a.ts:7"));
+    await t.mockMouse.click(10, link);
+    await settle(t);
+    const open = t.captureCharFrame();
+    expect(open).toContain("First round, all good.");
+    expect(open).toContain("First round, one bug.");
+    expect(open).not.toContain("Second round");
+    t.mockInput.pressEscape();
+    await Bun.sleep(60);
+    await settle(t);
+    expect(model.state.reviewing).toBe(false);
+    expect(t.captureCharFrame()).toContain("↗ src/a.ts:7");
+  }
+  t.renderer.destroy();
+});

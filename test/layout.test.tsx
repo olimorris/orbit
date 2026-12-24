@@ -83,6 +83,9 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "full thread": { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 52 },
   replying: { setup: (m) => m.openThread("T2"), press: "i" },
   finished: { setup: (m) => m.openThread("T1") },
+  // T10 went back to build three times, with reasons longer than the pane.
+  "finished path": { setup: (m) => m.openThread("T10") },
+  "finished path full": { setup: (m) => { m.setQuiet(false); m.openThread("T10"); } },
   // T16 is on a written lifecycle of 8 stages: its ladder, headings, ask and cost rows.
   written: { setup: (m) => { m.setQuiet(false); m.openThread("T16"); }, height: 54 },
   "written cost": { setup: (m) => m.openThread("T16"), press: "c" },
@@ -218,6 +221,20 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       if (name === "thread") expect(t.captureCharFrame().split("\n")[3]).not.toMatch(/Needs you - /);
       if (name === "finished") expect(t.captureCharFrame().split("\n")[3]).not.toMatch(/Writing the spec/);
       if (name === "finished") expect(t.captureCharFrame()).not.toMatch(/T1 Short 0 .*tokens/);
+      if (name.startsWith("finished path")) {
+        // The outcome, the path, then one line for each return to build. The rail takes the right end from 126 columns.
+        const lines = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trim());
+        const at = lines.findIndex((l) => l.startsWith("✓ Merged by Orbit"));
+        const [path, first, second, third, after] = lines.slice(at + 1);
+        const whole = "spec → build → review ✗ → build → review ✗ → build → review ✓ → merge → build → review ✓ → merge";
+        expect(path === whole || (path!.endsWith("…") && whole.startsWith(path!.slice(0, -1)))).toBe(true);
+        if (width <= 80) expect(path).toEndWith("…");
+        if (width === 170) expect(path).toBe(whole);
+        expect(first).toMatch(/^↗ src\/tui\/deeply\/nested\/file\.ts:10: .*…$/);
+        expect(second).toMatch(/^↗ src\/tui\/deeply\/nested\/.*…$/);
+        expect(third).toMatch(/^checks build, lint, .*…$/);
+        expect(after).toBe("");
+      }
       if (name.startsWith("orbit")) {
         const f = t.captureCharFrame();
         // The header and the input stay. No rail, and the input is the chat's.

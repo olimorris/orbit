@@ -87,7 +87,12 @@ export function loadDemo(m: Model) {
   m.addThread("T1", { kind: "brief", at: at(95), text: "Parse .orbit/workflow.yaml into typed stages, with defaults for anything left out." });
   past("T1", { id: "T1-spec-a", stage: "spec", from: "Spec agent", title: "T1 Parse workflow.yaml - approve the spec", ago: 92, answer: ["yes", "approved"],
     summary: "## What to build\nRead `workflow.yaml` and return typed stages.\n\n## Acceptance criteria\n1. Missing stages fall back to the defaults.\n2. A bad key names the line it is on.\n\nOwned paths you approve: src/config/workflow.ts" });
-  move("T1", "build", 91); move("T1", "review", 70);
+  move("T1", "build", 91);
+  // Sent back once, so the end of its thread has a path with a reason to open.
+  move("T1", "review", 84);
+  m.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "changes", risk: "medium", at: at(82),
+    text: "A bad key is reported, but not where it is.\n\n- src/config/workflow.ts:88: the error names the key and leaves out its line, so criterion 2 isn't met.\n- test/workflow.test.ts:31 checks only that an error is thrown." });
+  move("T1", "build", 81); move("T1", "review", 70);
   m.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "approve", risk: "medium", at: at(66),
     text: "Meets the spec. Medium risk: per-task spec queue, stale-copy checks.\n\n- src/config/workflow.ts:42 returns the defaults before the keys are checked, so a bad key can slip past.\n- A missing `stages:` key falls back quietly (src/config/workflow.ts:57-61) and the user never hears of it.\n- The error for a bad key has no line number in test/workflow.test.ts:12." });
   move("T1", "merge", 62);
@@ -258,8 +263,8 @@ export function loadHeavyDemo(m: Model) {
   // Threads with a brief, moves and answers, and T2's agent at work with a long tool call.
   for (const t of heavyTasks) {
     m.addThread(t.id, { kind: "brief", text: long });
-    // T2's, T16's and T17's own rounds are below.
-    if (t.id !== "T2" && t.id !== "T16" && t.id !== "T17") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
+    // T2's, T10's, T16's and T17's own rounds are below.
+    if (t.id !== "T2" && t.id !== "T10" && t.id !== "T16" && t.id !== "T17") m.addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
   }
   m.answer("yes", "approved", "T1-m");
   m.answer("no", "rejected", "T2-m");
@@ -289,6 +294,18 @@ export function loadHeavyDemo(m: Model) {
   // T16 through its written stages, with a review ask open at the second-last.
   writtenStages.forEach((stage, i) => m.addThread("T16", { kind: "move", stage, text: "Moved to " + stage, at: now + i }));
   m.addThread("T16", { kind: "result", stage: "security", role: "review", reviewer: "codex/gpt-6.2-codex-max-" + "long".repeat(10), verdict: "changes", risk: "medium", at: now + 10, text: long + "\n\n- src/tui/thread.tsx:10 " + long + "\n- " + long + "\n- test/" + "deeply/nested/".repeat(6) + "file.test.ts:9 " + long });
+  // T10 merged after going back three times: two failed reviews, then a failed check. Its path and reasons are longer than most panes.
+  const visit = (stage: "build" | "review" | "merge", k: number) => m.addThread("T10", { kind: "move", stage, text: "Moved to " + stage, at: now + k });
+  for (const [i, verdict] of ["changes", "changes", "approve", "approve"].entries()) {
+    visit("build", i * 10);
+    m.addThread("T10", { kind: "result", stage: "build", role: "implement", at: now + i * 10 + 1, text: "Done." });
+    visit("review", i * 10 + 2);
+    m.addThread("T10", { kind: "result", stage: "review", role: "review", reviewer: "codex/gpt-6.2-codex-max", verdict, risk: "low", at: now + i * 10 + 3, text: "Reviewed.\n\n- src/tui/" + "deeply/nested/".repeat(i ? 8 : 1) + "file.ts:" + (10 + i) + ": " + long + ", " + long });
+    if (i < 2) continue;
+    visit("merge", i * 10 + 4);
+    if (i === 2) m.addThread("T10", { kind: "move", stage: "merge", text: "Sent back to the worker: checks " + crowdedChecks.map((c) => c.name).join(", ") + " failed again after a rerun, " + long + ".\n\nThe output.", at: now + 25 });
+  }
+  m.addThread("T10", { kind: "move", stage: "merge", text: "Done: Merged by Orbit: the merge gate passed.", at: now + 40 });
   // T17 passed review, then its PR was held.
   m.addThread("T17", { kind: "move", stage: "review", text: "Moved to review", at: now });
   for (const reviewer of ["codex/gpt-6.2-codex-max-" + "long".repeat(10), "claude/claude-opus-5-5", "claude/claude-sonnet-5-5", "codex/gpt-6.2-mini"]) m.addThread("T17", { kind: "result", stage: "review", role: "review", reviewer, verdict: "approve", risk: "low", text: long });
