@@ -56,21 +56,29 @@ const HIDDEN = /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|
 /** The text with its code blocks and HTML comments blanked out. Every other character keeps its place. */
 const visible = (markdown: string) => markdown.replace(HIDDEN, (m) => (/^`[^`]/.test(m) ? m : m.replace(/[^\r\n]/g, " ")));
 
-/** A markdown text's headings in order, each as "## Title". Those in a code block or an HTML comment don't count. */
-export function headings(markdown: string): string[] {
-  const text = visible(markdown.replace(/\r\n?/g, "\n"));
-  const out: string[] = [];
-  const add = (level: number, title: string) => out.push(`${"#".repeat(level)} ${title.trim().replace(/\s+/g, " ")}`.trim());
-  const lines = text.split("\n");
+/** A markdown text's headings in order, with where each one's line starts. `markdown` has "\n" line ends. */
+function sections(markdown: string): { level: number; title: string; at: number }[] {
+  const out: { level: number; title: string; at: number }[] = [];
+  const add = (level: number, title: string, at: number) => out.push({ level, title: title.trim().replace(/\s+/g, " "), at });
+  const lines = visible(markdown).split("\n");
+  let at = 0;
+  let before = 0;
   lines.forEach((line, i) => {
     const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
-    if (atx) return void add(atx[1]!.length, atx[2] ?? "");
     // A title underlined with = or -. A rule under a list, quote or table isn't one.
     const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(line);
     const above = lines[i - 1] ?? "";
-    if (under && /^ {0,3}[^\s#>|*+=-]/.test(above) && !/^ {0,3}\d+[.)][ \t]/.test(above)) add(under[1]![0] === "=" ? 1 : 2, above);
+    if (atx) add(atx[1]!.length, atx[2] ?? "", at);
+    else if (under && /^ {0,3}[^\s#>|*+=-]/.test(above) && !/^ {0,3}\d+[.)][ \t]/.test(above)) add(under[1]![0] === "=" ? 1 : 2, above, before);
+    before = at;
+    at += line.length + 1;
   });
   return out;
+}
+
+/** A markdown text's headings in order, each as "## Title". Those in a code block or an HTML comment don't count. */
+export function headings(markdown: string): string[] {
+  return sections(markdown.replace(/\r\n?/g, "\n")).map((h) => `${"#".repeat(h.level)} ${h.title}`.trim());
 }
 
 /** Why a filled template can't be the PR's description, or undefined when it can. */
@@ -106,16 +114,29 @@ export async function filledTemplate(store: TaskStore, task: Task): Promise<stri
 }
 
 /**
+ * `body` with the "Builds on" line and the review at the end of its Summary section, or else of its first section. The
+ * review's heading is one level below that section's. With no headings, both go at the end, under `## Review`.
+ */
+export function placeReview(body: string, builds: string, verdicts: string[]): string {
+  const all = sections(body);
+  const own = all.find((h) => h.title.toLowerCase() === "summary") ?? all[0];
+  // A section runs to the next heading of its level or above.
+  const end = (own && all.find((h) => h.at > own.at && h.level <= own.level)?.at) ?? body.length;
+  const heading = "#".repeat(own ? Math.min(own.level + 1, 6) : 2) + " Review";
+  return [body.slice(0, end).trimEnd(), builds, heading, ...verdicts, body.slice(end)].filter(Boolean).join("\n\n");
+}
+
+/**
  * `body` with its `## Screenshots` section replaced by `section`, or with it added at the end when there's none. The
- * section ends at the next heading of its level or above, or at the "Builds on" line, which can come right under a
- * filled template. A heading in a code block or an HTML comment neither starts nor ends it.
+ * section ends at the next heading of its level or above, or at the "Builds on" line or the `### Review` heading, which
+ * `placeReview` can put inside it. A heading in a code block or an HTML comment neither starts nor ends it.
  */
 export function placeShots(body: string, section: string): string {
   const shown = visible(body);
   const own = /^## Screenshots[ \t]*$/m.exec(shown);
   if (!own) return body.trimEnd() ? body.trimEnd() + "\n\n" + section : section;
   const from = own.index + own[0].length;
-  const next = shown.slice(from).search(/^(?:##? |Builds on T\d)/m);
+  const next = shown.slice(from).search(/^(?:##? |Builds on T\d|### Review[ \t]*$)/m);
   const end = next < 0 ? body.length : from + next;
   // The blank lines that closed the old section stay, so what follows keeps its gap.
   const gap = /\s*$/.exec(body.slice(own.index, end))![0];

@@ -12,7 +12,7 @@ import type { Reload } from "../tasks/reload.ts";
 import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection } from "./shots.ts";
-import { filledTemplate, placeShots } from "../tasks/pr-template.ts";
+import { filledTemplate, placeReview, placeShots } from "../tasks/pr-template.ts";
 import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
@@ -282,11 +282,11 @@ export class MergeStage {
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
         const deps = await Promise.all((task.after ?? []).map((d) => this.d.store.load(d)));
         const builds = deps.length ? "Builds on " + deps.map((d) => d!.id + (d!.pr ? ` (${d!.pr})` : ` (${d!.branch})`)).join(", ") + "." : "";
-        const review = ["## Review", ...verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`)];
+        const review = verdicts.map((v) => `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${v.summary}`);
         /** The new PR's body: the repo's template as the worker filled it in, or else the spec, with Orbit's own evidence. */
         const newBody = async (shotsText: string) => {
           const filled = await filledTemplate(this.d.store, task);
-          const body = (filled ? [filled, builds, ...review] : [builds, spec, ...review]).filter(Boolean).join("\n\n");
+          const body = filled ? placeReview(filled, builds, review) : [builds, spec, "## Review", ...review].filter(Boolean).join("\n\n");
           if (!shotsText) return body;
           return filled ? placeShots(body, shotsText) : body + "\n\n" + shotsText;
         };

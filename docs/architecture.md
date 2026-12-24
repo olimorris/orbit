@@ -224,7 +224,7 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 1. When the worktree has a default template, the build prompt names its path and gives the checkbox rule. With none, the prompt says nothing about it.
 2. The worker passes `submit_build` an optional `prDescription`: the whole filled template. One that isn't a string is ignored and logged, never refused.
 3. When the turn ends, the engine keeps it in `pr-description.md` in the task's state folder. A later one replaces it. A hand-in without one leaves it.
-4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, the "Builds on" line, `## Review` and `## Screenshots`. The shots go in the template's own `## Screenshots` section if it has one.
+4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, with the "Builds on" line and the review at the end of its Summary section. That's the first heading titled "Summary", in any letter case and at any level, or else the first heading. The section runs to the next heading of its level or above, and the Review heading is one level below it. With no headings, both go at the end, under `## Review`. The shots go in the template's own `## Screenshots` section if it has one, or else last.
 5. With no template, the body is the "Builds on" line, the spec, `## Review` and `## Screenshots`. An unusable filled template gives the same body, and `pr_template_unused` in the log says why.
 
 ### News for the orchestrator

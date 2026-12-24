@@ -431,38 +431,46 @@ async function openedBody(o: { template?: string; at?: string; filled?: string; 
 }
 const shotSections = (body: string) => body.split("\n").filter((l) => l.startsWith("## Screenshots")).length;
 
-test("with a template, the PR opens with the filled one, then what it builds on and the review, and no spec", async () => {
+test("with a template, the PR opens with the filled one, then what it builds on and the review in its first section, and no spec", async () => {
   for (const at of ["PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.txt", ".github/Pull_Request_Template.md"]) {
     const { body, logged } = await openedBody({ template: "## What\n", at, filled: "## What\nAdds a.", after: true });
-    expect(body).toMatch(/^## What\nAdds a\.\n\nBuilds on T9 \(https:[^)]+\/pr\/9\)\.\n\n## Review\n\n- [^\n]+ok$/);
+    expect(body).toMatch(/^## What\nAdds a\.\n\nBuilds on T9 \(https:[^)]+\/pr\/9\)\.\n\n### Review\n\n- [^\n]+ok$/);
     expect(logged).toEqual([]);
   }
 });
 
 test("the shots go in the template's own Screenshots section, or last when it has none", async () => {
   const own = (await openedBody({ template: TEMPLATE, filled: FILLED_IN, shots: true })).body;
-  expect(own).toMatch(/^## What\nAdds a\.\n\n## Screenshots\n\n!\[thread folded[^\n]+\n\n# Checks\n- \[x\] Tested\n\n## Review\n/);
+  expect(own).toMatch(/^## What\nAdds a\.\n\n### Review\n\n- [^\n]+ok\n\n## Screenshots\n\n!\[thread folded[^\n]+\n\n# Checks\n- \[x\] Tested$/);
   expect(shotSections(own)).toBe(1);
   const last = (await openedBody({ template: "## What\n", filled: "## What\nAdds a.", shots: true })).body;
-  expect(last).toMatch(/^## What\nAdds a\.\n\n## Review\n\n[^\n]+\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
+  expect(last).toMatch(/^## What\nAdds a\.\n\n### Review\n\n[^\n]+\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
 });
 
 test("a template's commented-out Screenshots section stays whole, so the review and the shots show", async () => {
   const hidden = "<!--\n## Screenshots\nAdd if UI changed\n-->";
   const { body } = await openedBody({ template: `## What\n\n${hidden}\n`, filled: `## What\nAdds a.\n\n${hidden}`, shots: true });
-  expect(body).toStartWith(`## What\nAdds a.\n\n${hidden}\n\n## Review\n\n`);
+  expect(body).toStartWith(`## What\nAdds a.\n\n${hidden}\n\n### Review\n\n`);
   expect(body).toMatch(/ok\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
 });
 
-test("the Builds on line survives right under the template's Screenshots section, when the PR opens and when it updates", async () => {
-  const { body } = await openedBody({ template: "## Screenshots\n", filled: "## Screenshots\nNone.", shots: true, after: true });
-  const whole = /^## Screenshots\n\n!\[thread folded[^\n]+\n\nBuilds on T9 [^\n]+\n\n## Review\n/;
-  expect(body).toMatch(whole);
-  expect(shotSections(body)).toBe(1);
-  const h = await setup({ prBody: body });
-  await handedShots(h);
-  await h.stage.run(h.task);
-  expect(h.calls.described[0]).toMatch(whole);
+test("the review goes at the end of the Summary section, under its subsections and before the next heading", async () => {
+  const filled = "## Why\nx\n\n## Summary\nAdds a.\n\n### Detail\ny\n\n## Checklist\n- [x] Tested";
+  const { body } = await openedBody({ template: "## Summary\n", filled, after: true });
+  expect(body).toMatch(/^## Why\nx\n\n## Summary\nAdds a\.\n\n### Detail\ny\n\nBuilds on T9 [^\n]+\n\n### Review\n\n- [^\n]+ok\n\n## Checklist\n- \[x\] Tested$/);
+});
+
+test("a review in the template's Screenshots section survives the shots, when the PR opens and when it updates", async () => {
+  for (const after of [true, false]) {
+    const { body } = await openedBody({ template: "## Screenshots\n", filled: "## Screenshots\nNone.", shots: true, after });
+    const builds = after ? "Builds on T9 [^\\n]+\\n\\n" : "";
+    const whole = new RegExp(`^## Screenshots\\n\\n!\\[thread folded[^\\n]+\\n\\n${builds}### Review\\n\\n- [^\\n]+ok$`);
+    expect(body).toMatch(whole);
+    const h = await setup({ prBody: body });
+    await handedShots(h);
+    await h.stage.run(h.task);
+    expect(h.calls.described[0]).toMatch(whole);
+  }
 });
 
 test("with no template, or a filled one that isn't usable, the PR opens with the spec, and an unusable one is logged", async () => {
