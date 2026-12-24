@@ -301,6 +301,35 @@ test("esc closes a task's picker from any view with no pick, and tab sets the ef
   expect(t.picks).toEqual([{ agent: "claude", model: "opus", effort: "high", seat: { task: "T4", key: "build" } }]);
 });
 
+test("choosing another worker or reviewer keeps nothing of the one before: not its model, its effort or the effort you tabbed", async () => {
+  const s = taskState();
+  // The same agent, with no model or effort of its own.
+  s.task!.seats.push({ key: "review claude", name: "Reviewer claude", who: "reviewer claude", running: { agent: "claude" }, own: {} });
+  const t = await setup(s);
+  const p = () => JSON.parse(JSON.stringify(t.model.state.modelPicker!)) as PickerState;
+  t.mockInput.pressEnter();
+  t.mockInput.pressTab();
+  await t.frame();
+  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "high" } });
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressKey("3");
+  t.mockInput.pressEnter();
+  const f = await t.frame();
+  expect(p().running).toEqual({ agent: "claude" });
+  expect(p().efforts).toEqual({});
+  expect(f).toContain("for reviewer claude, on T4 only.");
+  expect(f).not.toContain("✓");
+  // Going back, the worker is as it was, with no tabbed effort.
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressArrow("left");
+  t.mockInput.pressKey("1");
+  t.mockInput.pressEnter();
+  await t.frame();
+  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "medium" } });
+  expect(p().task!.seats.map((x) => x.running)).toEqual(taskState().task!.seats.map((x) => x.running).concat({ agent: "claude" }));
+});
+
 test("a worker's models view says its agent is checking, or why it can't list any", async () => {
   const s = taskState();
   s.groups = s.groups.map((g) => (g.agent === "codex" ? { ...g, state: "checking" as const, models: [] } : g));

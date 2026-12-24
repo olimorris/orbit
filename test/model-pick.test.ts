@@ -257,6 +257,27 @@ test("changeModel opens the picker on a task's worker and reviewers, even while 
   await t.until(() => t.group("codex").state === "ready");
 });
 
+test("a reviewer with no session yet doesn't take the effort the worker's live session is on", async () => {
+  const probed: string[] = [];
+  const t = await setup({ probe: async (k) => { probed.push(k); if (k === "claude") return { images: false, options: claudeOptions("opus", "low") }; throw new Error("not logged in"); } });
+  t.rt.engine.openAgents = async () => ({ agents: [
+    { key: "build", name: "Worker", who: "the worker", now: { agent: "claude", model: "opus", effort: "high" }, options: claudeOptions("opus", "high"), refused: {} },
+    { key: "review claude/sonnet", name: "Reviewer claude/sonnet", who: "reviewer claude/sonnet", now: { agent: "claude", model: "sonnet" }, refused: {} },
+  ] });
+  await t.rt.changeModelCommand("T1");
+  await t.until(() => t.group("claude").state === "ready");
+  // The worker's own rows come from its session, the reviewer's from what a new session starts with.
+  const m = t.rt.model;
+  m.openPickerModels();
+  expect(m.enterPickerRow()).toMatchObject({ model: "opus", effort: "high", seat: { key: "build" } });
+  m.closePickerModels();
+  m.closePickerModels();
+  m.jumpModelPicker(2);
+  m.openPickerModels();
+  expect(m.enterPickerRow()).toMatchObject({ model: "sonnet", effort: "low", seat: { key: "review claude/sonnet" } });
+  expect(probed).toContain("claude");
+});
+
 test("a pick for a task's worker is saved with the task, and leaves the config and the orchestrator alone", async () => {
   const t = await setup();
   const store = new TaskStore(t.dir);

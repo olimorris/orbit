@@ -1009,13 +1009,13 @@ export async function startRuntime(opts: {
   /** Every agent, none of them read yet. */
   const checking = () => agentNames.map((kind): PickGroup => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
   /** Fills the open picker's agents: why one can't run, what's known of it already, or what its probe says. */
-  const fillGroups = (run: number, refused: (kind: AgentKind) => string | undefined, known: (kind: AgentKind) => OfferedOption[] | undefined) => {
+  const fillGroups = (run: number, refused: (kind: AgentKind) => string | undefined, known?: (kind: AgentKind) => OfferedOption[] | undefined) => {
     const probe = opts.probe ?? ((kind: AgentKind) => probeAgent(kind, opts.cwd));
     const show = (kind: AgentKind, patch: Partial<PickGroup>) => { if (run === pickerRun) model.setModelGroup(kind, patch); };
     for (const kind of agentNames) {
       const why = refused(kind);
       if (why) { show(kind, { state: "unavailable", reason: why }); continue; }
-      const options = known(kind);
+      const options = known?.(kind);
       if (options?.length) { show(kind, groupOf(kind, options)); continue; }
       probe(kind).then((p) => show(kind, groupOf(kind, p.options)), (e) => show(kind, { state: "unavailable", reason: oneLine(e instanceof Error ? e.message : String(e)) }));
     }
@@ -1051,8 +1051,8 @@ export async function startRuntime(opts: {
       }
       return { key: a.key, name: a.name, who: a.who, running: a.now, ...(a.next ? { next: a.next } : {}), own };
     }));
-    // An agent none of them can use isn't started to read its models.
-    fillGroups(run, (kind) => (agents.every((a) => a.refused[kind]) ? agents[0]!.refused[kind] : undefined), (kind) => agents.find((a) => a.now.agent === kind && a.options?.length)?.options);
+    // An agent none of them can use isn't started to read its models. The rest are read afresh: another's live session would lend its effort.
+    fillGroups(run, (kind) => (agents.every((a) => a.refused[kind]) ? agents[0]!.refused[kind] : undefined));
   };
 
   /** Enter on a model for a task's worker or reviewer. The thread says what happened. A refusal goes in the chat too, since the hint is brief. */
