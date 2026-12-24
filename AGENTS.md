@@ -59,7 +59,10 @@ Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.
-- After touching `src/acp/`, run a live headless test with the agents you have, Claude at least, and say which you skipped.
+- After touching `src/acp/`, or changing what agents are told or can call (prompts, skills, MCP tools), run a live test:
+  - Run it through Orbit over ACP (`orbit serve`, see Verifying). Calling an agent's own CLI doesn't count.
+  - Use Claude for every role, and Antigravity (`agy acp`) as a reviewer. Don't test on Codex.
+  - Say what you skipped.
 
 ## Verifying
 
