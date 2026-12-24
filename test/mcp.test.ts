@@ -88,7 +88,7 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "write_files", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "send_back", "approve_spec", "revise_spec", "review_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "write_files", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
@@ -504,4 +504,35 @@ test("recreate_task with a new title puts it on the copy's roadmap line", async 
   await Bun.write(join(store.repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n");
   await call(rpc, "recreate_task", { id: "T1", reason: "x", title: "Better" });
   expect(await roadmapOf(store)).toStartWith("# Roadmap\n\n## Chat input\n\n- **T2 - Better.** Does it.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ");
+});
+
+test("create_task's reviewSpec and review_spec save the request, and false or nothing saves none", async () => {
+  const { rpc, store, specCard } = await setup();
+  await call(rpc, "create_task", { ...args, reviewSpec: true });
+  await call(rpc, "create_task", { ...args, reviewSpec: false });
+  await call(rpc, "create_task", args);
+  expect((await store.load("T1"))!.reviewSpec).toBe(true);
+  // advance is approve here, so reviewSpec: false still leaves the spec with the user.
+  for (const id of ["T2", "T3"]) {
+    await specCard(id);
+    expect(await store.load(id)).toMatchObject({ stage: "spec", status: "needs-you" });
+    expect((await store.load(id))!.reviewSpec).toBeUndefined();
+  }
+  expect((await call(rpc, "review_spec", { id: "T2" })).result.content[0].text).toBe("T2's spec is waiting for the user to approve it in its thread.");
+  expect((await store.load("T2"))!.reviewSpec).toBe(true);
+  expect((await call(rpc, "create_task", { ...args, reviewSpec: "yes" })).error.message).toBe("reviewSpec must be true or false");
+});
+
+test("review_spec on a task past spec, done, dropped or missing says so and changes nothing", async () => {
+  const { rpc, store } = await setup();
+  await store.save({ id: "T1", title: "a", stage: "build", status: "queued", owned: ["src/a.ts"] });
+  await store.save({ id: "T2", title: "b", stage: "merge", status: "done", owned: ["src/b.ts"] });
+  await store.save({ id: "T3", title: "c", stage: "spec", status: "dropped", owned: ["src/c.ts"] });
+  const before = await store.list();
+  for (const [id, why] of [["T1", "past its spec"], ["T2", "T2 is done"], ["T3", "T3 is dropped"], ["T9", "There's no task T9"]] as const) {
+    const r = (await call(rpc, "review_spec", { id })).result;
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(why);
+  }
+  expect(await store.list()).toEqual(before);
 });

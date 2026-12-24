@@ -573,7 +573,7 @@ export class Engine {
   }
 
   /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. */
-  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string; small?: boolean; skills?: { name: string; roles?: string[] }[] }, mark: Partial<Task> = {}): Promise<Task> {
+  async createTask(input: { title: string; brief: string; owned: string[]; after?: string[]; lifecycle?: string; type?: string; scope?: string; small?: boolean; skills?: { name: string; roles?: string[] }[]; reviewSpec?: boolean }, mark: Partial<Task> = {}): Promise<Task> {
     if (!(await git.headSha(this.repo))) throw new Error("This repo has no commits yet, so Orbit can't branch from it. Ask the user to commit once, then create the task again.");
     const origin = await git.originProblem(this.repo);
     if (origin) {
@@ -591,7 +591,7 @@ export class Engine {
       if (!dep) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs, then create the task again.`);
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...mark };
+    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...(input.reviewSpec ? { reviewSpec: true } : {}), ...mark };
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief, task.skills);
@@ -1218,7 +1218,7 @@ export class Engine {
   }
 
   /**
-   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths, skills and `after`.
+   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths, skills, spec review request and `after`.
    * `changes` gives the copy another title, `after` or lifecycle. Unchanged, it keeps its lifecycle's name, with the stages the config has now.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
@@ -1238,7 +1238,7 @@ export class Engine {
     const line = `Recreated from ${id}, because ${reason}.` + (old.branch ? ` Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.` : "");
     // A repo that has dropped lifecycles: has no names left to keep.
     const lifecycle = changes.lifecycle ?? (this.workflow.lifecycles ? old.lifecycleName : undefined);
-    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle, type: changes.type ?? old.type, scope: changes.scope ?? old.scope, skills: old.skills });
+    const copy = await this.createTask({ title: changes.title ?? old.title, brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n", owned: old.owned, after: changes.after ?? old.after, lifecycle, type: changes.type ?? old.type, scope: changes.scope ?? old.scope, skills: old.skills, reviewSpec: old.reviewSpec });
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {
@@ -1352,10 +1352,11 @@ export class Engine {
       // submit_spec only takes a spec with owned paths, and they define what the worker owns.
       const parsed = parseOwnedPaths(text);
       const owned = parsed && this.withDocs(parsed);
-      if (owned) await this.moves.update(task, { owned });
+      // The save also brings in a review the user asked for while the spec was drafted.
+      await this.moves.update(task, owned ? { owned } : {});
       // Every draft that passed its checks goes in the thread, whether or not it waits for approval.
       this.on.report?.(task.id, { kind: "result", stage: "spec", role: "spec", text, ...(owned ? { owned } : {}), checks: [...new Set([...this.workflow.done.checks, ...this.ownChecks(task)])] });
-      if (spec.advance === "auto") await this.queue(task, who);
+      if (spec.advance === "auto" && !task.reviewSpec) await this.queue(task, who);
       else if (await this.delegable(task)) await this.holdSpec(task, text, revised);
       else await this.toUser(task, text, revised);
     });
@@ -1453,9 +1454,9 @@ export class Engine {
     return (taskLifecycle(this.workflow, task.lifecycleName) ?? this.workflow).spec;
   }
 
-  /** Whether the orchestrator may read this task's spec first: delegate in the task's saved stage and in the config now, and you haven't written. */
+  /** Whether the orchestrator may read this task's spec first: delegate in the task's saved stage and in the config now, and you haven't asked to review it or written. */
   private async delegable(task: Task): Promise<boolean> {
-    return this.specStage(task).advance === "delegate" && this.currentSpecStage(task).advance === "delegate" && !(await this.userWrote(task.id));
+    return !task.reviewSpec && this.specStage(task).advance === "delegate" && this.currentSpecStage(task).advance === "delegate" && !(await this.userWrote(task.id));
   }
 
   /** The orchestrator reads the draft first. It's told, and the task isn't waiting on you. */
@@ -1477,12 +1478,8 @@ export class Engine {
         if (!task || task.stage !== "spec" || (await this.store.read(id, HELD)) !== hold) return;
         const hit = this.protectedHit(task);
         if (!read || hit.length || (await this.userWrote(id))) {
-          const text = this.drafts.get(id) ?? (await this.store.read(id, "spec.md")) ?? "";
           log("engine", "spec_to_user", { why: !read ? "the orchestrator's turn failed or never started, so nobody read the draft" : hit.length ? "the orchestrator's turn ended without a call, and an owned path is protected" : "the orchestrator's turn ended without a call, and the user has written" }, id);
-          const card = this.specCards.get(id);
-          await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
-          this.on.notice(`${id}'s spec is waiting for you.`);
-          return;
+          return this.heldToUser(task);
         }
         log("engine", "spec_auto_approved", { why: "the orchestrator's turn ended without approve_spec or revise_spec" }, id);
         const line = "Approved for you: the orchestrator didn't decide";
@@ -1491,6 +1488,35 @@ export class Engine {
         await this.approveHeld(task, `The orchestrator didn't decide on ${id}'s spec, so Orbit approved it.`);
       });
     }
+  }
+
+  /** A spec the orchestrator held goes to you, with the draft it was shown. */
+  private async heldToUser(task: Task) {
+    const text = this.drafts.get(task.id) ?? (await this.store.read(task.id, "spec.md")) ?? "";
+    const card = this.specCards.get(task.id);
+    await this.toUser(task, text, false, !!card && !this.withdrawn.has(card));
+    this.on.notice(`${task.id}'s spec is waiting for you.`);
+  }
+
+  /**
+   * The orchestrator's review_spec: the user asked to review this task's spec, so it waits for them whatever advance
+   * says. A draft the orchestrator holds goes to them now. Throws with why when the task isn't at spec.
+   */
+  reviewSpec(id: string): Promise<Task> {
+    return this.inSpecTurn(id, async () => {
+      const saved = await this.store.load(id);
+      if (!saved) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+      const past = (t: Task) => new Error(t.status === "done" || t.status === "dropped" ? `${id} is ${t.status}, so its spec can't be reviewed.` : `${id} is at ${t.stage}, ${t.status}: it's past its spec, so the spec can't wait for a review.`);
+      if (saved.stage !== "spec" || saved.status === "done" || saved.status === "dropped") throw past(saved);
+      const held = !!(await this.store.read(id, HELD));
+      // A running flow saves its own copy whole, so the request goes on that copy: a save of ours would undo its latest one.
+      const running = saved.status === "working" && !held ? this.specRuns.get(id) : undefined;
+      const task = running && !this.moves.retired(running) ? running : saved;
+      if (!(await this.moves.update(task, { reviewSpec: true }))) throw past((await this.store.load(id)) ?? saved);
+      log("engine", "spec_review_requested", { held }, id);
+      if (held) await this.heldToUser(task);
+      return task;
+    });
   }
 
   /** The owned paths the merge policy protects. */
@@ -1516,6 +1542,7 @@ export class Engine {
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
     if (task.stage !== "spec" || task.status === "done" || task.status === "dropped") throw new Error(`${id} is at ${task.stage}, ${task.status}, not at spec. ${tool} works only on a spec you hold.`);
+    if (task.reviewSpec) throw new Error(`The user asked to review ${id}'s spec, so it's theirs to approve. ${tool} is refused.`);
     if (this.specStage(task).advance !== "delegate" || this.currentSpecStage(task).advance !== "delegate") throw new Error(`${id}'s spec stage isn't set to delegate, so the user approves its spec. ${tool} is refused.`);
     if (!(await this.store.read(id, HELD))) throw new Error(`You aren't holding ${id}'s spec: it's with the user or the spec agent. ${tool} is refused.`);
     if (await this.userWrote(id)) throw new Error(`The user has written in ${id}'s thread, so its spec is theirs to approve. ${tool} is refused.`);

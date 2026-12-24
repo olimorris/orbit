@@ -3831,3 +3831,90 @@ test("a blocked card posted again after a restart is marked restored", async () 
   await h.engine.resume();
   expect(h.cards.map((c) => [c.id.split("-")[1], c.restored])).toEqual([["blocked", true]]);
 });
+
+/** Spec agents that wait for release() before each hand-in. */
+function heldSpecs() {
+  const waiting: (() => void)[] = [];
+  const agents: StartAgent = async (o) => ({
+    async prompt() {
+      if (!o.instructions?.includes("You are a spec agent")) return new Promise<void>(() => {});
+      await new Promise<void>((r) => waiting.push(r));
+      o.onEvent({ kind: "tokens", input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC DRAFT") });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {}, close() {},
+  });
+  return { agents, waiting };
+}
+
+test("with advance: auto, reviewSpec holds that task's spec and its revisions for the user, and other tasks go on", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: ownFile, slow: 100 }), 3, undefined, { advance: "auto" });
+  await h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], reviewSpec: true });
+  await h.engine.createTask({ title: "b", brief: "x", owned: ["src/T2.ts"] });
+  await h.engine.moves.next("T2", (t) => t.stage !== "spec");
+  const first = await h.specCard("T1");
+  expect(h.cards.find((c) => c.id === first)!.title).toBe("T1 a - approve the spec");
+  await h.reach("T1", "needs-you");
+  expect(h.cards.some((c) => c.id.startsWith("T2-spec-"))).toBe(false);
+  expect(await h.engine.replySpec("T1", "Rename it")).toBe(true);
+  await until(() => h.cards.some((c) => c.title === "T1 a - approve the revised spec"));
+  expect(await h.store.load("T1")).toMatchObject({ stage: "spec", status: "needs-you" });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  expect((await h.store.load("T1"))!.stage).not.toBe("spec");
+});
+
+test("review_spec landing while the spec agent drafts holds the spec, and the flow's later saves keep it", async () => {
+  const fake = heldSpecs();
+  const h = harness(await tempRepo(), fake.agents, 3, undefined, { advance: "auto" });
+  await h.engine.createTask({ title: "a", brief: "x", owned: ["src"] });
+  await until(() => fake.waiting.length === 1);
+  await h.engine.reviewSpec("T1");
+  expect((await h.store.load("T1"))!.reviewSpec).toBe(true);
+  fake.waiting[0]!();
+  await h.specCard("T1");
+  // The flow saved its own copy after the call: its tokens are there, and so is the request.
+  const t = (await h.store.load("T1"))!;
+  expect(t).toMatchObject({ stage: "spec", status: "needs-you", reviewSpec: true });
+  expect(spent(t)).toBe(110);
+});
+
+test("a save from an older copy of the task keeps the review request", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  const old: Task = { id: "T1", title: "a", stage: "spec", status: "working", owned: ["src/a.ts"] };
+  await h.store.save({ ...old, reviewSpec: true });
+  await h.engine.moves.update(old, { note: "x" });
+  expect(old.reviewSpec).toBe(true);
+  expect((await h.store.load("T1"))!.reviewSpec).toBe(true);
+});
+
+test("a small task whose brief is its spec waits for the user when a review is requested", async () => {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, { advance: "auto" });
+  await h.engine.createTask({ title: "a", brief: specMarkdown(["src/a.ts"], "FROM BRIEF"), owned: ["src"], small: true, reviewSpec: true });
+  await h.specCard("T1");
+  expect(h.cards[0]!.summary).toContain("FROM BRIEF");
+  expect(await h.store.load("T1")).toMatchObject({ stage: "spec", status: "needs-you" });
+});
+
+test("a review request still applies after a restart and a lifecycle switch, and recreate_task copies it", async () => {
+  const repo = await tempRepo();
+  const spec = { ...defaultWorkflow.lifecycle[0]!, advance: "auto" } as LifecycleStage;
+  const stages = [spec, ...defaultWorkflow.lifecycle.slice(1)];
+  const workflow: Partial<Workflow> = { defaultLifecycle: "one", lifecycles: { one: { when: "a", stages }, two: { when: "b", stages } } };
+  const fake = heldSpecs();
+  const h = harness(repo, fake.agents, 3, undefined, { advance: "auto" }, offline, [], workflow);
+  await h.engine.createTask({ title: "a", brief: "x", owned: ["src"], reviewSpec: true });
+  await until(() => fake.waiting.length === 1);
+  // Orbit restarts mid-draft: a new engine starts the spec again from the saved task.
+  h.engine.closeAll();
+  const next = harness(repo, fakeAgents({ write: [] }), 3, undefined, { advance: "auto" }, offline, [], workflow);
+  await next.engine.resume();
+  await next.reach("T1", "needs-you");
+  const before = await next.specCard("T1");
+  await next.engine.switchLifecycle("T1", "two");
+  await until(() => next.cards.some((c) => c.id.startsWith("T1-spec-") && c.id !== before));
+  expect(await next.store.load("T1")).toMatchObject({ stage: "spec", status: "needs-you", lifecycleName: "two", reviewSpec: true });
+  const { copy } = await next.engine.recreateTask("T1", "fresh");
+  await next.specCard(copy.id);
+  expect(await next.store.load(copy.id)).toMatchObject({ stage: "spec", status: "needs-you", reviewSpec: true });
+});

@@ -49,6 +49,8 @@ export type Task = {
   scope?: string;
   /** The skills the orchestrator gave this task, on top of what the config gives each role (ADR 0043). Missing when it gave none. */
   skills?: TaskSkill[];
+  /** The user asked to review this task's spec, so it waits for them whatever the spec stage's advance says. Never cleared. */
+  reviewSpec?: boolean;
   branch?: string;
   /** The branch its PR targets. Set when the PR opens: the task it builds on while that one's PR is still open, else the repo's base branch. */
   prBase?: string;

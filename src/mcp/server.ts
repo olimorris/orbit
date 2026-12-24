@@ -96,6 +96,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title." },
         scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
         small: { type: "boolean", description: "True for a small change whose brief can already be the spec. A small task's brief must follow the spec template, with every heading it has and an 'Owned paths' list in backticks, because Orbit uses that brief as the spec and skips the spec agent. If the brief doesn't pass the template and the spec stage's checks, the spec agent drafts the spec from it. Leave out for anything else." },
+        reviewSpec: { type: "boolean", description: "True when the user asked to review or see this task's spec before it's built. The spec then waits for them to approve it, whatever the spec stage's advance says. Leave out otherwise: the configured advance applies. False is the same as leaving it out, and never skips an approval." },
         skills: {
           type: "array",
           description: "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill), or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
@@ -114,7 +115,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined });
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, reviewSpec: args.reviewSpec === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
       },
@@ -134,7 +135,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "approve_spec",
-      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, Orbit approves the spec when your turn ends, so send a spec that isn't routine back with revise_spec.",
+      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user asked to review the spec or has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, Orbit approves the spec when your turn ends, so send a spec that isn't routine back with revise_spec.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why the spec is routine and fine to approve, in a short sentence" },
@@ -147,7 +148,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "revise_spec",
-      description: "Send a spec draft you were sent to read first back to its spec agent with a note, when the spec stage is set to delegate. The spec agent revises it, and the new draft comes back to you. The note goes to the spec agent as yours, not the user's. Refused when you don't hold the draft or when the user has written in the task's thread.",
+      description: "Send a spec draft you were sent to read first back to its spec agent with a note, when the spec stage is set to delegate. The spec agent revises it, and the new draft comes back to you. The note goes to the spec agent as yours, not the user's. Refused when you don't hold the draft, or when the user asked to review the spec or has written in the task's thread.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         note: { type: "string", description: "What the spec agent should change, in plain words" },
@@ -157,6 +158,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       async run(args) {
         const t = await engine.reviseSpec(args.id as string, args.note as string, args.reason as string);
         return `Sent ${t.id}'s spec back to the spec agent. The revised draft comes to you.`;
+      },
+    },
+    {
+      name: "review_spec",
+      description: "Make one task's spec wait for the user, when they ask to review or see it before it's built. It works on a task still at spec, even while the spec agent is drafting. The user approves that spec, whatever the spec stage's advance says, and every other task keeps the configured advance. A draft you hold goes to the user at once, and approve_spec and revise_spec are then refused. It can't be undone. Refused when the task is past spec, done or dropped. For a new task, pass reviewSpec on create_task instead.",
+      properties: { id: { type: "string", description: "The task's ID, like 'T3'" } },
+      required: ["id"],
+      async run(args) {
+        const t = await engine.reviewSpec(args.id as string);
+        return t.status === "needs-you" ? `${t.id}'s spec is waiting for the user to approve it in its thread.` : `${t.id}'s spec will wait for the user to approve it in its thread.`;
       },
     },
     {
@@ -314,7 +325,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
+      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills, and any spec review the user asked for. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },

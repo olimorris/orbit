@@ -294,7 +294,9 @@ The other merge keys are the same at every level. The test globs are `test/**`, 
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
-`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. If its turn ends with neither `approve_spec` nor `revise_spec`, Orbit approves the spec for you and writes `Approved for you: the orchestrator didn't decide` in the thread (a protected path or a message from you still sends it to you). Each call shows as `Decided for you` in the thread, the chat and `orbit summary`.
+`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've asked to review the spec or written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. If its turn ends with neither `approve_spec` nor `revise_spec`, Orbit approves the spec for you and writes `Approved for you: the orchestrator didn't decide` in the thread (a protected path or a message from you still sends it to you). Each call shows as `Decided for you` in the thread, the chat and `orbit summary`.
+
+You can ask the orchestrator in the chat to review one task's spec, such as "I want to review the spec for T3". That spec waits for you as with `approve`, even when `advance` is `auto` or `delegate`. The config and every other task stay as they are.
 
 A value that isn't one of the three, in either file, stops Orbit launching, and `orbit doctor` says which file holds it. `orbit config --verbose` shows the level you're on.
 
@@ -322,7 +324,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 | Key | Values | Default |
 | --- | --- | --- |
 | `stages.spec.smallTasks` | `true`: a task the orchestrator marks small uses its brief as the spec, with no spec agent, when the brief passes the template and `checks`. `false`: every spec is drafted by the spec agent | `true` |
-| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you | `approve` |
+| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you. Asking in the chat to review one task's spec beats `auto` and `delegate` for that task | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |
