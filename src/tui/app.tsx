@@ -1853,7 +1853,6 @@ export function App(props: AppProps) {
       { key: keys.changeModel, cmd: () => { const t = openedTask(); if (!t) return false; props.onChangeModel?.(t.id); }, desc: "change a model", group: "Tasks" },
       { key: keys.reply, cmd: reply, desc: "reply in the thread", group: "Tasks" },
       { key: "return", cmd: reply, desc: "reply in the thread", group: "Tasks" },
-      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Tasks" },
       { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")), desc: "back to the chat", group: "Tasks" },
     ] },
     { enabled: picking, bindings: [
@@ -1873,7 +1872,6 @@ export function App(props: AppProps) {
       { key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or fold done", group: "Tasks" },
       { key: keys.openOrbit, cmd: openOrbit, desc: "orbit", group: "Tasks" },
       { key: "escape", cmd: () => m.openTab("chat") },
-      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Tasks" },
     ] },
     { enabled: () => s.screen === "tasks" && s.replying, bindings: [
       { key: "escape", cmd: () => (s.comment ? m.stopTyping() : m.setReplying(false)) },
@@ -1900,7 +1898,6 @@ export function App(props: AppProps) {
       { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
       { key: keys.openReview, cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
       { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
-      { key: keys.quit, cmd: () => quit(), desc: "quit", group: "Orbit" },
       { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
     ] },
     { enabled: () => s.screen === "orbit" && m.typing(), bindings: [

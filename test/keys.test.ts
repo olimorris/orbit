@@ -85,6 +85,11 @@ test("unknown actions and a tui.keys that isn't an object are reported, and the 
   expect(got.problems).toHaveLength(2);
   expect(got.problems[0]).toStartWith("tui.keys.openSpek isn't an action name");
   expect(got.problems[0]).toContain("switchLifecycle");
+  // quit was one, and a config may still set it.
+  const old = readKeys({ quit: "z", openSpec: "p" });
+  expect(old.own).toEqual({ openSpec: "p" });
+  expect(old.problems).toHaveLength(1);
+  expect(old.problems[0]).toStartWith("tui.keys.quit isn't an action name, so it's skipped.");
   for (const raw of ["s", ["s"], 1, true]) expect(readKeys(raw).problems).toEqual([`tui.keys is ${JSON.stringify(raw)}. It must be an object of action names and keys, so the default keys are used.`]);
   expect(readKeys(undefined)).toEqual({ own: {}, problems: [] });
   expect(readKeys(null)).toEqual({ own: {}, problems: [] });

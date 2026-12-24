@@ -774,7 +774,7 @@ export function recordDecision(m: Model, id: string, choice: Choice): Message | 
   return msg;
 }
 
-/** Keys that keep their job on a question: reply, move between tasks and quit. A question with that many options is answered by typing. */
+/** Letters that never answer a question by themselves: reply, move between tasks, expand the dock, and `q`, which does nothing. A question with that many options is answered by typing. */
 export const NEVER_ANSWER = ["i", "j", "k", "q", "x"];
 
 /**

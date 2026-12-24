@@ -48,7 +48,6 @@ export const ACTIONS = {
   switchLifecycle: action("s", "thread"),
   changeModel: action("m", "thread"),
   reply: action("i", "thread"),
-  quit: action("q", "thread", "list", "orbit"),
   orbitLeft: action("h", "orbit"),
   orbitDown: action("j", "orbit"),
   orbitUp: action("k", "orbit"),

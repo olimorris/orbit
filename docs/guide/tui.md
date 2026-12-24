@@ -37,7 +37,6 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `o` | Open the latest review in full, in Tasks, when the thread has one |
 | `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
 | `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with the spec or walkthrough open. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
-| `q` | Quit, from the Tasks or Orbit tab |
 | `ctrl+r` | Show or hide the [task list beside the Chat or a thread](#header-and-narrow-terminals), from 96 columns. In Chat and Tasks, the input too |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
 | `ctrl+o` | On the Chat tab, open the newest folded code block in full. While a [plan question](#long-blocks-in-a-plan-question) with long blocks is open, open those instead. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies what it shows and `esc` closes it. A tall view scrolls with `↑/↓` or `j/k` |
