@@ -35,6 +35,9 @@ export function askedOf(text: string): Asked | undefined {
 /** The row the picker starts on: the recommended option, else the first. */
 export const startRow = (a: Asked) => Math.max(0, a.rows.findIndex(([k]) => k === a.recommended));
 
+/** The letter of the row you write on: the next one after the options. Undefined once the options use every letter. */
+export const ownLetter = (a: Pick<Asked, "rows">) => (a.rows.length < 26 ? String.fromCharCode(97 + a.rows.length) : undefined);
+
 /** A line of the picker: its marker, its text, and a dim tail. */
 export type PickLine = { mark: string; text: string; tail?: string; on: boolean };
 
@@ -58,17 +61,20 @@ export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView
     const on = view.live && view.at === i;
     const lines = wrapAll(text, room);
     lines.forEach((l, j) => out.push({ mark: j ? "  " : on ? "› " : "  ", text: (j ? "   " : letter + ") ") + l, on }));
-    if (letter === a.recommended) {
+    // The orchestrator sometimes writes the marker itself, so it isn't added twice.
+    if (letter === a.recommended && !/\(recommended\)$/i.test(text)) {
       const last = out[out.length - 1]!;
       if (Bun.stringWidth(last.text) + RECOMMENDED.length <= width - MARK) last.tail = RECOMMENDED;
       else out.push({ mark: "  ", text: "   ", tail: RECOMMENDED.trimStart(), on });
     }
   });
   const on = view.live && view.at === a.rows.length;
+  const letter = ownLetter(a);
+  const lead = letter ? letter + ") " : "   ";
   if (on) {
     const lines = chunks(view.own, room - 1);
-    lines.forEach((l, j) => out.push({ mark: j ? "  " : "› ", text: "   " + l + (j === lines.length - 1 ? "▏" : ""), tail: !view.own && j === 0 ? OWN : undefined, on }));
-  } else out.push({ mark: "  ", text: "   " + OWN, on });
+    lines.forEach((l, j) => out.push({ mark: j ? "  " : "› ", text: (j ? "   " : lead) + l + (j === lines.length - 1 ? "▏" : ""), tail: !view.own && j === 0 ? OWN : undefined, on }));
+  } else out.push({ mark: "  ", text: lead + OWN, on });
   return out;
 }
 

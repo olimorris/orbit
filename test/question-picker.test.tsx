@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
-import { askedOf, pickLines } from "../src/tui/question.tsx";
+import { askedOf, ownLetter, pickLines } from "../src/tui/question.tsx";
 import { createModel, recordReply, type Task } from "../src/tui/model.ts";
 import { renderUntil } from "./poll.ts";
 
@@ -142,6 +142,59 @@ test("a thread: i highlights Write your own…, where every key types and enter 
   expect(t.replies).toEqual(["T1: b, but keep the old flag"]);
 });
 
+test("the last row has the next letter, on the row, while typing and on its first line only", () => {
+  const a = askedOf("Which?\na) one\nb) two\nc) three")!;
+  const own = (view: Parameters<typeof pickLines>[1]) => pickLines(a, view, 20).slice(3).map((l) => l.mark + l.text + (l.tail ?? ""));
+  expect(own({ at: 0, own: "", live: true })).toEqual(["  d) Write your own…"]);
+  expect(own({ at: 3, own: "", live: true })).toEqual(["› d) ▏Write your own…"]);
+  expect(own({ at: 3, own: "x".repeat(20), live: true })).toEqual(["› d) " + "x".repeat(14), "     " + "x".repeat(6) + "▏"]);
+  expect(ownLetter({ rows: Array.from({ length: 26 }, (): [string, string] => ["a", "x"]) })).toBeUndefined();
+});
+
+test("an option that already ends with (recommended) gets no second one", () => {
+  const drawn = (option: string) => pickLines(askedOf(`Which?\nI recommend a.\na) ${option}\nb) two`)!, { at: 0, own: "", live: true }, 80)[0]!;
+  expect(drawn("one (recommended)").text).toBe("a) one (recommended)");
+  expect(drawn("one (recommended)").tail).toBeUndefined();
+  expect(drawn("one (Recommended)").text).toBe("a) one (Recommended)");
+  expect(drawn("one (Recommended)").tail).toBeUndefined();
+  expect(drawn("one")).toMatchObject({ text: "a) one", tail: "  (recommended)" });
+  expect(drawn("(recommended) one").tail).toBe("  (recommended)");
+});
+
+test("a thread: the last row's letter moves to it and sends nothing, then types", async () => {
+  const t = await thread();
+  expect(t.captureCharFrame()).toContain("  d) Write your own…");
+  await t.press("d");
+  expect(t.replies).toEqual([]);
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› d) ▏");
+  await t.type("do both");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› d) do both▏");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual(["T1: do both"]);
+});
+
+test("a thread: with a spec marked, the last row's letter clears the mark and moves to the row", async () => {
+  const t = await thread();
+  t.model.setHighlight("spec");
+  await settle(t);
+  await t.press("d");
+  expect(t.model.state.highlight).toBeUndefined();
+  await t.type("do both");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› d) do both▏");
+  expect(t.replies).toEqual([]);
+});
+
+test("a thread: a last row lettered j or k keeps that key's usual move", async () => {
+  for (const [letters, key, to] of [["abcdefghi", "j", "› b) option b"], ["abcdefghij", "k", "› a) option a"]] as const) {
+    const t = await thread("Which?\n" + [...letters].map((x) => `${x}) option ${x}`).join("\n"));
+    expect(t.captureCharFrame()).toContain(`${key}) Write your own…`);
+    await t.press(key);
+    expect(marked(t.captureCharFrame())[0]).toStartWith(to);
+    expect(t.replies).toEqual([]);
+  }
+});
+
 test("a thread: j, k, q and space type on the row, up leaves it, and esc leaves it without sending", async () => {
   const t = await thread();
   await t.press("i");
@@ -190,7 +243,7 @@ test("the plan question shows the same picker, and the first highlight is the re
   expect(f).toContain("◆ Plan question");
   expect(f).toContain("a) one feature");
   expect(f).toContain("› b) two features  (recommended)");
-  expect(f).toContain("Write your own…");
+  expect(f).toContain("  c) Write your own…");
   expect(f).toContain("─ plan question open ─");
   await t.press("ARROW_UP");
   expect(marked(f).length).toBe(1);
