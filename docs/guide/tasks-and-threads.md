@@ -92,7 +92,7 @@ A worker can only edit the paths its task owns. When it needs another file, the 
 
 Ask the orchestrator to run a queued task first. It still waits for the tasks it builds on, a free worker and its paths.
 
-Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. A `research` stage's report is saved there too.
+Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. Orbit ships a skill that tells them what belongs there, what goes in the orchestrator's [memory](configuration.md#memory) and what not to save. There's nothing to install. A `research` stage's report is saved there too.
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
 

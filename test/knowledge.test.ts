@@ -3,9 +3,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../src/knowledge.ts";
-import { createServer } from "../src/mcp/server.ts";
+import { createRouter, createServer } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { Engine } from "../src/tasks/engine.ts";
+import { Stages } from "../src/tasks/stages.ts";
 
 const fresh = async () => { const repo = await mkdtemp(join(tmpdir(), "orbit-")); return { repo, k: new Knowledge(repo) }; };
 
@@ -60,4 +61,32 @@ test("knowledge_add, search and read work through MCP, and bad input says why", 
   expect((await call(rpc, "knowledge_search", { query: "zzz" })).result.content[0].text).toBe("Nothing found.");
   expect((await call(rpc, "knowledge_add", { kind: "gossip", title: "x", body: "y" })).error.message).toContain("kind must be one of");
   expect((await call(rpc, "create_task", { title: "x", brief: "y", owned: [] })).error.message).toContain("unknown tool");
+});
+
+test("knowledge_read returns the saving-knowledge skill on every route, in a repo without it, and doesn't list it as a note", async () => {
+  const { repo, k } = await fresh();
+  const stages = new Stages();
+  stages.base = "http://unused";
+  const router = createRouter({ stages } as unknown as Engine, new TaskStore(repo));
+  const grant = stages.open("T1", "implement", "s1");
+  const file = await Bun.file(new URL("../prompts/skills/saving-knowledge/SKILL.md", import.meta.url)).text();
+  expect(file).toMatch(/^---\nname: saving-knowledge\ndescription: .+\n---\n/);
+  await k.add({ kind: "finding", title: "Saving knowledge", body: "A real note." });
+  for (const path of ["/mcp", `/stage/${grant.token}`, "/knowledge"]) {
+    const read = async (args: object) => ((await router.handle(path, { id: 1, method: "tools/call", params: { name: "knowledge_read", arguments: args } })).body as any).result.content[0].text as string;
+    const body = await read({ name: "saving-knowledge" });
+    expect(body).toStartWith("# Saving knowledge\n");
+    expect(file).toEndWith(body);
+    expect(body).not.toContain("description:");
+    expect(body.length).toBeLessThan(3000);
+    for (const place of ["`knowledge_add`", "level `project`", "level `global`", "Nowhere", "If you don't have `update_memory`"]) expect(body).toContain(place);
+    expect(await read({})).toBe("finding-saving-knowledge.md (finding): Saving knowledge");
+    expect(await read({ name: "finding-saving-knowledge" })).toContain("A real note.");
+  }
+});
+
+test("knowledge_add and update_memory say to read saving-knowledge before the first save", async () => {
+  const tools = (await (await server("all")).rpc("tools/list")).result.tools;
+  for (const name of ["knowledge_add", "update_memory"])
+    expect(tools.find((t: any) => t.name === name).description).toContain("Before you first save in a session, read saving-knowledge with knowledge_read");
 });
