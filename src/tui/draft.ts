@@ -66,10 +66,11 @@ export const RELOAD_QUIET_MS = 10_000;
 /**
  * An automatic reload waits until the input is empty and no edit, send or clear has happened for a quiet spell, and says so once.
  * The user's own /reload doesn't use it. hasText says what the input holds now. start runs the reload.
+ * held: an editor has the screen, so it waits for changed(), which the editor's end calls.
  * quietMs, now and timers can be swapped in tests.
  */
 export function reloadGate(opts: {
-  hasText: () => boolean; notice: (text: string) => void; start: () => void;
+  hasText: () => boolean; notice: (text: string) => void; start: () => void; held?: () => boolean;
   quietMs?: number; now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void;
 }) {
@@ -84,7 +85,7 @@ export function reloadGate(opts: {
   const stop = () => { if (timer !== undefined) clearTimer(timer); timer = undefined; };
   const check = () => {
     stop();
-    if (!pending) return;
+    if (!pending || opts.held?.()) return;
     const left = lastChange + quiet - now();
     if (!opts.hasText() && left <= 0) {
       pending = false; noticed = false;
@@ -96,7 +97,7 @@ export function reloadGate(opts: {
   return {
     /** The engine asked for a reload. */
     request() { pending = true; check(); },
-    /** The input changed: sent, cleared or edited. Starts the quiet spell again. */
+    /** The input changed (sent, cleared or edited), or an editor closed. Starts the quiet spell again. */
     changed() { lastChange = now(); check(); },
   };
 }

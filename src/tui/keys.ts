@@ -47,6 +47,7 @@ export const ACTIONS = {
   runChecksAgain: action("e", "thread"),
   switchLifecycle: action("s", "thread"),
   changeModel: action("m", "thread"),
+  openEditor: action("E", "thread"),
   reply: action("i", "thread"),
   orbitLeft: action("h", "orbit"),
   orbitDown: action("j", "orbit"),

@@ -65,6 +65,7 @@ These go in either `config.json`. Your personal file wins.
 | `tui.downloadParsers` | `true` downloads parsers for [more syntax colours](#more-syntax-colours). Personal file only | `false` |
 | `tui.icons` | An object that swaps the TUI's [icons](#icons). Personal file only | see [Icons](#icons) |
 | `tui.keys` | An object that changes the TUI's [keys](#keys). Personal file only | see [Keys](#keys) |
+| `editor` | The command that opens a task's files, such as `"nvim"` or `"code"`. Personal file only | `$EDITOR`. See [Your editor](#your-editor) |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
 | `writeFolders` | A list of folders [outside the repo](#files-outside-the-repo) Orbit may write in after you say yes. Personal file only | None |
 
@@ -150,6 +151,20 @@ With a folder listed, ask the orchestrator for something like "put #112 in my de
 
 Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as one cell, even in a font that draws it wider. An unknown name or a value that doesn't fit is skipped: the default is used, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your icons too.
 
+### Your editor
+
+`editor` in your personal `config.json` is the command `E` [opens a task's files](tasks-and-threads.md#opening-the-files-in-your-editor) with. The team file is never read for it. Without it, Orbit uses `$EDITOR`.
+
+```json
+{ "editor": "tmux split-window -h nvim" }
+```
+
+- **Arguments.** Text is split at its spaces, and so is `$EDITOR`. For an argument that has a space in it, write a list: `["nvim", "--cmd", "set number"]`. No shell runs it, so quotes, `~` and variables aren't expanded.
+- **Who gets the screen.** The first word decides. VS Code and its forks (Cursor, Windsurf, VSCodium and others), Zed, Sublime Text, TextMate and `tmux` run beside Orbit. Anything else takes over the screen until you quit it.
+- **What it's given.** The editor named anywhere in the command decides, so Neovim in a `tmux` split still opens read-only with its quickfix list. An editor Orbit doesn't know gets the file paths and no line number.
+
+It's read each time you press the key, so a change counts at once. A value that isn't a command is skipped, and the chat and `orbit doctor` say so.
+
 ### Keys
 
 `tui.keys` in your personal `config.json` changes the TUI's keys by action name. The team file is never read for it. Set only the ones you want to change:
@@ -197,6 +212,7 @@ Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as
 | `runChecksAgain` | `e` | Run checks again | A thread |
 | `switchLifecycle` | `s` | Switch lifecycle | A thread |
 | `changeModel` | `m` | [Change the model](tui.md#changing-a-tasks-model) of a worker or reviewer | A thread |
+| `openEditor` | `E` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on | A thread |
 | `reply` | `i` | Reply | A thread |
 | `orbitLeft` | `h` | Task to the left | Orbit |
 | `orbitDown` | `j` | Task below | Orbit |

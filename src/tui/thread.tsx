@@ -14,7 +14,7 @@ import { timed } from "../log.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
-import { NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
+import { diffId, NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
 import { DiffBlock, DiffLine } from "./diff.tsx";
 import { isQuestion, resultLabel, skillsGiven } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
@@ -715,10 +715,10 @@ export function WalkthroughView(props: { steps: WalkthroughStep[]; width: number
             <text id="walk-title" fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="word">{`${n + 1}. ${step().title}`}</text>
             <Md text={step().why} width={props.width} />
             <Index each={step().blocks}>
-              {(b) => (
+              {(b, i) => (
                 <box flexDirection="column" flexShrink={0} marginTop={1}>
                   <text fg={colour.text} wrapMode="none">{clip(b().path, props.width)}</text>
-                  <DiffBlock block={b()} width={props.width} />
+                  <DiffBlock id={diffId(n, i)} block={b()} width={props.width} />
                 </box>
               )}
             </Index>

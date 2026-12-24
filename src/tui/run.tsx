@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createNotifier } from "../notify.ts";
-import { UnknownAgentError, loadWorkflow, tuiDownloadParsers, tuiIcons, tuiKeys, tuiNotify, tuiThreads } from "../config/workflow.ts";
+import { createEditor, terminalWrites } from "./editor.ts";
+import { UnknownAgentError, editorCommand, loadWorkflow, tuiDownloadParsers, tuiIcons, tuiKeys, tuiNotify, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { setIcons } from "./icons.ts";
 import { setKeys } from "./keys.ts";
@@ -57,6 +58,8 @@ export function restarter(d: {
   rt: Pick<Awaited<ReturnType<typeof startRuntime>>, "restart" | "cancelRestart">;
   notice: (text: string) => void;
   isReloading: () => boolean;
+  /** Resolves once no editor has the screen. */
+  editorClosed?: () => Promise<void>;
   saveDraft: () => void;
   quit: (code: number) => Promise<void>;
 }) {
@@ -69,6 +72,7 @@ export function restarter(d: {
     if ("already" in asked) return;
     if ("refused" in asked) return d.notice(asked.refused);
     if (!(await asked.done)) return;
+    await d.editorClosed?.();
     d.saveDraft();
     await d.quit(RESTART_EXIT);
   };
@@ -98,13 +102,21 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   handleRenderErrors(renderer);
   const clipboard = createClipboard({ host: createHostClipboard(), terminal: createRendererClipboardAdapter(renderer) });
   // Tell the terminal what Orbit is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
-  const report = statusReporter((s) => { log("tui", "program_status", { ...s }); renderer.setProgramStatus(s); });
+  // While an editor has the screen, nothing is written to it.
+  const writes = terminalWrites({ held: () => editor.hasScreen, status: (s) => renderer.setProgramStatus(s), bytes: (b) => { try { process.stdout.write(b); } catch {} } });
+  const editor = createEditor({
+    renderer, command: () => editorCommand(), hint: (t) => model.setHint(t),
+    refuse: () => (opts.demo ? "The demo has no files to open" : reloading ? "Orbit is reloading. Try again once it's back." : rt.restartCommitted ? "Orbit is restarting. Try again once it's back." : undefined),
+    onBack: () => writes.back(),
+    onIdle: () => gate.changed(),
+  });
+  const report = statusReporter((s) => { log("tui", "program_status", { ...s }); writes.status(s); });
   createRoot(() => createEffect(() => report(programStatus({
     busy: model.state.busy, working: model.state.tasks.filter((t) => t.status === "working").length, waiting: model.waiting().filter((m) => !m.waits).length, waits: model.waiting().filter((m) => m.waits).length, plan: !!model.state.plan,
   }))));
   // One terminal notification for each new stop. Only the TUI writes them. Raw bytes go straight to stdout, in one small write.
   if (!opts.demo && tuiNotify()) {
-    const notify = createNotifier((b) => { try { process.stdout.write(b); } catch {} });
+    const notify = createNotifier(writes.bytes);
     createRoot(() => createEffect(() => notify({ waiting: model.waiting(), tasks: model.state.tasks, plan: model.state.plan })));
   }
   let quitting = false;
@@ -113,6 +125,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (quitting) return;
     quitting = true;
     rt.stop();
+    await editor.stop();
     await clipboard.dispose().catch(() => {});
     try { renderer.setProgramStatus({ state: "clear" }); } catch {}
     renderer.destroy();
@@ -122,7 +135,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     process.exit(code);
   };
   let readDraft: (() => Draft | undefined) | undefined;
-  const gate = reloadGate({ hasText: () => !!readDraft?.(), notice: (t) => model.notice(t), start: () => void reload() });
+  const gate = reloadGate({ hasText: () => !!readDraft?.(), held: () => editor.busy, notice: (t) => model.notice(t), start: () => void reload() });
   /** /reload: start again on the code on disk. Agents keep working, and the new Orbit picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
@@ -136,7 +149,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   };
   /** /restart: start Orbit again in full, once running turns have ended. /restart cancel stops the wait. */
   const restart = restarter({
-    demo: opts.demo, rt, notice: (t) => model.notice(t), isReloading: () => reloading,
+    demo: opts.demo, rt, notice: (t) => model.notice(t), isReloading: () => reloading, editorClosed: () => editor.idle(),
     // Taken once the wait ends, so what you typed while it waited is kept.
     saveDraft: () => saveDraft(opts.cwd, readDraft?.()), quit,
   });
@@ -155,7 +168,11 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "halt") return model.notice(haltCommand(opts.cwd, model.state.halted ? ["--lift"] : []).join(" "));
     if (name === "summary") return model.shell("orbit summary", await summary(opts.cwd).catch((e) => String(e)), 0);
   };
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => void quit());
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) process.on(sig, () => {
+    // Pressed in the editor, ctrl+c and ctrl+\ reach every program on the terminal. They're the editor's.
+    if (editor.hasScreen && (sig === "SIGINT" || sig === "SIGQUIT")) return;
+    void quit();
+  });
   rt.onReload(() => gate.request());
 
   await render(() => (
@@ -168,6 +185,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
       onChangeModel={(taskId) => void rt.changeModelCommand(taskId)}
+      onOpenEditor={(task, at) => void editor.open(task, at)}
       onPick={(pick) => void rt.pickModel(pick)}
       onResume={(acp) => rt.resumeSession(acp)}
       // The demo writes nothing, so its prompts last only while it runs.

@@ -207,6 +207,8 @@ At every level, merging stays with code. The orchestrator never merges a held PR
 
 **Commenting on a line.** To point at one part of a spec or a PR's walkthrough, open it (`v` or `w`) and press `n`. Move to the line with `↑`/`↓` or `j`/`k`, press `enter`, type your note and press `enter` again. It's sent as a reply that quotes the line and says where it's from, so you don't have to describe it. It goes where any reply goes at that point. `esc` steps back one level.
 
+**Reading the real files.** Press `E` in a task's thread to open every file it changed in your own editor, from its worktree. In a walkthrough, `E` opens only the file you're on, at that line. A terminal editor such as Neovim takes over the screen, and quitting it brings you back to the same place while agents keep working. An editor with its own window, such as VS Code, opens beside Orbit. It's for reading: Orbit doesn't pick up edits made there. Set `editor` in your personal config, or Orbit uses `$EDITOR` ([Your editor](docs/guide/configuration.md#your-editor)).
+
 ### What interrupts you
 
 When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you (OSC 7501, so a terminal like Rex shows it in its tab), and lets `orbit wait` return. The TUI also sends your terminal a notification each time something new needs you (turn it off with `tui.notify`). At `hands-on` and `balanced` every card does that.

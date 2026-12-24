@@ -207,9 +207,9 @@ export function DiffLine(props: { block: WalkthroughBlock; index: number; width:
 }
 
 /** A block's diff lines, every one, never wrapped. */
-export function DiffBlock(props: { block: WalkthroughBlock; width: number }) {
+export function DiffBlock(props: { id?: string; block: WalkthroughBlock; width: number }) {
   return (
-    <box flexDirection="column" flexShrink={0}>
+    <box id={props.id} flexDirection="column" flexShrink={0}>
       <Index each={props.block.lines}>{(_, i) => <DiffLine block={props.block} index={i} width={props.width} />}</Index>
     </box>
   );

@@ -304,6 +304,8 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 `n` in the spec or walkthrough view starts picking. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the view scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends and closes the view, and the thread shows the comment at its end. `esc` steps back one level: typing, picking, view, thread. A half-written reply in the input waits while you write the note.
 
+`E` opens the task's files in the user's editor. Its results are one line on the input's rule for 5 seconds, like `m`'s. After a terminal editor, the line shows once Orbit has the screen back. The key is under `?` and never in the header or the thread's key row.
+
 - **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. A picked diff line has the band alone, with no diff tint, and keeps its sign and syntax colours, so it can't pass for an added, removed or unchanged line. Nothing else changes while picking. The label line, removed (`-`) lines and checks can't be picked.
 - While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did, and the line at the top of the view stays there.
 - The key row has only `↑/↓ move   enter comment   esc back` while picking and `enter send   esc back` while typing. The view's other keys do nothing while picking.

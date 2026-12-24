@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, editorCommand, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -205,6 +205,19 @@ test("tui.downloadParsers is off unless the personal config says true, and the t
   const bad = await setup();
   await Bun.write(join(bad.home, ".config/orbit/config.json"), "{ nope");
   expect(tuiDownloadParsers(bad.home)).toBe(false);
+});
+
+test("editor is read from the personal config only, as text or a list, and $EDITOR stands in", async () => {
+  const mine = async (editor: unknown) => editorCommand((await setup({ mine: { editor } })).home, "vi -e");
+  expect(await mine("nvim")).toEqual(["nvim"]);
+  expect(await mine(" tmux  split-window -h nvim ")).toEqual(["tmux", "split-window", "-h", "nvim"]);
+  expect(await mine(["my editor", "a b"])).toEqual(["my editor", "a b"]);
+  for (const bad of ["", " ", [], [""], ["nvim", 1], 3, { command: "nvim" }]) expect(await mine(bad), JSON.stringify(bad)).toEqual(["vi", "-e"]);
+  const team = await setup({ team: { editor: "code" } });
+  expect(editorCommand(team.home, "vi")).toEqual(["vi"]);
+  expect(editorCommand(team.home, "")).toBeUndefined();
+  const bad = await setup({ mine: { editor: 3 } });
+  expect((await checkConfig(bad.repo, bad.home)).skipped.map((p) => p.message)).toEqual(["~/.config/orbit/config.json: editor is 3. It must be a command, as text or a list of text, so $EDITOR is used."]);
 });
 
 test("tui.icons sets each icon alone, from the personal config only", async () => {

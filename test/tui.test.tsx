@@ -12,7 +12,7 @@ import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
-import { renderUntil } from "./poll.ts";
+import { pollUntil, renderUntil } from "./poll.ts";
 
 // Every test renderer is closed after its test, so they don't pile up listeners.
 const open: { renderer: { destroy(): void } }[] = [];
@@ -21,6 +21,7 @@ afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t 
 import { App, slashMatches } from "../src/tui/app.tsx";
 import { setParsers } from "../src/tui/diff.tsx";
 import { createParsers } from "../src/tui/parsers.ts";
+import { createEditor, READ_ONLY } from "../src/tui/editor.ts";
 import { handleRenderErrors } from "../src/tui/run.tsx";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { heldWarning } from "../src/tasks/engine.ts";
@@ -5717,6 +5718,123 @@ test("n picks any line of a walkthrough, and a comment on it names the step and 
   expect(t.replies).toEqual(["T9: On the walkthrough, step 1, src/engine/queue.ts:\n> -  return tasks.find((t) => ready(t));\n\nWhy drop this?"]);
   expect(t.model.state.walkOpen).toBe(false);
   expect(t.captureCharFrame()).toContain("> -  return tasks.find");
+});
+
+/** T9's thread, with an onOpenEditor that records each call. */
+async function withEditor(width = 130, height = 24) {
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  const opened: [string, { path: string; line?: number } | undefined][] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenEditor={(task, at) => opened.push([task.id, at])} />, { width, height });
+  model.openThread("T9");
+  await settle(t);
+  const press = async (...keys: string[]) => { for (const k of keys) { t.mockInput.pressKey(k); await settle(t); } };
+  return { model, opened, press, ...t };
+}
+
+test("E opens the task's files from its thread, is under ? and isn't in the thread's own hints", async () => {
+  const t = await withEditor();
+  expect(t.captureCharFrame()).not.toContain("your editor");
+  await t.press("E");
+  expect(t.opened).toEqual([["T9", undefined]]);
+  await t.press("i");
+  await t.mockInput.typeText("E");
+  expect(t.opened).toHaveLength(1);
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  await t.press("?");
+  expect(t.captureCharFrame()).toMatch(/E\s+open files in your editor/);
+});
+
+test("openEditor can have another key", () => withKeys({ openEditor: "z" }, async () => {
+  const t = await withEditor();
+  await t.press("E");
+  expect(t.opened).toEqual([]);
+  await t.press("z");
+  expect(t.opened).toHaveLength(1);
+}));
+
+test("in a walkthrough E opens the file of the first diff line in view, or of the picked line, at its number in the new file", async () => {
+  const wt = await mkdtemp(join(tmpdir(), "orbit-walk-"));
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(wt).quiet();
+  await Bun.write(join(wt, "a.txt"), lines.join("\n") + "\n");
+  await $`git add . && git commit -qm base`.cwd(wt).quiet();
+  const base = (await $`git rev-parse HEAD`.cwd(wt).quiet().text()).trim();
+  await Bun.write(join(wt, "a.txt"), ["new", ...lines.slice(0, 4), ...lines.slice(5)].join("\n") + "\n");
+  await Bun.write(join(wt, "b.txt"), lines.map((l) => "b " + l).join("\n") + "\n");
+  await $`git add . && git commit -qm work`.cwd(wt).quiet();
+  const t = await withEditor();
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, worktree: wt, base, walkthrough: [
+    { title: "One", why: "Why.", blocks: [{ path: "a.txt", lines: [" line 4", "-line 5", " line 6"], numbers: [5, 5, 6] }] },
+    { title: "Two", why: "Why.", blocks: [{ path: "b.txt", lines: lines.map((l) => "+b " + l) }] },
+    { title: "Three", why: "Why.", blocks: [{ path: "c.txt", lines: ["+not there"] }] },
+  ] });
+  await t.press("w", "E");
+  expect(t.opened).toEqual([["T9", { path: "a.txt", line: 5 }]]);
+  // Picking: the title comes before a.txt's lines. Its removed line has the number of the line now in its place.
+  await t.press("n", "E", "j", "j", "j", "j", "E");
+  expect(t.opened.slice(1)).toEqual([["T9", { path: "a.txt", line: 5 }], ["T9", { path: "a.txt", line: 6 }]]);
+  expect(t.model.state.comment).toBeDefined();
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  for (let i = 0; i < 3; i++) { t.mockInput.pressKey("d", { ctrl: true }); await settle(t); }
+  const first = Number(t.captureCharFrame().match(/\+b line (\d+)/)![1]);
+  expect(first).toBeGreaterThan(1);
+  await t.press("E");
+  expect(t.opened.at(-1)).toEqual(["T9", { path: "b.txt", line: first }]);
+  // A line that can't be found has no number.
+  await t.press("n");
+  for (let i = 0; i < 70; i++) t.mockInput.pressKey("j");
+  await settle(t);
+  await t.press("E");
+  expect(t.opened.at(-1)).toEqual(["T9", { path: "c.txt", line: undefined }]);
+});
+
+test("a terminal editor leaves the thread and its scroll position as they were, and Orbit draws nothing meanwhile", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-ed-"));
+  const wt = join(root, "wt"), fake = join(root, "ed");
+  await $`git init -q -b main ${wt}`.quiet();
+  await $`git config user.email t@t && git config user.name t && git commit -qm base --allow-empty`.cwd(wt).quiet();
+  await Bun.write(join(wt, "a.txt"), "x\n");
+  await Bun.write(fake, `#!/bin/sh\necho up > '${root}/up'\nwhile [ ! -e '${root}/go' ]; do sleep 0.02; done\n`);
+  await $`chmod +x ${fake}`.quiet();
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  let done: Promise<void> | undefined;
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenEditor={(task, at) => { done = editor.open(task, at); }} />, { width: 130, height: 20 });
+  // The test renderer leaves the terminal alone until it's asked, and only one that's set up can be suspended.
+  await t.renderer.setupTerminal();
+  const editor = createEditor({ renderer: t.renderer, command: () => [fake], hint: (x) => model.setHint(x) });
+  model.openThread("T9");
+  model.upsertTask({ ...model.state.tasks.find((x) => x.id === "T9")!, worktree: wt, base: "HEAD" });
+  await settle(t);
+  await settle(t);
+  const body = () => still(t.captureCharFrame()).split("\n").slice(1, 10).join("\n");
+  const end = body();
+  t.mockInput.pressKey("u", { ctrl: true });
+  await settle(t);
+  const before = body();
+  expect(before).not.toBe(end);
+  t.mockInput.pressKey("E");
+  await pollUntil(async () => Bun.file(join(root, "up")).exists());
+  let frames = 0;
+  t.renderer.on(CliRenderEvents.FRAME, () => { frames++; });
+  model.setHint("meanwhile");
+  await Bun.sleep(200);
+  expect(String(t.renderer.currentControlState)).toBe("explicit_suspended");
+  expect(frames).toBe(0);
+  await Bun.write(join(root, "go"), "");
+  await done;
+  await settle(t);
+  expect(String(t.renderer.currentControlState)).not.toBe("explicit_suspended");
+  expect(model.state.thread).toBe("T9");
+  expect(body()).toBe(before);
+  expect(t.captureCharFrame()).toContain(READ_ONLY);
 });
 
 test("a PR that stops being held while you type a note keeps the walkthrough until you're done", async () => {

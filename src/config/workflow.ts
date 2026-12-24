@@ -492,6 +492,23 @@ export function tuiKeys(home = homedir()): Partial<Keys> {
   try { return readKeys(mySettings(home).tui?.keys).own; } catch { return {}; }
 }
 
+/** A command as its words: a list as it is, or text split at its spaces. Undefined for anything else, or nothing. */
+function commandWords(raw: unknown): string[] | undefined {
+  const words = typeof raw === "string" ? raw.split(/\s+/).filter(Boolean) : Array.isArray(raw) && raw.every((w) => typeof w === "string") ? (raw as string[]) : [];
+  return words[0] ? words : undefined;
+}
+
+/** The command that opens a task's files: editor from the personal config only, else $EDITOR. Read on each press, so a change counts at once. */
+export function editorCommand(home = homedir(), fallback = process.env.EDITOR): string[] | undefined {
+  let mine: string[] | undefined;
+  try { mine = commandWords(mySettings(home).editor); } catch {}
+  return mine ?? commandWords(fallback);
+}
+
+/** What's wrong with editor, as one plain line. */
+const editorProblems = (raw: unknown): string[] =>
+  raw === undefined || raw === null || commandWords(raw) ? [] : [`editor is ${JSON.stringify(raw)}. It must be a command, as text or a list of text, so $EDITOR is used.`];
+
 /** Whether a writeFolders entry names a folder in full: absolute, or from the home folder. */
 const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
 
@@ -814,7 +831,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of readSkills(c).problems) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
   }
   return found;
 }
