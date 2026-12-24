@@ -5,7 +5,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attemptMerge, type AttemptInput } from "../src/merge/deliver.ts";
-import type { Forge, PrView } from "../src/merge/forge.ts";
+import type { Forge, PrState, PrView } from "../src/merge/forge.ts";
 import { checksOf, ghForge } from "../src/merge/forge.ts";
 import { changedSource, syncBase } from "../src/merge/sync.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
@@ -273,6 +273,11 @@ test("ghForge reads each PR's head and checks in the state call, and checks it c
   // An error that names no PR, a node left out, a second page and a commit that isn't the head all leave the checks unread.
   expect(await states({ data: { p0: pr("OPEN", null), p1: pr("OPEN", rollup([run, null])) }, errors: [denied] }, 1)).toEqual(new Map([[a, read], [b, read]]));
   expect(await states({ data: { p0: pr("OPEN", rollup([run], true)), p1: pr("OPEN", rollup([run]), "h0") } })).toEqual(new Map([[a, read], [b, read]]));
+  // An error on one field of a check, or one that names no PR, would make a passing check read as failed.
+  const noConclusion = { data: { p0: pr("OPEN", rollup([{ ...run, conclusion: null }])), p1: pr("OPEN", rollup([run])) } };
+  const at = ["p0", "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", 0, "conclusion"];
+  expect(await states({ ...noConclusion, errors: [{ ...denied, path: at }] }, 1)).toEqual(new Map<string, PrState>([[a, read], [b, { ...read, checks: [{ name: "ci", state: "pass" }] }]]));
+  expect(await states({ ...noConclusion, errors: [denied] }, 1)).toEqual(new Map([[a, read], [b, read]]));
   expect(await states({ data: null, errors: [denied] }, 1)).toBeUndefined();
 });
 

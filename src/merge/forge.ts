@@ -184,10 +184,12 @@ const STATE = `state headRefOid commits(last: 1) { nodes { commit { oid statusCh
 
 /** The checks on a PR's head in a state answer. Undefined when they couldn't be read, or not all of them. failed: the answer has an error about this PR. */
 function stateChecks(pr: any, failed: boolean): Check[] | undefined {
+  // The error can be on one field, such as a check's conclusion, and a check without it would read as failed.
+  if (failed) return undefined;
   const commit = pr.commits?.nodes?.[0]?.commit;
   if (!commit || commit.oid !== pr.headRefOid) return undefined;
-  // Without an error, no rollup means no checks.
-  if (!commit.statusCheckRollup) return failed ? undefined : [];
+  // With no error, no rollup means no checks.
+  if (!commit.statusCheckRollup) return [];
   const { nodes, pageInfo } = commit.statusCheckRollup.contexts ?? {};
   if (!Array.isArray(nodes) || nodes.some((n) => !n) || pageInfo?.hasNextPage) return undefined;
   return checksOf(nodes);
