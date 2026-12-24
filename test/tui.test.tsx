@@ -3377,6 +3377,86 @@ test("clearing the input starts the long paste numbers again, and an unknown num
   expect(t.sent).toEqual([{ text: long + " [Pasted Text #7]", images: undefined }]);
 });
 
+const longText = (word: string) => Array.from({ length: 12 }, (_, i) => `${word} ${i}`).join("\n");
+
+test("pasting the same long text again swaps its placeholder for the text, which is then ordinary input", async () => {
+  const t = await pasting([]);
+  const long = longText("line");
+  // Wide characters before it, as the input counts places in cells.
+  await t.mockInput.typeText("日本 see  end");
+  for (const _ of " end") t.mockInput.pressArrow("left");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("see [Pasted Text #1] end");
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  expect(t.captureCharFrame()).not.toContain("[Pasted");
+  expect(t.captureCharFrame()).toContain("line 11 end");
+  // The cursor is at the text's end, and the text can be edited.
+  t.mockInput.pressBackspace();
+  await t.mockInput.typeText("X");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: `日本 see ${long.slice(0, -1)}X end`, images: undefined }]);
+});
+
+test("a thread's reply swaps the placeholder for the text too", async () => {
+  const t = await pasting([]);
+  const long = longText("line");
+  t.model.setTasks([{ id: "T1", title: "One", stage: "build", status: "working", owned: [] }]);
+  t.model.openThread("T1");
+  t.mockInput.pressKey("i");
+  await settle(t);
+  await t.mockInput.pasteBracketedText(long);
+  await t.mockInput.pasteBracketedText(long);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("line 11");
+  expect(t.captureCharFrame()).not.toContain("[Pasted");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.replies).toEqual([{ text: long, images: undefined }]);
+});
+
+test("other long text, or the same text away from its placeholder, adds a new placeholder", async () => {
+  const t = await pasting([]);
+  const a = longText("a");
+  const b = longText("b");
+  await t.mockInput.pasteBracketedText(a);
+  await t.mockInput.pasteBracketedText(b);
+  await t.mockInput.pasteBracketedText(a);
+  await t.mockInput.typeText(" ");
+  await t.mockInput.pasteBracketedText(a);
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("[Pasted Text #1][Pasted Text #2][Pasted Text #3] [Pasted Text #4]");
+  // Only the placeholder at the cursor is swapped. The rest still send their own text.
+  await t.mockInput.pasteBracketedText(a);
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: `${a}${b}${a} ${a}`, images: undefined }]);
+});
+
+test("expanded text that mentions placeholders is sent as pasted, beside real ones with the same numbers", async () => {
+  const t = await pasting([]);
+  const a = longText("a");
+  const b = longText("b");
+  const c = longText("c");
+  const log = `${longText("log")}\n[Pasted Text #1] [Pasted Text #2] [Pasted Text #3] [Pasted Text #4]`;
+  await t.mockInput.pasteBracketedText(a);
+  await t.mockInput.typeText(" ");
+  await t.mockInput.pasteBracketedText(log);
+  await t.mockInput.typeText(" ");
+  await t.mockInput.pasteBracketedText(b);
+  for (const _ of " [Pasted Text #3]") t.mockInput.pressArrow("left");
+  await t.mockInput.pasteBracketedText(log);
+  // A paste after it takes a number the text doesn't mention.
+  await t.mockInput.pasteBracketedText(c);
+  await settle(t);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual([{ text: `${a} ${log}${c} ${b}`, images: undefined }]);
+});
+
 test("the input grows to 6 lines then scrolls, and the rule never shows a line count", async () => {
   const t = await setup(100, 30);
   await settle(t);
