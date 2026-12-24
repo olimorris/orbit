@@ -6,6 +6,8 @@ A thread's header is the task's title, then its ladder of stages. A task that is
 
 Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
 
+Press `/` in a thread to pick a command for its task from a list, such as `/model`, `/spec` or `/cost`. See [a task's commands](tui.md#a-tasks-commands).
+
 ## A task's skills
 
 Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. With `orchestrator.useRelevantSkills` on, it can also pick one itself when it clearly fits. It's off by default. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:

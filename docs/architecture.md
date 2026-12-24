@@ -44,7 +44,7 @@ The pick is applied to the runtime's orchestrator settings and saved to `orchest
 
 ### A task's workers and reviewers
 
-`changeModel` (`m`) in a thread opens the same picker on a first view, the task's workers and reviewers. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open.
+`/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open.
 
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
 - **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before a seat's next prompt the engine checks for one (`owesPick`). If there is one, it closes the session and opens another on the pick, with the spec or the full review prompt.

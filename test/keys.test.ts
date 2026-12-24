@@ -57,6 +57,16 @@ test("space is a second way to open a task, so no action on the list or Orbit ma
   expect(readKeys({ toggleQuiet: "space", openMarked: "f" }).problems).toEqual([]);
 });
 
+test("/ lists a task's commands in a thread, so no action there may take it", () => {
+  for (const name of ["toggleQuiet", "openCost", "reply", "toggleDone"] as const) {
+    const { own, problems } = readKeys({ [name]: "/", openSpec: "p" });
+    expect(own).toEqual({ openSpec: "p" });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toStartWith(`tui.keys.${name} is "/", which clashes with the fixed key that lists a task's commands in the same place.`);
+  }
+  expect(readKeys({ orbitLeft: "/" }).problems).toEqual([]);
+});
+
 test("fixed keys and keys Orbit doesn't know are refused", () => {
   for (const key of ["enter", "shift+enter", "alt+enter", "ctrl+j", "esc", "up", "down", "left", "right", "cmd+up", "cmd+down", "ctrl+c"]) {
     expect(readKeys({ toggleQuiet: key }).problems, key).toEqual([`tui.keys.toggleQuiet is ${JSON.stringify(key)}, which is a fixed key. The default f is used.`]);
@@ -85,11 +95,14 @@ test("unknown actions and a tui.keys that isn't an object are reported, and the 
   expect(got.problems).toHaveLength(2);
   expect(got.problems[0]).toStartWith("tui.keys.openSpek isn't an action name");
   expect(got.problems[0]).toContain("switchLifecycle");
-  // quit was one, and a config may still set it.
-  const old = readKeys({ quit: "z", openSpec: "p" });
-  expect(old.own).toEqual({ openSpec: "p" });
-  expect(old.problems).toHaveLength(1);
-  expect(old.problems[0]).toStartWith("tui.keys.quit isn't an action name, so it's skipped.");
+  // These were actions, and a config may still set them.
+  for (const gone of ["quit", "changeModel"]) {
+    expect(names as string[]).not.toContain(gone);
+    const old = readKeys({ [gone]: "z", openSpec: "p" });
+    expect(old.own).toEqual({ openSpec: "p" });
+    expect(old.problems).toHaveLength(1);
+    expect(old.problems[0]).toStartWith(`tui.keys.${gone} isn't an action name, so it's skipped.`);
+  }
   for (const raw of ["s", ["s"], 1, true]) expect(readKeys(raw).problems).toEqual([`tui.keys is ${JSON.stringify(raw)}. It must be an object of action names and keys, so the default keys are used.`]);
   expect(readKeys(undefined)).toEqual({ own: {}, problems: [] });
   expect(readKeys(null)).toEqual({ own: {}, problems: [] });

@@ -6941,6 +6941,228 @@ for (const width of [80, 130]) {
   });
 }
 
+// A thread's own slash commands. The agent's commands and Orbit's are loaded too, and never show there.
+async function threadCommands(id: string, width = 130, height = 40) {
+  const model = createModel({ quiet: false });
+  loadDemo(model);
+  setFallbackLifecycle(defaultWorkflow.lifecycle);
+  model.setCommands([{ name: "compact", desc: "agent's compact" }, { name: "cost-report", desc: "agent's report" }]);
+  const calls: string[] = [];
+  const t = await testRender(() => (
+    <App model={model} onSubmit={(x) => calls.push("submit " + x)} onQuit={() => {}} onCommand={(n) => calls.push("chat /" + n)} onChangeModel={(x) => calls.push("model " + x)}
+      onReply={(x, text) => calls.push(`reply ${x}: ${text}`)} onDecide={(x, choice) => { calls.push(`${choice} ${x}`); recordDecision(model, x, choice); }} />
+  ), { width, height });
+  open.push(t);
+  model.openThread(id);
+  await settle(t);
+  const press = async (...keys: string[]) => {
+    for (const key of keys) {
+      if (key === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
+      else if (key === "enter") t.mockInput.pressEnter();
+      else if (key === "tab") t.mockInput.pressTab();
+      else if (key === "up" || key === "down") t.mockInput.pressArrow(key);
+      else t.mockInput.pressKey(key);
+      await settle(t);
+    }
+  };
+  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  /** The list's rows: each command's name, with › before the highlighted one. */
+  const rows = () => {
+    const lines = t.captureCharFrame().split("\n").map((l) => l.trim());
+    return lines.flatMap((l) => /^(›?\/[a-z-]+) {2,}[^\s│]/.exec(l)?.[1] ?? []);
+  };
+  const input = () => t.renderer.currentFocusedEditor?.plainText;
+  return { model, calls, press, type, rows, input, ...t };
+}
+
+test("/ in a thread opens the reply holding / with only that task's commands, and typing / there does the same", async () => {
+  const t = await threadCommands("T3");
+  await t.press("/");
+  expect(t.model.state.replying).toBe(true);
+  expect(t.input()).toBe("/");
+  expect(t.rows()).toEqual(["›/model", "/spec", "/review", "/cost"]);
+  await t.press("esc", "esc");
+  expect(t.model.state.replying).toBe(false);
+  await t.press("i");
+  t.mockInput.pressBackspace();
+  await settle(t);
+  expect(t.rows()).toEqual([]);
+  await t.type("/");
+  expect(t.rows()).toEqual(["›/model", "/spec", "/review", "/cost"]);
+});
+
+test("each command is listed only when it can run on the open task", async () => {
+  const listed = async (id: string, change?: (m: Setup["model"]) => void) => {
+    const t = await threadCommands(id);
+    change?.(t.model);
+    await t.press("/");
+    return t.rows().map((r) => r.replace("›", ""));
+  };
+  // Held at merge with steps, and done.
+  expect(await listed("T9")).toEqual(["/walkthrough", "/review", "/cost"]);
+  expect(await listed("T1")).toEqual(["/review", "/cost"]);
+  // At spec in a repo with other lifecycles, and with no spec yet.
+  expect(await listed("T7")).toEqual(["/model", "/cost", "/lifecycle"]);
+  expect(await listed("T7", (m) => m.setLifecycles([]))).toEqual(["/model", "/cost"]);
+  // Blocked with only retry and drop, then with checks to run again.
+  expect(await listed("T6")).not.toContain("/checks");
+  expect(await listed("T6", (m) => m.message({ id: "T6-again", taskId: "T6", stage: "build", from: "Orbit", title: "x", summary: "x", actions: ["open PR anyway", "stop", "run checks again"] }))).toContain("/checks");
+  expect(await listed("T6", (m) => m.upsertTask({ ...m.state.tasks.find((x) => x.id === "T6")!, status: "dropped" }))).not.toContain("/model");
+});
+
+test("a thread's / list filters, moves, completes with tab and closes with the first esc", async () => {
+  const t = await threadCommands("T3");
+  await t.press("/", "down");
+  expect(t.rows()).toEqual(["/model", "›/spec", "/review", "/cost"]);
+  await t.press("up", "up");
+  expect(t.rows()).toEqual(["/model", "/spec", "/review", "›/cost"]);
+  await t.type("r");
+  expect(t.rows()).toEqual(["›/review"]);
+  await t.press("tab");
+  expect(t.input()).toBe("/review");
+  expect(t.model.state.screen).toBe("tasks");
+  await t.press("esc");
+  expect(t.rows()).toEqual([]);
+  expect(t.model.state.replying).toBe(true);
+  expect(t.input()).toBe("/review");
+  await t.press("esc");
+  expect(t.model.state.replying).toBe(false);
+  // The draft is still there, and / lists it again as it is.
+  await t.press("/");
+  expect(t.input()).toBe("/review");
+  expect(t.rows()).toEqual(["›/review"]);
+  await t.press("enter");
+  expect(t.model.state.reviewing).toBe(true);
+  expect(t.calls).toEqual([]);
+});
+
+test("/ keeps an unsent draft as it is", async () => {
+  const t = await threadCommands("T3");
+  await t.press("i");
+  await t.type("half a thought");
+  await t.press("esc", "/");
+  expect(t.model.state.replying).toBe(true);
+  expect(t.input()).toBe("half a thought");
+  expect(t.rows()).toEqual([]);
+});
+
+test("each command does its key's job on the open task and clears the reply, leaving its view open", async () => {
+  const run = async (id: string, name: string, key?: string) => {
+    const t = await threadCommands(id);
+    if (key) await t.press(key);
+    await t.press("/");
+    await t.type(name);
+    await t.press("enter");
+    expect(t.model.state.replying, name).toBe(false);
+    const { calls, model } = t;
+    await t.press("i");
+    // Nothing is left in the reply.
+    expect(t.input(), name).toBe("");
+    return { calls, model };
+  };
+  const view = async (id: string, name: string, key: string, open: "specOpen" | "walkOpen" | "reviewing" | "breakdown") => {
+    for (const first of [undefined, key]) {
+      const t = await threadCommands(id);
+      if (first) { await t.press(first); expect(t.model.state[open]).toBe(true); }
+      await t.press("/");
+      await t.type(name);
+      await t.press("enter");
+      expect(t.model.state[open], `/${name}`).toBe(true);
+      expect(t.model.state.replying).toBe(false);
+      expect(t.calls).toEqual([]);
+    }
+  };
+  await view("T3", "spec", "v", "specOpen");
+  await view("T9", "walkthrough", "w", "walkOpen");
+  await view("T3", "review", "o", "reviewing");
+  await view("T3", "cost", "c", "breakdown");
+  expect((await run("T3", "model")).calls).toEqual(["model T3"]);
+  const t = await threadCommands("T7");
+  await t.press("/");
+  await t.type("li");
+  await t.press("enter");
+  expect(t.model.state.picking).toBe("T7");
+  expect(t.model.state.replying).toBe(false);
+  const c = await threadCommands("T6");
+  c.model.message({ id: "T6-again", taskId: "T6", stage: "build", from: "Orbit", title: "x", summary: "x", actions: ["open PR anyway", "stop", "run checks again"] });
+  await c.press("/");
+  await c.type("checks");
+  await c.press("enter");
+  expect(c.calls).toEqual(["again T6-again"]);
+});
+
+test("a command that can't run now sends nothing and says so, even with its list closed", async () => {
+  const t = await threadCommands("T3");
+  await t.press("/");
+  await t.type("walkthrough");
+  await t.press("enter");
+  expect(t.calls).toEqual([]);
+  expect(t.captureCharFrame()).toContain("/walkthrough can't run on T3 now");
+  expect(t.model.state.walkOpen).toBe(false);
+  // esc closed the list, but the whole name is still a command.
+  const c = await threadCommands("T3");
+  await c.press("/");
+  await c.type("model");
+  await c.press("esc", "enter");
+  expect(c.calls).toEqual(["model T3"]);
+});
+
+test("other text that starts with / is a reply, and / in a note or your own answer is only text", async () => {
+  const t = await threadCommands("T3");
+  for (const text of ["/src/app.ts is wrong", "/model is too slow", "/compact", "/quit"]) {
+    await t.press("/");
+    await t.type(text.slice(1));
+    expect(t.rows()).toEqual([]);
+    await t.press("enter");
+    expect(t.calls.splice(0)).toEqual(["reply T3: " + text]);
+  }
+  // A line comment's note.
+  await t.press("v", "n", "enter");
+  expect(t.model.state.comment?.typing).toBeDefined();
+  await t.type("/cost");
+  expect(t.rows()).toEqual([]);
+  await t.press("enter");
+  expect(t.calls).toHaveLength(1);
+  expect(t.calls[0]).toStartWith("reply T3: ");
+  expect(t.calls[0]).toEndWith("/cost");
+  // A question's own-answer row.
+  const q = await threadCommands("T6");
+  q.model.message({ id: "T6-question-1", taskId: "T6", stage: "build", from: "Orchestrator", title: "x", summary: "Which?\n\na) One\nb) Two" });
+  await settle(q);
+  await q.press("down", "down", "/");
+  expect(q.model.state.replying).toBe(false);
+  expect(q.rows()).toEqual([]);
+  await q.type("cost");
+  await q.press("enter");
+  expect(q.calls).toEqual(["reply T6: /cost"]);
+});
+
+test("in Chat and on Orbit, / still lists Orbit's commands and the agent's, even after a thread", async () => {
+  const t = await threadCommands("T3");
+  for (const tab of ["chat", "orbit"] as const) {
+    t.model.openTab(tab);
+    t.model.setFocus("input");
+    await settle(t);
+    await t.type("/mo");
+    expect(t.captureCharFrame()).toContain("pick the orchestrator's model and effort");
+    await t.press("enter");
+    expect(t.calls.splice(0)).toEqual(["chat /model"]);
+    await t.type("/comp");
+    expect(t.captureCharFrame()).toContain("agent's compact");
+    await t.press("enter");
+    expect(t.calls.splice(0)).toEqual(["submit /compact"]);
+  }
+});
+
+test("on the narrow task list / does nothing", async () => {
+  const t = await threadCommands("T3", 80, 24);
+  t.model.list();
+  await settle(t);
+  await t.press("/");
+  expect(t.model.state.replying).toBe(false);
+  expect(t.rows()).toEqual([]);
+});
+
 // tui.keys: the user's own keys, by action name. Each test sets them as run.tsx does, then puts the defaults back.
 import { setKeys, type Keys as UserKeys } from "../src/tui/keys.ts";
 import { parseSpec, specApproved } from "../src/tui/spec.ts";

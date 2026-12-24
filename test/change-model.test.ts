@@ -451,7 +451,7 @@ test("switching the task's lifecycle clears its picks", async () => {
   await until(() => h.cards.length === 2);
 });
 
-test("a reviewer that fails twice points to changeModel, not to a new task, and can be changed then", async () => {
+test("a reviewer that fails twice points to /model, not to a new task, and can be changed then", async () => {
   const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }] });
   await make(h);
   await a.build(await a.turn("worker"));
@@ -460,7 +460,7 @@ test("a reviewer that fails twice points to changeModel, not to a new task, and 
   await until(() => h.tasks.get("T1")?.status === "blocked");
   const note = h.tasks.get("T1")!.note!;
   expect(note).toContain("failed twice");
-  expect(note).toContain("press m in its thread");
+  expect(note).toContain("type /model in its thread");
   expect(note).not.toContain("recreate");
   expect(await h.keys()).toContain(OPUS);
 });
