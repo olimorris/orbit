@@ -1311,10 +1311,13 @@ export const moreLine = (more: number, width: number) => clip(`↓ ${more} more 
 /**
  * The open thread's scrollbox. Scrolled up, the row above it gives the range
  * (`lines 31–52 of 118`, right-aligned), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
- * always there, blank at the bottom, so the body never moves when it fills.
+ * always there, blank at the bottom, so the body never moves when it fills. `live` is the task while it's being worked:
+ * its live line is then the last line in the scrollbox, so it scrolls with the rest.
  */
-export function ThreadScroll(props: { model: Model; taskId: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; ref?: (el: ScrollBoxRenderable) => void }) {
+export function ThreadScroll(props: { model: Model; taskId: string; live?: Task; agent?: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; ref?: (el: ScrollBoxRenderable) => void }) {
   const items = createMemo(() => threadItemsOf(props.model, props.taskId));
+  // In a stage section the live line sits in the section's margin, like its other lines.
+  const pad = createMemo(() => (items().some((x) => x.kind === "stage") ? 2 : 0));
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
   const read = () => timed("ThreadScroll read", () => {
@@ -1341,6 +1344,9 @@ export function ThreadScroll(props: { model: Model; taskId: string; width: numbe
         flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}
       >
         <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} onOpenUrl={props.onOpenUrl} />
+        <Show when={props.live}>
+          {(t) => <box paddingLeft={pad()} flexDirection="column" flexShrink={0}><LiveLine task={t()} agent={props.agent} width={props.width - pad()} /></box>}
+        </Show>
       </scrollbox>
       <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
     </box>

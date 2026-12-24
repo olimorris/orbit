@@ -33,7 +33,7 @@ import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./question.tsx";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, LiveLine, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
@@ -1582,8 +1582,8 @@ export function App(props: AppProps) {
   createEffect(() => { if (s.walkOpen && !s.comment?.typing && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
   /** Something is in the thread's place: the dock hides and the thread isn't drawn. */
   const viewing = () => s.breakdown || s.reviewing || s.specOpen || s.walkOpen;
-  /** The live line shows under the task's thread. It names the agent then, so the header doesn't. */
-  const live = (t: Task) => t.status === "working" && !viewing() && !picking() && !(m.current() && !m.current()!.answer);
+  /** The thread ends with the live line. A view over the thread hides it but doesn't take it out, so the thread comes back where you left it. */
+  const live = (t: Task) => t.status === "working" && !picking() && !(m.current() && !m.current()!.answer);
   const toggleReview = () => { const id = openedTask()?.id; if (id && s.threads[id]?.some((e) => e.kind === "result" && e.role === "review")) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
@@ -2063,8 +2063,8 @@ export function App(props: AppProps) {
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.` : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`) : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}</text>}>
                   {(t) => (
                     <>
-                      <ThreadHeader task={t()} message={m.current()} agent={live(t()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
-                      <ThreadScroll model={m} taskId={t().id} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
+                      <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
+                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.reviewing}><ReviewView items={s.reviewRound === undefined ? threadItemsOf(m, t().id) : fullItemsOf(m, t().id)} round={s.reviewRound} width={chatWidth()} /></Show>
@@ -2079,9 +2079,6 @@ export function App(props: AppProps) {
                   <Show when={!viewing()}>
                     <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
                       <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} pick={pickView()} />
-                      <Show when={live(t())}>
-                        <LiveLine task={t()} agent={props.agentFor?.(t())} width={chatWidth()} />
-                      </Show>
                     </Show>
                   </Show>
                 )}

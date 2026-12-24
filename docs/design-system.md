@@ -142,7 +142,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - Line 2, the **ladder**: the task's stages by name, in order (up to 8, no `plan`), each with its glyph, joined by a dim ` ── `: `✓ spec ── ✓ build ── ◆ review ── ○ merge`. Stages passed are `✓` and the name. The task's stage is its status mark in the status colour, and the name in the stage colour. Later stages are `○` and the name, dim. A done task is all `✓`.
 - Line 3 says where a task that isn't working stands, with its outcome when there is one: `✓ Done · merged as PR #109`, `■ Blocked: tests fail`, or the halt line. A working or queued task has no line 3: its step is the live line's. The history is the thread's sections, so there's no status line.
 - In a repo with `lifecycles:`, line 2 starts with the task's **lifecycle name**, dim, two spaces before the first glyph: `bugfix  ✓ spec ── ▸ build ── ○ merge`. It stays for the task's whole life. A repo without `lifecycles:` shows none.
-- While the live line isn't showing, the task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. While it shows, it names the agent and line 2 doesn't. The model is the one the stage's session really runs once it has started, like `claude (sonnet-5.5)`, read from the agent when the session opens, and the config's label before that or when the agent gives no usable name. Each reviewer's part follows its own session. None when the task is done or dropped.
+- While the thread has no live line, the task's agent is right-aligned on line 2, dim, at least two spaces from the ladder. While it has one, scrolled off the screen or not, it names the agent and line 2 doesn't. The model is the one the stage's session really runs once it has started, like `claude (sonnet-5.5)`, read from the agent when the session opens, and the config's label before that or when the agent gives no usable name. Each reviewer's part follows its own session. None when the task is done or dropped.
 - Line 2 never wraps. Shrink order: cut the agent with `…`, drop the agent, drop the names of the other stages, drop the spaces around the `──` joiners (`✓─✓─▸ review─○`), cut the lifecycle name with `…` and drop it once fewer than 3 columns are left for it, cut the current stage's name with `…`. Every glyph stays until the line is too narrow to hold them.
 
 ### Thread history
@@ -160,7 +160,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - A notice from Orbit is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
 - **Scrolled up**, the row above the thread body is a dim sticky line, right-aligned, with only the lines shown: `lines 31–52 of 118`. It names no section.
-- `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view.
+- `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view, the live line among them.
 - **At the bottom** neither shows. The sticky row is always there, blank at the bottom, so the body never moves when it fills. Both are one-line elements.
 
 ### Chat
@@ -312,7 +312,7 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 ### Live line
 
-A working task with no open message has no dock. It has one line in the dock's place: a mark, then `agent · round N · time on the step`, like `▸ claude (opus-5.6) · round 1 · 22s`. The agent is the label line 2 of the header shows otherwise (see Thread header), so several reviewers are each named. When the step's name differs from the stage's, the step comes after the agent: `▸ claude (opus-5.6) · research · round 2 · 3m12s`. It doesn't name the stage, which the stage track does. The time ticks each second. It names no file. It never wraps. A short line cuts the agent with `…`, then drops it, so the round and time stay readable.
+A working task with no open message has no dock. Its thread's last line is the live line, under the current stage's section and in its margin: a mark, then `agent · round N · time on the step`, like `▸ claude (opus-5.6) · round 1 · 22s`. The agent is the label line 2 of the header shows otherwise (see Thread header), so several reviewers are each named. When the step's name differs from the stage's, the step comes after the agent: `▸ claude (opus-5.6) · research · round 2 · 3m12s`. It doesn't name the stage, which the stage track does. The time ticks each second. It isn't pinned: it scrolls with the thread, and nothing takes the dock's place. It names no file. It never wraps. A short line cuts the agent with `…`, then drops it, so the round and time stay readable.
 
 ### Key list
 

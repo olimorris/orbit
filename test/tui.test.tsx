@@ -2946,6 +2946,50 @@ test("a scrolled thread names its section and lines at the top and counts the li
   expect(more(end)).toBeUndefined();
 });
 
+test("the live line is the thread's last line: it scrolls away, comes back at the bottom, and never moves a scrolled thread", async () => {
+  const t = await setup(130, 30);
+  for (let i = 0; i < 60; i++) t.model.addThread("T4", { kind: "say", from: "orchestrator", text: "line " + i });
+  t.model.loadSeen({ T4: Date.now() + 1000 });
+  t.model.openThread("T4");
+  const frame = async () => { await Bun.sleep(150); await settle(t); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
+  const liveAt = (rows: string[]) => rows.findIndex((l) => /^ +▸ round 2 · /.test(l));
+  const lastLine = (rows: string[], text: string) => rows.findIndex((l) => l.trim() === text);
+  const range = (rows: string[]) => /lines (\d+)–(\d+) of (\d+)/.exec(rows.join("\n"))!.slice(1).map(Number) as [number, number, number];
+  const below = (rows: string[]) => Number(/↓ (\d+) more lines?/.exec(rows.join("\n"))![1]);
+  const body = (rows: string[]) => rows.filter((l) => /^ +line \d+$/.test(l));
+
+  // At the bottom, under the newest message and the running tool call's line, and it stays there as work arrives.
+  const start = await frame();
+  expect(liveAt(start)).toBe(lastLine(start, "line 59") + 4);
+  t.model.addThread("T4", { kind: "say", from: "orchestrator", text: "line 60" });
+  const grown = await frame();
+  expect(liveAt(grown)).toBe(lastLine(grown, "line 60") + 4);
+
+  for (let i = 0; i < 6; i++) await t.mockMouse.scroll(20, 8, "up");
+  const up = await frame();
+  expect(liveAt(up)).toBe(-1);
+  const [from, to, total] = range(up);
+  expect(below(up)).toBe(total - to);
+
+  // It goes, then comes back: the lines in view hold still, and the count below changes by its row and the blank above it.
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T4")!, status: "queued" });
+  const gone = await frame();
+  expect(range(gone)).toEqual([from, to, total - 2]);
+  expect(below(gone)).toBe(below(up) - 2);
+  expect(body(gone)).toEqual(body(up));
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T4")!, status: "working" });
+  // Longer than a second, so it ticks too.
+  await Bun.sleep(1100);
+  const back = await frame();
+  expect(range(back)).toEqual([from, to, total]);
+  expect(body(back)).toEqual(body(up));
+
+  for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
+  const end = await frame();
+  expect(liveAt(end)).toBe(lastLine(end, "line 60") + 4);
+  expect(end.join("\n")).not.toMatch(/↓ \d+ more line/);
+});
+
 // ---- Overflow: one-line tool calls, the fold line, code blocks, pasted text and the input's growth ----
 import { codeRows, fitText, foldSpans, mdBlocks, pathCut, shellTarget, shortenPaths, splitTool, toolLine, toolText } from "../src/tui/tools.ts";
 
