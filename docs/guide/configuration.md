@@ -62,6 +62,7 @@ These go in either `config.json`. Your personal file wins.
 | `keepAwake` | `true` or `false` | `true` |
 | `tui.threads` | `"full"` or `"quiet"`. Personal file only | `"quiet"` |
 | `tui.notify` | `false` turns terminal notifications off. Personal file only | on |
+| `tui.downloadParsers` | `true` downloads parsers for [more syntax colours](#more-syntax-colours). Personal file only | `false` |
 | `tui.icons` | An object that swaps the TUI's [icons](#icons). Personal file only | see [Icons](#icons) |
 | `tui.keys` | An object that changes the TUI's [keys](#keys). Personal file only | see [Keys](#keys) |
 | `pruneAfterDays` | A whole number of 0 or more. Personal file only | `30` |
@@ -94,6 +95,21 @@ Gemini is known to Orbit but can run no role yet. If any role or `defaultAgent` 
 `tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
 
 `tui.notify` in your personal `config.json` set to `false` stops the TUI sending a terminal notification when a task needs you. Any other value, a missing setting or a file that doesn't parse leaves it on. The team file is never read for it.
+
+### More syntax colours
+
+A [walkthrough's](tasks-and-threads.md#walkthrough-of-a-waiting-pr) diffs have syntax colours for TypeScript, TSX, JavaScript, Markdown and Zig. `tui.downloadParsers` in your personal `config.json` adds Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML:
+
+```json
+{ "tui": { "downloadParsers": true } }
+```
+
+It's off by default, and Orbit then downloads no parsers. Any value but `true`, or a file that doesn't parse, leaves it off. The team file is never read for it. A change shows after `/reload` or a restart.
+
+- The first diff in one of these languages shows at once without syntax colours. Orbit downloads that language's parser in the background, and the colours appear when it's ready.
+- Parsers come from each grammar's own GitHub repo, at a version and checksum fixed in Orbit's code. A file that doesn't match its checksum is never used. You can't add a language or a URL.
+- The files stay in `~/.config/orbit/_assets/`, so each version is downloaded once. If you keep `~/.config` in git, ignore `orbit/_assets/`.
+- If a download fails, the diff stays without syntax colours. The error is in `.orbit/state/log.jsonl`, and Orbit tries again after its next start or `/reload`.
 
 ### Files outside the repo
 

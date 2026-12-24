@@ -4,16 +4,20 @@ import { getTreeSitterClient, pathToFiletype, TextAttributes, type SimpleHighlig
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
 import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
+import type { Highlighter, Parsers } from "./parsers.ts";
 import { colour, mix, readable, stageColour, syntaxColour } from "./theme.ts";
 import { clip } from "./tools.ts";
 
-const FILETYPES = new Set(["typescript", "typescriptreact", "javascript", "javascriptreact", "markdown", "zig"]);
+/** The languages OpenTUI brings a parser for. */
+const BUILT_IN = new Set(["typescript", "typescriptreact", "javascript", "javascriptreact", "markdown", "zig"]);
 
-/** The filetype a path is coloured as. Undefined for one with no parser. */
-export function filetypeOf(path: string): string | undefined {
-  const type = pathToFiletype(path);
-  return type && FILETYPES.has(type) ? type : undefined;
-}
+/** The parsers Orbit downloads. Undefined while tui.downloadParsers is off. */
+let downloaded: Parsers | undefined;
+export function setParsers(parsers: Parsers | undefined) { downloaded = parsers; }
+
+/** What highlights a filetype, once its parser is ready. Undefined for one with no parser. */
+const highlighterFor = async (filetype: string): Promise<Highlighter | undefined> =>
+  BUILT_IN.has(filetype) ? getTreeSitterClient() : downloaded?.(filetype);
 
 /** A line's code as it's drawn, without its sign. */
 const codeOf = (line: string) => line.slice(1).replace(/\t/g, "  ").replace(/\s+$/, "");
@@ -91,13 +95,17 @@ type Mark = [from: number, to: number, group: string];
  * Each line's syntax, by the line's index. The old side and the new side are each highlighted whole, since a line such as
  * one inside a multi-line string can't be coloured from its own text.
  */
-async function highlight(lines: string[], filetype: string): Promise<Mark[][]> {
+async function highlight(lines: string[], filetype: string): Promise<Mark[][] | undefined> {
+  const client = await highlighterFor(filetype);
+  if (!client) return undefined;
   const out: Mark[][] = lines.map(() => []);
   // Context lines are on both sides, and take the new side's colours.
   for (const sign of ["-", "+"]) {
     const side = lines.flatMap((l, i) => (l.startsWith(sign) || l.startsWith(" ") ? [{ i, code: codeOf(l) }] : []));
-    const r = await getTreeSitterClient().highlightOnce(side.map((l) => l.code).join("\n"), filetype);
-    if (r.error) log("tui", "diff_highlight_failed", { filetype, error: r.error });
+    const r = await client.highlightOnce(side.map((l) => l.code).join("\n"), filetype);
+    // A parser that can't be loaded comes back as a warning.
+    const error = r.error ?? r.warning;
+    if (error) log("tui", "diff_highlight_failed", { filetype, error });
     // The widest first, so a narrower part inside it wins. Parts as wide keep the query's order, where the later wins.
     const found: SimpleHighlight[] = [...(r.highlights ?? [])].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
     let start = 0;
@@ -116,7 +124,7 @@ type Block = { words: Map<number, Range[]>; syntax: Accessor<Mark[][] | undefine
 const seen = new Map<string, Block>();
 
 function analyse(block: WalkthroughBlock): Block {
-  const filetype = filetypeOf(block.path);
+  const filetype = pathToFiletype(block.path);
   const key = JSON.stringify([filetype, block.lines, block.numbers]);
   const known = seen.get(key);
   if (known) return known;

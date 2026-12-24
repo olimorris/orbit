@@ -14,10 +14,12 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createNotifier } from "../notify.ts";
-import { UnknownAgentError, loadWorkflow, tuiIcons, tuiKeys, tuiNotify, tuiThreads } from "../config/workflow.ts";
+import { UnknownAgentError, loadWorkflow, tuiDownloadParsers, tuiIcons, tuiKeys, tuiNotify, tuiThreads } from "../config/workflow.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { setIcons } from "./icons.ts";
 import { setKeys } from "./keys.ts";
+import { setParsers } from "./diff.tsx";
+import { createParsers } from "./parsers.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
 import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
@@ -85,6 +87,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   // The demo draws your icons and takes your keys too.
   setIcons(tuiIcons());
   setKeys(tuiKeys());
+  // The demo downloads nothing.
+  if (!opts.demo && tuiDownloadParsers()) setParsers(createParsers());
 
   // A task saved with no stage list of its own is drawn with the repo's.
   if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle), () => {});

@@ -202,7 +202,10 @@ Also found:
 ## Tree-sitter highlighting outside `<markdown>` (T238)
 
 - `getTreeSitterClient().highlightOnce(code, filetype)` returns `[from, to, group]` in string indices, injections included (markdown's fenced code and inline styles). Where ranges overlap, the narrower one and then the later one should win.
-- A local parser is added with `addDefaultParsers` before the client starts: absolute paths to the `.wasm` and `highlights.scm`, and nothing is downloaded. Orbit ships none. Lua's and Python's can come from their grammars' GitHub releases (tree-sitter-lua 0.5.0, tree-sitter-python 0.25.0). Python's `highlights.scm` tags `and`, `or`, `not`, `in`, `is`, `is not` and `not in` as `@operator`, which has no colour. Move them to `@keyword.operator`.
+- A local parser is added with `addFiletypeParser`, even on a client that has already started: absolute paths to the `.wasm` and `highlights.scm`. A `highlightOnce` after it uses the new parser. Orbit ships none and downloads the ones in `src/tui/parsers.ts` when `tui.downloadParsers` is on.
+- `<markdown>` uses the shared `getTreeSitterClient()`, and looks up a fence's language name there. A parser added to it can change fenced code that `<markdown>` draws, so downloaded ones go to a separate `TreeSitterClient`.
+- A filetype's `queries.highlights` files are joined in order, and the later of two groups on the same text wins. So a grammar's query can be corrected with a second file, and the first stays as downloaded. Python's tags `and`, `or`, `not`, `in`, `is`, `is not` and `not in` as `@operator`, which has no colour, so Orbit's second file tags them `@keyword.operator`.
+- A parser that can't be loaded gives `highlightOnce` a `warning` and no `error`.
 - Grammars name the same thing differently: Lua tags `if` as `@conditional`, `for` as `@repeat` and `obj:method` as `@method`. A group with no entry in `syntaxIndexes` (`src/tui/theme.ts`) draws as plain text with no error, so check a new parser's query against it.
 - `DiffRenderable` has no changed-word colours and takes a whole unified diff, so it can't draw one picked line or a block that skips lines. `src/tui/diff.tsx` draws its own rows.
 - `captureSpans` joins neighbouring cells with the same colours, so two `<text>`s can come back as one span.
