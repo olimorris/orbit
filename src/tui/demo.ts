@@ -18,7 +18,7 @@ const demoWalkthrough: NonNullable<Task["walkthrough"]> = [
   { title: "Keep shared docs out of the overlap check", why: "Two tasks that both add a glossary term no longer block each other.",
     blocks: [{ path: "src/engine/locks.ts", lines: [" const owns = (t: Task) => t.owned;", "+const SHARED = [\"docs/GLOSSARY.md\", \"docs/ROADMAP.md\"];", "+const locked = (t: Task) => owns(t).filter((p) => !SHARED.includes(p));", "-export const overlaps = (a: Task, b: Task) => owns(a).some((p) => owns(b).includes(p));", "+export const overlaps = (a: Task, b: Task) => locked(a).some((p) => locked(b).includes(p));"], numbers: [4, 5, 6, 5, 7] }] },
   { title: "Show the reason in the task list", why: "The row under a waiting task says what it waits for, and the old spinner is gone.",
-    blocks: [{ path: "src/tui/panel.tsx", lines: ["-<Spinner />", "+<text fg={colour.dim} wrapMode=\"none\">{clip(task.note ?? \"queued\", width)}</text>"], numbers: [41, 41] }, { path: "src/tui/spinner.tsx", lines: ["-export const Spinner = () => <text>…</text>;"], numbers: [1] }] },
+    blocks: [{ path: "src/tui/panel.tsx", lines: ["-<text fg={colour.dim} wrapMode=\"none\">{clip(\"waiting\", width)}</text>", "+<text fg={colour.dim} wrapMode=\"none\">{clip(task.note ?? \"queued\", width)}</text>"], numbers: [41, 41] }, { path: "src/tui/spinner.tsx", lines: ["-export const Spinner = () => <text>…</text>;"], numbers: [1] }] },
 ];
 
 export const demoTasks: Task[] = [

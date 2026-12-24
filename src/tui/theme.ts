@@ -38,6 +38,26 @@ export function mix(from: string, to: string, t: number): string {
   return "#" + a.map((c, i) => Math.round(c + (b[i]! - c) * t).toString(16).padStart(2, "0")).join("");
 }
 
+/** WCAG contrast between two colours, 1 to 21. */
+export function contrast(a: string, b: string): number {
+  const light = (hex: string) => {
+    const [r, g, b] = rgbOf(hex).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const x = light(a), y = light(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** A colour that reads on a background: itself, or the least step toward white or black that has a contrast of 4.5. */
+export function readable(fg: string, bg: string): string {
+  const end = contrast("#ffffff", bg) > contrast("#000000", bg) ? "#ffffff" : "#000000";
+  for (let t = 0; t < 1; t += 0.1) {
+    const c = mix(fg, end, t);
+    if (contrast(c, bg) >= 4.5) return c;
+  }
+  return end;
+}
+
 /** What a terminal that won't say its colours is assumed to have, by its light or dark mode. */
 const assumed = { light: { bg: "#fafafa", fg: "#383a42" }, dark: { bg: "#1e1e1e", fg: "#abb2bf" } };
 
@@ -51,7 +71,7 @@ export const [colour, setColour] = createStore<{ needsYou: string; blocked: stri
 
 /** The ANSI colour of each kind of code in a diff: magenta, green, yellow, blue, cyan and dim. */
 const syntaxIndexes: Record<string, number> = {
-  keyword: 5, string: 2, character: 2, number: 3, boolean: 3, constant: 3, function: 4, constructor: 4, type: 6, module: 6, tag: 4, attribute: 6, comment: 8, label: 6,
+  keyword: 5, conditional: 5, repeat: 5, string: 2, character: 2, number: 3, boolean: 3, constant: 3, function: 4, method: 4, constructor: 4, type: 6, module: 6, tag: 4, attribute: 6, comment: 8, preproc: 8, label: 6,
   "markup.heading": 5, "markup.raw": 6, "markup.link": 4, "markup.list": 8, "markup.quote": 8,
 };
 /** Built-in, by ANSI index, until the terminal reports its own palette. */

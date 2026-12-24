@@ -5318,14 +5318,16 @@ async function walkthroughWith(blocks: { path: string; lines: string[]; numbers?
 }
 
 test("a walkthrough's diff has line numbers, full-width backgrounds, syntax colours and the changed words", async () => {
-  const { colour, stageColour, mix } = await import("../src/tui/theme.ts");
+  const { colour, stageColour, mix, readable } = await import("../src/tui/theme.ts");
   const t = await walkthroughWith([{ path: "a.ts", lines: [" const a = 1;", "-const total = count(first);", "+const total = count(second);"], numbers: [8, 9, 120] }], "const");
   expect(t.is("const", "keyword")).toBe(true);
   const rows = t.rows().filter((r) => r.includes("const")).map((r) => r.slice(r.indexOf("│ ")));
   expect(rows.map((r) => r.slice(0, 7))).toEqual(["│   8  ", "│   9 -", "│ 120 +"]);
   const bg = (hex: string) => String(RGBA.fromHex(hex).toInts());
   for (const [word, tone] of [["first", colour.blocked], ["second", stageColour.merge]] as const) {
-    expect(String(t.find(word)!.bg.toInts())).toBe(bg(mix(colour.background!, tone, 0.45)));
+    const strong = mix(colour.background!, tone, 0.45);
+    expect(String(t.find(word)!.bg.toInts())).toBe(bg(strong));
+    expect(String(t.find(word)!.fg.toInts())).toBe(bg(readable(colour.text!, strong)));
     // The rest of the line, to the diff's last column, is the lighter tint.
     const line = t.captureSpans().lines.find((l) => l.spans.some((s) => s.text === word))!.spans;
     const tinted = line.filter((s) => String(s.bg.toInts()) === bg(mix(colour.background!, tone, 0.18)));
@@ -5347,6 +5349,30 @@ for (const [path, line, keyword] of [
     expect(t.rows().some((r) => r.includes("│ +" + line.split("\n")[0]))).toBe(true);
   });
 }
+
+test("Lua and Python control flow, word operators and method names have syntax colours", async () => {
+  const t = await walkthroughWith([{ path: "a.lua", lines: ["if x then", "  a()", "elseif y then", "  b()", "else", "  for i = 1, 2 do c() end", "  while z do d() end", "  repeat e() until q", "  obj:close()", "end"].map((l) => " " + l) }], "elseif");
+  for (const word of ["if", "then", "elseif", "else", "for", "do", "while", "repeat", "until", "end"]) expect([word, t.is(word, "keyword")]).toEqual([word, true]);
+  expect(t.is("close", "function")).toBe(true);
+  const p = await walkthroughWith([{ path: "a.py", lines: [" if a and b:", "     pass"] }], "if");
+  for (const word of ["if", "and", "pass"]) expect([word, p.is(word, "keyword")]).toEqual([word, true]);
+});
+
+test("a changed word keeps a contrast of 4.5 on its tint, a string on an added line included, in light and dark", async () => {
+  const { colour, contrast, usePalette, syntaxColour, stageColour } = await import("../src/tui/theme.ts");
+  const before = { colour: { ...colour }, syntax: { ...syntaxColour }, stage: { ...stageColour } };
+  const { setColour, setSyntaxColour, setStageColour } = await import("../src/tui/theme.ts");
+  onTestFinished(() => { setColour(before.colour); setSyntaxColour(before.syntax); setStageColour(before.stage); });
+  const t = await walkthroughWith([{ path: "a.ts", lines: ["-const total = count('first');", "+const total = count('second');"] }], "const");
+  const palette = (red: string, green: string) => Array.from({ length: 16 }, (_, i) => (i === 1 ? red : i === 2 ? green : null));
+  const hex = (c: { toInts(): number[] }) => "#" + c.toInts().slice(0, 3).map((n) => n.toString(16).padStart(2, "0")).join("");
+  // One Light, then One Dark.
+  for (const [red, green, fg, bg] of [["#e45649", "#50a14f", "#383a42", "#fafafa"], ["#e06c75", "#98c379", "#abb2bf", "#282c34"]] as const) {
+    usePalette(palette(red, green), fg, bg);
+    await settle(t);
+    for (const word of ["first", "second"]) expect(contrast(hex(t.find(word)!.fg), hex(t.find(word)!.bg))).toBeGreaterThanOrEqual(4.5);
+  }
+});
 
 test("a line inside a multi-line string is coloured as one, and picking changes only the picked line", async () => {
   const { colour, useMode } = await import("../src/tui/theme.ts");

@@ -5,7 +5,7 @@ import { addDefaultParsers, getTreeSitterClient, pathToFiletype, TextAttributes,
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
 import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
-import { colour, mix, stageColour, syntaxColour } from "./theme.ts";
+import { colour, mix, readable, stageColour, syntaxColour } from "./theme.ts";
 import { clip } from "./tools.ts";
 
 /** OpenTUI bundles parsers for the rest. These two ship in Orbit's package, so nothing is downloaded. */
@@ -159,6 +159,11 @@ export function DiffLine(props: { block: WalkthroughBlock; index: number; width:
   const tone = () => (sign() === "+" ? stageColour.merge : sign() === "-" ? colour.blocked : undefined);
   // With no background from the terminal there's nothing to tint, so the sign and number carry the colour alone.
   const tint = (t: number) => (tone() && colour.background ? mix(colour.background, tone()!, t) : "transparent");
+  // A changed word is in the text colour: a syntax colour can be close to its strong tint, such as a green string on green.
+  const strong = createMemo(() => {
+    const bg = tint(0.45);
+    return { bg, fg: bg === "transparent" || !colour.text ? colour.text : readable(colour.text, bg) };
+  });
   const background = () => (props.picked ? (colour.band ?? colour.faint) : tint(0.18));
   const gutter = () => {
     const { digits } = block();
@@ -182,8 +187,8 @@ export function DiffLine(props: { block: WalkthroughBlock; index: number; width:
       const changed = i > 0 && !cut && word[i - 1];
       const next: Part = {
         text: shown[i]!,
-        fg: i === 0 ? (tone() ?? colour.dim) : cut ? colour.dim : fg[i - 1],
-        bg: changed ? tint(0.45) : "transparent",
+        fg: i === 0 ? (tone() ?? colour.dim) : cut ? colour.dim : changed && colour.background ? strong().fg : fg[i - 1],
+        bg: changed ? strong().bg : "transparent",
         attributes: changed && !colour.background ? TextAttributes.UNDERLINE : 0,
       };
       const last = out.at(-1);

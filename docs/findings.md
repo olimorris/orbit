@@ -202,7 +202,8 @@ Also found:
 ## Tree-sitter highlighting outside `<markdown>` (T238)
 
 - `getTreeSitterClient().highlightOnce(code, filetype)` returns `[from, to, group]` in string indices, injections included (markdown's fenced code and inline styles). Where ranges overlap, the narrower one and then the later one should win.
-- A local parser is added with `addDefaultParsers` before the client starts: absolute paths to the `.wasm` and `highlights.scm`, and nothing is downloaded. Lua's and Python's come from their grammars' GitHub releases (tree-sitter-lua 0.5.0, tree-sitter-python 0.25.0).
+- A local parser is added with `addDefaultParsers` before the client starts: absolute paths to the `.wasm` and `highlights.scm`, and nothing is downloaded. Lua's and Python's come from their grammars' GitHub releases (tree-sitter-lua 0.5.0, tree-sitter-python 0.25.0). Python's `and`, `or`, `not`, `in` and `is` are moved from `@operator` to `@keyword.operator`.
+- Grammars name the same thing differently: Lua tags `if` as `@conditional`, `for` as `@repeat` and `obj:method` as `@method`. A group with no entry in `syntaxIndexes` (`src/tui/theme.ts`) draws as plain text with no error, so check a new parser's query against it.
 - `DiffRenderable` has no changed-word colours and takes a whole unified diff, so it can't draw one picked line or a block that skips lines. `src/tui/diff.tsx` draws its own rows.
 - `captureSpans` joins neighbouring cells with the same colours, so two `<text>`s can come back as one span.
 
