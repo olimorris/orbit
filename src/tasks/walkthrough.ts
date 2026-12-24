@@ -6,8 +6,11 @@ import type { Task, TaskStore } from "./store.ts";
 
 /** A step as the worker hands it in. A ref is "src/a.ts:10-24", "src/a.ts:10", or a deleted file's path alone. */
 export type HandedStep = { title: string; why: string; refs: string[] };
-/** One ref's diff lines, each starting with "+", "-" or a space. */
-export type WalkthroughBlock = { path: string; lines: string[] };
+/**
+ * One ref's diff lines, each starting with "+", "-" or a space. numbers has each line's number: in the old file for a
+ * removed line, else in the new one. A walkthrough saved before it had them has none.
+ */
+export type WalkthroughBlock = { path: string; lines: string[]; numbers?: number[] };
 export type WalkthroughStep = { title: string; why: string; blocks: WalkthroughBlock[] };
 
 /** The task's files: what was handed in and waits for its commit, and what was made from the commit. */
@@ -63,22 +66,27 @@ export function parseRef(ref: string): { path: string; from?: number; to?: numbe
 
 /**
  * The lines of one file's diff, made with the whole file as context, that a ref names: those numbered from..to in the
- * new file, with the removed lines next to them. With no range, every line of a deleted file. Undefined when that holds
- * no changed line.
+ * new file, with the removed lines next to them. With no range, every line of a deleted file. Each line comes with its
+ * number, the old file's for a removed one. Undefined when that holds no changed line.
  */
-export function pickLines(diff: string, from?: number, to?: number): string[] | undefined {
+export function pickLines(diff: string, from?: number, to?: number): { lines: string[]; numbers: number[] } | undefined {
   const lines = diff.replace(/\n$/, "").split("\n");
   const start = lines.findIndex((l) => l.startsWith("@@"));
   if (start < 0) return undefined;
-  if (from === undefined || to === undefined) return /^deleted file mode /m.test(diff) ? lines.slice(start + 1).filter((l) => l.startsWith("-")) : undefined;
+  let old = Number(lines[start]!.match(/-(\d+)/)?.[1] ?? 1);
+  if (from === undefined || to === undefined) {
+    if (!/^deleted file mode /m.test(diff)) return undefined;
+    const gone = lines.slice(start + 1).filter((l) => l.startsWith("-"));
+    return { lines: gone, numbers: gone.map((_, i) => old + i) };
+  }
   let at = Number(lines[start]!.match(/\+(\d+)/)?.[1] ?? 1);
-  const out: string[] = [];
+  const out: string[] = [], numbers: number[] = [];
   let changed = false;
   for (let i = start + 1; i < lines.length;) {
     const line = lines[i]!;
     if (line.startsWith(" ")) {
-      if (at >= from && at <= to) out.push(line);
-      at++; i++;
+      if (at >= from && at <= to) { out.push(line); numbers.push(at); }
+      old++; at++; i++;
       continue;
     }
     if (!line.startsWith("-") && !line.startsWith("+")) { i++; continue; }
@@ -91,12 +99,14 @@ export function pickLines(diff: string, from?: number, to?: number): string[] | 
     // A pure removal sits just before line `at`, so it's next to a range that ends there or starts there.
     const touches = added.length ? from <= at + added.length - 1 && to >= at : from <= at && at <= to + 1;
     if (touches) {
-      out.push(...removed, ...added.filter((_, n) => at + n >= from && at + n <= to));
+      removed.forEach((l, n) => { out.push(l); numbers.push(old + n); });
+      added.forEach((l, n) => { if (at + n >= from && at + n <= to) { out.push(l); numbers.push(at + n); } });
       changed = true;
     }
+    old += removed.length;
     at += added.length;
   }
-  return changed ? out : undefined;
+  return changed ? { lines: out, numbers } : undefined;
 }
 
 /** git diff as Orbit reads it, whatever the user's diff settings are. */
@@ -141,8 +151,8 @@ export async function buildWalkthrough(store: TaskStore, task: Task): Promise<vo
       // The numbers are from the file as handed in. A later commit, such as one a rebase replays, moves them.
       if ((await $`git diff --quiet ${waiting.tree} HEAD -- ${`:(literal)${path}`}`.cwd(wt).quiet().nothrow()).exitCode !== 0) return undefined;
       const diff = await gitDiff(wt, ["-U1000000", `${base}...HEAD`, "--", `:(literal)${path}`]);
-      const lines = diff && pickLines(diff.toString(), at.from, at.to);
-      return lines?.length ? { path, lines } : undefined;
+      const picked = diff && pickLines(diff.toString(), at.from, at.to);
+      return picked?.lines.length ? { path, ...picked } : undefined;
     };
     const steps: WalkthroughStep[] = [];
     for (const s of waiting.steps) {

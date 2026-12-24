@@ -171,15 +171,14 @@ function createMarkdownStyle() {
   }, renderer.nativeScene); made.push(s); return s; });
 }
 
-/** hunks: every row is a line of the change, so a removed "-- x" or an added "++x" isn't taken for a file header. */
-const diffFg = (line: string, hunks?: boolean) => { const k = !hunks ? diffKind(line) : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx"; return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
+const diffFg = (line: string) => { const k = diffKind(line); return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
 
 /** A code block's rows, one span per line when it's a diff, so each line has its colour. Other blocks are plain text. */
-function CodeText(props: { rows: string[]; diff?: boolean; hunks?: boolean; flexGrow?: number; wrap?: boolean }) {
+function CodeText(props: { rows: string[]; diff?: boolean; flexGrow?: number; wrap?: boolean }) {
   return (
     <Show when={props.diff} fallback={<text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>{props.rows.join("\n")}</text>}>
       <text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>
-        <For each={props.rows}>{(r, i) => <><span style={{ fg: diffFg(r, props.hunks) }}>{r}</span>{i() < props.rows.length - 1 ? "\n" : ""}</>}</For>
+        <For each={props.rows}>{(r, i) => <><span style={{ fg: diffFg(r) }}>{r}</span>{i() < props.rows.length - 1 ? "\n" : ""}</>}</For>
       </text>
     </Show>
   );
@@ -187,7 +186,7 @@ function CodeText(props: { rows: string[]; diff?: boolean; hunks?: boolean; flex
 
 /**
  * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
- * and counts the rest, unless it's `whole`, as a walkthrough's are. Two kinds wrap, show every line and copy unbroken: a `command` block, one you have
+ * and counts the rest, unless it's `whole`, as a picked line of a spec's is. Two kinds wrap, show every line and copy unbroken: a `command` block, one you have
  * to run, and a block with `wrap`, as a plan question's are, since you approve what it shows.
  */
 export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped. */ wrap?: boolean }) {
@@ -213,7 +212,7 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
     <Show when={rows().length}>
       <box flexDirection="row" marginTop={props.marginTop}>
         <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={colour.dim} wrapMode="none" flexShrink={0}>{rows().map(() => "│ ").join("\n")}</text>
-        <CodeText rows={rows()} diff={props.lang === "diff"} hunks={props.whole} flexGrow={1} />
+        <CodeText rows={rows()} diff={props.lang === "diff"} flexGrow={1} />
       </box>
     </Show>
   );

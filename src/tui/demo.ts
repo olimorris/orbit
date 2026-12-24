@@ -14,11 +14,11 @@ const demoLifecycles = [{ name: "feature", when: "New behaviour, or a change tha
 /** What the held demo PR's walkthrough (w) holds. */
 const demoWalkthrough: NonNullable<Task["walkthrough"]> = [
   { title: "Say why a task waits", why: "A queued task sat in the list with no reason. The queue now returns one with every task it holds back, so the list can show `waits on T4`.",
-    blocks: [{ path: "src/engine/queue.ts", lines: [" export function next(tasks: Task[]) {", "-  return tasks.find((t) => ready(t));", "+  for (const t of tasks) {", "+    const holder = overlaps(t, running(tasks));", "+    if (holder) t.note = `waits on ${holder.id}`;", "+    else if (ready(t)) return t;", "+  }", " }"] }] },
+    blocks: [{ path: "src/engine/queue.ts", lines: [" export function next(tasks: Task[]) {", "-  return tasks.find((t) => ready(t));", "+  for (const t of tasks) {", "+    const holder = overlaps(t, running(tasks));", "+    if (holder) t.note = `waits on ${holder.id}`;", "+    else if (ready(t)) return t;", "+  }", " }"], numbers: [12, 13, 13, 14, 15, 16, 17, 18] }] },
   { title: "Keep shared docs out of the overlap check", why: "Two tasks that both add a glossary term no longer block each other.",
-    blocks: [{ path: "src/engine/locks.ts", lines: [" const owns = (t: Task) => t.owned;", "+const SHARED = [\"docs/GLOSSARY.md\", \"docs/ROADMAP.md\"];", "+const locked = (t: Task) => owns(t).filter((p) => !SHARED.includes(p));"] }] },
+    blocks: [{ path: "src/engine/locks.ts", lines: [" const owns = (t: Task) => t.owned;", "+const SHARED = [\"docs/GLOSSARY.md\", \"docs/ROADMAP.md\"];", "+const locked = (t: Task) => owns(t).filter((p) => !SHARED.includes(p));", "-export const overlaps = (a: Task, b: Task) => owns(a).some((p) => owns(b).includes(p));", "+export const overlaps = (a: Task, b: Task) => locked(a).some((p) => locked(b).includes(p));"], numbers: [4, 5, 6, 5, 7] }] },
   { title: "Show the reason in the task list", why: "The row under a waiting task says what it waits for, and the old spinner is gone.",
-    blocks: [{ path: "src/tui/panel.tsx", lines: ["-<Spinner />", "+<text fg={colour.dim} wrapMode=\"none\">{clip(task.note ?? \"queued\", width)}</text>"] }, { path: "src/tui/spinner.tsx", lines: ["-export const Spinner = () => <text>…</text>;"] }] },
+    blocks: [{ path: "src/tui/panel.tsx", lines: ["-<text fg={colour.dim} wrapMode=\"none\">{clip(\"waiting\", width)}</text>", "+<text fg={colour.dim} wrapMode=\"none\">{clip(task.note ?? \"queued\", width)}</text>"], numbers: [41, 41] }, { path: "src/tui/spinner.tsx", lines: ["-export const Spinner = () => <text>…</text>;"], numbers: [1] }] },
 ];
 
 export const demoTasks: Task[] = [
@@ -180,7 +180,7 @@ const crowdedErrors = Array.from({ length: 47 }, (_, i) => `src/tui/keys.ts:${40
 const heavyWalkthrough: NonNullable<Task["walkthrough"]> = Array.from({ length: 5 }, (_, n) => ({
   title: `Step ${n + 1}: ${heavyTitle}`,
   why: `${heavyTitle}. `.repeat(4).trim(),
-  blocks: [{ path: "src/engine/queue/" + "deeply/nested/".repeat(8) + `part-${n}.ts`, lines: Array.from({ length: 12 }, (_, i) => `${[" ", "-", "+"][i % 3]}const line${i} = "${"a long value ".repeat(14)}";`) }],
+  blocks: [{ path: "src/engine/queue/" + "deeply/nested/".repeat(8) + `part-${n}.ts`, lines: Array.from({ length: 12 }, (_, i) => `${[" ", "-", "+"][i % 3]}const line${i} = "${"a long value ".repeat(14)}";`), numbers: Array.from({ length: 12 }, (_, i) => 98 + i) }],
 }));
 const crowdedChecks: NonNullable<Task["gate"]>["checks"] = [{ name: "build", state: "pass" }, { name: "lint", state: "pass" }, { name: "test (ubuntu-latest, bun-1.3.1)", state: "fail" }, { name: "test (macos-latest, bun-1.3.1)", state: "fail" }, { name: "e2e", state: "pending" }];
 const crowdedReasons: NonNullable<Task["gate"]>["reasons"] = [

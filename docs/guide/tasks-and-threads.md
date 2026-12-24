@@ -35,7 +35,9 @@ With a question open, `space` on `Write your own…` types a space. On any other
 
 ## Walkthrough of a waiting PR
 
-When a PR waits for your approval, the key row in its thread shows `w walkthrough`. Press `w` to read the change as about 3 to 5 numbered steps. Each has a title, a plain explanation of what changed and why, and its key lines as coloured diffs, under their file's path. It scrolls like a thread. `w` or `esc` goes back.
+When a PR waits for your approval, the key row in its thread shows `w walkthrough`. Press `w` to read the change as about 3 to 5 numbered steps. Each has a title, a plain explanation of what changed and why, and its key lines as diffs, under their file's path. It scrolls like a thread. `w` or `esc` goes back.
+
+Each diff line has its line number and its `+` or `-`. A removed line shows the old file's number, and the others the new file's. Added lines are on green and removed lines on red. Where one line replaces another, the words that differ are brighter. TypeScript, TSX, JavaScript, Markdown and Zig are syntax coloured. All the colours come from your terminal's palette. A walkthrough made before line numbers were added shows none.
 
 The worker writes the steps when it hands in. The lines come from git. If a later commit changes the PR and brings no new walkthrough, `w` disappears. A clean rebase keeps it. A commit pushed to GitHub while the PR already waits is noticed only when Orbit next runs it through the merge gate.
 

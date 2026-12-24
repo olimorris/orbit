@@ -78,7 +78,7 @@ test("a diff line's number is found in the file's diff, and a removed line takes
 test("a ref that starts partway through a rewrite still places its lines", () => {
   const whole = diff([" one", "-a", "+x", "+y", " two"]);
   // What a walkthrough saves for a ref to y's line alone: every removed line, then only the added lines in range.
-  const part = pickLines(whole, 3, 3)!;
+  const part = pickLines(whole, 3, 3)!.lines;
   expect(part).toEqual(["-a", "+y"]);
   expect(part.map((_, i) => lineNumber(part, i, whole))).toEqual([2, 3]);
 });

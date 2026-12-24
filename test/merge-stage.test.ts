@@ -736,7 +736,7 @@ test("a held PR keeps its walkthrough through a clean rebase, and loses it when 
   const push = async (script: string) => { head = (await sh(h.repo, `${script} && git push -qf origin orbit/t1 && git rev-parse HEAD`)).trim(); };
   await push("true");
   await takeWalkthrough(h.store, h.task, { walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }] });
-  const shown = [{ title: "Add a", why: "It was missing.", blocks: [{ path: "a.txt", lines: ["+a"] }] }];
+  const shown = [{ title: "Add a", why: "It was missing.", blocks: [{ path: "a.txt", lines: ["+a"], numbers: [1] }] }];
   await h.stage.run(h.task);
   expect((await h.load()).walkthrough).toEqual(shown);
 

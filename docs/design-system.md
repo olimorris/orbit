@@ -288,7 +288,15 @@ For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk 
 
 `w` shows a held PR's walkthrough in place of the thread, built like the spec view: the same `lines 1–19 of 85` row, `↓ N more lines` line, scroll keys and hidden dock. `w` or `esc` goes back. It's one scrolling page with every step, so it isn't an overlay.
 
-Each step is its number and title in bold, then why, both wrapped. Then each block: the file's path, and its lines as a `diff` code block. These blocks show every line, with no fold past 8, because the fold would hide the lines the step is about. Long lines and paths are still cut with `…`.
+Each step is its number and title in bold, then why, both wrapped. Then each block: the file's path, and its diff lines. A block shows every line, with no fold past 8, because the fold would hide the lines the step is about. Long lines and paths are still cut with `…`.
+
+**A diff line** (`src/tui/diff.tsx`) is one row: the `│` gutter, its number, its `+` or `-` sign, then the code. Orbit draws it itself.
+
+- **One number column**, right-aligned to the block's widest: the old file's number for a removed line, the new file's for the others. A walkthrough saved without numbers has no column.
+- **Added and removed lines** have a green (2) or red (1) tint across the diff's width: `mix(background, colour, 0.18)`. The gutter, number and sign are that colour. Unchanged lines have no background, and a dim gutter.
+- **Changed words.** Where an added line replaces a removed one, the words that differ have a stronger tint (`0.45`) and the foreground in place of syntax colours, which can be close to the tint (a green string on green). `readable` moves the foreground toward white or black until its contrast there is at least 4.5. Two lines that share less than 40% aren't a replacement, so neither is marked.
+- **Syntax colours** for TypeScript, TSX, JavaScript, Markdown and Zig: keywords 5, strings 2, numbers and constants 3, functions and methods 4, types 6, comments 8. Other code is the foreground. Other file types are all foreground.
+- **No background reported** by the terminal, and no light or dark mode: there's nothing to tint from, so the gutter and sign alone are coloured, and changed words are underlined.
 
 The key row has `w walkthrough` only while there's one to open: the PR is held for you, and its change is still the one the walkthrough was made from. Nothing else in the thread says it exists. The view closes if the PR stops being held.
 
@@ -296,7 +304,7 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 `n` in the spec or walkthrough view starts picking. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the view scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends and closes the view, and the thread shows the comment at its end. `esc` steps back one level: typing, picking, view, thread. A half-written reply in the input waits while you write the note.
 
-- **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. The label line, removed (`-`) lines and checks can't be picked.
+- **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. A picked diff line has the band alone, with no diff tint, and keeps its sign and syntax colours, so it can't pass for an added, removed or unchanged line. Nothing else changes while picking. The label line, removed (`-`) lines and checks can't be picked.
 - While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did, and the line at the top of the view stays there.
 - The key row has only `↑/↓ move   enter comment   esc back` while picking and `enter send   esc back` while typing. The view's other keys do nothing while picking.
 - While typing, the input rule reads ` comment on T3 `.
