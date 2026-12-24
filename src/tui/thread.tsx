@@ -277,7 +277,12 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && e.stage === section) {
       const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
-      if (end) add(e.at, { kind: "outcome", at: e.at, dropped: end[1] === "Dropped", text: (end[3] ?? end[1]!).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase()) });
+      if (end) {
+        const text = (end[3] ?? end[1]!).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
+        // A message closed with the outcome's own words (a merge outside Orbit) would say it twice.
+        for (const x of out.filter((x) => x.kind === "answered" && x.answer === "handled" && x.text === text)) out.splice(out.indexOf(x), 1);
+        add(e.at, { kind: "outcome", at: e.at, dropped: end[1] === "Dropped", text });
+      }
     }
     else if (e.kind === "move") {
       section = e.stage;
