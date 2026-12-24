@@ -4,3 +4,4 @@ node_modules/
 bench/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+docs/ROADMAP.md
