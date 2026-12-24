@@ -104,7 +104,9 @@ The worker is told to tick a checkbox only when it's true and it did that thing.
 
 With no template, the description is the spec, then the verdicts and screenshots. You get the same when the worker's text is missing or empty, or lacks or reorders the template's headings. `.orbit/state/log.jsonl` says why, as `pr_template_unused`.
 
-Once the PR is open, Orbit updates only its Screenshots section.
+When a task with an open PR comes back to merge, such as after a send-back, Orbit rewrites the description. It uses the worker's latest filled template and the latest verdicts, and the screenshots. The worker is asked for an updated text each time it's sent back. If it sends none, the last one is kept. With no template, the rewrite uses the spec and the latest verdicts.
+
+Orbit rewrites only the description it last wrote. If anyone edited it, their text stays and only the Screenshots section changes. Line endings and trailing space don't count as edits. A PR opened before Orbit kept this record counts as edited. A merged PR's description never changes, and neither does a PR's title.
 
 ## Merge policy
 

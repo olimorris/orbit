@@ -12,7 +12,7 @@ import type { Reload } from "../tasks/reload.ts";
 import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection } from "./shots.ts";
-import { filledTemplate, placeReview, placeShots } from "../tasks/pr-template.ts";
+import { filledTemplate, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/pr-template.ts";
 import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
@@ -314,32 +314,23 @@ export class MergeStage {
           head = r.head;
         } else if (joined && joined.merge.path !== "open") {
           head = await this.unconflict(task, joined.merge.branch, joined);
+          if (joined.merge.path === "update") await this.redescribe(task, newBody, withShots, !!shots.length);
         } else if (!task.pr) {
           const target = joined ? { branch: joined.merge.branch!, rebase: joined.then === "conflict" } : await this.target(task);
           // A base branch origin hasn't got can't be targeted either, so GitHub's default is used instead.
           let base: string | undefined = target.branch;
           if (!target.rebase) await rebase.checks(task, joined);
           else if (!(await rebase.onto(task, this.onto(task.id, target.branch), joined))) base = undefined;
-          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), await newBody(await withShots()), base);
+          const body = await newBody(await withShots());
+          const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), body, base);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
           await moves.update(task, { pr, prBase: base });
+          await this.keepBody(task, body).catch((e) => logError("engine", "pr_body_unsaved", e, task.id));
           this.d.on.notice(`${task.id} draft PR opened: ${pr}`);
         } else {
           head = await this.updatePr(task);
-          // The shots may have changed since the PR opened.
-          // A PR that's already merged keeps its body: the shots no longer matter.
-          const merged = shots.length && this.d.forge.describe && this.d.forge.body && !joined ? (await this.d.forge.view(this.d.repo, task.pr).catch(() => undefined))?.state === "MERGED" : false;
-          if (shots.length && this.d.forge.describe && this.d.forge.body && !joined && !merged) {
-            // Only the Screenshots section changes: the rest of the body may have been edited by hand.
-            const cwd = task.worktree ?? this.d.repo;
-            const current = await this.d.forge.body(cwd, task.pr).catch(() => undefined);
-            if (current === undefined) log("engine", "pr_describe_failed", { pr: task.pr, error: "couldn't read the PR's body" }, task.id);
-            else {
-              const err = await this.d.forge.describe(cwd, task.pr, placeShots(current, await withShots())).catch((e) => message(e));
-              if (err) log("engine", "pr_describe_failed", { pr: task.pr, error: err }, task.id);
-            }
-          }
+          await this.redescribe(task, newBody, withShots, !!shots.length);
           // The held PR changed, so what the gate saw about it is stale.
           if (head && task.gate) await moves.update(task, { gate: undefined });
         }
@@ -347,6 +338,41 @@ export class MergeStage {
         await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
       });
     } finally { opened(); }
+  }
+
+  /**
+   * Brings an open PR's description up to date. The body Orbit last wrote is replaced by what a new PR would get now.
+   * Anyone else's text stays, and only its Screenshots section changes. A failure is only logged.
+   */
+  private async redescribe(task: Task, newBody: (shots: string) => Promise<string>, withShots: () => Promise<string>, hasShots: boolean) {
+    const { forge, repo, store } = this.d;
+    if (!forge.describe || !forge.body) return;
+    const failed = (error: string) => log("engine", "pr_describe_failed", { pr: task.pr, error }, task.id);
+    try {
+      const written = await store.read(task.id, WRITTEN);
+      if (written === undefined && !hasShots) return;
+      // A merged PR keeps its body.
+      const state = (await forge.view(repo, task.pr!))?.state;
+      if (!state) return failed("couldn't read the PR");
+      if (state !== "OPEN") return;
+      const cwd = task.worktree ?? repo;
+      const current = await forge.body(cwd, task.pr!);
+      if (current === undefined) return failed("couldn't read the PR's body");
+      const ours = written !== undefined && sameBody(written, current);
+      if (!ours && !hasShots) return;
+      const body = ours ? await newBody(await withShots()) : placeShots(current, await withShots());
+      const err = await forge.describe(cwd, task.pr!, body);
+      if (err) return failed(err);
+      // Never after a Screenshots-only update: that body holds someone else's text.
+      if (ours) await this.keepBody(task, body);
+    } catch (e) {
+      failed(message(e));
+    }
+  }
+
+  /** Keeps the PR's body as Orbit wrote the whole of it, so a later rework can tell whether anyone edited it. */
+  private keepBody(task: Task, body: string) {
+    return this.d.store.write(task.id, WRITTEN, body);
   }
 
   private async approved(task: Task) {
