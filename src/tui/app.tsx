@@ -280,6 +280,8 @@ const MAX_INPUT_LINES = 6;
 const CHAT_STEP = 3;
 /** A text paste over this many lines goes in as [Pasted Text #N]. */
 const PASTE_LINES = 10;
+const pastePlaceholder = (n: number) => `[Pasted Text #${n}]`;
+const PASTE_PLACEHOLDERS = /\[Pasted Text #([1-9]\d*)\]/g;
 
 /** Under these the screen only says to make the terminal bigger. */
 export const MIN_COLUMNS = 60;
@@ -928,10 +930,46 @@ export function App(props: AppProps) {
   // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
   let draft = 0;
   // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
+  // A number whose placeholder is only words in the message stands for itself, so it's sent as it reads, after a reload too.
   let longPastes: string[] = [];
   const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = new Map(); longPastes = []; props.onDraftChange?.(); };
   /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
-  const pastesIn = (text: string) => text.replace(/\[Pasted Text #(\d+)\]/g, (all, n) => longPastes[Number(n) - 1] ?? all);
+  const pastesIn = (text: string) => text.replace(PASTE_PLACEHOLDERS, (all, n) => longPastes[Number(n) - 1] ?? all);
+  /** Keeps a long paste and returns its placeholder, with a number that `around` doesn't already mention. */
+  const keepPaste = (text: string, around: string) => {
+    while (around.includes(pastePlaceholder(longPastes.length + 1))) longPastes.push(pastePlaceholder(longPastes.length + 1));
+    return pastePlaceholder(longPastes.push(text));
+  };
+  /**
+   * The same long text pasted again right after its placeholder: selects the placeholder, so the paste replaces it with
+   * the text. False when it's any other paste.
+   */
+  const selectPasted = (text: string) => {
+    if (!input || input.hasSelection()) return false;
+    let end = input.cursorOffset;
+    const own = /\[Pasted Text #([1-9]\d*)\]$/.exec(input.getTextRange(Math.max(0, end - 40), end));
+    if (!own || longPastes[Number(own[1]) - 1] !== text) return false;
+    const start = end - own[0].length;
+    // The text may hold words like [Pasted Text #2]. They must stay words, so a real #2 beside it takes a new number first.
+    // Last to first, so the places still to come don't move.
+    const words = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([, n]) => Number(n)));
+    const before = input.plainText;
+    const renamed = new Map<number, string>();
+    for (const found of [...before.matchAll(PASTE_PLACEHOLDERS)].reverse()) {
+      const n = Number(found[1]);
+      const held = longPastes[n - 1];
+      const at = input.editBuffer.stringIndexToCellOffset(found.index);
+      if (at === start || !words.has(n) || held === undefined || held === found[0]) continue;
+      const name = renamed.get(n) ?? keepPaste(held, before + text);
+      renamed.set(n, name);
+      input.setSelection(at, at + found[0].length);
+      input.insertText(name);
+      if (at < start) end += name.length - found[0].length;
+    }
+    for (const n of words) if (n <= longPastes.length) longPastes[n - 1] = pastePlaceholder(n);
+    input.setSelection(end - own[0].length, end);
+    return true;
+  };
   /** The images whose placeholders are still in the text, in the order they appear. The numbers stay as the user saw them. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
     const used = new Set<number>();
@@ -966,10 +1004,12 @@ export function App(props: AppProps) {
     // A long text goes in as a placeholder. The agent gets the whole text when the message is sent.
     const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
     if (lines > PASTE_LINES) {
+      // Pasted again, the text takes its placeholder's place as an ordinary paste.
+      const expanded = selectPasted(text);
+      log("tui", "paste_text", { lines, chars: text.length, ...(expanded ? { expanded } : {}) });
+      if (expanded) return;
       e.preventDefault();
-      longPastes.push(text);
-      log("tui", "paste_text", { lines, chars: text.length });
-      input?.insertText(`[Pasted Text #${longPastes.length}]`);
+      input?.insertText(keepPaste(text, input.plainText));
       return;
     }
     // Text that isn't an image's path pastes as usual.

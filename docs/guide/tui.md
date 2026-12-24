@@ -181,7 +181,7 @@ Picking one of the orchestrator's sends `/name args` to it as your message. Orbi
 
 Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
 
-Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images. Paste more than 10 lines of text and the input shows `[Pasted Text #N]`. The agent gets the whole text when you send.
+Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images. Paste more than 10 lines of text and the input shows `[Pasted Text #N]`. The agent gets the whole text when you send. To read or edit the text first, paste it again straight after: the full text replaces the placeholder.
 
 ## Reload
 

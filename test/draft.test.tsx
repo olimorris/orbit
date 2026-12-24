@@ -224,6 +224,27 @@ test("a restored draft sends its images and long pastes", async () => {
   expect(t.sent).toEqual([{ text: "see [Image 1] and l1\nl2\nl3", images: [{ data: "ZGF0YQ", mimeType: "image/png" }] }]);
 });
 
+test("a draft with expanded pasted text comes back and sends as it reads", async () => {
+  const repo = dir();
+  const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+  const long = `${lines}\n[Pasted Text #1] and [Pasted Text #2]`;
+  const a = await mount(repo);
+  await a.mockInput.pasteBracketedText(long);
+  await a.mockInput.pasteBracketedText(long);
+  await a.mockInput.typeText(" ");
+  await a.mockInput.pasteBracketedText(lines);
+  await settle(a);
+  const text = a.read()?.text;
+  expect(text).toBe(`${long} [Pasted Text #3]`);
+  saveDraft(repo, a.read());
+  a.renderer.destroy();
+  const b = await mount(repo);
+  expect(b.read()?.text).toBe(text);
+  b.mockInput.pressEnter();
+  await settle(b);
+  expect(b.sent).toEqual([{ text: `${long} ${lines}`, images: undefined }]);
+});
+
 test("a restored draft keeps its session numbers, and an old draft file still loads", async () => {
   const repo = dir();
   const a = { data: "QQ", mimeType: "image/png" };
