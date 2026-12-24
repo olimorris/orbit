@@ -342,7 +342,7 @@ Line 2 of the open **Thread**'s header: all five **Stages** in order, each with 
 _Avoid_: progress bar, breadcrumb
 
 **Stage section**:
-The part of a **Thread** for one **Move**, under its stage divider: a line of `─` across the thread with the stage name in its colour, the round, then the build step or reviewer count, and at the right the tokens (on a stage's latest divider) and the time. What happened in that stage is indented under it. A reply to your message stays with the message, above the divider. The chat has sections too, one per turn: `YOU`, `ORCHESTRATOR` and `ORBIT`.
+The part of a **Thread** for one **Move**, under its stage divider: a line of `─` across the thread with the stage name in its colour, the round, then the build step or reviewer count, and at the right the time. What happened in that stage is indented under it. A reply to your message stays with the message, above the divider. The chat has sections too, one per turn: `YOU`, `ORCHESTRATOR` and `ORBIT`.
 _Avoid_: stage line, stage heading, separator
 
 **Track**:

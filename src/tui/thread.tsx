@@ -71,9 +71,9 @@ type ThreadEntry =
 
 /**
  * A review's hand-in in the thread. `solo` is the only review in its section, so the section's heading says its
- * verdict. `last` is the section's last review, which ends with the hint.
+ * verdict. `last` is the section's last review, which ends with the hint. `sectionNotes` counts the section's notes.
  */
-export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean; /** Which review round of the thread, from 1. */ round?: number };
+export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean; sectionNotes?: number; /** Which review round of the thread, from 1. */ round?: number };
 
 /** One finding of a review: the `file:line` it holds, and its words. */
 export type ReviewNote = { ref: string; text: string };
@@ -119,18 +119,23 @@ export function wrapLines(text: string, width: number, max: number): string[] {
   return lines.length > max ? [...lines.slice(0, max - 1), clip(lines.slice(max - 1).join(" "), width)] : lines.map((l) => clip(l, width));
 }
 
-/** A review's verdict line without the reviewer: `approve · medium risk · 3 notes`. */
-const reviewFacts = (r: Pick<ReviewShown, "verdict" | "risk" | "notes">) => [r.verdict, r.risk && r.risk + " risk", notesWord(r.notes)].filter(Boolean);
+/**
+ * A review's verdict line without the reviewer. The thread says `approve · medium risk`, and risk only when it isn't
+ * low. `full` is the review view's line, with any risk and the note count: `approve · low risk · 3 notes`.
+ */
+const reviewFacts = (r: Pick<ReviewShown, "verdict" | "risk" | "notes">, full = false) =>
+  [r.verdict, r.risk && (full || r.risk !== "low") && r.risk + " risk", full && notesWord(r.notes)].filter((x): x is string => !!x);
 
-/** Marks which review is alone in its section and which is last in it, so a folded section has one hint. */
+/** Marks which review is alone in its section and which is last in it, so a folded section has one hint with its note count. */
 function markReviews(items: ThreadItem[]): ThreadItem[] {
   const out = items.slice();
   let start = -1;
   const flush = (end: number) => {
     const at = out.map((x, i) => [x, i] as const).filter(([x, i]) => i > start && i < end && x.kind === "result" && x.review).map(([, i]) => i);
+    const sectionNotes = at.reduce((sum, i) => sum + (out[i] as Extract<ThreadItem, { kind: "result" }>).review!.notes, 0);
     at.forEach((i, n) => {
       const x = out[i] as Extract<ThreadItem, { kind: "result" }>;
-      out[i] = { ...x, review: { ...x.review!, solo: start >= 0 && at.length === 1, last: n === at.length - 1 } };
+      out[i] = { ...x, review: { ...x.review!, solo: start >= 0 && at.length === 1, last: n === at.length - 1, sectionNotes } };
     });
   };
   items.forEach((x, i) => { if (x.kind === "stage") { flush(i); start = i; } });
@@ -183,13 +188,13 @@ type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status"
  * A held PR's reasons go under the latest merge heading, which quiet always keeps.
  * Once the ask has shrunk, its details are where it was asked, in place of the message at the end.
  */
-export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, tokens?: Task["tokens"], quiet = false, task?: ShownTask): ThreadItem[] {
-  return markReviews(buildItems(events, messages, feed, since, showTools, tokens, quiet, task));
+export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, quiet = false, task?: ShownTask): ThreadItem[] {
+  return markReviews(buildItems(events, messages, feed, since, showTools, quiet, task));
 }
 
-function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since: number | undefined, showTools: boolean, tokens: Task["tokens"] | undefined, quiet: boolean, task?: ShownTask): ThreadItem[] {
+function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since: number | undefined, showTools: boolean, quiet: boolean, task?: ShownTask): ThreadItem[] {
   const out: ThreadItem[] = [];
-  const lines = stageLines(events, tokens, task);
+  const lines = stageLines(events, task);
   const specs = events.filter((e): e is Extract<ThreadEvent, { kind: "result" }> => e.kind === "result" && e.role === "spec");
   const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
@@ -330,19 +335,17 @@ export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Move
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];
 
-/** What a stage heading says besides the stage and time. round: from 2. tokens: like `33k tokens`. */
-export type StageSays = { parts: string[]; round?: number; tokens?: string };
+/** What a stage heading says besides the stage and time. round: from 2. */
+export type StageSays = { parts: string[]; round?: number };
 
 /**
  * What each `move` event's stage heading says: in `parts` the build steps that handed in and each reviewer's verdict,
- * the round when the stage was entered before, and on the stage's latest line its tokens. What has nothing to say is left out.
+ * and the round when the stage was entered before. What has nothing to say is left out.
  */
-export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"], task?: Pick<Task, "lifecycle">): Map<ThreadEvent, StageSays> {
+export function stageLines(events: ThreadEvent[], task?: Pick<Task, "lifecycle">): Map<ThreadEvent, StageSays> {
   const moves = events.map((e, i) => [e, i] as const).filter(([e]) => e.kind === "move" && !isNote(e)) as [Extract<ThreadEvent, { kind: "move" }>, number][];
   const out = new Map<ThreadEvent, StageSays>();
   const entered: Record<string, number> = {};
-  // The build stage's line counts research and design too, unless they have headings of their own.
-  const counts = (stage: Stage) => (stage === "build" ? ["research", "design", "build"].filter((k) => k === stage || !moves.some(([m]) => m.stage === k)) : [stage]);
   moves.forEach(([e, i], n) => {
     // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row is the same round.
     if (moves[n - 1]?.[0].stage !== e.stage) entered[e.stage] = (entered[e.stage] ?? 0) + 1;
@@ -361,14 +364,10 @@ export function stageLines(events: ThreadEvent[], tokens?: Task["tokens"], task?
         const r = reviews[0]!;
         const verdict = r.verdict ?? "";
         parts.push((r.reviewer ?? "reviewer") + " " + (passes(verdict) ? icons.done : icons.dropped) + (verdict ? " " + verdict : ""));
-        const facts = reviewFacts({ verdict: "", risk: r.risk ?? "", notes: parseReview(r.text).notes.length });
-        parts.push(...facts);
+        parts.push(...reviewFacts({ verdict: "", risk: r.risk ?? "", notes: 0 }));
       } else if (n) parts.push(n + " reviewers");
     }
-    // The stage's last round. A Done or Dropped move stays in the round, so it doesn't count as a later one.
-    const latest = !moves.slice(n + 1).some(([x], k) => x.stage === e.stage && moves[n + k]![0].stage !== e.stage);
-    const used = latest ? counts(e.stage).reduce((sum, k) => sum + (tokens?.[k] ? counted(tokens[k]!) : 0), 0) : 0;
-    out.set(e, { parts, ...(round > 1 ? { round } : {}), ...(used ? { tokens: shortTokens(used) + " tokens" } : {}) });
+    out.set(e, { parts, ...(round > 1 ? { round } : {}) });
   });
   return out;
 }
@@ -393,12 +392,12 @@ export function SectionLine(props: { name: string; fg: string; at?: number; part
 }
 
 /**
- * A stage's divider across the width: `── build · round 2 ───── 89k tokens · 22:09 ──`. When room is short the details
+ * A stage's divider across the width: `── build · round 2 ───── 22:09 ──`. When room is short the details
  * after the round are cut first.
  */
 export function stageDivider(stage: Stage, at: number, says: StageSays, width: number) {
   const round = says.round ? " · round " + says.round : "";
-  const right = [says.tokens, at ? clock(at) : ""].filter(Boolean).join(" · ");
+  const right = at ? clock(at) : "";
   const end = right ? " " + right + " ──" : "";
   // What the name and round share with the details: the width less the lead, the space after them and the right end.
   const space = width - 3 - 1 - Bun.stringWidth(end);
@@ -548,8 +547,8 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
   );
 }
 
-/** A reviewer's verdict line: `✓ claude/opus · approve · medium risk · 3 notes`. It never wraps. */
-function ReviewLine(props: { review: ReviewShown; width: number }) {
+/** A reviewer's verdict line: `✓ claude/opus · approve · medium risk`. `full` as in `reviewFacts`. It never wraps. */
+function ReviewLine(props: { review: ReviewShown; width: number; full?: boolean }) {
   const pass = () => passes(props.review.verdict);
   const icon = () => (pass() ? icons.done : icons.dropped);
   const room = () => props.width - iconWidth(icon()) - 1;
@@ -557,7 +556,7 @@ function ReviewLine(props: { review: ReviewShown; width: number }) {
     <text fg={colour.dim} wrapMode="none">
       <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{icon() + " "}</span>
       <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, room())}</span>
-      {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
+      {clip(reviewFacts(props.review, props.full).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
     </text>
   );
 }
@@ -574,7 +573,7 @@ export function ReviewView(props: { items: ThreadItem[]; width: number; round?: 
           const refs = () => Math.min(Math.floor(props.width / 3), Math.max(0, ...parsed().notes.map((x) => Bun.stringWidth(x.ref))));
           return (
             <box flexDirection="column" marginTop={n ? 1 : 0}>
-              <ReviewLine review={r().review!} width={props.width} />
+              <ReviewLine review={r().review!} width={props.width} full />
               <Show when={parsed().summary}><box marginTop={1}><Md text={parsed().summary} width={props.width} /></box></Show>
               <Show when={parsed().notes.length}>
                 <box flexDirection="column" marginTop={1}>
@@ -1046,7 +1045,7 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
                           <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
                         </box>
                       </Show>
-                      <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review"}</text></Show>
+                      <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review" + (v().sectionNotes ? " · " + notesWord(v().sectionNotes!) : "")}</text></Show>
                     </>
                   )}
                 </Show>
@@ -1128,14 +1127,14 @@ export function sectionLabel(item: ThreadItem): string | undefined {
 export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
   const s = model.state;
   const task = s.tasks.find((t) => t.id === taskId);
-  return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, task?.tokens, s.quiet, task);
+  return threadItems(s.threads[taskId] ?? [], s.messages, s.feeds[taskId] ?? [], s.since[taskId], s.showTools, s.quiet, task);
 }
 
 /** A task's whole thread as items: quiet's filters (an open ask keeps only the last round) can't hide anything in it. */
 export function fullItemsOf(model: Model, taskId: string): ThreadItem[] {
   const s = model.state;
   const task = s.tasks.find((t) => t.id === taskId);
-  return threadItems(s.threads[taskId] ?? [], s.messages, [], s.since[taskId], false, task?.tokens, false, task);
+  return threadItems(s.threads[taskId] ?? [], s.messages, [], s.since[taskId], false, false, task);
 }
 
 /** A task's spec, the latest unless `version` says, found in the full thread. */

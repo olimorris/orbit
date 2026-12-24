@@ -3818,7 +3818,7 @@ test("a card posted again after a restart is marked restored, so a shrunk ask st
     model.message(posted);
     const events = model.state.threads.T1!;
     expect(shrunkAt(events, model.state.messages.at(-1))).toBe(wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined);
-    const kinds = threadItems(events, model.state.messages, [], undefined, false, undefined, false).map((i) => i.kind);
+    const kinds = threadItems(events, model.state.messages, [], undefined, false, false).map((i) => i.kind);
     expect(kinds.filter((k) => k === "ask" || k === "message")).toEqual([wrote ? "ask" : "message"]);
     if (wrote) expect(kinds.indexOf("ask")).toBeLessThan(kinds.indexOf("you"));
   }

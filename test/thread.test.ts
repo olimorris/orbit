@@ -114,11 +114,10 @@ test("the header's third line says where the task ended up: the PR it merged as,
 });
 
 const ev = (e: object, at: number) => ({ ...e, at }) as ThreadEvent;
-const stageParts = (events: ThreadEvent[], tokens?: Task["tokens"]) =>
-  threadItems(events, [], [], undefined, true, tokens).flatMap((i) => (i.kind === "stage" ? [[i.stage, [...i.parts, ...(i.round ? ["round " + i.round] : []), ...(i.tokens ? [i.tokens] : [])]] as const] : []));
-const tok = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0 });
+const stageParts = (events: ThreadEvent[]) =>
+  threadItems(events, [], []).flatMap((i) => (i.kind === "stage" ? [[i.stage, [...i.parts, ...(i.round ? ["round " + i.round] : [])]] as const] : []));
 
-test("a build stage heading names the steps that handed in, and the latest line carries the stage's tokens", () => {
+test("a build stage heading names the steps that handed in, and the round", () => {
   const events = [
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 1),
     ev({ kind: "result", stage: "build", role: "research", text: "r" }, 2),
@@ -128,17 +127,16 @@ test("a build stage heading names the steps that handed in, and the latest line 
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 6),
     ev({ kind: "result", stage: "build", role: "implement", text: "i" }, 7),
   ];
-  const tokens = { research: tok(1000), design: tok(2000), build: tok(30_000) };
-  expect(stageParts(events, tokens)).toEqual([
+  expect(stageParts(events)).toEqual([
     ["build", ["research, design, implement"]],
     ["review", []],
-    ["build", ["implement", "round 2", "33k tokens"]],
+    ["build", ["implement", "round 2"]],
   ]);
-  // Without tokens, a stage with nothing to say has no parts.
+  // A stage with nothing to say has no parts.
   expect(stageParts(events.slice(0, 1))).toEqual([["build", []]]);
 });
 
-test("a review heading counts its reviewers, gives the round, and its tokens only on the latest round", () => {
+test("a review heading counts its reviewers, and gives the round", () => {
   const review = (reviewer: string, verdict: string, at: number) => ev({ kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", text: "t" }, at);
   const events = [
     ev({ kind: "move", stage: "review", text: "Moved to review" }, 1),
@@ -149,17 +147,17 @@ test("a review heading counts its reviewers, gives the round, and its tokens onl
     ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 8),
     ev({ kind: "move", stage: "merge", text: "Done" }, 9),
   ];
-  expect(stageParts(events, { review: tok(12_000), spec: tok(9) })).toEqual([
+  expect(stageParts(events)).toEqual([
     ["review", ["2 reviewers"]],
     ["build", []],
-    ["review", ["2 reviewers", "round 2", "12k tokens"]],
+    ["review", ["2 reviewers", "round 2"]],
     // Staying in a stage (Done) is the same section, so it's no heading: it ends the section with a line of its own.
     ["merge", []],
   ]);
   expect(threadItems(events, [], []).at(-1)).toMatchObject({ kind: "outcome", text: "Done", dropped: false });
 });
 
-test("an engine note sent as a move is its own line, and never a round or the latest line of a stage", () => {
+test("an engine note sent as a move is its own line, and never a round", () => {
   const events = [
     ev({ kind: "move", stage: "build", text: "Moved to build" }, 1),
     ev({ kind: "result", stage: "build", role: "implement", text: "i" }, 2),
@@ -170,11 +168,11 @@ test("an engine note sent as a move is its own line, and never a round or the la
     ev({ kind: "move", stage: "merge", text: "Moved to merge" }, 5),
     ev({ kind: "move", stage: "merge", text: "Done: merged by hand" }, 6),
   ];
-  const items = threadItems(events, [], [], undefined, true, { build: tok(4000) });
+  const items = threadItems(events, [], []);
   expect(items.map((i) => i.kind)).toEqual(["stage", "result", "stage", "progress", "progress", "stage", "outcome"]);
   expect(items[3]).toMatchObject({ text: "Push failed, retrying", at: 4 });
-  // The build line keeps its tokens and has no round, and the note doesn't take the review's results.
-  expect(items[0]).toMatchObject({ stage: "build", parts: ["implement"], tokens: "4k tokens" });
+  // The build line has no round, and the note doesn't take the review's results.
+  expect(items[0]).toMatchObject({ stage: "build", parts: ["implement"] });
   expect(items[2]).toMatchObject({ stage: "review", parts: [] });
   // Done ends its section with its note, in the same round.
   expect(items[4]).toMatchObject({ text: "Dropped, but Orbit couldn't close the PR" });
@@ -239,21 +237,21 @@ const dividerLine = (says: Parameters<typeof stageDivider>[2], width: number, st
   return "── " + d.name + d.said + " " + d.fill + (d.right ? " " + d.right : "") + d.end.slice(d.end ? d.right.length + 1 : 0);
 };
 
-test("a stage divider fills the width: name, round and details at the left, tokens and time at the right", () => {
-  const line = dividerLine({ parts: ["implement"], round: 2, tokens: "89k tokens" }, 80, "BUILD");
+test("a stage divider fills the width: name, round and details at the left, the time at the right", () => {
+  const line = dividerLine({ parts: ["implement"], round: 2 }, 80, "BUILD");
   expect(Bun.stringWidth(line)).toBe(80);
-  expect(line).toMatch(/^── build · round 2 · implement ─+ 89k tokens · \d\d:\d\d ──$/);
+  expect(line).toMatch(/^── build · round 2 · implement ─+ \d\d:\d\d ──$/);
   expect(dividerLine({ parts: [] }, 60, "merge")).toMatch(/^── merge ─+ \d\d:\d\d ──$/);
 });
 
-test("a short divider cuts the details before the name, round, tokens or time", () => {
-  const says = { parts: ["claude/opus ✓ approve", "medium risk", "3 notes"], round: 2, tokens: "89k tokens" };
-  for (const width of [70, 55, 46, 44]) {
+test("a short divider cuts the details before the name, round or time", () => {
+  const says = { parts: ["claude/opus ✓ approve", "medium risk"], round: 2 };
+  for (const width of [60, 45, 36, 34]) {
     const line = dividerLine(says, width, "review");
     expect(Bun.stringWidth(line)).toBe(width);
-    expect(line).toMatch(/^── review · round 2.* ─{2,} 89k tokens · \d\d:\d\d ──$/);
+    expect(line).toMatch(/^── review · round 2.* ─{2,} \d\d:\d\d ──$/);
   }
-  expect(dividerLine(says, 55, "review")).toContain("…");
+  expect(dividerLine(says, 45, "review")).toContain("…");
 });
 
 const say = (from: "you" | "orchestrator" | "worker", text: string, at: number) => ev({ kind: "say", from, text }, at);
