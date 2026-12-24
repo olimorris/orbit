@@ -8,6 +8,20 @@ Threads show **quiet** by default: a folded spec, one line per stage and no tool
 
 Press `/` in a thread to pick a command for its task from a list, such as `/model`, `/spec` or `/cost`. See [a task's commands](tui.md#a-tasks-commands).
 
+## How a finished task got there
+
+A done or dropped task's thread ends with its outcome, then the path it took:
+
+```
+✓ Merged by Orbit: the merge gate passed.  12:40
+spec → build → review ✗ → build → review ✓ → merge
+↗ src/merge/forge.ts:186: stateChecks ignores the failed flag whenever …
+```
+
+A review has `✓` when every reviewer passed it, and `✗` when any didn't. Under the path is a line for each time the task went back to build, saying why: the failed check, the orchestrator's note or the review's first finding. A return with no saved reason has no line.
+
+Click a line that starts with `↗` to open the review that sent the task back. `esc` goes back to the thread. Tasks that finished before Orbit had this show it too.
+
 ## A task's skills
 
 Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. With `orchestrator.useRelevantSkills` on, it can also pick one itself when it clearly fits. It's off by default. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type Message, type ThreadEvent } from "../src/tasks/thread.ts";
-import { stageDivider, threadItems, type SpecItem } from "../src/tui/thread.tsx";
+import { pathRuns, stageDivider, threadItems, type SpecItem, type ThreadItem } from "../src/tui/thread.tsx";
+import { setIcons } from "../src/tui/icons.ts";
 import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
@@ -310,4 +311,90 @@ test("a thread loaded from disk draws the reply above the divider", () => {
   // Saved when the turn ended, so the reply's line comes after the move in the file.
   model.loadThreads({ T4: [say("you", "question", 1), moveTo("build", 3), say("orchestrator", "reply", 2), say("orchestrator", "more", 4)] });
   expect(shown(model.state.threads.T4!)).toEqual(["question", "reply", "more", "── build"]);
+});
+
+// The path a finished task took, under its outcome.
+const to = (stage: string, at: number) => ev({ kind: "move", stage, text: "Moved to " + stage }, at);
+const note = (stage: string, text: string, at: number) => ev({ kind: "move", stage, text }, at);
+const builtAt = (at: number) => ev({ kind: "result", stage: "build", role: "implement", text: "Built." }, at);
+const verdict = (v: string, at: number, text = "Reviewed.", reviewer = "claude/opus") => ev({ kind: "result", stage: "review", role: "review", reviewer, verdict: v, risk: "low", text }, at);
+const sentBack = (text: string, at: number) => ev({ kind: "answer", id: "T4-merge-a", answer: { kind: "handled", text: "the orchestrator sent back: " + text } }, at);
+const merged = (at: number) => note("merge", "Done: Merged by Orbit: the merge gate passed.", at);
+type Outcome = Extract<ThreadItem, { kind: "outcome" }>;
+const pathIn = (events: ThreadEvent[], status: TaskStatus = "done", quiet = false) => {
+  const path = threadItems(events, [], [], undefined, true, quiet, task(status)).find((i): i is Outcome => i.kind === "outcome")?.path;
+  return path && { line: pathRuns(path.steps, 500).map((r) => r.text).join(""), reasons: path.reasons };
+};
+const FINDING = "Close, with one bug.\n\n- src/merge/forge.ts:186: stateChecks ignores the failed flag.\n- src/b.ts:2: Another.";
+const reviewedTwice = [
+  to("build", 1), note("build", "Network error, trying again in 30s (1 of 3): x", 2), note("build", "Orbit closed while this was at build. It carries on.", 3), builtAt(4),
+  to("review", 5), verdict("changes", 6, FINDING), to("build", 7), builtAt(8), to("review", 9), verdict("approve", 10), to("merge", 11), merged(12),
+];
+
+test("a finished task's path has each stage once per visit, with the failing review's first finding as its reason", () => {
+  for (const quiet of [false, true]) expect(pathIn(reviewedTwice, "done", quiet)).toEqual({
+    line: "spec → build → review ✗ → build → review ✓ → merge",
+    reasons: [{ text: "src/merge/forge.ts:186: stateChecks ignores the failed flag.", round: 1 }],
+  });
+  // A saved move to spec isn't a second spec.
+  expect(pathIn([to("spec", 0), ...reviewedTwice])!.line).toBe("spec → build → review ✗ → build → review ✓ → merge");
+  for (const status of ["working", "needs-you", "blocked"] as const) expect(pathIn(reviewedTwice, status)).toBeUndefined();
+});
+
+test("a path's review passes only when every reviewer passed, and has no icon with no verdict", () => {
+  const two = (b: string) => pathIn([to("build", 1), builtAt(2), to("review", 3), verdict("approve", 4), verdict(b, 5, "The summary\nruns on.", "codex"), to("build", 6), builtAt(7), to("merge", 8), merged(9)])!;
+  expect(two("changes")).toEqual({ line: "spec → build → review ✗ → build → merge", reasons: [{ text: "The summary runs on.", round: 1 }] });
+  expect(two("pass").line).toBe("spec → build → review ✓ → build → merge");
+  expect(two("pass").reasons).toEqual([]);
+  expect(pathIn([to("build", 1), builtAt(2), to("review", 3), note("review", "Dropped: not needed", 4)], "dropped")!.line).toBe("spec → build → review");
+  setIcons({ done: "Y", dropped: "N" });
+  try { expect(pathIn(reviewedTwice)!.line).toBe("spec → build → review N → build → review Y → merge"); } finally { setIcons(); }
+});
+
+test("a retry of a stopped review adds no step to the path, and doesn't move the round its reason opens", () => {
+  const retry = [to("build", 1), builtAt(2), to("review", 3), to("build", 4), to("review", 5)];
+  expect(pathIn([...retry, verdict("approve", 6), to("merge", 7), merged(8)])).toEqual({ line: "spec → build → review ✓ → merge", reasons: [] });
+  // T229: the retry, then a review that did fail.
+  expect(pathIn([...retry, verdict("changes", 6, FINDING), to("build", 7), builtAt(8), to("review", 9), verdict("approve", 10), to("merge", 11), merged(12)])).toEqual({
+    line: "spec → build → review ✗ → build → review ✓ → merge", reasons: [{ text: "src/merge/forge.ts:186: stateChecks ignores the failed flag.", round: 1 }],
+  });
+  // A build that did hand in is a real visit, even after a review with no result.
+  expect(pathIn([to("build", 1), builtAt(2), to("review", 3), to("build", 4), builtAt(5), to("review", 6), verdict("approve", 7), to("merge", 8), merged(9)])!.line).toBe("spec → build → review → build → review ✓ → merge");
+});
+
+test("a return to build shows what sent it back: the last send-back's first line, before the review's finding", () => {
+  const back = (...why: ThreadEvent[]) => pathIn([to("build", 1), builtAt(2), to("review", 3), verdict("approve", 4), to("merge", 5), ...why, to("build", 7), builtAt(8), to("merge", 9), merged(10)])!;
+  const line = "spec → build → review ✓ → merge → build → merge";
+  const failed = note("merge", "Sent back to the worker: check test failed again after a rerun.\n\nThe output.", 6);
+  expect(back(failed)).toEqual({ line, reasons: [{ text: "check test failed again after a rerun." }] });
+  expect(back(sentBack("Rename the flag.\nAnd its docs.", 6))).toEqual({ line, reasons: [{ text: "Rename the flag." }] });
+  expect(back(failed, sentBack("Rename the flag.", 6.5)).reasons).toEqual([{ text: "Rename the flag." }]);
+  expect(back()).toEqual({ line, reasons: [] });
+  // The note is the reason, and its line still opens the failed review.
+  expect(pathIn([to("build", 1), builtAt(2), to("review", 3), verdict("changes", 4, FINDING), sentBack("Fix only the first.", 5), to("build", 6), builtAt(7), to("merge", 8), merged(9)])!.reasons)
+    .toEqual([{ text: "Fix only the first.", round: 1 }]);
+  // A note sent while it was still at build didn't bring it back there.
+  expect(pathIn([to("build", 1), sentBack("Use the other file.", 2), builtAt(3), to("review", 4), verdict("approve", 5), to("merge", 6), merged(7)])!.reasons).toEqual([]);
+});
+
+test("a dropped task's path stops where it was dropped, spec included", () => {
+  expect(pathIn([to("build", 1), note("build", "Dropped: recreated", 2)], "dropped")!.line).toBe("spec → build");
+  const atSpec = [ev({ kind: "brief", text: "Do a." }, 0), note("spec", "Dropped: the plan changed", 1)];
+  expect(pathIn(atSpec, "dropped")).toEqual({ line: "spec", reasons: [] });
+  expect(threadItems(atSpec, [], [], undefined, true, false, task("dropped")).at(-1)).toMatchObject({ kind: "outcome", text: "The plan changed", dropped: true });
+});
+
+test("quiet keeps a finished task's outcome and path when a warning is still open", () => {
+  const message: Message = { id: "T4-warning-a", taskId: "T4", stage: "merge", from: "Orbit", title: "T4 a - the branch is still there", summary: "s", at: 13 };
+  const items = threadItems([...reviewedTwice, { kind: "message", at: 13, message }], [message], [], undefined, true, true, task("done"));
+  expect(items.find((i): i is Outcome => i.kind === "outcome")?.path?.steps).toHaveLength(6);
+});
+
+test("a path that's too long is cut at its end, inside the width", () => {
+  const steps = [{ stage: "spec" as const }, { stage: "build" as const }, { stage: "review" as const, passed: false }, { stage: "build" as const }];
+  const full = "spec → build → review ✗ → build";
+  for (let width = 1; width <= full.length + 1; width++) {
+    const line = pathRuns(steps, width).map((r) => r.text).join("");
+    expect(line).toBe(width >= full.length ? full : full.slice(0, width - 1) + "…");
+  }
 });

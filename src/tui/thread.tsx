@@ -59,7 +59,7 @@ type ThreadEntry =
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
   /** How a stage ended without moving on: "Merged by Orbit, as you approved." or a drop. */
-  | { kind: "outcome"; text: string; at: number; dropped: boolean }
+  | { kind: "outcome"; text: string; at: number; dropped: boolean; /** How a finished task got here. Only its last outcome has it. */ path?: TaskPath }
   /** A stage agent's hand-in. A review names who gave it, so it leads with the verdict. */
   | { kind: "result"; label: string; text: string; at: number; review?: ReviewShown }
   /** One screenshot a build handed in. A click opens its PNG. */
@@ -175,6 +175,67 @@ export type SpecItem = {
 
 /** How the orchestrator's send-back starts, as the answer to the message it settled. */
 const SENT_BACK = "the orchestrator sent back: ";
+/** How Orbit's own send-back starts, for a failed check or the review bot. */
+const ORBIT_SENT_BACK = "Sent back to the worker: ";
+
+/** One stage of the path. passed: a review's verdict, left out when none was saved. */
+export type PathStep = { stage: Stage; passed?: boolean };
+/** Why the task went back to build. round: the failing review it came from, which a click opens. */
+export type PathReason = { text: string; round?: number };
+export type TaskPath = { steps: PathStep[]; reasons: PathReason[] };
+
+type ResultEvent = Extract<ThreadEvent, { kind: "result" }>;
+const isReview = (e: ThreadEvent): e is ResultEvent => e.kind === "result" && e.role === "review";
+const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/** What a send-back said: the first line after its prefix. Undefined for any other event. */
+function sentBackWords(e: ThreadEvent): string | undefined {
+  const [text, prefix] = e.kind === "move" ? [e.text, ORBIT_SENT_BACK] : e.kind === "answer" && e.answer.kind === "handled" ? [e.answer.text, SENT_BACK] : ["", " "];
+  return text.startsWith(prefix) ? text.slice(prefix.length).trim().split("\n")[0]!.trim() || undefined : undefined;
+}
+
+/** What a failing review found first, led by its `file:line`, or else its summary. */
+function firstFinding(review: ResultEvent): string {
+  const { summary, notes } = parseReview(review.text);
+  const note = notes[0];
+  return oneLine(note ? (note.ref ? note.ref + ": " : "") + note.text : summary);
+}
+
+/**
+ * The stages a task went through, and why it went back to build each time. `rounds` is each review result's round.
+ * A retry of a stopped review saves a review with no result, then a build with no hand-in: that pair is left out.
+ */
+export function pathOf(events: ThreadEvent[], rounds: Map<ThreadEvent, number>, task?: Pick<Task, "lifecycle">): TaskPath {
+  type Visit = { stage: Stage; from: number; events: ThreadEvent[] };
+  // Threads usually save no move to spec, so it's the start whether or not one is there.
+  const visits: Visit[] = [{ stage: "spec", from: 0, events: [] }];
+  events.forEach((e, i) => {
+    const last = visits.at(-1)!;
+    if (e.kind === "move" && e.text.startsWith("Moved to ") && e.stage !== last.stage) visits.push({ stage: e.stage, from: i, events: [] });
+    else last.events.push(e);
+  });
+  const kind = (v?: Visit) => v && kindOf(task, v.stage);
+  for (let i = 0; i + 2 < visits.length;) {
+    const [review, build] = [visits[i]!, visits[i + 1]!];
+    const empty = kind(review) === "review" && !review.events.some(isReview) && kind(build) === "build" && !build.events.some((e) => e.kind === "result" && e.role === "implement");
+    if (empty) visits.splice(i, 2);
+    else i++;
+  }
+  const reasons: PathReason[] = [];
+  const steps = visits.map((v, i): PathStep => {
+    const before = visits[i - 1];
+    // Going on from one build stage to the next isn't going back.
+    if (before && kind(v) === "build" && kind(before) !== "build" && visits.slice(0, i).some((x) => x.stage === v.stage)) {
+      const between = events.slice(before.from, v.from);
+      const failed = kind(before) === "review" ? before.events.filter(isReview).find((r) => !passes(r.verdict ?? "")) : undefined;
+      const text = between.map(sentBackWords).findLast((x) => !!x) ?? (failed && firstFinding(failed));
+      if (text) reasons.push({ text, ...(failed ? { round: rounds.get(failed) } : {}) });
+    }
+    const reviews = kind(v) === "review" ? v.events.filter(isReview) : [];
+    return { stage: v.stage, ...(reviews.length ? { passed: reviews.every((r) => passes(r.verdict ?? "")) } : {}) };
+  });
+  return { steps, reasons };
+}
 
 /** What a thread's items read from the task: its stages, and whether its PR is held. */
 type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status" | "gate">>;
@@ -186,6 +247,7 @@ type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status"
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
  * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
+ * A finished task's outcome stays too, with the path it took.
  * A held PR's reasons go under the latest merge heading, which quiet always keeps.
  * Once the ask has shrunk, its details are where it was asked, in place of the message at the end.
  */
@@ -218,8 +280,10 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   // A review round is the reviews under one heading.
   let heading: Extract<ThreadItem, { kind: "stage" }> | undefined;
   let rounds = 0, newRound = true;
-  const roundOf = (stage: Stage) => {
-    if (newRound) { newRound = false; rounds++; if (heading?.stage === stage) heading.review = rounds; }
+  const roundsOf = new Map<ThreadEvent, number>();
+  const roundOf = (e: ResultEvent) => {
+    if (newRound) { newRound = false; rounds++; if (heading?.stage === e.stage) heading.review = rounds; }
+    roundsOf.set(e, rounds);
     return rounds;
   };
   const track = (at: number, items: ThreadItem[]) => {
@@ -271,11 +335,19 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e.stage) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && (/^Switched to \S+$/.test(e.text) || e.text.startsWith(MODEL_CHANGED))) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
-    else if (e.kind === "move" && e.stage === section) {
+    else if (e.kind === "move") {
+      if (e.stage !== section) {
+        section = e.stage;
+        heading = { kind: "stage", stage: e.stage, at: e.at, ...(lines.get(e) ?? { parts: [] }) };
+        newRound = true;
+        add(e.at, heading);
+        if (question) question.heading ??= heading;
+      }
+      // A task dropped at spec has no move before its end, so the end can bring the heading too.
       const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
       if (end) {
         const text = (end[3] ?? end[1]!).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -284,16 +356,13 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
         add(e.at, { kind: "outcome", at: e.at, dropped: end[1] === "Dropped", text });
       }
     }
-    else if (e.kind === "move") {
-      section = e.stage;
-      heading = { kind: "stage", stage: e.stage, at: e.at, ...(lines.get(e) ?? { parts: [] }) };
-      newRound = true;
-      add(e.at, heading);
-      if (question) question.heading ??= heading;
-    }
     if (e.kind === "result" || (e.kind === "move" && /^(Done|Dropped)(: |$)/.test(e.text))) over();
   }
   if (newest && moved.has(newest)) newest.tail = true;
+  if (task?.status === "done" || task?.status === "dropped") {
+    const outcome = out.findLast((x): x is Extract<ThreadItem, { kind: "outcome" }> => x.kind === "outcome");
+    if (outcome) outcome.path = pathOf(events, roundsOf, task);
+  }
   const held = task ? heldReasons(task) : [];
   const merge = held.length ? out.findLast((x): x is Extract<ThreadItem, { kind: "stage" }> => x.kind === "stage" && kindOf(task, x.stage) === "merge") : undefined;
   if (merge) merge.held = held;
@@ -320,7 +389,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   // brief, the earlier rounds and the stage headings are history.
   const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
   const holds = (i: ThreadItem) => i.kind === "stage" && !!i.held;
-  const kept = (i: ThreadItem) => holds(i) || i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask";
+  const kept = (i: ThreadItem) => holds(i) || i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask" || (i.kind === "outcome" && !!i.path);
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
@@ -567,6 +636,49 @@ function ReviewLine(props: { review: ReviewShown; width: number; full?: boolean 
       <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, room())}</span>
       {clip(reviewFacts(props.review, props.full).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
     </text>
+  );
+}
+
+/** Runs of one line cut to `width` with `…`, each piece keeping its colour. */
+function clipRuns(runs: Run[], width: number): Run[] {
+  if (runs.reduce((n, r) => n + Bun.stringWidth(r.text), 0) <= width) return runs;
+  const out: Run[] = [];
+  let room = width;
+  for (const r of runs) {
+    const size = Bun.stringWidth(r.text);
+    // The run that takes the last column is cut, since more follows it.
+    if (size >= room) return [...out, { ...r, text: clip(r.text + " ", room) }];
+    out.push(r);
+    room -= size;
+  }
+  return out;
+}
+
+/** The path's line, `spec → build → review ✗ → build → review ✓ → merge`, as coloured runs. It never wraps. */
+export function pathRuns(steps: PathStep[], width: number): Run[] {
+  return clipRuns(steps.flatMap((s, i): Run[] => [
+    { text: (i ? " → " : "") + s.stage, fg: colour.dim },
+    ...(s.passed === undefined ? [] : [{ text: " " + (s.passed ? icons.done : icons.dropped), fg: s.passed ? stageColour.merge : colour.blocked }]),
+  ]), width);
+}
+
+/** Under a finished task's outcome: the path it took, then why it went back to build each time. A reason from a failing review opens that round. */
+function PathLines(props: { path: TaskPath; width: number; onOpen: (round: number) => void }) {
+  return (
+    <>
+      <text fg={colour.dim} wrapMode="none"><For each={pathRuns(props.path.steps, props.width)}>{(r) => <span style={{ fg: r.fg }}>{r.text}</span>}</For></text>
+      <For each={props.path.reasons}>
+        {(r) => (
+          <Show when={r.round} fallback={<text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>}>
+            {(round) => (
+              <text fg={stageColour.review} wrapMode="none" onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.stopPropagation(); props.onOpen(round()); }}>
+                {icons.link + " "}<span style={{ underline: true }}>{clip(r.text, props.width - iconWidth(icons.link) - 1)}</span>
+              </text>
+            )}
+          </Show>
+        )}
+      </For>
+    </>
   );
 }
 
@@ -1011,14 +1123,17 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       </Match>
       <Match when={props.item.kind === "outcome" && props.item}>
         {(it) => {
-          const o = () => it() as { text: string; at: number; dropped: boolean };
+          const o = () => it() as Extract<ThreadItem, { kind: "outcome" }>;
           const icon = () => (o().dropped ? icons.dropped : icons.done);
           return (
-            <text fg={colour.text} wrapMode="none">
-              <span style={{ fg: o().dropped ? colour.blocked : stageColour.merge }}>{icon() + " "}</span>
-              {clip(o().text, props.width - iconWidth(icon()) - 1 - 7)}
-              <span style={{ fg: colour.dim }}>{"  " + clock(o().at)}</span>
-            </text>
+            <>
+              <text fg={colour.text} wrapMode="none">
+                <span style={{ fg: o().dropped ? colour.blocked : stageColour.merge }}>{icon() + " "}</span>
+                {clip(o().text, props.width - iconWidth(icon()) - 1 - 7)}
+                <span style={{ fg: colour.dim }}>{"  " + clock(o().at)}</span>
+              </text>
+              <Show when={o().path}>{(path) => <PathLines path={path()} width={props.width} onOpen={(round) => { props.model.setReplying(false); props.model.toggleReview(round); }} />}</Show>
+            </>
           );
         }}
       </Match>
