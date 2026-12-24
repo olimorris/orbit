@@ -8,7 +8,7 @@ import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
-import { contributingRule } from "../contributing.ts";
+import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -3241,7 +3241,7 @@ export class Engine {
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
           const opened = await this.openSession(task, stage.name, "review", name, {
-            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || this.store.models(task.id).picks?.[key] || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
+            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || this.store.models(task.id).picks?.[key] || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           });
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;

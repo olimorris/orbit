@@ -144,6 +144,15 @@ If your repo has a `CONTRIBUTING.md`, Orbit tells the orchestrator, spec agents,
 - Workers and reviewers read the copy in the task's worktree, so commit the file.
 - Research, design and other report stages aren't told about it. Neither is `orbit run`.
 
+## Your AGENTS.md
+
+If your repo has an `AGENTS.md` at its root, Orbit tells every reviewer to read it before they review and to check the change against it. It works the same whichever agent reviews.
+
+- Reviewers get its path, not its text. Orbit doesn't check that they read it.
+- Orbit's own rules win where the two clash.
+- Reviewers read the copy in the task's worktree, so commit the file.
+- Orbit doesn't mention it to the other roles, or look for one in subfolders. An agent may still load it by itself.
+
 ## Skills per role
 
 Stage agents (spec, research and design, workers, reviewers) start with none of your skills. The orchestrator keeps all of them. To turn some on, add a top-level `skills` list to `.orbit/config.json` or `~/.config/orbit/config.json`:
