@@ -7884,3 +7884,28 @@ test("everything else that can follow your message has its own heading, label or
     expected.forEach((line, i) => expect(lines[i], name).toMatch(line));
   }
 });
+
+test("a merge outside Orbit is said once in the thread, as the outcome", async () => {
+  const { threadItems } = await import("../src/tui/thread.tsx");
+  const words = "The PR was merged outside Orbit.";
+  const msg = (id: string, at: number) => ({ id, taskId: "T1", stage: "merge" as const, from: "Orbit", title: id, summary: "s", at });
+  const a = msg("T1-merge-a", 2), b = msg("T1-merge-b", 3);
+  const closed = (id: string, text: string) => ({ kind: "answer" as const, at: 4, id, answer: { kind: "handled" as const, text } });
+  const events = (other: string) => [
+    { kind: "move" as const, at: 1, stage: "merge" as const, text: "Moved to merge" },
+    { kind: "message" as const, at: 2, message: a },
+    { kind: "message" as const, at: 3, message: b },
+    closed(a.id, words),
+    closed(b.id, other),
+    { kind: "move" as const, at: 5, stage: "merge" as const, text: "Done: " + words },
+  ];
+  const messages = [a, b].map((m) => ({ ...m, answer: { kind: "handled" as const, text: words } }));
+  for (const quiet of [false, true]) {
+    const items = threadItems(events(words), messages, [], undefined, true, quiet);
+    expect(items.map((i) => i.kind)).toEqual(["stage", "outcome"]);
+    expect(items[1]).toMatchObject({ text: words });
+    // Other words still show.
+    const differs = threadItems(events("The orchestrator dealt with it."), messages, [], undefined, true, quiet);
+    expect(differs.map((i) => i.kind)).toEqual(["stage", "answered", "outcome"]);
+  }
+});
