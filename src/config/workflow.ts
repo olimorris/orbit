@@ -471,6 +471,11 @@ export function tuiNotify(home = homedir()): boolean {
   try { return mySettings(home).tui?.notify !== false; } catch { return true; }
 }
 
+/** tui.downloadParsers from the personal config only: true lets Orbit download parsers for a walkthrough's diffs. Anything else doesn't. */
+export function tuiDownloadParsers(home = homedir()): boolean {
+  try { return mySettings(home).tui?.downloadParsers === true; } catch { return false; }
+}
+
 const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
 
 /** tui.icons from the personal config only: the entries that name an icon and can be drawn. checkConfig reports the rest. */

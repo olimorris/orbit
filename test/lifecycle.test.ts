@@ -302,7 +302,7 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
   await githubOrigin(repo, origin);
   await $`git push -q origin main`.cwd(repo).quiet();
   await Bun.write(join(repo, ".orbit/workflow.yaml"), written);
-  await $`git add .orbit && git ${"commit"} -qm workflow && git push -q origin main`.cwd(repo).quiet();
+  await $`git add -f .orbit && git ${"commit"} -qm workflow && git push -q origin main`.cwd(repo).quiet();
   const home = join(repo, "home");
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   const workflow = await loadWorkflow(repo, home);
@@ -411,7 +411,7 @@ test("two lifecycles run end to end: a task with no name gets the default, and e
   await githubOrigin(repo, origin);
   await $`git ${"push"} -q origin main`.cwd(repo).quiet();
   await Bun.write(join(repo, ".orbit/workflow.yaml"), twoLifecycles);
-  await $`git add .orbit && git ${"commit"} -qm workflow && git ${"push"} -q origin main`.cwd(repo).quiet();
+  await $`git add -f .orbit && git ${"commit"} -qm workflow && git ${"push"} -q origin main`.cwd(repo).quiet();
   const home = join(repo, "home");
   expect(await checkConfig(repo, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const workflow = await loadWorkflow(repo, home);

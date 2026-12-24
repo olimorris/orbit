@@ -1,13 +1,14 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
-import { CliRenderEvents, RGBA, TextAttributes } from "@opentui/core";
+import { CliRenderEvents, RGBA, TextAttributes, TreeSitterClient, getTreeSitterClient } from "@opentui/core";
 import type { JSX } from "solid-js";
-import { afterEach, expect, onTestFinished, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
@@ -18,6 +19,8 @@ const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
 afterEach(() => { setFallbackLifecycle(defaultWorkflow.lifecycle); for (const t of open.splice(0)) t.renderer.destroy(); });
 import { App, slashMatches } from "../src/tui/app.tsx";
+import { setParsers } from "../src/tui/diff.tsx";
+import { createParsers } from "../src/tui/parsers.ts";
 import { handleRenderErrors } from "../src/tui/run.tsx";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { heldWarning } from "../src/tasks/engine.ts";
@@ -5366,7 +5369,9 @@ test("a changed word keeps a contrast of 4.5 on its tint, a string on an added l
   }
 });
 
-test("a walkthrough's Lua and Python diffs have everything but syntax colours", async () => {
+test("with downloads off, a walkthrough's Lua and Python diffs have everything but syntax colours, and make no request", async () => {
+  const request = spyOn(globalThis, "fetch");
+  onTestFinished(() => { request.mockRestore(); });
   const { colour, stageColour, mix, useMode } = await import("../src/tui/theme.ts");
   useMode("dark");
   const t = await setup(130, 40);
@@ -5382,6 +5387,91 @@ test("a walkthrough's Lua and Python diffs have everything but syntax colours", 
     expect(drawn.fg.toInts()).toEqual(RGBA.fromHex(colour.text!).toInts());
     expect(drawn.bg.toInts()).toEqual(RGBA.fromHex(mix(colour.background!, stageColour.merge, 0.18)).toInts());
   }
+  expect(request).not.toHaveBeenCalled();
+});
+
+/**
+ * Turns parser downloads on, with a fake network that answers once `answer` is called. JavaScript's parser, which
+ * OpenTUI ships, stands in for Python's, so the code in these tests is read as JavaScript.
+ */
+async function fakeDownloads(status = 200) {
+  const assets = join(import.meta.resolve("@opentui/core").replace("file://", ""), "../assets/javascript");
+  const wasm = await readFile(join(assets, "tree-sitter-javascript.wasm")), query = await readFile(join(assets, "highlights.scm"));
+  const sum = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  const root = await mkdtemp(join(tmpdir(), "orbit-parsers-"));
+  const client = new TreeSitterClient({ dataPath: join(root, "data") });
+  const gate = Promise.withResolvers<void>();
+  const urls: string[] = [];
+  const parsers = createParsers(join(root, "_assets"), {
+    list: { python: { repo: "o/tree-sitter-python", tag: "v1", wasm: sum(wasm), highlights: sum(query) } },
+    fetch: (async (url: string) => { urls.push(url); await gate.promise; return new Response(url.endsWith(".wasm") ? wasm : query, { status }); }) as unknown as typeof fetch,
+    client: () => client,
+  });
+  setParsers(parsers);
+  onTestFinished(async () => { setParsers(undefined); await client.destroy(); });
+  return { urls, answer: () => gate.resolve(), done: () => parsers("python") };
+}
+
+/** The foreground of the first span with this text. */
+const inkOf = (t: Pick<Setup, "captureSpans">, text: string) => String(t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))?.fg.toInts());
+
+async function openWalkthrough(t: Setup, blocks: { path: string; lines: string[]; numbers?: number[] }[]) {
+  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, walkthrough: [{ title: "Change", why: "Why.", blocks }] });
+  t.model.openThread("T9");
+  await settle(t);
+  t.mockInput.pressKey("w");
+  await settle(t);
+}
+
+test("an open diff gains its syntax colours when its parser is ready, with no key press, from one download", async () => {
+  const { syntaxColour, useMode } = await import("../src/tui/theme.ts");
+  useMode("dark");
+  const net = await fakeDownloads();
+  const t = await setup(130, 40);
+  await openWalkthrough(t, [{ path: "arrives.py", lines: ["+return first"], numbers: [1] }, { path: "too.py", lines: ["+return second"], numbers: [1] }]);
+  const text = String(RGBA.fromHex(colour.text!).toInts()), keyword = String(RGBA.fromHex(syntaxColour.keyword!).toInts());
+  expect(t.captureCharFrame()).toContain("+return first");
+  expect(inkOf(t, "return first")).toBe(text);
+  expect(net.urls).toHaveLength(2);
+  net.answer();
+  // Only rendering from here on: no key is pressed.
+  const inks = () => t.captureSpans().lines.flatMap((l) => l.spans).filter((s) => s.text.trim() === "return").map((s) => String(s.fg.toInts()));
+  await renderUntil(t, () => inks().length === 2);
+  expect(inks()).toEqual([keyword, keyword]);
+  expect(net.urls).toHaveLength(2);
+});
+
+test("a failed parser download leaves the diff as it was and shows nothing", async () => {
+  const net = await fakeDownloads(500);
+  const t = await setup(130, 40);
+  await openWalkthrough(t, [{ path: "fails.py", lines: ["+return third"], numbers: [1] }]);
+  const spans = () => JSON.stringify(t.captureSpans().lines.filter((l) => l.spans.some((s) => s.text.includes("return third"))));
+  const before = { frame: still(t.captureCharFrame()), spans: spans() };
+  net.answer();
+  expect(await net.done()).toBeUndefined();
+  await settle(t);
+  expect(still(t.captureCharFrame())).toBe(before.frame);
+  expect(spans()).toBe(before.spans);
+});
+
+test("a fenced Python block in the chat looks the same before and after Python's parser is downloaded", async () => {
+  const net = await fakeDownloads();
+  const chat = async () => {
+    const model = createModel();
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+    model.stream("Here:\n\n```python\nreturn chat\n```\n");
+    await renderUntil(t, (f) => f.includes("return chat"));
+    // Long enough for the shared client to have coloured it, if it could.
+    await Bun.sleep(300);
+    await settle(t);
+    return JSON.stringify(t.captureSpans().lines.filter((l) => l.spans.map((s) => s.text).join("").includes("return chat")));
+  };
+  const before = await chat();
+  net.answer();
+  expect((await (await net.done())!.highlightOnce("return 1", "python")).highlights).not.toEqual([]);
+  expect(await chat()).toBe(before);
+  // The client the chat's markdown uses never got the parser.
+  expect((await getTreeSitterClient().highlightOnce("return 1", "python")).highlights).toBeUndefined();
 });
 
 test("a line inside a multi-line string is coloured as one, and picking changes only the picked line", async () => {

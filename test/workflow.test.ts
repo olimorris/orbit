@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -194,6 +194,17 @@ test("tui.notify is on unless the personal config says false, and the team file 
   const bad = await setup();
   await Bun.write(join(bad.home, ".config/orbit/config.json"), "{ nope");
   expect(tuiNotify(bad.home)).toBe(true);
+});
+
+test("tui.downloadParsers is off unless the personal config says true, and the team file is never read", async () => {
+  expect(tuiDownloadParsers((await setup()).home)).toBe(false);
+  expect(tuiDownloadParsers((await setup({ mine: { tui: { downloadParsers: true } } })).home)).toBe(true);
+  for (const downloadParsers of [false, "true", 1, null, ["python"], { python: "https://example.com" }])
+    expect(tuiDownloadParsers((await setup({ mine: { tui: { downloadParsers } } })).home)).toBe(false);
+  expect(tuiDownloadParsers((await setup({ team: { tui: { downloadParsers: true } } })).home)).toBe(false);
+  const bad = await setup();
+  await Bun.write(join(bad.home, ".config/orbit/config.json"), "{ nope");
+  expect(tuiDownloadParsers(bad.home)).toBe(false);
 });
 
 test("tui.icons sets each icon alone, from the personal config only", async () => {
