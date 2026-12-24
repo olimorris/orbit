@@ -34,7 +34,7 @@ import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
-import { QuestionPicker, askedOf, startRow, type Asked, type PickView } from "./question.tsx";
+import { QuestionPicker, askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
 import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
@@ -1907,11 +1907,14 @@ export function App(props: AppProps) {
     m.setReplying(false);
     threadScroll?.scrollTo(Infinity);
   };
-  /** A letter of the open question's options is your reply. False leaves any other key to its usual job. */
+  /** A letter of the open question's options is your reply, and the next one moves to the row you write on. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
     const msg = m.current();
     // In a spec or walkthrough, n picks a line, while n is still its key.
     if (letter === "n" && keys.commentOnLine === "n" && (s.specOpen || s.walkOpen)) return false;
+    const a = asked();
+    // A mark on a spec or review holds the picker's keys, so it goes and you can type. A view hides the row.
+    if (a?.where === "thread" && !viewing() && letter === ownLetter(a.asked)) { m.setHighlight(undefined); setPickAt(a.asked.rows.length); return; }
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
   };
@@ -1947,7 +1950,9 @@ export function App(props: AppProps) {
     if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
     if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
     if (name === "i") { setPickAt(last); return true; }
-    if (/^[a-z]$/.test(name) && !e.shift && !NEVER_ANSWER.includes(name) && a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
+    if (!/^[a-z]$/.test(name) || e.shift || NEVER_ANSWER.includes(name)) return false;
+    if (name === ownLetter(a.asked)) { setPickAt(last); return true; }
+    if (a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
     return false;
   };
   const openCurrent = () => { const id = current(); if (id) openTask(id); };

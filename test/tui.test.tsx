@@ -3746,8 +3746,18 @@ test("c and d answer a question that has them, instead of their usual jobs", asy
   }
 });
 
-test("a letter past a question's options answers nothing and keeps its job", async () => {
+test("the letter after a question's options moves to the row you write on, in place of its job", async () => {
   const t = await openQuestion(["keep it", "warn"]);
+  await t.press("c");
+  expect(t.model.state.breakdown).toBe(false);
+  expect(t.captureCharFrame()).toContain("› c) ▏");
+  expect(t.replies).toEqual([]);
+  t.renderer.destroy();
+});
+
+test("a letter past a question's rows answers nothing and keeps its job", async () => {
+  // b is the row you write on, so c and d are past it.
+  const t = await openQuestion(["keep it"]);
   await t.press("e");
   await t.press("r");
   await t.press("d");
