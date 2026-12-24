@@ -49,6 +49,20 @@ The core model:
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
 - **docs/design-system.md** is the TUI's design system: principles, colours, glyphs, layout, width budgets and how to check a change. Follow it in every change to what the TUI shows.
 
+## UI taste
+
+The user wants a clean, quiet UI. Most of their corrections take something away. Before you hand in a UI change, cut it until everything left tells them something they can't already see on screen.
+
+- **Icon over words.** Passed checks are `#433 ✓`, not `#433 5/5 checks passed`.
+- **Shortest name.** A PR is a clickable `#433`, not its URL.
+- **Extend a line before you add one.** New state goes on the row that already shows the thing.
+- **Say it once.** One heading covers a run of items. Don't repeat a stage or speaker on each.
+- **Collapse what's long.** Show one line, and open the rest with a key.
+- **Give the space back.** Pin only what needs the user now, and shrink it once they've replied.
+- **Keymaps live under `?`.** The header carries none of them.
+
+`docs/design-system.md` has the exact glyphs, colours and widths.
+
 ## Agent-agnostic
 
 Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039 and 0040). Claude and Codex cover every role. Keep it that way:
