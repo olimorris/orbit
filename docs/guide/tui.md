@@ -39,7 +39,7 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `E` | [Open a task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line |
 | `ctrl+r` | Show or hide the [task list beside the Chat or a thread](#header-and-narrow-terminals), from 96 columns. In Chat and Tasks, the input too |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
-| `ctrl+o` | On the Chat tab, open the newest folded code block in full. While a [plan question](#long-blocks-in-a-plan-question) with long blocks is open, open those instead. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies what it shows and `esc` closes it. A tall view scrolls with `↑/↓` or `j/k` |
+| `ctrl+o` | On the Chat tab, open the newest folded code block in full, in your message or the orchestrator's. While a [plan question](#long-blocks-in-a-plan-question) with long blocks is open, open those instead. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies what it shows and `esc` closes it. A tall view scrolls with `↑/↓` or `j/k` |
 | `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
 | `ctrl+v` | Paste an image from the clipboard into the input |
 | `enter` | Send, in an input |
@@ -151,6 +151,14 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with its time. Your `!` commands sit under `YOU`. Orbit's notices and the record of each answer you gave sit under `ORBIT`. When the orchestrator sends a task back, overrules a reviewer, drops or recreates a task or widens its paths, the chat says so in one short line, such as `The orchestrator sent T34 back. A worker is starting.`. The full note or reason is in the task's thread.
 
 A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
+
+### Code in a message
+
+Put code between two lines of three backticks, and the chat draws it as a code block, in your messages as in the orchestrator's. The backtick lines don't show. The rest of your message stays as you typed it, and the agent gets exactly what you typed. Your messages and the agents' in a task's thread work the same way.
+
+Name the language after the first backticks, such as ```` ```ts ````, and the block gets syntax colours once they're ready. TypeScript, TSX, JavaScript, Markdown and Zig work from the start. [More syntax colours](configuration.md#more-syntax-colours) adds others. A block with no language stays dim.
+
+A long line is cut with `…`. A block of more than 8 lines shows its first 6 and counts the rest. `ctrl+o` opens the newest one in full in the chat, and `c` copies it there.
 
 ### Long blocks in a plan question
 

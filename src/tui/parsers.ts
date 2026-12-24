@@ -1,4 +1,4 @@
-// Tree-sitter parsers Orbit downloads for a walkthrough's diffs, when tui.downloadParsers is on.
+// Tree-sitter parsers Orbit downloads for a walkthrough's diffs and the chat's code blocks, when tui.downloadParsers is on.
 // Only what's in `grammars` is ever downloaded, and a file is used only when its SHA-256 matches.
 import { getDataPaths, TreeSitterClient } from "@opentui/core";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import { log } from "../log.ts";
  */
 export type Grammar = { repo: string; tag: string; wasm: string; highlights: string; extraQuery?: string };
 
-/** By the filetype OpenTUI's pathToFiletype gives. */
+/** By the filetype OpenTUI's pathToFiletype and infoStringToFiletype give. */
 export const grammars: Readonly<Record<string, Grammar>> = {
   lua: { repo: "tree-sitter-grammars/tree-sitter-lua", tag: "v0.5.0", wasm: "df08a1704e504c70b8dba4a3e6f8e0c99a4fb94e1b1693d2969f53141d09f0d4", highlights: "d2625fb712357f86386878602d18845f9f3e90fee81f02a5ecd87be6512918d1" },
   python: {
@@ -65,9 +65,9 @@ async function ensure(path: string, url: string, sum: string, get: typeof fetch)
 }
 
 /**
- * Parsers kept in `dir`, each downloaded the first time it's asked for. A language is tried once, so every diff that
- * needs it shares one download, and one that failed waits for Orbit's next start. The parsers go to a client of their
- * own: one added to OpenTUI's shared client would also colour code in the chat. Tests pass the options.
+ * Parsers kept in `dir`, each downloaded the first time it's asked for. A language is tried once, so every diff and
+ * code block that needs it shares one download, and one that failed waits for Orbit's next start. The parsers go to a client of their
+ * own: one added to OpenTUI's shared client would also change how `<markdown>` draws code. Tests pass the options.
  */
 export function createParsers(dir = join(homedir(), ".config/orbit/_assets"), opts: { list?: Readonly<Record<string, Grammar>>; fetch?: typeof fetch; client?: () => Highlighter } = {}): Parsers {
   const list = opts.list ?? grammars;

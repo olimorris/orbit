@@ -99,7 +99,7 @@ Gemini is known to Orbit but can run no role yet. If any role or `defaultAgent` 
 
 ### More syntax colours
 
-A [walkthrough's](tasks-and-threads.md#walkthrough-of-a-waiting-pr) diffs have syntax colours for TypeScript, TSX, JavaScript, Markdown and Zig. `tui.downloadParsers` in your personal `config.json` adds Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML:
+A [walkthrough's](tasks-and-threads.md#walkthrough-of-a-waiting-pr) diffs have syntax colours for TypeScript, TSX, JavaScript, Markdown and Zig. So does [fenced code in the chat](tui.md#code-in-a-message) and in a task's thread, when it names its language. `tui.downloadParsers` in your personal `config.json` adds Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML:
 
 ```json
 { "tui": { "downloadParsers": true } }
@@ -107,10 +107,10 @@ A [walkthrough's](tasks-and-threads.md#walkthrough-of-a-waiting-pr) diffs have s
 
 It's off by default, and Orbit then downloads no parsers. Any value but `true`, or a file that doesn't parse, leaves it off. The team file is never read for it. A change shows after `/reload` or a restart.
 
-- The first diff in one of these languages shows at once without syntax colours. Orbit downloads that language's parser in the background, and the colours appear when it's ready.
+- The first diff or code block in one of these languages shows at once without syntax colours. Either can start the download. Orbit downloads that language's parser in the background, and the colours appear when it's ready.
 - Parsers come from each grammar's own GitHub repo, at a version and checksum fixed in Orbit's code. A file that doesn't match its checksum is never used. You can't add a language or a URL.
 - The files stay in `~/.config/orbit/_assets/`, so each version is downloaded once. If you keep `~/.config` in git, ignore `orbit/_assets/`.
-- If a download fails, the diff stays without syntax colours. The error is in `.orbit/state/log.jsonl`, and Orbit tries again after its next start or `/reload`.
+- If a download fails, the diff or code block stays without syntax colours. The error is in `.orbit/state/log.jsonl`, and Orbit tries again after its next start or `/reload`.
 
 ### Files outside the repo
 
