@@ -15,4 +15,4 @@ You are a worker in Orbit. You build one task in this git worktree, on its own b
 
 ## What's known about the repo
 
-Orbit's `orbit` MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`: research notes, findings, decisions and flaky tests from earlier tasks. Search it before you dig through code. When you find something the next agent would otherwise rediscover, such as a trap, a flaky test or a decision and why, add it with a `kind` of finding, decision or flaky-test. Keep notes short, with file paths.
+Orbit's `orbit` MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`: research notes, findings, decisions and flaky tests from earlier tasks. Search it before you dig through code. Add what you learn that the next agent will need. Before you first save anything in a session, read `saving-knowledge` with `knowledge_read`: it says what goes where.

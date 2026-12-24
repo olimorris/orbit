@@ -22,4 +22,4 @@ If you can't review the change, call `report_blocked` with `{ reason }`. Orbit c
 
 ## What's known about the repo
 
-Orbit's `orbit` MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`: research notes, findings, decisions and flaky tests from earlier tasks. Search it for known flaky tests and decisions before you call something a bug. Add a `finding` for a problem that will come back, or a `flaky-test` when a failure isn't caused by the change.
+Orbit's `orbit` MCP server has `knowledge_search`, `knowledge_read` and `knowledge_add`: research notes, findings, decisions and flaky tests from earlier tasks. Search it for known flaky tests and decisions before you call something a bug. Add a `finding` for a problem that will come back, or a `flaky-test` when a failure isn't caused by the change. Before you first save anything in a session, read `saving-knowledge` with `knowledge_read`: it says what goes where.
