@@ -9,7 +9,7 @@ import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
 import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
 import type { Reload } from "../tasks/reload.ts";
-import { lifecycleOf, type GateEvidence, type Task, type TaskStore } from "../tasks/store.ts";
+import { lifecycleOf, type GateEvidence, type PrChecks, type PrChecksFile, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection } from "./shots.ts";
 import { filledTemplate, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/pr-template.ts";
@@ -17,7 +17,7 @@ import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
 import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
-import type { Forge, ThreadComment } from "./forge.ts";
+import type { Forge, PrState, ThreadComment } from "./forge.ts";
 import { reasonText, type Change } from "./gate.ts";
 
 /** Why a task comes to the merge stage. */
@@ -59,7 +59,7 @@ export type MergeDeps = {
   moves: Moves;
   forge: Forge;
   workflow: Workflow;
-  on: Pick<Listener, "notice" | "thread" | "answered">;
+  on: Pick<Listener, "task" | "notice" | "thread" | "answered">;
   /** How long to wait for checks and for GitHub's mergeable answer, and how often to look. */
   checkWait?: { total: number; every: number };
   /** The task's worker-resolved rebase. */
@@ -73,6 +73,12 @@ export const STATE_CHECK_EVERY_MS = 15_000;
 
 /** A task with a PR that waits at merge. A halted one isn't waiting: it carries on when the halt is lifted. */
 const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted));
+
+/** A reading's checks, counted for the task list. None to show counts as undefined. */
+const countChecks = (checks: PrState["checks"] = []): PrChecks | undefined => {
+  const of = (state: string) => checks.filter((c) => c.state === state).length;
+  return checks.length ? { passed: of("pass"), failed: of("fail"), total: checks.length } : undefined;
+};
 
 /** After this many failed finishes, a merged PR's task waits for your retry. Each try runs your taskDone hooks and wakes the orchestrator. */
 const MAX_FINISHES = 2;
@@ -173,9 +179,14 @@ export class MergeStage {
     const waiting = (await store.list()).filter((t) => waitsAtMerge(t) && (this.failedFinishes.get(t.id) ?? 0) < MAX_FINISHES);
     if (!waiting.length) return undefined;
     const states = await forge.states(repo, waiting.map((t) => t.pr!));
+    for (const { id, pr } of waiting) {
+      const now = store.current(id);
+      // Orbit may have taken it on during the call. Then its merge reads the checks itself.
+      if (states?.has(pr!) && now && waitsAtMerge(now)) this.sawChecks(id, states.get(pr!)!);
+    }
     let first: Task | undefined;
     for (const { id, pr } of waiting) {
-      if (states?.get(pr!) !== "MERGED" || reload.draining || reload.closing || this.claimed.has(id)) continue;
+      if (states?.get(pr!)?.state !== "MERGED" || reload.draining || reload.closing || this.claimed.has(id)) continue;
       this.claimed.add(id);
       this.batched.add(id);
       try {
@@ -191,6 +202,42 @@ export class MergeStage {
       }
     }
     return first;
+  }
+
+  /**
+   * Keeps what GitHub just said of a PR's checks, for the task list. An answer about a head that a push replaced is
+   * ignored. With no checks readable, a result for an earlier head goes, and one for this head stays.
+   */
+  private sawChecks(id: string, { sha, checks }: Pick<PrState, "sha" | "checks">) {
+    if (!sha) return;
+    this.keepChecks(id, (c) => {
+      if (c.old?.includes(sha) || (!checks && c.sha === sha)) return;
+      c.sha = sha;
+      c.counts = countChecks(checks);
+    });
+  }
+
+  /**
+   * Takes the checks of the commits before Orbit's last push off the task. head is what it just pushed, when the caller
+   * knows. Otherwise it's origin's branch as git here has it, which a push updates, so one made during the build counts.
+   */
+  private async pushed(task: Task, head?: string) {
+    const at = head ?? (task.branch && (await git.revParse(task.worktree ?? this.d.repo, `refs/remotes/origin/${task.branch}`).catch(() => undefined)));
+    if (!at) return;
+    this.keepChecks(task.id, (c) => {
+      if (c.pushed === at) return;
+      c.old = [...new Set([...(c.old ?? []), c.sha, c.pushed])].filter((s): s is string => !!s && s !== at);
+      if (c.sha !== at) { c.sha = undefined; c.counts = undefined; }
+      c.pushed = at;
+    });
+  }
+
+  /** Changes a task's saved checks and shows the task when they differ. The merge never depends on it, so a failure is only logged. */
+  private keepChecks(id: string, change: (c: PrChecksFile) => void) {
+    try {
+      const task = this.d.store.patchPrChecks(id, change) && this.d.store.current(id);
+      if (task) this.d.on.task(task);
+    } catch (e) { logError("engine", "pr_checks", e, id); }
   }
 
   /** The tasks whose PR is held for you, with what a rebase needs. */
@@ -277,6 +324,8 @@ export class MergeStage {
     reload.atMerge(task.id);
     try {
       await this.guard(task, "open_pr", (m) => `Couldn't ${task.pr ? "update the" : "open a"} PR. ` + m, async () => {
+        // A push during the build replaced the commit its checks are for.
+        await this.pushed(task);
         await moves.update(task, { stage: "merge", status: "working" });
         const verdicts = given ?? (await latestVerdicts(this.d.store, task.id));
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
@@ -326,6 +375,7 @@ export class MergeStage {
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
           await moves.update(task, { pr, prBase: base });
+          await this.pushed(task);
           await this.keepBody(task, body).catch((e) => logError("engine", "pr_body_unsaved", e, task.id));
           this.d.on.notice(`${task.id} draft PR opened: ${pr}`);
         } else {
@@ -435,7 +485,9 @@ export class MergeStage {
         if (!target.rebase && !(task.after?.length === 1 && target.branch === branch)) return undefined;
         this.d.on.notice(`${task.id}'s PR conflicts with ${branch}. Rebasing it.`);
       }
-      return await this.d.rebase.update(task, joined?.then === "rebaseCheck" ? branch : this.onto(task.id, branch), joined);
+      const head = await this.d.rebase.update(task, joined?.then === "rebaseCheck" ? branch : this.onto(task.id, branch), joined);
+      if (head) await this.pushed(task, head);
+      return head;
     } finally { opened(); }
   }
 
@@ -474,6 +526,7 @@ export class MergeStage {
       const sent = await $`git push -u origin ${branch}`.cwd(wt).quiet().nothrow();
       log("git", "cmd", { cmd: `git push -u origin ${branch}`, cwd: wt, exit: sent.exitCode }, task.id);
       if (sent.exitCode !== 0) throw new Error(`Orbit couldn't push ${branch}: ${sent.stderr.toString().trim()}`);
+      await this.pushed(task, head);
       return head;
     }
     // Someone else's commits may not be here yet. The empty refmap leaves origin/<branch>, which push's lease trusts, as it was.
@@ -521,6 +574,7 @@ export class MergeStage {
           left = { comments: await this.unresolved(task, bot) };
           return botFailure(bot, on, task.botSentBack ?? [], left.comments);
         } } : {}),
+        onView: (view) => this.sawChecks(task.id, view),
         serial: <T>(f: () => Promise<T>) => {
           const next = this.merging.then(f, f);
           this.merging = next.catch(() => {});

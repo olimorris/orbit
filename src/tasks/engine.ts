@@ -358,7 +358,8 @@ export class Engine {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS);
     // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting.
     const forgetSeats = (t: Task) => { if (t.status === "done" || t.status === "dropped") store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; }); };
-    this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetSeats(t); on.task(t); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
+    // A PR's checks can be read between a task's save and it being shown, so the newest reading goes on last.
+    this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetSeats(t); on.task(store.withPrChecks(t)); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
     this.rebases = new Rebase({
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),

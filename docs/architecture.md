@@ -65,6 +65,7 @@ A worker's pick beats `escalate` in its stage. A reviewer that hits its usage li
 | Tasks and Threads | `.orbit/state/tasks/` |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
 | A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
+| How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 
@@ -287,11 +288,20 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | Until the run ends, up to 30 minutes a call (50 seconds on Codex, whose MCP tool calls time out at 60). By default Claude Code gives up on a call after 60 seconds, or 300 when only the first limit is lifted, so Orbit's server carries its own `timeout` in a Claude session. Past the limit the call says the checks are still running and to call again, and the next call waits on the same run. A run that ended between two calls answers the second, if no file has changed. A reload stops the run, and answers the call once its other work in hand is done |
 | A PR's GitHub checks | It asks GitHub every 20 seconds, for the review bot's check first when one is set. | 15 minutes for both together, then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
-| A waiting task's PR, merged on GitHub | It asks GitHub for the state of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
+| A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
+
+The task list shows how a PR's GitHub checks are going. No request is made for it alone:
+
+1. **While Orbit merges.** `attemptMerge` reports each reading of the PR through `onView`, the first one included.
+2. **While the PR waits for you.** The 15-second request (`ghForge.states`) asks for each PR's head commit and checks with its state. `gh` fails when any part of the answer has an error, so its data is read anyway. Checks that can't be read never hide a state, so a merged PR is still finished. A PR with more than 100 checks counts as unread here, because one request can't list them all.
+3. **Saved.** `MergeStage` counts the checks into `pr-checks.json`, with the commit they're for. It's its own file for the same reason as `models.json`, and `TaskStore` puts it on the task (`Task.prChecks`) at each load and save.
+4. **Shown.** When the counts change, `MergeStage` sends the task through the listener's `task` callback. It writes no event and no state line in the log.
+
+After each push, `MergeStage.pushed` clears the counts and keeps the replaced head in the file, so a late answer about it is ignored. It also looks for a push made during the build when the task comes back to merge. The merge gate never reads the file, and a failure to save or show a reading is only logged (`pr_checks`).
 
 Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a waiting check never starts.
 

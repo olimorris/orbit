@@ -110,6 +110,13 @@ Tasks opens on the task you were last on, so you can look at Chat or Orbit and c
 
 On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](#leaving-the-chats-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Click a task's PR number (`#147`) in the rail to open the PR in your browser.
 
+At merge, the PR number is followed by how the PR's GitHub checks are going. It updates by itself, whether Orbit is merging the PR or it waits for you:
+
+- `#147 ✓`: they all passed.
+- `#147 ✗`: at least one failed. Others may still be running.
+- `#147 3/5`: none has failed, and 3 of the 5 have passed so far.
+- `#147` alone: GitHub lists no checks, or Orbit couldn't read them. They also go when Orbit pushes a new commit, until GitHub has checks for it.
+
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
 
 ## Leaving the chat's input

@@ -49,6 +49,8 @@ export type AttemptInput = {
   botFailed?: (head: string) => Promise<BotFailure>;
   /** A task this PR must wait for, and why. Asked in the merge's turn, just before it merges. */
   waitFor?: () => Promise<{ task: string; why: string } | undefined>;
+  /** Told each reading of the PR, for the task list. Nothing it does reaches the gate, and it must not throw. */
+  onView?: (view: PrView) => void;
 };
 
 /**
@@ -58,7 +60,12 @@ export type AttemptInput = {
 export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   const now = o.now ?? Date.now;
   const halted = haltRefusal(o.repo);
-  let view = await o.forge.view(o.repo, o.pr);
+  const read = async () => {
+    const v = await o.forge.view(o.repo, o.pr);
+    if (v) o.onView?.(v);
+    return v;
+  };
+  let view = await read();
   // A PR merged on GitHub is merged, halted or not. Only an open one is held.
   if (view?.state === "MERGED") return { merged: true, outside: true, sha: view.sha ?? "", base: await baseOf(o, view) };
   if (halted) return hold(o, [{ why: "halted", since: halted }]);
@@ -75,7 +82,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   // Just after the branch changes, GitHub can still answer with the old head.
   for (let waited = 0; o.head && view.sha !== o.head && waited < wait.total; waited += wait.every) {
     await sleep(wait.every);
-    view = (await o.forge.view(o.repo, o.pr)) ?? view;
+    view = (await read()) ?? view;
   }
   if (conflicts(view)) return conflicted(o, view);
   if (o.byUser) {
@@ -87,7 +94,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
         if (!unsettled.length) break;
         if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
         await sleep(wait.every);
-        view = (await o.forge.view(o.repo, o.pr)) ?? view;
+        view = (await read()) ?? view;
         if (conflicts(view)) return conflicted(o, view);
       }
     }
@@ -108,7 +115,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   for (; view.state === "OPEN" && silent(view) && waited < wait.total; waited += wait.every) {
     if (!waited) log("engine", "bot_wait", { pr: o.pr, check: bot!.check }, o.task);
     await sleep(wait.every);
-    view = (await o.forge.view(o.repo, o.pr)) ?? view;
+    view = (await read()) ?? view;
     if (view.state === "OPEN" && conflicts(view)) return conflicted(o, view);
   }
   // You may have merged or closed it on GitHub meanwhile.
@@ -149,7 +156,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     if (!asked) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
     asked = true;
     await sleep(wait.every);
-    view = (await o.forge.view(o.repo, o.pr)) ?? view;
+    view = (await read()) ?? view;
     // The base can move while CI runs, and GitHub starts no more checks on a PR that conflicts.
     if (conflicts(view)) return conflicted(o, view);
   }

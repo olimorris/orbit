@@ -89,3 +89,12 @@ test("text after a tool call starts a new paragraph in the chat and in a thread"
   const e = m.state.threads["T1"]!.at(-1)!;
   expect(e.kind === "say" && e.text).toBe("Before.\n\nAfter.");
 });
+
+test("a task shown without its PR's checks loses the ones on screen", () => {
+  const m = createModel();
+  const task = { id: "T1", title: "Add a", stage: "merge" as const, status: "working" as const, owned: [] };
+  m.upsertTask({ ...task, prChecks: { passed: 1, failed: 0, total: 2 } });
+  expect(m.state.tasks[0]!.prChecks).toEqual({ passed: 1, failed: 0, total: 2 });
+  m.upsertTask({ ...task });
+  expect(m.state.tasks[0]!.prChecks).toBeUndefined();
+});

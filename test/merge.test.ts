@@ -244,13 +244,46 @@ test("ghForge asks for every PR's state in one call to the PRs' own host, and re
   const states = (shell: string) => withGh(shell, (d) => ghForge.states!(d, [a, b, c]), "api graphql", "");
   // Out of order, with one PR GitHub gave nothing for.
   const { result, calls } = await states(`echo '{"data":{"p2":null,"p1":{"state":"MERGED"},"p0":{"state":"OPEN"}}}'`);
-  expect(result).toEqual(new Map([[a, "OPEN"], [b, "MERGED"]]));
-  const field = (i: number) => `p${i}: resource(url: $u${i}) { ... on PullRequest { state } }`;
+  expect(result).toEqual(new Map([[a, { state: "OPEN" }], [b, { state: "MERGED" }]]));
+  const field = (i: number) => `p${i}: resource(url: $u${i}) { ... on PullRequest { state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } } }`;
   expect(calls.filter(Boolean)).toEqual([
     `api graphql --hostname ghe.example.test -f query=query($u0: URI!, $u1: URI!, $u2: URI!) { ${field(0)} ${field(1)} ${field(2)} } -f u0=${a} -f u1=${b} -f u2=${c}`,
   ]);
   expect((await states("echo 'no network' >&2; exit 1")).result).toBeUndefined();
   expect((await states("echo 'not json'")).result).toBeUndefined();
+});
+
+test("ghForge reads each PR's head and checks in the state call, and checks it can't read never hide a state", async () => {
+  const [a, b] = [1, 2].map((n) => `https://github.com/o/r/pull/${n}`) as [string, string];
+  const pr = (state: string, rollup: unknown, oid = "h1") => ({ state, headRefOid: "h1", commits: { nodes: [{ commit: { oid, statusCheckRollup: rollup } }] } });
+  const rollup = (nodes: unknown[], hasNextPage = false) => ({ contexts: { pageInfo: { hasNextPage }, nodes } });
+  const run = { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" };
+  const states = async (answer: object, exit = 0) => (await withGh(`echo '${JSON.stringify(answer)}'; exit ${exit}`, (d) => ghForge.states!(d, [a, b]), "api graphql", "")).result;
+  const read = { state: "OPEN", sha: "h1" };
+
+  expect(await states({ data: { p0: pr("OPEN", rollup([run, { __typename: "StatusContext", context: "old", state: "PENDING" }])), p1: pr("OPEN", null) } })).toEqual(new Map([
+    [a, { ...read, checks: [{ name: "ci", state: "pass" }, { name: "old", state: "pending" }] }],
+    // No rollup and no error: the commit has no checks.
+    [b, { ...read, checks: [] }],
+  ]));
+  // gh exits 1 for a token that can't read checks, and still prints the data.
+  const denied = { message: "Resource not accessible by personal access token" };
+  const partial = { data: { p0: pr("MERGED", null), p1: pr("OPEN", rollup([run])) }, errors: [{ ...denied, path: ["p0", "commits", "nodes", 0, "commit", "statusCheckRollup"] }] };
+  expect(await states(partial, 1)).toEqual(new Map([[a, { ...read, state: "MERGED" }], [b, { ...read, checks: [{ name: "ci", state: "pass" }] }]]));
+  // An error that names no PR, a node left out, a second page and a commit that isn't the head all leave the checks unread.
+  expect(await states({ data: { p0: pr("OPEN", null), p1: pr("OPEN", rollup([run, null])) }, errors: [denied] }, 1)).toEqual(new Map([[a, read], [b, read]]));
+  expect(await states({ data: { p0: pr("OPEN", rollup([run], true)), p1: pr("OPEN", rollup([run]), "h0") } })).toEqual(new Map([[a, read], [b, read]]));
+  expect(await states({ data: null, errors: [denied] }, 1)).toBeUndefined();
+});
+
+test("each reading of the PR is reported, the first one too, with no extra call", async () => {
+  const repo = await tmp();
+  const at = (state: "pending" | "pass"): PrView => ({ state: "OPEN", sha: "s1", checks: [{ name: "ci", state }] });
+  const f = fakeForge({}, { views: [at("pending"), at("pending"), at("pass")] });
+  const seen: string[] = [];
+  expect(await attemptMerge(input(repo, f.forge, { base: "main", wait: { total: 60_000, every: 1000 }, sleep: async () => {}, onView: (v) => seen.push(v.checks[0]!.state) }))).toMatchObject({ merged: true });
+  expect(seen).toEqual(["pending", "pending", "pass"]);
+  expect(f.calls.filter((c) => c === "view")).toHaveLength(3);
 });
 
 test("gh's check rollup reads as pass, fail and pending", () => {
