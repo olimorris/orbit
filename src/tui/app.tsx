@@ -793,7 +793,7 @@ const TASK_KEYS: { title: string; right?: boolean; rows: TaskKeyRow[] }[] = [
   { title: "Open", rows: [
     [["openSpec"], "spec"],
     [["openWalkthrough"], "walkthrough"],
-    [["openReview"], "latest review"],
+    [["openReview"], "reviews"],
     [["openCost"], "tokens and models"],
     [["openEditor"], "files in your editor"],
     [["openMarked"], "the marked item"],
@@ -1246,8 +1246,9 @@ export function App(props: AppProps) {
   let threadScroll: ScrollBoxRenderable | undefined;
   let specScroll: ScrollBoxRenderable | undefined;
   let walkScroll: ScrollBoxRenderable | undefined;
-  /** The scrollbox the keys move: the spec or walkthrough when one's open, else the thread. */
-  const scroller = () => (s.specOpen ? specScroll : s.walkOpen ? walkScroll : threadScroll);
+  let reviewScroll: ScrollBoxRenderable | undefined;
+  /** The scrollbox the keys move: the spec, walkthrough or reviews when one is open, else the thread. */
+  const scroller = () => (s.specOpen ? specScroll : s.walkOpen ? walkScroll : s.reviewing ? reviewScroll : threadScroll);
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
@@ -2151,7 +2152,7 @@ export function App(props: AppProps) {
       { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
       { key: "space", cmd: openOrbitTask },
       { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
-      { key: keys.openReview, cmd: () => orbitThen(toggleReview), desc: "open the latest review", group: "Orbit" },
+      { key: keys.openReview, cmd: () => orbitThen(toggleReview), desc: "open the reviews", group: "Orbit" },
       { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
       { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
     ] },
@@ -2318,7 +2319,7 @@ export function App(props: AppProps) {
                       <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
-                      <Show when={s.reviewing}><ReviewView items={s.reviewRound === undefined ? threadItemsOf(m, t().id) : fullItemsOf(m, t().id)} round={s.reviewRound} width={chatWidth()} /></Show>
+                      <Show when={s.reviewing}><ReviewView items={fullItemsOf(m, t().id)} round={s.reviewRound} width={chatWidth()} ref={(el) => (reviewScroll = el)} /></Show>
                       <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} version={s.specVersion} at={s.comment?.at} ref={(el) => (specScroll = el)} /></Show>
                       <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>
                     </>

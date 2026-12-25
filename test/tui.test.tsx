@@ -4336,7 +4336,7 @@ test("a folded review with several reviewers has a line each and one hint", asyn
   t.renderer.destroy();
 });
 
-test("o opens the latest review in full in place of the thread, and esc closes it", async () => {
+test("o opens a task's only review round in full with no divider, and esc closes it", async () => {
   const { t, model } = await reviewThread([
     { reviewer: "claude/opus", verdict: "approve", risk: "medium", text: reviewText("Good.\n\nSecond paragraph of the summary.", "src/a.ts:12-14 the first note, which is long enough to wrap onto a second line of its own in this view, easily.", "no place for this one.") },
     { reviewer: "codex/gpt", verdict: "changes", risk: "low", text: reviewText("Not yet.", "test/b.test.ts:3 another.") },
@@ -4359,6 +4359,112 @@ test("o opens the latest review in full in place of the thread, and esc closes i
   expect(t.captureCharFrame()).toContain("o open the review");
   t.renderer.destroy();
 });
+
+/** A task sent back once: round 1 fails, round 2 was stopped with no verdict, and round 3 passes. Each summary has `lines` paragraphs. */
+async function reviewRoundsThread({ quiet = false, ask = false, lines = 1, height = 40 } = {}) {
+  const model = createModel({ planning: false, quiet });
+  model.setTasks([{ id: "T1", title: "a", stage: "review", status: ask ? "needs-you" : "working", owned: [] }]);
+  const at = (minute: number) => new Date(2026, 11, 22, 17, minute).getTime();
+  const move = (stage: "build" | "review", minute: number) => model.addThread("T1", { kind: "move", stage, text: "Moved to " + stage, at: at(minute) });
+  const review = (minute: number, reviewer: string, verdict: string, words: string) => model.addThread("T1", {
+    kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", at: at(minute),
+    text: Array.from({ length: lines }, (_, i) => `${words} ${i + 1}.`).join("\n\n"),
+  });
+  move("build", 1);
+  move("review", 9);
+  review(10, "claude/opus", "approve", "Old opus");
+  review(11, "codex/gpt", "changes", "Old codex");
+  move("build", 12);
+  move("review", 20);
+  move("build", 21);
+  move("review", 31);
+  review(32, "claude/opus", "approve", "New opus");
+  review(33, "codex/gpt", "approve", "New codex");
+  if (ask) model.message({ id: "T1-review-a", taskId: "T1", stage: "review", from: "Reviewers", title: "T1 a - review ready", summary: "Both pass.", actions: ["approve", "reject"] });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 90, height });
+  await settle(t);
+  const codes: Record<string, string> = { halfDown: "\x04", halfUp: "\x15", pageDown: "\x1b[6~", pageUp: "\x1b[5~", top: "\x1b[H", bottom: "\x1b[F", space: " " };
+  const press = async (key: string) => {
+    if (key === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
+    else t.mockInput.pressKey(codes[key] ?? key);
+    await settle(t);
+  };
+  /** The screen under the header, which spins while a task works. */
+  const rows = () => t.captureCharFrame().split("\n").slice(4).map((l) => l.trim());
+  return { t, model, press, rows };
+}
+
+for (const quiet of [true, false]) for (const ask of [true, false]) {
+  test(`o opens every review round, newest first, each under one divider (${quiet ? "quiet" : "full"}${ask ? ", with an ask open" : ""})`, async () => {
+    const { t, model, press, rows } = await reviewRoundsThread({ quiet, ask });
+    try {
+      await press("o");
+      expect(model.state.reviewing).toBe(true);
+      const shown = rows();
+      const starts = ["── review", "✓ ", "✗ ", "Old ", "New "];
+      expect(shown.filter((l) => starts.some((x) => l.startsWith(x)))).toEqual([
+        // The stopped review was round 2, so the thread calls this one 3.
+        expect.stringMatching(/── review · round 3 · ✓ ─+ 17:31 ──/),
+        "✓ claude/opus · approve · low risk", "New opus 1.",
+        "✓ codex/gpt · approve · low risk", "New codex 1.",
+        // One reviewer passed it, but not both.
+        expect.stringMatching(/── review · round 1 · ✗ ─+ 17:09 ──/),
+        "✓ claude/opus · approve · low risk", "Old opus 1.",
+        "✗ codex/gpt · changes · low risk", "Old codex 1.",
+      ]);
+      // The newest round's divider is the view's first line.
+      expect(shown.find((l) => l)).toContain("── review · round 3");
+    } finally { t.renderer.destroy(); }
+  });
+}
+
+test("each review stage counts its own rounds in the review view, as the thread's dividers do", async () => {
+  const { reviewRounds, threadItems } = await import("../src/tui/thread.tsx");
+  const move = (stage: string, at: number): ThreadEvent => ({ kind: "move", stage, text: "Moved to " + stage, at });
+  const review = (stage: string, verdict: string, at: number): ThreadEvent => ({ kind: "result", stage, role: "review", reviewer: "codex", verdict, risk: "low", text: "x", at });
+  const events = [
+    move("build", 1), move("security", 2), review("security", "approve", 3), move("review", 4), review("review", "changes", 5),
+    move("build", 6), move("security", 7), review("security", "approve", 8), move("review", 9), review("review", "approve", 10),
+  ];
+  expect(reviewRounds(threadItems(events, [], [])).map((r) => [r.stage, r.n, r.passed, r.at])).toEqual([
+    ["review", 2, true, 9], ["security", 2, true, 7], ["review", 1, false, 4], ["security", 1, true, 2],
+  ]);
+});
+
+for (const open of ["o", "space"]) {
+  test(`the scroll keys move a review opened with ${open}, and the thread behind it stays where it was`, async () => {
+    const { t, press, rows } = await reviewRoundsThread({ lines: 30, height: 20 });
+    try {
+      const end = rows();
+      if (open === "space") await press("space");
+      // Off the thread's end, so a key that moved it would show.
+      await press("halfUp");
+      const thread = rows();
+      expect(thread).not.toEqual(end);
+      await press(open);
+      const top = rows();
+      expect(top).toContain("New opus 1.");
+      await press("halfDown");
+      const half = rows();
+      expect(half).not.toEqual(top);
+      await press("halfUp");
+      expect(rows()).toEqual(top);
+      await press("pageDown");
+      expect(rows()).not.toEqual(top);
+      expect(rows()).not.toEqual(half);
+      await press("pageUp");
+      expect(rows()).toEqual(top);
+      await press("bottom");
+      expect(rows()).toContain(open === "o" ? "Old codex 30." : "New codex 30.");
+      await press("top");
+      expect(rows()).toEqual(top);
+      await press("bottom");
+      await press("esc");
+      expect(rows()).toEqual(thread);
+    } finally { t.renderer.destroy(); }
+  });
+}
 
 test("o does nothing without a review, and starting a reply closes the review view", async () => {
   const model = createModel({ planning: false, quiet: false });
@@ -4383,7 +4489,7 @@ test("the key list names o", async () => {
   const { t } = await reviewThread([{ reviewer: "codex", verdict: "pass", risk: "low", text: "Fine." }], 130);
   t.mockInput.pressKey("?");
   await settle(t);
-  expect(t.captureCharFrame()).toMatch(/o +latest review/);
+  expect(t.captureCharFrame()).toMatch(/o +reviews/);
   t.renderer.destroy();
 });
 
@@ -6324,6 +6430,7 @@ for (const quiet of [true, false]) {
       expect(frame()).toContain("First round words.");
       expect(frame()).not.toContain("Second round words.");
       expect(frame()).not.toContain("Codex words.");
+      expect(frame()).not.toContain("── review");
       await press("esc");
       await press("esc");
       expect(marked()).toEqual([]);
@@ -8008,6 +8115,7 @@ test("a click on a path's reason opens the review it came from, with every revie
     expect(open).toContain("First round, all good.");
     expect(open).toContain("First round, one bug.");
     expect(open).not.toContain("Second round");
+    expect(open).not.toContain("── review");
     t.mockInput.pressEscape();
     await Bun.sleep(60);
     await settle(t);

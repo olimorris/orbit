@@ -33,7 +33,7 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `c` | Show the open task's cost by stage |
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
-| `o` | Open the latest review in full, in Tasks, when the thread has one |
+| `o` | Open [all of the task's reviews](tasks-and-threads.md#opening-an-older-spec-or-review) in full, newest first, in Tasks, when the thread has one |
 | `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
 | `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with the spec or walkthrough open. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
 | `E` | [Open a task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line |
@@ -61,7 +61,7 @@ In a task's thread, press `/`. The reply input opens with a list of what you can
 | `/model` | [Change the model](#changing-a-tasks-model) of a worker or reviewer | | The task isn't done, dropped or at merge |
 | `/spec` | Open the latest spec | `v` | The task has a spec |
 | `/walkthrough` | Open the PR's walkthrough | `w` | The PR is held for you and has one |
-| `/review` | Open the latest review | `o` | The thread has a review |
+| `/review` | Open the task's reviews, newest first | `o` | The thread has a review |
 | `/cost` | Show tokens and models by stage | `c` | Always |
 | `/lifecycle` | Switch the task's lifecycle | `s` | The task is at spec, in a repo with another lifecycle |
 | `/checks` | Run the checks again | `e` | The open message offers it |

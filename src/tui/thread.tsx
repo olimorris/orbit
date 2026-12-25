@@ -74,7 +74,7 @@ type ThreadEntry =
  * A review's hand-in in the thread. `solo` is the only review in its section, so the section's heading says its
  * verdict. `last` is the section's last review, which ends with the hint. `sectionNotes` counts the section's notes.
  */
-export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean; sectionNotes?: number; /** Which review round of the thread, from 1. */ round?: number };
+export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean; sectionNotes?: number; /** Which review round of the thread, from 1. */ round?: number; stage?: Stage };
 
 /** One finding of a review: the `file:line` it holds, and its words. */
 export type ReviewNote = { ref: string; text: string };
@@ -144,15 +144,29 @@ function markReviews(items: ThreadItem[]): ThreadItem[] {
   return out;
 }
 
-/** The reviews of the latest review section: the last run of review results, back to the heading above them. */
-export function latestReviews(items: ThreadItem[]): Extract<ThreadItem, { kind: "result" }>[] {
-  const got: Extract<ThreadItem, { kind: "result" }>[] = [];
-  for (let i = items.length - 1; i >= 0; i--) {
-    const x = items[i]!;
-    if (x.kind === "result" && x.review) got.unshift(x);
-    else if (x.kind === "stage" && got.length) break;
+type ReviewItem = Extract<ThreadItem, { kind: "result" }>;
+
+/** One review round, as the review view draws it. n: the round on its stage's divider in the thread. passed: every reviewer passed it. */
+export type ReviewRound = { round: number; stage: Stage; n: number; at: number; passed: boolean; reviews: ReviewItem[] };
+
+/** Every review round of a thread, newest first. Give it the full thread, since quiet can hide earlier rounds. */
+export function reviewRounds(items: ThreadItem[]): ReviewRound[] {
+  const out: ReviewRound[] = [];
+  for (const x of items) {
+    if (x.kind !== "result" || !x.review) continue;
+    const { round = 1, stage = "review", verdict } = x.review;
+    const got = out.find((r) => r.round === round);
+    if (got) {
+      got.reviews.push(x);
+      got.passed &&= passes(verdict);
+      continue;
+    }
+    const heading = items.find((h): h is Extract<ThreadItem, { kind: "stage" }> => h.kind === "stage" && h.review === round);
+    // A round with no divider in the thread counts on from its stage's last one.
+    const n = heading ? heading.round ?? 1 : (out.findLast((r) => r.stage === stage)?.n ?? 0) + 1;
+    out.push({ round, stage, n, at: heading?.at ?? x.at, passed: passes(verdict), reviews: [x] });
   }
-  return got;
+  return out.reverse();
 }
 
 /**
@@ -335,7 +349,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
       add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e), stage: e.stage } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && (/^Switched to \S+$/.test(e.text) || e.text.startsWith(MODEL_CHANGED))) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
@@ -682,35 +696,46 @@ function PathLines(props: { path: TaskPath; width: number; onOpen: (round: numbe
   );
 }
 
-/** A review round in full (the latest unless `round` says), in place of the thread: each reviewer's verdict line, their whole summary, then their notes by `file:line`. */
-export function ReviewView(props: { items: ThreadItem[]; width: number; round?: number }) {
-  const reviews = () => (props.round === undefined ? latestReviews(props.items)
-    : props.items.filter((x): x is Extract<ThreadItem, { kind: "result" }> => x.kind === "result" && x.review?.round === props.round));
+/** One reviewer's hand-in in full: the verdict line, the whole summary, then the notes by `file:line`. */
+function FullReview(props: { item: ReviewItem; width: number; first: boolean }) {
+  const parsed = () => parseReview(props.item.text);
+  const refs = () => Math.min(Math.floor(props.width / 3), Math.max(0, ...parsed().notes.map((x) => Bun.stringWidth(x.ref))));
   return (
-    <scrollbox flexGrow={1} flexShrink={1} minHeight={0} marginTop={1} verticalScrollbarOptions={{ visible: false }}>
-      <Index each={reviews()}>
-        {(r, n) => {
-          const parsed = () => parseReview(r().text);
-          const refs = () => Math.min(Math.floor(props.width / 3), Math.max(0, ...parsed().notes.map((x) => Bun.stringWidth(x.ref))));
-          return (
-            <box flexDirection="column" marginTop={n ? 1 : 0}>
-              <ReviewLine review={r().review!} width={props.width} full />
-              <Show when={parsed().summary}><box marginTop={1}><Md text={parsed().summary} width={props.width} /></box></Show>
-              <Show when={parsed().notes.length}>
-                <box flexDirection="column" marginTop={1}>
-                  <Index each={parsed().notes}>
-                    {(note) => (
-                      <box flexDirection="row">
-                        <box width={refs() + 2} flexShrink={0}><text fg={colour.dim} wrapMode="none">{clip(note().ref, refs())}</text></box>
-                        <box flexGrow={1} flexShrink={1}><text id="note-text" fg={colour.text} wrapMode="word">{note().text}</text></box>
-                      </box>
-                    )}
-                  </Index>
-                </box>
-              </Show>
-            </box>
-          );
-        }}
+    <box flexDirection="column" flexShrink={0} marginTop={props.first ? 0 : 1}>
+      <ReviewLine review={props.item.review!} width={props.width} full />
+      <Show when={parsed().summary}><box marginTop={1}><Md text={parsed().summary} width={props.width} /></box></Show>
+      <Show when={parsed().notes.length}>
+        <box flexDirection="column" marginTop={1}>
+          <Index each={parsed().notes}>
+            {(note) => (
+              <box flexDirection="row">
+                <box width={refs() + 2} flexShrink={0}><text fg={colour.dim} wrapMode="none">{clip(note().ref, refs())}</text></box>
+                <box flexGrow={1} flexShrink={1}><text id="note-text" fg={colour.text} wrapMode="word">{note().text}</text></box>
+              </box>
+            )}
+          </Index>
+        </box>
+      </Show>
+    </box>
+  );
+}
+
+/** A task's reviews in full, in place of the thread: every round, newest first, or only `round`. Two or more rounds each start with a divider. */
+export function ReviewView(props: { items: ThreadItem[]; width: number; round?: number; ref?: (el: ScrollBoxRenderable) => void }) {
+  const rounds = createMemo(() => reviewRounds(props.items).filter((r) => props.round === undefined || r.round === props.round));
+  return (
+    <scrollbox ref={props.ref} flexGrow={1} flexShrink={1} minHeight={0} marginTop={1} verticalScrollbarOptions={{ visible: false }}>
+      <Index each={rounds()}>
+        {(r, i) => (
+          <box flexDirection="column" flexShrink={0}>
+            <Show when={rounds().length > 1}>
+              <StageLine stage={r().stage} kind="review" at={r().at} round={r().n} parts={[r().passed ? icons.done : icons.dropped]} width={props.width} first={i === 0} />
+            </Show>
+            <Index each={r().reviews}>
+              {(review, n) => <FullReview item={review()} width={props.width} first={n === 0 && rounds().length === 1} />}
+            </Index>
+          </box>
+        )}
       </Index>
     </scrollbox>
   );
