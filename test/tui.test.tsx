@@ -1238,7 +1238,7 @@ test("a short rail folds into + N more, Queued first", async () => {
   expect(rail).toContain("Done  1");
 });
 
-test("a task's second line in the rail ends in its PR number, which is the last thing cut", async () => {
+test("a task's PR number follows its ID in the rail, and its third line has only the stage or the ask", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
   const pr = (n: number) => "https://github.com/o/r/pull/" + n;
@@ -1247,20 +1247,20 @@ test("a task's second line in the rail ends in its PR number, which is the last 
   model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T2 .*\n.*\n  review · ↗ #147 *\n/);
-  expect(rail()).toMatch(/T3 .*\n.*\n  review ready · ↗ #148 *\n/);
-  // No trailing number, no suffix.
-  expect(rail()).toMatch(/T4 .*\n.*\n  review *\n/);
+  expect(rail()).toMatch(/T2 \(#147\) .*\n.*\n  review *\n/);
+  expect(rail()).toMatch(/T3 \(#148\) .*\n.*\n  review ready *\n/);
+  // No number to read, no suffix.
+  expect(rail()).toMatch(/T4 +━.*\n.*\n  review *\n/);
 
   model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Orbit", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
   await settle(t);
-  expect(rail()).toMatch(/T3 .*\n  a question far too[^\n]*… · ↗ #148 *\n/);
+  expect(rail()).toMatch(/T3 \(#148\) .*\n.*\n  a question far too[^\n]*… *\n/);
 });
 
 test("clicking the PR number in the rail opens the PR, and the rest of the row opens the task", async () => {
   const model = createModel();
   const urls: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} />, { width: 130, height: 40 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} onCopy={() => {}} />, { width: 130, height: 40 });
   const pr = "https://github.com/o/r/pull/147";
   model.setTasks([{ id: "T2", title: "Title T2", stage: "review", status: "working", owned: [], pr }]);
   await settle(t);
@@ -1281,11 +1281,13 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
   await click("Title T2");
   expect(model.state.thread).toBe("T2");
   expect(model.state.screen).toBe("tasks");
-  // The rest of the second line is part of the row.
-  model.openTab("chat");
-  await settle(t);
-  await click("review · ↗");
-  expect(model.state.screen).toBe("tasks");
+  // The rest of the row is the task's: the name either side of the number, and the third line.
+  for (const [text, offset] of [["T2 (#", 0], ["(#147)", 0], ["(#147)", 5]] as const) {
+    model.openTab("chat");
+    await settle(t);
+    await click(text, offset);
+    expect(model.state.screen).toBe("tasks");
+  }
   expect(urls).toEqual([pr, pr]);
 });
 
@@ -1336,7 +1338,7 @@ test("Orbit's lines in the chat mark good outcomes with a check and bad ones wit
   t.model.notice("The spec agent is drafting T7's spec.");
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("✓ T9 merged");
+  expect(f).toMatch(/✓ T9 \(#\d+\) merged/);
   expect(f).toContain("✗ T8 is blocked at build");
   expect(f).toContain("· The spec agent is drafting T7's spec.");
 });
@@ -4149,7 +4151,7 @@ test("the rail puts the series prefix beside the track and the rest of the title
     const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
     const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
     // 1: prefix on the ID line beside the track, the rest alone below.
-    expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 Lifecycles 5 +━▸○○/);
+    expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 {6}Lifecycles 5 +━▸○○/);
     expect(rail[at("T184") + 1]!.trimEnd()).toBe("  Turn on lifecycles");
     // Line 2 is italic, with and without a series.
     await t.renderOnce();
@@ -4164,13 +4166,13 @@ test("the rail puts the series prefix beside the track and the rest of the title
     expect(rail[at("T185")]).toMatch(/^◌ T185 +━◌○○/);
     expect(rail[at("T185") + 1]).toMatch(/^  No series here, just a title|^  No series here/);
     // 3: a long title ends in …, and the ID and track stay whole.
-    expect(rail[at("T186")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T186 Series 2 +━▸○○/);
+    expect(rail[at("T186")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T186 \(#9\) Series 2 +━▸○○/);
     expect(rail[at("T186") + 1]).toMatch(/^  Xxxx|^  xxx/);
     expect(rail[at("T186") + 1]).toContain("…");
     // 4: the status line is line 3.
     expect(rail[at("T184") + 2]!.trimEnd()).toBe("  build");
     expect(rail[at("T185") + 2]!.trimEnd()).toBe("  waits on T184");
-    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build · ↗ #9");
+    expect(rail[at("T186") + 2]!.trimEnd()).toBe("  build");
     t.renderer.destroy();
   }
 });
@@ -5015,22 +5017,30 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
   });
 }
 
-test("the rail's PR suffix is '· ↗ #N' with only #N underlined, and it shows whole in a 36-column rail", async () => {
+test("the rail's name is 'T2 (#N)' with only #N underlined, and no row runs past the rail, whatever the status", async () => {
   const model = createModel();
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
   const pr = "https://github.com/o/r/pull/147";
-  model.setTasks([{ id: "T2", title: "Title T2", stage: "review", status: "working", step: "a step far too long to fit the rail at all", owned: [], pr } as Task]);
-  await settle(t);
-  const rows = t.captureCharFrame().split("\n");
-  const at = rows.findIndex((l) => l.includes("#147"));
-  expect(rows[at]).toMatch(/… · ↗ #147 *$/);
-  // The rail is 36 columns wide, and the line fits it.
-  expect(Bun.stringWidth(rows[at]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
-  const spans = t.captureSpans().lines[at]!.spans;
-  const num = spans.find((s) => s.text.includes("#147"))!;
-  expect(num.attributes & TextAttributes.UNDERLINE).toBeTruthy();
-  expect(num.text).not.toContain("↗");
-  for (const s of spans.filter((x) => x.text.includes("↗"))) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
+  model.toggleDone();
+  for (const status of ["queued", "working", "needs-you", "blocked", "done", "dropped"] as const) {
+    model.setTasks([
+      { id: "T12345", title: "A prefix far too long for the rail: the rest", stage: "review", status, step: "a step far too long to fit the rail at all", owned: [], pr: pr + "890" },
+      { id: "T2", title: "Two: the rest", stage: "review", status, owned: [], pr },
+      { id: "T3", title: "Three: the rest", stage: "review", status, owned: [] },
+    ] as Task[]);
+    await settle(t);
+    const rail = t.captureCharFrame().split("\n").map((l) => l.slice(94));
+    const row = (id: string) => rail.findIndex((l) => l.includes(id + " "));
+    expect(rail[row("T12345")]).toMatch(/ T12345 \(#147890\) A.*… ━/);
+    // Titles line up after the longest name.
+    expect(rail[row("T2")]).toContain(" T2 (#147) " + " ".repeat(7) + "Two ");
+    expect(rail[row("T3")]).toContain(" T3 " + " ".repeat(14) + "Three ");
+    // Every track ends at the rail's last column.
+    expect(new Set(["T12345", "T2", "T3"].map((id) => Bun.stringWidth(rail[row(id)]!.trimEnd()))).size).toBe(1);
+    for (const l of rail) expect(l).not.toContain("↗");
+    const spans = t.captureSpans().lines[row("T2")]!.spans;
+    expect(spans.filter((s) => s.attributes & TextAttributes.UNDERLINE).map((s) => s.text)).toEqual(["#147"]);
+  }
   t.renderer.destroy();
 });
 
@@ -5041,8 +5051,8 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
   const pr = (n: number) => "https://github.com/o/r/pull/" + n;
   const [passed, failed, running] = [{ passed: 5, failed: 0, total: 5 }, { passed: 1, failed: 1, total: 5 }, { passed: 3, failed: 0, total: 5 }];
   const mk = (n: number, status: Task["status"], prChecks?: Task["prChecks"], extra: Partial<Task> = {}): Task => ({ id: "T" + n, title: "Title T" + n, stage: "merge", status, owned: [], pr: pr(n), prChecks, ...extra });
-  const line = (n: number) => t.captureCharFrame().split("\n").findIndex((l) => l.slice(96).includes("#" + n));
-  const textOf = (n: number) => t.captureCharFrame().split("\n")[line(n)]!.slice(96).trim();
+  const line = (n: number) => t.captureCharFrame().split("\n").findIndex((l) => l.slice(96).includes("(#" + n + ")"));
+  const textOf = (n: number) => t.captureCharFrame().split("\n")[line(n) + 2]!.slice(96).trim();
   const ask = (n: number, what: string) => model.message({ id: `T${n}-merge`, taskId: "T" + n, stage: "merge", from: "Orbit", title: `T${n} Title T${n} - ${what}`, summary: "", actions: ["approve", "reject"], at: Date.now() });
   try {
     model.setTasks([
@@ -5052,36 +5062,39 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     ask(45, "merge held by a rule far too long for the rail");
     ask(46, "blocked");
     await settle(t);
-    expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual(["merge · ↗ #41 ✓", "merge · ↗ #42 ✗", "merge · ↗ #43 3/5", "merge · ↗ #44", "blocked · ↗ #46 ✗", "build · ↗ #47"]);
-    expect(textOf(45)).toMatch(/^merge held[^\n]*… · ↗ #45 ✓$/);
-    expect(line(49)).toBe(-1);
-    const span = (n: number, text: string) => t.captureSpans().lines[line(n)]!.spans.find((s) => s.text.trim() === text)!;
+    expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual(["merge · ✓", "merge · ✗", "merge · 3/5", "merge", "blocked · ✗", "build"]);
+    expect(textOf(45)).toMatch(/^merge held[^\n]*… · ✓$/);
+    expect(textOf(49)).toBe("stopped by the halt");
+    const span = (n: number, text: string, row = 2) => t.captureSpans().lines[line(n) + row]!.spans.find((s) => s.text.includes(text))!;
     for (const [n, text, fg] of [[41, "✓", stageColour.merge], [42, "✗", colour.blocked], [43, "3/5", colour.dim]] as const) {
       expect(span(n, text).fg.toInts()).toEqual(RGBA.fromHex(fg).toInts());
       expect(span(n, text).attributes & TextAttributes.UNDERLINE).toBe(0);
-      expect(span(n, "#" + n).attributes & TextAttributes.UNDERLINE).toBeTruthy();
+      expect(span(n, "#" + n, 0).attributes & TextAttributes.UNDERLINE).toBeTruthy();
     }
     // Only the number opens the PR.
     const at = t.captureCharFrame().split("\n")[line(43)]!;
     await t.mockMouse.click(at.indexOf("#43") + 2, line(43));
     expect(urls).toEqual([pr(43)]);
-    await t.mockMouse.click(at.indexOf("3/5"), line(43));
+    await t.mockMouse.click(t.captureCharFrame().split("\n")[line(43) + 2]!.indexOf("3/5"), line(43) + 2);
     await settle(t);
     expect(urls).toEqual([pr(43)]);
     expect(model.state.thread).toBe("T43");
 
-    // A done task shows none, even when its row is.
+    // A done task shows none.
+    model.toggleDone();
     model.upsertTask(mk(41, "done", passed));
     model.upsertTask(mk(42, "dropped", failed));
     await settle(t);
-    expect([line(41), line(42)]).toEqual([-1, -1]);
+    expect(line(41)).toBeGreaterThan(-1);
+    for (const n of [41, 42]) expect(t.captureCharFrame().split("\n").slice(line(n), line(n) + 2).join("\n")).not.toMatch(/ · [✓✗]/);
+    model.toggleDone();
 
     setIcons({ done: "OK", dropped: "NO", link: "->" });
     model.setTasks([mk(45, "needs-you", passed), mk(43, "working", failed)]);
     await settle(t);
-    expect(textOf(45)).toMatch(/^merge held[^\n]*… · -> #45 OK$/);
-    expect(textOf(43)).toBe("merge · -> #43 NO");
-    expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45)]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
+    expect(textOf(45)).toMatch(/^merge held[^\n]*… · OK$/);
+    expect(textOf(43)).toBe("merge · NO");
+    expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45) + 2]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
   } finally { setIcons(); t.renderer.destroy(); }
 });
 
@@ -5174,7 +5187,7 @@ test("foldSpans keeps ' · ctrl+t' whole when the room before it is under 4 colu
   }
 });
 
-test("a click on the rail's PR number opens the PR where the suffix fills the row", async () => {
+test("a click on the rail's PR number opens the PR where the name fills the row", async () => {
   const model = createModel();
   const pr = "https://github.com/o/r/pull/147";
   const task = { id: "T2", title: "Title T2", stage: "review", status: "working", step: "a step", owned: [], pr } as Task;
@@ -6843,7 +6856,7 @@ for (const [name, own] of [["one-cell", {}], ["two-cell", wideIcons]] as const) 
       expect(new Set(lines.map((r) => Bun.stringWidth(r.trimEnd()))).size).toBe(1);
       expect(lines[1]).toContain("…");
       const at = rows.findIndex((r) => r.includes("#147"));
-      expect(rows[at]!.trimEnd()).toEndWith(`… · ${icons.link} #147`);
+      expect(rows[at]).toContain("T2 (#147) ");
       const click = async (col: number) => { await t.mockMouse.click(col, at); await settle(t); };
       // The cell just before #147 is the task's.
       await click(column(rows[at]!, "#147") - 1);
@@ -8126,4 +8139,97 @@ test("a click on a path's reason opens the review it came from, with every revie
     expect(t.captureCharFrame()).toContain("↗ src/a.ts:7");
   }
   t.renderer.destroy();
+});
+
+// T262: a task's PR number after its ID.
+import { namedLine } from "../src/tui/tools.ts";
+
+test("a chat line about one task has its PR number at the first mention, and one naming several keeps bare IDs", () => {
+  const pr = "https://github.com/o/r/pull/441";
+  const tasks = [{ id: "T259", pr }, { id: "T260", pr: "https://github.com/o/r/pull/442" }, { id: "T3" }, { id: "T4", pr: "https://github.com/o/r/pulls" }];
+  const text = (s: string) => namedLine(s, tasks).map((p) => p.text).join("");
+  const links = (s: string) => namedLine(s, tasks).filter((p) => p.url).map((p) => [p.text, p.url]);
+  // Its own PR's URL goes from the end, with what led to it.
+  expect(text(`T259 merged: ${pr}`)).toBe("T259 (#441) merged");
+  expect(text(`T259 draft PR opened - ${pr}`)).toBe("T259 (#441) draft PR opened");
+  expect(links(`T259 merged: ${pr}`)).toEqual([["#441", pr]]);
+  // Another PR's URL stays, and so does its own mid-line.
+  expect(text("T259 waits on https://github.com/o/r/pull/9")).toBe("T259 (#441) waits on ↗\u00a0#9");
+  expect(links(`T259: ${pr} is held`)).toEqual([["#441", pr], ["#441", pr]]);
+  // Only the first mention, wherever it is.
+  expect(text("You approved T259's spec. T259 starts.")).toBe("You approved T259 (#441)'s spec. T259 starts.");
+  // A branch or path isn't a mention, nor does it make a line name two tasks.
+  expect(text("Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md")).toBe("Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md");
+  expect(text("Kept .orbit/worktrees/T260 for T259.")).toBe("Kept .orbit/worktrees/T260 for T259 (#441).");
+  // Several tasks, no PR, a PR with no number to read, and a task Orbit doesn't have.
+  for (const line of ["T259's checks fail too. Orbit created T260 to fix it.", "T259, T3: merged", "T3 is blocked.", "T4 merged: https://github.com/o/r/pulls", "T99 merged"]) expect(text(line)).toBe(line);
+  // "(#12)" someone wrote isn't a link.
+  expect(links("T3: fix the gate (#12)")).toEqual([]);
+});
+
+test("notices, records and warnings show the PR number, and only it is underlined and opens the PR", async () => {
+  const model = createModel();
+  const pr = (n: number) => "https://github.com/o/r/pull/" + n;
+  model.notice("T51 merged: " + pr(151), "good");
+  model.record("reply", "You replied about T52");
+  model.warn("T53 needs a look");
+  model.notice("The spec agent drafted T51's spec.");
+  model.notice("The spec agent drafted T52's spec.");
+  model.notice("T54 is blocked.", "bad");
+  const task = (n: number, url?: string): Task => ({ id: "T" + n, title: "Title", stage: "merge", status: "done", owned: [], pr: url });
+  model.setTasks([task(51, pr(151)), task(52, pr(152)), task(53, pr(153)), task(54)]);
+  const saved = JSON.stringify(model.state.items);
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />, { width: 100, height: 30 });
+  try {
+    await settle(t);
+    const rows = () => t.captureCharFrame().split("\n");
+    expect(rows().some((l) => l.includes("✓ T51 (#151) merged") && !l.includes("↗"))).toBe(true);
+    expect(rows().some((l) => l.includes("You replied about T52 (#152)"))).toBe(true);
+    expect(rows().some((l) => l.includes("⚠ T53 (#153) needs a look"))).toBe(true);
+    expect(rows().some((l) => l.includes("T51 T52 · The spec agent drafted its spec."))).toBe(true);
+    for (const n of [151, 152, 153]) {
+      const at = rows().findIndex((l) => l.includes("#" + n));
+      expect(t.captureSpans().lines[at]!.spans.filter((s) => s.attributes & TextAttributes.UNDERLINE).map((s) => s.text)).toEqual(["#" + n]);
+      const col = rows()[at]!.indexOf("#" + n);
+      for (const x of [col - 1, col, col + 3, col + 4]) await t.mockMouse.click(x, at);
+      await t.mockMouse.click(col, at, 2);
+      expect(opened.splice(0)).toEqual([pr(n), pr(n)]);
+    }
+    // An older line gains the number once the task's PR opens. What's saved doesn't change.
+    expect(rows().some((l) => l.includes("✗ T54 is blocked."))).toBe(true);
+    model.upsertTask(task(54, pr(154)));
+    await settle(t);
+    expect(rows().some((l) => l.includes("✗ T54 (#154) is blocked."))).toBe(true);
+    expect(JSON.stringify(model.state.items)).toBe(saved);
+  } finally { t.renderer.destroy(); }
+});
+
+test("a thread's heading starts 'T259 (#441)', cuts the title first and never wraps, and a click on the number opens the PR", async () => {
+  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const pr = "https://github.com/o/r/pull/441";
+  const task: Task = { id: "T259", title: "Rework the authentication middleware so session tokens rotate", stage: "merge", status: "done", owned: [], pr, tokens: { build: { input: 5000, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+  const line = (width: number) => { const h = threadHeader(task, width, "2/12"); return "T259 (#441) " + h.title + h.gap + h.right; };
+  for (const width of [14, 20, 30, 40, 50, 80, 120]) expect(line(width).length).toBeLessThanOrEqual(width);
+  expect(line(50)).toMatch(/^T259 \(#441\) Rework.*… {2,}2\/12 · 5k tokens$/);
+  expect(threadHeader(task, 36, "2/12").right).toBe("5k tokens");
+  expect(threadHeader(task, 26, "2/12").right).toBe("");
+
+  const model = createModel();
+  model.setTasks([task]);
+  model.openThread("T259");
+  const opened: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />, { width: 60, height: 30 });
+  try {
+    await settle(t);
+    const rows = t.captureCharFrame().split("\n");
+    const at = rows.findIndex((l) => l.includes("T259 (#441) Rework"));
+    expect(rows[at]).toMatch(/… {2,}.*5k tokens *$/);
+    expect(rows[at + 1]).toContain("✓ spec");
+    expect(rows[at + 2]!.trim()).toBe("✓ Done · merged");
+    expect(t.captureSpans().lines[at]!.spans.filter((s) => s.attributes & TextAttributes.UNDERLINE).map((s) => s.text)).toEqual(["#441"]);
+    const col = rows[at]!.indexOf("#441");
+    for (const x of [col - 1, col, col + 3, col + 4]) await t.mockMouse.click(x, at);
+    expect(opened).toEqual([pr, pr]);
+  } finally { t.renderer.destroy(); }
 });

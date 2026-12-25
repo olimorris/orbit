@@ -28,14 +28,14 @@ import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
 import { commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, drawnCode, markLinks, mdParts, typedBlocks, prLinks, prParts, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, drawnCode, markLinks, mdParts, typedBlocks, namedLine, prLinks, prParts, type Part, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { QuestionPicker, askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, clipRuns, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
@@ -552,13 +552,10 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
         {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} hint={!!props.questionHint} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
-        {(it) => {
-          const shown = () => prLinks(it().text);
-          return <LinkedText lead={{ text: "⚠ ", fg: colour.needsYou }} text={shown().text} urls={shown().urls} fg={colour.needsYou} wrapMode="word" marginTop={gap()} />;
-        }}
+        {(it) => <WarningLine text={it().text} tasks={s.tasks} marginTop={gap()} />}
       </Match>
       <Match when={true}>
-        <box marginTop={gap()}><ActivityLine item={item()} width={oneLiner(item()) ? props.width : undefined} /></box>
+        <box marginTop={gap()}><ActivityLine item={item()} width={oneLiner(item()) ? props.width : undefined} tasks={s.tasks} /></box>
       </Match>
     </Switch>
   );
@@ -638,11 +635,10 @@ function HelperLine(props: { helper: { title: string; at: number }; width: numbe
 const OpenUrl = createContext<(url: string) => void>();
 
 /** A line of Orbit's, or the dock's PR row, with its PR links: only "#N" is underlined, and a click on it opens the PR. */
-export function LinkedText(props: { text: string; urls: string[]; lead?: { text: string; fg: string }; fg: string; wrapMode: "none" | "word"; marginTop?: number; flexGrow?: number; flexShrink?: number }) {
+export function LinkedText(props: { parts: Part[]; lead?: { text: string; fg: string }; fg: string; wrapMode: "none" | "word"; marginTop?: number; flexGrow?: number; flexShrink?: number }) {
   const open = useContext(OpenUrl);
   let el: TextRenderable | undefined;
   const lead = () => props.lead?.text ?? "";
-  const parts = () => prParts(props.text, props.urls);
   // Where the click landed, as columns from the start of the whole text. The text's line starts count a newline as one.
   const click = (e: MouseEvent) => {
     if (e.button !== 0 || !el) return;
@@ -651,7 +647,7 @@ export function LinkedText(props: { text: string; urls: string[]; lead?: { text:
     const at = start + e.x - el.x;
     const column = (s: string) => Bun.stringWidth(s) + s.split("\n").length - 1;
     let before = lead();
-    for (const p of parts()) {
+    for (const p of props.parts) {
       if (p.url && at >= column(before) && at < column(before + p.text)) {
         e.preventDefault();
         e.stopPropagation();
@@ -664,9 +660,14 @@ export function LinkedText(props: { text: string; urls: string[]; lead?: { text:
   return (
     <text ref={(r: TextRenderable) => (el = r)} fg={props.fg} wrapMode={props.wrapMode} marginTop={props.marginTop} flexGrow={props.flexGrow} flexShrink={props.flexShrink} onMouseDown={click}>
       <Show when={props.lead}>{(l) => <span style={{ fg: l().fg }}>{l().text}</span>}</Show>
-      <For each={parts()}>{(p) => <span style={{ fg: props.fg, underline: !!p.url }}>{p.text}</span>}</For>
+      <For each={props.parts}>{(p) => <span style={{ fg: props.fg, underline: !!p.url }}>{p.text}</span>}</For>
     </text>
   );
+}
+
+/** A warning in the chat. */
+function WarningLine(props: { text: string; tasks: Task[]; marginTop: number }) {
+  return <LinkedText lead={{ text: "⚠ ", fg: colour.needsYou }} parts={namedLine(props.text, props.tasks)} fg={colour.needsYou} wrapMode="word" marginTop={props.marginTop} />;
 }
 
 /** A chat item that keeps to one line: a tool call, or a run of the same notice. A lone notice wraps like prose. */
@@ -679,8 +680,8 @@ export function mergedNotice(ids: string[], text: string, width: number): string
   return clip(`${who} · ${noticeShape(text)}`, width);
 }
 
-/** One background step. With a width, it stays on one line and is cut with …, like a list row. */
-export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number; task?: string }) {
+/** One background step. With a width, it stays on one line and is cut with …, like a list row. tasks: every task, so a line about one can show its PR. */
+export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: number; task?: string; tasks?: Task[] }) {
   const fit = (s: string) => (props.width ? clip(s, props.width) : s);
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const wrap = () => (props.width ? "none" : "word");
@@ -689,19 +690,21 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
     const it = props.item as Extract<ChatItem, { kind: "notice" }>;
     return (it.tone === "good" ? icons.done : it.tone === "bad" ? icons.dropped : "·") + " ";
   };
-  /** As fit, for text after a mark and a space. */
-  const fitAfter = (mark: string, s: string) => (props.width ? clip(s, props.width - iconWidth(mark)) : s);
+  /** A line's pieces after its mark and a space, cut to the width when there is one. */
+  const partsAfter = (mark: string, text: string) => {
+    const parts = namedLine(text, props.tasks ?? []);
+    return props.width ? clipRuns(parts, props.width - iconWidth(mark)) : parts;
+  };
   return (
     <Switch>
       <Match when={props.item.kind === "record" && props.item}>
         {(it) => {
           const mark = () => answerMark(it().answer) + " ";
-          const shown = () => prLinks(it().text);
           // The mark is its own column, so a wrapped record's later lines sit under its text.
           return (
             <box flexDirection="row">
               <text flexShrink={0} wrapMode="none" fg={answerColour(it().answer)}>{mark()}</text>
-              <LinkedText flexGrow={1} flexShrink={1} text={fitAfter(mark(), shown().text)} urls={shown().urls} fg={colour.dim} wrapMode={wrap()} />
+              <LinkedText flexGrow={1} flexShrink={1} parts={partsAfter(mark(), it().text)} fg={colour.dim} wrapMode={wrap()} />
             </box>
           );
         }}
@@ -717,12 +720,15 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => {
-          const shown = () => prLinks(it().text);
-          const line = () => (props.width && (it().ids?.length ?? 0) > 1 ? mergedNotice(it().ids!, shown().text, props.width - iconWidth(lead())) : fitAfter(lead(), shown().text));
+          const parts = () => {
+            if (!props.width || (it().ids?.length ?? 0) < 2) return partsAfter(lead(), it().text);
+            const shown = prLinks(it().text);
+            return prParts(mergedNotice(it().ids!, shown.text, props.width - iconWidth(lead())), shown.urls);
+          };
           return (
             <box flexDirection="row">
               <text flexShrink={0} wrapMode="none" fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}>{lead()}</text>
-              <LinkedText flexGrow={1} flexShrink={1} text={line()} urls={shown().urls} fg={colour.dim} wrapMode={wrap()} />
+              <LinkedText flexGrow={1} flexShrink={1} parts={parts()} fg={colour.dim} wrapMode={wrap()} />
             </box>
           );
         }}
@@ -988,7 +994,7 @@ export function Item(props: { item: ChatItem; model: Model; last: boolean; width
         {(it) => <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />}
       </Match>
       <Match when={props.item.kind === "warning" && props.item}>
-        {(it) => <text fg={colour.needsYou} marginTop={1}>{"⚠ " + it().text}</text>}
+        {(it) => <WarningLine text={it().text} tasks={props.model.state.tasks} marginTop={1} />}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => <text fg={colour.dim} marginTop={1}>{it().text}</text>}
@@ -2315,7 +2321,7 @@ export function App(props: AppProps) {
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.` : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`) : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}</text>}>
                   {(t) => (
                     <>
-                      <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} />
+                      <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} onOpenUrl={props.onOpenUrl} />
                       <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>

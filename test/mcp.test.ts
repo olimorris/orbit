@@ -131,6 +131,18 @@ test("list_tasks says when there are none, then lists each task with its depende
   expect((await call(rpc, "list_tasks", { all: false })).result.content[0].text).toBe(open + "\n" + left);
 });
 
+test("list_tasks names a task with its PR number, and keeps the PR's URL and plain IDs after `after`", async () => {
+  const { rpc, store } = await setup();
+  const pr = "https://github.com/o/r/pull/";
+  await store.save(task("T1", { status: "done", pr: pr + 440 }));
+  await store.save(task("T2", { after: ["T1"], pr: pr + 441 }));
+  await store.save(task("T3", { after: ["T2"] }));
+  const lines = (await call(rpc, "list_tasks", { all: true })).result.content[0].text.split("\n");
+  expect(lines[0]).toBe(`T1 (#440) Task T1: build, done, PR ${pr}440`);
+  expect(lines[1]).toStartWith(`T2 (#441) Task T2: build, working, after T1, PR ${pr}441`);
+  expect(lines[2]).toStartWith("T3 Task T3: build, working, after T2");
+});
+
 test("list_tasks with only done and dropped tasks says there are no open ones", async () => {
   const { rpc, store } = await setup();
   await store.save(task("T1", { status: "done" }));
