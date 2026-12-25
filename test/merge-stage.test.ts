@@ -566,6 +566,19 @@ test("a reworked PR's description is rewritten with the latest template and verd
   }
 });
 
+test("Orbit is linked in the AI usage section when the PR opens and each time its description is rewritten", async () => {
+  const linked = "## AI usage\nClaude Code through [Orbit](https://github.com/olimorris/orbit). Orbit ran it.";
+  const { body } = await openedBody({ template: "## What\n", filled: "## What\nFor Orbit.\n\n## AI usage\nClaude Code through Orbit. Orbit ran it." });
+  expect(body).toStartWith("## What\nFor Orbit.\n\n### Review\n\n");
+  expect(body).toEndWith(linked);
+  const h = await reworked(held);
+  for (const text of ["Second", "Third"]) {
+    await h.rework(`${text} for Orbit.\n\n## AI usage\nClaude Code through Orbit. Orbit ran it.`);
+    expect(h.onPr.body).toStartWith(`## What\n${text} for Orbit.\n\n### Review\n\n`);
+    expect(h.onPr.body).toEndWith(linked);
+  }
+});
+
 test("with no template, the rewrite has the spec and the latest verdicts", async () => {
   const h = await reworked({ ...held, template: false });
   await h.store.write("T1", "spec.md", "THE NEW SPEC");

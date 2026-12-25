@@ -138,6 +138,46 @@ export function placeReview(body: string, builds: string, verdicts: string[]): s
   return [body.slice(0, end).trimEnd(), builds, heading, ...verdicts, body.slice(end)].filter(Boolean).join("\n\n");
 }
 
+/** Orbit's own repo, which a PR's AI usage section links to. */
+const ORBIT_REPO = "https://github.com/olimorris/orbit";
+
+/** A link to that repo itself, not to a page inside it or to a repo whose name starts the same. */
+const REPO_LINK = /\bgithub\.com\/olimorris\/orbit(?:\.git)?\/?(?![\w/-]|\.\w)/i;
+
+/**
+ * Code that `visible` leaves in: a fence inside a list or quote, inline code, an indented block after a blank line (but
+ * not under a list item), and HTML's own.
+ */
+const CODE = /(?<!`)(`{3,})(?!`)[\s\S]*?(?<!`)\1(?!`)|(?<!`)(`{1,2})(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)|(?<=^(?![ \t]| {0,3}(?:[-*+]|\d+[.)])[ \t]).*\n(?:[ \t]*\n)+)(?:(?: {4}|\t).*(?:\n|$(?![\s\S]))|[ \t]*\n)+|<(code|pre)\b[\s\S]*?<\/\3>/gim;
+
+/** A link or image with its text and URL, an HTML link or tag, a link's definition, or a bare URL. */
+const LINK = /!?\[(?:[^[\]]|\[[^[\]]*\](?:\([^()]*\))?)*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<a\b[\s\S]*?<\/a>|<[a-z/][^>]*>|^ {0,3}\[[^\]]+\]:.*$|\b(?:https?:\/\/|www\.)[^\s<>]+/gim;
+
+/** The word on its own: `Orbit's` and `_Orbit_` count, but `Orbital`, `my-Orbit`, `@Orbit` and `Orbit.ts` don't. */
+const MENTION = /(?<![\p{L}\p{N}][_-]*|@)Orbit(?![_-]*[\p{L}\p{N}]|\.\p{L})/u;
+
+/**
+ * `body` with the first plain mention of Orbit in its "AI usage" section linked to Orbit's repo. A section that already
+ * links Orbit is left alone, and so is a mention in code, an HTML comment or another link.
+ */
+export function linkOrbit(body: string): string {
+  const all = sections(body);
+  const own = all.find((h) => h.title.toLowerCase() === "ai usage");
+  if (!own) return body;
+  const end = all.find((h) => h.at > own.at && h.level <= own.level)?.at ?? body.length;
+  // Blanking keeps every character's place, so a match's index holds in `body`.
+  const blank = (m: string) => m.replace(/[^\n]/g, " ");
+  const shown = visible(body);
+  const text = shown.slice(own.at, end).replace(CODE, blank);
+  // `[Orbit]` alone is a link only when the body defines it.
+  const defined = /^ {0,3}\[Orbit\]:/im.test(shown);
+  if (REPO_LINK.test(text) || /(?<!!)\[[*_]*Orbit[*_]*\][([]/.test(text) || (defined && /\[Orbit\](?!:)/.test(text))) return body;
+  const found = MENTION.exec(text.replace(LINK, blank));
+  if (!found) return body;
+  const at = own.at + found.index;
+  return `${body.slice(0, at)}[Orbit](${ORBIT_REPO})${body.slice(at + "Orbit".length)}`;
+}
+
 /**
  * `body` with its `## Screenshots` section replaced by `section`, or with it added at the end when there's none. The
  * section ends at the next heading of its level or above, or at the "Builds on" line or the `### Review` heading, which

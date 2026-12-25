@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILLED, findTemplate, headings, placeReview, placeShots, sameBody, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
+import { FILLED, findTemplate, headings, linkOrbit, placeReview, placeShots, sameBody, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 
 const dirs: string[] = [];
@@ -101,6 +101,43 @@ test("a heading in a comment or code block neither starts nor ends the review's 
 test("two bodies are the same whatever their line endings and trailing space, and differ on anything else", () => {
   expect(sameBody("## A\nx\n\ny", "## A  \r\nx\t\r\n\r\ny\r\n\r\n  ")).toBe(true);
   for (const other of ["## A\nx\ny", "## A\n x\n\ny", "## A\nx\n\nz", "## A\nx\n\n\ny", ""]) expect(sameBody("## A\nx\n\ny", other)).toBe(false);
+});
+
+const LINKED = "[Orbit](https://github.com/olimorris/orbit)";
+
+test("the first plain mention of Orbit in the AI usage section links to its repo, and only that one", () => {
+  const body = (o: string) => `## Summary\nOrbit does x.\n\n## AI usage\n\nusing Claude Code through ${o}. Orbit ran it.\n\n## Checklist\nOrbit`;
+  expect(linkOrbit(body("Orbit"))).toBe(body(LINKED));
+  expect(linkOrbit(body(LINKED))).toBe(body(LINKED));
+  for (const heading of ["# ai usage", "#### AI USAGE ##", "AI Usage\n---"]) {
+    expect(linkOrbit(`${heading}\nOrbit's agents\n`)).toBe(`${heading}\n${LINKED}'s agents\n`);
+  }
+  expect(linkOrbit("## AI usage\n### Tools\n**Orbit**\n## Next\nOrbit")).toBe(`## AI usage\n### Tools\n**${LINKED}**\n## Next\nOrbit`);
+  expect(linkOrbit("## AI usage\n_Orbit_")).toBe(`## AI usage\n_${LINKED}_`);
+  expect(linkOrbit("## AI usage\n- Claude\n\n    through Orbit")).toBe(`## AI usage\n- Claude\n\n    through ${LINKED}`);
+});
+
+test("Orbit in code, a comment, another link or a longer word is skipped for the next plain mention", () => {
+  for (const other of [
+    "`Orbit`", "``a ` Orbit``", "```\nOrbit\n```", "- x\n\n    ```\n    a\n\n    Orbit\n    ```", "text\n\n    Orbit code\n", "<code>Orbit</code>",
+    "<!-- Orbit -->", "<!--\nOrbit\n-->",
+    "[the Orbit docs](https://example.com)", "[docs](https://example.com/Orbit)", "[docs][Orbit]", "![Orbit](a.png)", "[![Orbit](a.png)](https://example.com)",
+    "https://example.com/Orbit", "<https://example.com/Orbit>", '<a href="https://example.com">the Orbit site</a>', "[docs]: https://example.com/Orbit",
+    "https://github.com/olimorris/orbit/issues/3", "https://github.com/olimorris/orbit.nvim",
+    "Orbital", "myOrbit", "Orbit2", "my_Orbit", "Orbit-like", "Orbit.ts", "orbit",
+  ]) {
+    expect(linkOrbit(`## AI usage\n${other}`)).toBe(`## AI usage\n${other}`);
+    expect(linkOrbit(`## AI usage\n${other}\n\nThrough Orbit.`)).toBe(`## AI usage\n${other}\n\nThrough ${LINKED}.`);
+  }
+});
+
+test("a description that already links Orbit, or has no AI usage section or mention, is unchanged", () => {
+  for (const body of [
+    "", "Orbit", "## Summary\nOrbit", "## AI usage\nNone", "## AI usage notes\nOrbit", "<!--\n## AI usage\n-->\nOrbit",
+    "## AI usage\nOrbit, see https://github.com/olimorris/orbit.", "## AI usage\n[this tool](https://github.com/olimorris/orbit/) is Orbit",
+    "## AI usage\nOrbit is [Orbit](https://example.com)", "## AI usage\n[Orbit][1] and Orbit\n\n[1]: https://example.com",
+    "## AI usage\n[Orbit] and Orbit\n\n## Links\n[orbit]: https://example.com",
+  ]) expect(linkOrbit(body)).toBe(body);
 });
 
 test("a worker sent back is asked for an updated prDescription", async () => {

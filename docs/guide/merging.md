@@ -98,6 +98,8 @@ This hasn't been tested against a live bot yet, so watch the first few PRs.
 
 If your repo has a pull request template, the PR opens with it, filled in by the worker. Orbit adds the tasks it builds on and the review verdicts at the end of its Summary section, under a `### Review` heading for a `## Summary`. With no Summary section, they go at the end of the first section. With no headings, they go at the end. Screenshots go in the template's own `## Screenshots` section, or last when it has none. The spec is left out.
 
+If the template has an `AI usage` section and the worker's text there mentions Orbit, Orbit links the first mention to [its repo](https://github.com/olimorris/orbit).
+
 Orbit looks for `pull_request_template.md` or `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. It uses the first it finds in the task's worktree. A repo with only a `PULL_REQUEST_TEMPLATE/` folder counts as having no template.
 
 The worker is told to tick a checkbox only when it's true and it did that thing. Anything only a person can confirm stays unticked. Orbit doesn't check the ticks, so read them before you merge.
