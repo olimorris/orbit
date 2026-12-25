@@ -34,6 +34,20 @@ The line shows and hides with the brief, so press `f` if the quiet view hides it
 
 ## Opening an older spec or review
 
+`o` shows every review of the task in one view, newest first. Scroll down with the thread's keys for the older ones, such as the review that sent the task back. With two or more rounds, each starts with a line saying which round it is and whether it passed (`✓`) or not (`✗`):
+
+```
+── review · round 2 · ✓ ──────────────── 17:31 ──
+
+✓ claude/opus · approve · low risk
+
+── review · round 1 · ✗ ──────────────── 17:09 ──
+
+✗ claude/opus · changes · medium risk · 3 notes
+```
+
+To open one spec or one review round on its own, use `space`.
+
 Press `space` in a thread. A `›` marks the newest spec or review:
 
 ```

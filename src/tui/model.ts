@@ -38,7 +38,7 @@ export const TASK_COMMANDS = [
   { name: "model", desc: "change a worker's or reviewer's model" },
   { name: "spec", desc: "open the latest spec" },
   { name: "walkthrough", desc: "open the PR's walkthrough" },
-  { name: "review", desc: "open the latest review" },
+  { name: "review", desc: "open the task's reviews" },
   { name: "cost", desc: "tokens and models by stage" },
   { name: "lifecycle", desc: "switch the task's lifecycle" },
   { name: "checks", desc: "run the checks again" },
@@ -141,9 +141,9 @@ export type State = {
   showDone: boolean;
   /** The open thread shows its tokens and models by stage, in place of its body. Not saved. */
   breakdown: boolean;
-  /** The latest review in full, in place of the thread. */
+  /** The task's reviews in full, in place of the thread. */
   reviewing: boolean;
-  /** The review round the review view shows, when `space` opened it. Without one it shows the latest. */
+  /** The review round the review view shows, when `space` or a link opened it. Without one it shows every round. */
   reviewRound?: number;
   /** The spec or review `space` has highlighted in the open thread, such as `spec:2`. */
   highlight?: string;
@@ -412,7 +412,7 @@ export function createModel(init: Partial<State> = {}) {
     /** x: the open message's long lead in full, and folded again. */
     toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
     setHighlight(key?: string) { set("highlight", key); },
-    /** o: the latest review in place of the thread, and back. With a round, that one. */
+    /** o: every review round in place of the thread, and back. With a round, only that one. */
     toggleReview(round?: number) { set("comment", null); set("reviewRound", round); set("reviewing", !state.reviewing); set("breakdown", false); set("specOpen", false); set("walkOpen", false); },
     /** v: the latest spec in place of the thread, and back. With a version, that one. */
     toggleSpec(version?: number) { set("comment", null); set("specVersion", version); set("specOpen", !state.specOpen); set("breakdown", false); set("reviewing", false); set("walkOpen", false); },

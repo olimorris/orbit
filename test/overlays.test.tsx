@@ -224,7 +224,7 @@ const TASKS_LEFT = [
   "Open",
   " v           spec",
   " w           walkthrough",
-  " o           latest review",
+  " o           reviews",
   " c           tokens and models",
   " E           files in your editor",
   " space       the marked item",
@@ -280,7 +280,7 @@ for (const width of [80, 130]) {
     expect(chat.right).toEqual([" ↑/↓         pick a / command", " ↑/↓         past prompts", " esc         leave the input", " j/k         scroll a few lines", " i/enter     back to typing", "", ...anywhere]);
     const orbit = (await keyBox("keys-orbit", { width, height: 24 })).read();
     expect(orbit.left).toEqual(["Orbit", " h           task to the left", " j           task below", " k           task above", " l           task to the right", " enter       open a task's thread",
-      ...(width === 80 ? [" c           tokens and models by", "stage"] : [" c           tokens and models by stage"]), " o           open the latest review"]);
+      ...(width === 80 ? [" c           tokens and models by", "stage"] : [" c           tokens and models by stage"]), " o           open the reviews"]);
     expect(orbit.right).toEqual([" i           type to the orchestrator", " esc         back to the chat", "", ...anywhere]);
     // Both keep the blank line above the footer.
     for (const { body } of [chat, orbit]) expect(body.slice(-2)).toEqual(["", "any key closes this"]);

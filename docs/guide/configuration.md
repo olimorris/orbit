@@ -206,7 +206,7 @@ It's read each time you press the key, so a change counts at once. A value that 
 | `toggleQuiet` | `f` | Quiet or full thread | A thread |
 | `openSpec` | `v` | Open the latest spec | A thread |
 | `openWalkthrough` | `w` | Open the walkthrough | A thread |
-| `openReview` | `o` | Open the latest review | A thread, Orbit |
+| `openReview` | `o` | Open the task's reviews | A thread, Orbit |
 | `openCost` | `c` | Tokens and models by stage | A thread, Orbit |
 | `commentOnLine` | `n` | Comment on a line | A thread |
 | `expandDock` | `x` | Expand the dock's text | A thread |

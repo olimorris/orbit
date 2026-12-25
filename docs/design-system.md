@@ -280,7 +280,9 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 ### Review view
 
-`o` shows the latest review section in place of the thread, with every reviewer in it, as `c` does for the cost view. `space` can open an earlier round the same way (see Highlighted spec or review). `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls when it's longer than the screen.
+`o` shows every review round of the task in place of the thread, newest first, from the top of the newest. It shows them all in quiet and full, and with an ask open. `space` and a finished task's path open one round on its own (see Highlighted spec or review). `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls with the thread's keys, and the thread behind it stays where it was.
+
+With two or more rounds in the view, each starts with a stage divider, `── review · round 2 · ✓ ───── 17:31 ──`. It has the stage's name, the round (`round 1` included), `icons.done` when every reviewer passed or `icons.dropped` when any didn't, and the stage's time. The round is the one on that stage's divider in the thread, where no number means 1. A blank line goes above and below it, and every reviewer of the round is under it. With one round there's no divider.
 
 For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk · 3 notes`), a blank line, the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
 
