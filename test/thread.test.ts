@@ -107,9 +107,9 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
   expect(taskStatus(task("blocked", { note: "one\ntwo", reviews: 2 }), events)).toBe("build → review → build, 2 reviews · blocked: one two");
 });
 
-test("the header's third line says where the task ended up: the PR it merged as, what it waits on, why it stopped", async () => {
+test("the header's third line says where the task ended up: merged, what it waits on, why it stopped", async () => {
   const { neededLine } = await import("../src/tui/thread.tsx");
-  expect(neededLine(task("done", { pr: "https://github.com/o/r/pull/109" }), undefined, 80)!.text).toBe("✓ Done · merged as PR #109");
+  expect(neededLine(task("done", { pr: "https://github.com/o/r/pull/109" }), undefined, 80)!.text).toBe("✓ Done · merged");
   expect(neededLine(task("queued", { after: ["T3"] }), undefined, 80)).toBeUndefined();
   expect(neededLine(task("blocked", { note: "tests\nfail" }), undefined, 80)!.text).toBe("■ Blocked: tests fail");
 });

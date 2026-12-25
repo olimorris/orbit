@@ -8,6 +8,7 @@ import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import type { RailChoice, RailSize } from "./rail.ts";
 import { keyOf } from "./keys.ts";
+import { nameParts, taskName } from "../tasks/name.ts";
 
 /** Each status's icon, read when it's drawn. */
 export const mark: Readonly<Record<TaskStatus, string>> = {
@@ -148,6 +149,22 @@ const waitsOn = (t: Task, all: Task[]) => (t.after ?? []).filter((id) => all.som
 /** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
 const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
 
+/** A task's name inside a line of text. Only its PR's number is underlined. */
+export function TaskName(props: { task: Task; fg?: string; bg?: string; bold?: boolean }) {
+  return <For each={nameParts(props.task)}>{(x) => <span style={{ fg: props.fg, bg: props.bg, bold: !!props.bold, underline: !!x.url }}>{x.text}</span>}</For>;
+}
+
+/** A click handler for a one-line text with a task's name `from` columns in: a left click on the PR's number opens it, and nothing else sees that click. */
+export const onPrClick = (task: () => Task, from: () => number, open: (url: string) => void) => (e: MouseEvent) => {
+  const [id, number] = nameParts(task());
+  if (e.button !== 0 || !e.target || !number?.url) return;
+  const column = e.x - e.target.x - from() - id!.text.length;
+  if (column < 0 || column >= number.text.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  open(number.url);
+};
+
 const rowId = (task: string) => "task-row-" + task;
 const idColour = (t: Task) =>
   t.halted && t.status === "blocked" ? colour.dim
@@ -155,7 +172,7 @@ const idColour = (t: Task) =>
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
- * folded to its header until shown. Each row is up to three lines: the mark, ID, the title's series prefix (no colon) and the track; the rest of the
+ * folded to its header until shown. Each row is up to three lines: the mark, name, the title's series prefix (no colon) and the track; the rest of the
  * title, in italic; then, on wide rails, what a task that needs you wants, or why a queued task waits.
  * `width` is the text width inside the rail.
  */
@@ -177,7 +194,8 @@ export function Rail(props: {
   const [height, setHeight] = createSignal(Infinity);
   const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected, height(), (t) => (secondOf(t) ? 3 : 2)));
   const rows = createMemo(() => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; });
-  const idWidth = createMemo(() => Math.max(2, ...rows().map((t) => t.id.length)));
+  // A name is never cut, so its column is as wide as the longest and the title gives up the room.
+  const idWidth = createMemo(() => Math.max(2, ...rows().map((t) => taskName(t).length)));
 
   const Row = (p: { t: Task }) => {
     const on = () => p.t.id === props.selected;
@@ -191,7 +209,7 @@ export function Rail(props: {
     const lead = stateWidth();
     // The lines under the first one start under the ID.
     const indent = " ".repeat(lead + 1);
-    const titleWidth = () => Math.max(1, props.width - 3 - lead - Bun.stringWidth(track(p.t, markOf())) - idWidth());
+    const titleWidth = () => Math.max(0, props.width - 3 - lead - Bun.stringWidth(track(p.t, markOf())) - idWidth());
     const quiet = () => p.t.status === "queued" || p.t.status === "done" || p.t.status === "dropped";
     // "Lifecycles 5: turn on lifecycles" splits at the first ": " into "Lifecycles 5" and "Turn on lifecycles".
     const split = () => {
@@ -202,31 +220,11 @@ export function Rail(props: {
       return { prefix: rest ? t.slice(0, at) : "", rest: body.charAt(0).toUpperCase() + body.slice(1) };
     };
     const second = () => secondOf(p.t);
-    // A stage line or an ask line ends in the link icon and "#N", then its checks at merge. The text before them is cut first.
-    const secondParts = (s: string) => {
-      const n = (asked() || p.t.status === "working") && !(p.t.halted && p.t.status === "blocked") ? p.t.pr?.match(/\d+$/)?.[0] : undefined;
-      const room = props.width - indent.length;
-      if (!n) return { head: clip(s, room), link: "", number: "", checks: "" };
-      const link = " · " + icons.link + " ";
-      const number = "#" + n;
-      const mark = checksMark(p.t);
-      const checks = mark ? " " + mark.text : "";
-      const tail = Bun.stringWidth(link + number + checks);
-      if (tail >= room) return { head: "", link: "", number: clip(link + number, room - Bun.stringWidth(checks)), checks };
-      return { head: clip(s, room - tail), link, number, checks };
-    };
-    // The line is spans in one text, so the number's hit area is its columns: the "#N" before any checks.
-    const openPr = (e: MouseEvent) => {
-      const url = p.t.pr;
-      const parts = secondParts(second() ?? "");
-      if (e.button !== 0 || !url || !e.target || !parts.number) return;
-      const line = indent + parts.head + parts.link + parts.number;
-      const column = e.x - e.target.x;
-      const end = Bun.stringWidth(line);
-      if (column < end - parts.number.length || column >= end) return;
-      // Neither the row nor the rail sees it: the task isn't opened or selected.
-      e.stopPropagation();
-      (props.onOpenUrl ?? openInBrowser)(url);
+    // At merge the third line ends in the PR's checks. The text before them is cut first.
+    const checks = () => checksMark(p.t);
+    const before = () => {
+      const tail = checks() ? " · " : "";
+      return indent + clip(second() ?? "", props.width - indent.length - Bun.stringWidth(tail + (checks()?.text ?? ""))) + tail;
     };
     const cells = () => trackCells(p.t, markOf());
     const cellColour = (i: number) => {
@@ -235,24 +233,20 @@ export function Rail(props: {
     };
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
-        <text wrapMode="none">
+        <text wrapMode="none" onMouseDown={onPrClick(() => p.t, () => lead + 1, (url) => (props.onOpenUrl ?? openInBrowser)(url))}>
           <span style={{ fg: markFg(), bg: bg() }}>{padIcon(leadOf(), lead) + " "}</span>
-          <span style={{ fg: on() ? colour.text : idColour(p.t), bg: bg(), attributes: on() || p.t.status === "needs-you" ? TextAttributes.BOLD : 0 }}>{padWidth(p.t.id, idWidth())}</span>
-          <span style={{ bg: bg() }}>{" "}</span>
+          <TaskName task={p.t} fg={on() ? colour.text : idColour(p.t)} bg={bg()} bold={on() || p.t.status === "needs-you"} />
+          <span style={{ bg: bg() }}>{" ".repeat(idWidth() - taskName(p.t).length + 1)}</span>
           <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(split().prefix, titleWidth()), titleWidth())}</span>
           <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
         <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth(indent + clip(split().rest, props.width - indent.length), on() ? props.width : 0)}</text>
-        <Show when={second()}>{(s) => {
-          const parts = () => secondParts(s());
-          const pad = () => (on() ? " ".repeat(Math.max(0, props.width - Bun.stringWidth(indent + parts().head + parts().link + parts().number + parts().checks))) : "");
-          return (
-            <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none" onMouseDown={openPr}>
-              {indent + parts().head + parts().link}<span style={{ underline: true }}>{parts().number}</span><span style={{ fg: checksMark(p.t)?.fg }}>{parts().checks}</span>{pad()}
-            </text>
-          );
-        }}</Show>
+        <Show when={second()}>
+          <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none">
+            {before()}<span style={{ fg: checks()?.fg }}>{checks()?.text ?? ""}</span>{padWidth("", on() ? props.width - Bun.stringWidth(before() + (checks()?.text ?? "")) : 0)}
+          </text>
+        </Show>
       </box>
     );
   };

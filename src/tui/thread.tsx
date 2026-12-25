@@ -1,9 +1,10 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
-import { TOOLS_SHOWN, clock, codeRows, mdBlocks } from "./tools.ts";
+import { TOOLS_SHOWN, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
-import { mark, markColour } from "./panel.tsx";
+import { TaskName, mark, markColour, onPrClick } from "./panel.tsx";
+import { prNumber, taskName } from "../tasks/name.ts";
 import { icons, iconWidth } from "./icons.ts";
 import { keyOf, type ActionName } from "./keys.ts";
 import { overlayId } from "./overlays.ts";
@@ -22,7 +23,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, prNumber, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -520,18 +521,19 @@ export function StageLine(props: StageSays & { stage: Stage; kind: Kind; at: num
 export type HeaderParts = { title: string; gap: string; right: string };
 
 /**
- * The thread header's first line: ID, title, then the position and the task's counted tokens at the right end. It never
+ * The thread header's first line: the task's name, title, then the position and the task's counted tokens at the right end. It never
  * wraps. A short line cuts the title first, then drops the position, then the tokens.
  */
 export function threadHeader(task: Task, width: number, position?: string): HeaderParts {
   const total = spent(task);
   const tokens = total ? shortTokens(total) + " tokens" : undefined;
   const rights = [[position, tokens], [tokens], []].map((xs) => xs.filter(Boolean).join(" · "));
-  // ID and space, the title, then at least two spaces before the right end.
-  const rest = (right: string) => task.id.length + 1 + (right ? 2 + Bun.stringWidth(right) : 0);
+  const name = taskName(task).length + 1;
+  // The name and a space, the title, then at least two spaces before the right end.
+  const rest = (right: string) => name + (right ? 2 + Bun.stringWidth(right) : 0);
   const right = rights.find((r) => rest(r) + Math.min(Bun.stringWidth(task.title), 12) <= width) ?? "";
   const title = clip(task.title, width - rest(right));
-  const left = task.id.length + 1 + Bun.stringWidth(title);
+  const left = name + Bun.stringWidth(title);
   return { title, gap: right ? " ".repeat(Math.max(2, width - left - Bun.stringWidth(right))) : "", right };
 }
 
@@ -603,29 +605,28 @@ export function neededLine(task: Task, message: Message | undefined, width: numb
 }
 
 /**
- * What follows the standing on the header's third line: the PR a done task merged as, why
+ * What follows the standing on the header's third line: that a done task merged, why
  * a blocked or dropped one stopped. The sections below say how it got there.
  */
 function outcomeOf(task: Task): string {
   const note = task.note?.trim().replace(/\s+/g, " ");
-  const pr = task.pr?.match(/\/pull\/(\d+)/)?.[1];
   switch (task.status) {
-    case "done": return pr ? ` · merged as PR #${pr}` : "";
+    case "done": return prNumber(task) ? " · merged" : "";
     case "blocked": case "dropped": return note ? ": " + note : "";
     default: return "";
   }
 }
 
 /** The open thread's header: which task it is, then the ladder, then what it needs from you. No band: the active tab above it has one. */
-export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string; lifecycle?: string }) {
+export function ThreadHeader(props: { task: Task; agent?: string; message?: Message; width: number; position?: string; lifecycle?: string; onOpenUrl?: (url: string) => void }) {
   const h = () => threadHeader(props.task, props.width, props.position);
   const runs = () => ladder(props.task, props.agent, props.width, props.lifecycle);
   const needed = () => neededLine(props.task, props.message, props.width);
   return (
     <>
       <box height={1} flexShrink={0}>
-        <text fg={colour.dim} wrapMode="none" flexShrink={0}>
-          <span style={{ fg: colour.text, bold: true }}>{props.task.id}</span>
+        <text fg={colour.dim} wrapMode="none" flexShrink={0} onMouseDown={onPrClick(() => props.task, () => 0, (url) => (props.onOpenUrl ?? openInBrowser)(url))}>
+          <TaskName task={props.task} fg={colour.text} bold />
           <span style={{ fg: colour.text, bold: true }}>{" " + h().title}</span>
           {h().gap + h().right}
         </text>
@@ -654,9 +655,9 @@ function ReviewLine(props: { review: ReviewShown; width: number; full?: boolean 
 }
 
 /** Runs of one line cut to `width` with `…`, each piece keeping its colour. */
-function clipRuns(runs: Run[], width: number): Run[] {
+export function clipRuns<T extends { text: string }>(runs: T[], width: number): T[] {
   if (runs.reduce((n, r) => n + Bun.stringWidth(r.text), 0) <= width) return runs;
-  const out: Run[] = [];
+  const out: T[] = [];
   let room = width;
   for (const r of runs) {
     const size = Bun.stringWidth(r.text);
@@ -1468,7 +1469,9 @@ export function ThreadScroll(props: { model: Model; taskId: string; live?: Task;
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
   const read = () => timed("ThreadScroll read", () => {
-    if (!box || box.isDestroyed || !props.visible) return setView(undefined);
+    if (!box || box.isDestroyed) return setView(undefined);
+    // Hidden, it keeps its view. Its viewport keeps the height it had with the "more lines" row, so a cleared view would count one line too many when it shows again.
+    if (!props.visible) return;
     const next = scrollView(box, items(), !!view());
     if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
   });
@@ -1629,7 +1632,7 @@ function EvidenceRows(props: { rows: DockRow[]; width: number }) {
         const inline = () => !!r().note && Bun.stringWidth(r().text + " · " + r().note) <= space();
         return (
           <>
-            <Show when={!r().urls} fallback={<LinkedText lead={{ text: r().label.padEnd(LABEL_WIDTH), fg: colour.dim }} text={clip(r().text, room())} urls={r().urls!} fg={colour.dim} wrapMode="none" />}>
+            <Show when={!r().urls} fallback={<LinkedText lead={{ text: r().label.padEnd(LABEL_WIDTH), fg: colour.dim }} parts={prParts(clip(r().text, room()), r().urls!)} fg={colour.dim} wrapMode="none" />}>
               <text fg={colour.dim} wrapMode="none">
                 {r().label.padEnd(LABEL_WIDTH)}
                 <Show when={r().mark}>{(k) => <span style={{ fg: toneColour(k().tone) }}>{k().text + " "}</span>}</Show>

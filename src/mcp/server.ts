@@ -13,6 +13,7 @@ import { defaultSettings, TASK_SKILL_ROLES } from "../config/workflow.ts";
 import { HELPER_TOOLS, type Helpers } from "../helpers/helpers.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
+import { taskName } from "../tasks/name.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
@@ -392,7 +393,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         const tasks = args.all === true ? every : every.filter((t) => !over(t));
         const left = every.length - tasks.length;
         const lines = tasks.length
-          ? tasks.map((t) => `${t.id} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && !over(t) ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${over(t) ? "" : movesText(t)}`)
+          ? tasks.map((t) => `${taskName(t)} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && !over(t) ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${over(t) ? "" : movesText(t)}`)
           : ["No open tasks."];
         if (left) lines.push(`Left out ${left} done or dropped ${left === 1 ? "task" : "tasks"}. Call list_tasks with all: true to see ${left === 1 ? "it" : "them"}.`);
         return lines.join("\n");

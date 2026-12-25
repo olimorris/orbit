@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { midCut } from "./dock.ts";
 import { icons, iconWidth, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
+import { nameParts } from "../tasks/name.ts";
 
 /** Shortens s to n columns with an ellipsis. */
 const graphemes = new Intl.Segmenter();
@@ -211,10 +212,31 @@ export function prLinks(text: string): { text: string; urls: string[] } {
   return { text: out, urls };
 }
 
+/** A piece of a line. One with a URL is a link a click opens. */
+export type Part = { text: string; url?: string };
+
 /** Splits a line prLinks drew into plain pieces and numbers, each number with its URL. It may since have been cut at the end. */
-export function prParts(shown: string, urls: string[]): { text: string; url?: string }[] {
+export function prParts(shown: string, urls: string[]): Part[] {
   // The odd pieces are the numbers. One cut off with … keeps what's left of it.
   return shown.split(new RegExp(`(?<=${escape(prMark())})(#\\d*)`)).map((text, i) => (i % 2 ? { text, url: urls[(i - 1) / 2] } : { text }));
+}
+
+/** A task ID in a sentence. One inside a branch name, a path or a file's name isn't a mention. */
+const MENTION = /(?<![\w/.-])T\d+(?![\w/-]|\.\w)/g;
+
+/**
+ * One of Orbit's chat lines as drawn. A line about one task with a PR has the PR's number after the ID's first mention,
+ * and loses that PR's URL from its end. A line naming several tasks keeps bare IDs. Any other PR URL is drawn as prLinks does.
+ */
+export function namedLine(text: string, tasks: { id: string; pr?: string }[]): Part[] {
+  const linked = (s: string) => { const l = prLinks(s); return prParts(l.text, l.urls); };
+  const mentions = [...text.matchAll(MENTION)];
+  const first = mentions[0];
+  const task = first && mentions.every((x) => x[0] === first[0]) ? tasks.find((t) => t.id === first[0]) : undefined;
+  const name = task ? nameParts(task) : [];
+  if (!first || !task?.pr || name.length === 1) return linked(text);
+  const body = text.trimEnd().endsWith(task.pr) ? text.trimEnd().slice(0, -task.pr.length).replace(/(:| -)?\s*$/, "") : text;
+  return [...linked(body.slice(0, first.index)), ...name, ...linked(body.slice(first.index + task.id.length))];
 }
 
 /** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */
