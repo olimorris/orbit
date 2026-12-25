@@ -14,7 +14,7 @@ import { combine } from "../src/tasks/review.ts";
 import type { Stage as LifecycleStage } from "../src/config/lifecycle.ts";
 import type { StageEvent } from "../src/tasks/stages.ts";
 import { createModel, recordReply } from "../src/tui/model.ts";
-import { shrunkAt } from "../src/tui/dock.ts";
+import { movedAt } from "../src/tui/dock.ts";
 import { threadItems } from "../src/tui/thread.tsx";
 import { serveMcp } from "../src/mcp/server.ts";
 import { initLog, stopLog } from "../src/log.ts";
@@ -3806,7 +3806,7 @@ test("a held-files warning comes back after a restart and after a question, unti
   expect(after.cards).toEqual([]);
 });
 
-test("a card posted again after a restart is marked restored, so a shrunk ask stays shrunk and a full one full", async () => {
+test("a card posted again after a restart is marked restored, so an ask in the thread stays there and a pinned one stays pinned", async () => {
   for (const wrote of [true, false]) {
     const repo = await tempRepo();
     const h = harness(repo, fakeAgents({ write: [] }));
@@ -3832,7 +3832,7 @@ test("a card posted again after a restart is marked restored, so a shrunk ask st
     model.loadThreads(await again.store.threads());
     model.message(posted);
     const events = model.state.threads.T1!;
-    expect(shrunkAt(events, model.state.messages.at(-1))).toBe(wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined);
+    expect(movedAt(events, model.state.messages.at(-1))).toBe(wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined);
     const kinds = threadItems(events, model.state.messages, [], undefined, false, false).map((i) => i.kind);
     expect(kinds.filter((k) => k === "ask" || k === "message")).toEqual([wrote ? "ask" : "message"]);
     if (wrote) expect(kinds.indexOf("ask")).toBeLessThan(kinds.indexOf("you"));
