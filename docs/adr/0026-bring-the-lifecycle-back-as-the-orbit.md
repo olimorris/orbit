@@ -1,8 +1,14 @@
+---
+date: 2026-12-13
+topics: ["tui"]
+paths: ["src/tui/orbit.ts", "src/tui/orbit.tsx"]
+amended_by: [27]
+---
 # Bring the lifecycle back as the orbit
 
 ## Status
 
-Accepted, 2026-12-13. The "one key away, opens over the main pane, rail stays" part is superseded by [ADR 0027](0027-make-the-orbit-a-full-window-tab.md).
+The "one key away, opens over the main pane, rail stays" part is superseded by [ADR 0027](0027-make-the-orbit-a-full-window-tab.md).
 
 ## Context
 

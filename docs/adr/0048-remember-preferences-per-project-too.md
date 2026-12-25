@@ -1,8 +1,12 @@
+---
+date: 2026-12-23
+topics: ["memory"]
+paths: ["src/memory.ts", "src/tasks/git.ts", "src/mcp/server.ts"]
+amends: [38]
+---
 # Remember preferences per project as well as globally
 
 ## Status
-
-Accepted, 2026-12-23.
 
 Amends the single shared file of [ADR 0038](0038-let-the-orchestrator-remember-preferences.md). The rest stands.
 

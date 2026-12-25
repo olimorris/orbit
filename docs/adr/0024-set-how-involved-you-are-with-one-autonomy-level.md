@@ -1,8 +1,13 @@
+---
+date: 2026-12-11
+topics: ["orchestrator", "config", "merging"]
+paths: ["src/config/autonomy.ts", "src/config/workflow.ts", "src/merge/gate.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/runtime.ts", "src/commands/config.ts", "src/tui/recipient.ts", "prompts/orchestrator.md"]
+amends: [10, 22]
+amended_by: [29, 31, 32, 34, 40, 46]
+---
 # Set how involved you are with one autonomy level
 
 ## Status
-
-Accepted, 2026-12-11
 
 Changes two points of [0010](0010-give-each-task-a-thread.md): you can message a worker at hands-on, and the orchestrator sees a spec before it's approved when it may approve it.
 
@@ -24,7 +29,7 @@ A value that isn't one of the three stops Orbit launching, and `orbit doctor` sa
 
 ### What each level sets
 
-The `merge.perRun` row was removed by [ADR 0029](0029-remove-the-merge-cap-per-run.md). The `owned.alsoEditable` row (here `owned.autoWiden`) was replaced by [ADR 0031](0031-let-workers-edit-the-existing-tests-their-change-breaks.md): every level holds the test globs.
+The `merge.perRun` row was removed by [ADR 0046](0046-remove-the-merge-cap-per-run.md). The `owned.alsoEditable` row (here `owned.autoWiden`) was replaced by [ADR 0031](0031-let-workers-edit-the-existing-tests-their-change-breaks.md): every level holds the test globs.
 
 | Switch | `hands-on` | `balanced` (default) | `hands-off` |
 | --- | --- | --- | --- |

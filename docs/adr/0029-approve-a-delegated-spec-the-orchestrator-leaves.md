@@ -1,8 +1,12 @@
+---
+date: 2026-12-15
+topics: ["orchestrator", "lifecycle"]
+paths: ["src/tasks/engine.ts", "src/runtime.ts", "prompts/orchestrator.md"]
+amends: [24]
+---
 # Approve a delegated spec the orchestrator leaves
 
 ## Status
-
-Accepted, 2026-12-15
 
 Supersedes the part of [ADR 0024](0024-set-how-involved-you-are-with-one-autonomy-level.md) that says a turn ending with neither `approve_spec` nor `revise_spec` puts the spec in Needs you. The rest of 0024 stands.
 

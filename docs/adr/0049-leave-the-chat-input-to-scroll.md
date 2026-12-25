@@ -1,8 +1,14 @@
+---
+date: 2026-12-23
+topics: ["tui"]
+paths: ["src/tui/app.tsx", "src/tui/model.ts"]
+amends: [8]
+---
 # Leave the chat input to scroll
 
 ## Status
 
-Accepted, 2026-12-23. Supersedes one part of [ADR 0008](0008-drop-modes-from-the-tui.md): "On the chat, keys always type into the input".
+Supersedes one part of [ADR 0008](0008-drop-modes-from-the-tui.md): "On the chat, keys always type into the input".
 
 ## Context
 

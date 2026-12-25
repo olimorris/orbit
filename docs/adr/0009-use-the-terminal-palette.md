@@ -1,8 +1,10 @@
+---
+date: 2026-12-04
+topics: ["tui"]
+paths: ["src/tui/**"]
+amended_by: [22]
+---
 # Use the terminal's own 16-colour palette
-
-## Status
-
-Accepted, 2026-12-04
 
 ## Context
 

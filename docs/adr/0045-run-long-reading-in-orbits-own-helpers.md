@@ -1,8 +1,9 @@
+---
+date: 2026-12-24
+topics: ["orchestrator", "agents"]
+paths: ["src/helpers/**", "src/mcp/server.ts", "src/runtime.ts", "prompts/helper.md"]
+---
 # Run long reading in Orbit's own helpers
-
-## Status
-
-Accepted, 2026-12-24.
 
 ## Context
 

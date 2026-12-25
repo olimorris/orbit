@@ -1,8 +1,9 @@
+---
+date: 2026-12-23
+topics: ["merging", "checks"]
+paths: ["src/merge/bot.ts", "src/merge/deliver.ts", "src/merge/stage.ts", "src/merge/gate.ts"]
+---
 # Wait for a review bot before merging
-
-## Status
-
-Accepted, 2026-12-23.
 
 ## Context
 

@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { logError } from "./log.ts";
 
 /**
- * What the user asked the orchestrator to remember (ADR 0038, ADR 0039): a markdown file for this project and one for
+ * What the user asked the orchestrator to remember (ADR 0038, ADR 0048): a markdown file for this project and one for
  * every repo, with a `- ` bullet per preference. The user can edit them by hand, so a change keeps every other line as it was.
  */
 

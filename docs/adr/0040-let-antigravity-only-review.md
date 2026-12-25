@@ -1,8 +1,12 @@
+---
+date: 2026-12-23
+topics: ["agents", "permissions"]
+paths: ["src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/guard/antigravity.ts", "docs/guide/adding-an-agent.md"]
+amends: [5, 14, 22, 24]
+---
 # Let Antigravity only review
 
 ## Status
-
-Accepted, 2026-12-23.
 
 Changes [ADR 0014](0014-run-every-stage-on-any-agent.md): its "every role honours its configured agent" now has an exception. An agent whose guard covers only a reviewer is refused in every other role. The rest of 0014 stands, and Claude and Codex still run every role.
 

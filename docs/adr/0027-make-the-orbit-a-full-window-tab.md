@@ -1,8 +1,12 @@
+---
+date: 2026-12-13
+topics: ["tui"]
+paths: ["src/tui/orbit.tsx", "src/tui/app.tsx", "src/tui/model.ts"]
+amends: [8, 26]
+---
 # Make the orbit a full-window tab
 
 ## Status
-
-Accepted, 2026-12-13
 
 Supersedes the part of [ADR 0026](0026-bring-the-lifecycle-back-as-the-orbit.md) that says the orbit is one key away and opens over the main pane with the rail staying. The rest of 0026 stands.
 

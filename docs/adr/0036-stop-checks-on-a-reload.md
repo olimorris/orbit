@@ -1,8 +1,14 @@
+---
+date: 2026-12-22
+topics: ["checks", "supervisor"]
+paths: ["src/tasks/reload.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts"]
+amends: [19, 23]
+---
 # Stop checks on a reload
 
 ## Status
 
-Accepted, 2026-12-22. Changes the parts of [0019](0019-keep-agents-in-a-supervisor-across-a-reload.md) and [0023](0023-orbit-owns-every-check-run.md) that say a reload waits for checks.
+Changes the parts of [0019](0019-keep-agents-in-a-supervisor-across-a-reload.md) and [0023](0023-orbit-owns-every-check-run.md) that say a reload waits for checks.
 
 ## Context
 

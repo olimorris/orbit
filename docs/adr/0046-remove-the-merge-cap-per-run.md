@@ -1,8 +1,12 @@
+---
+date: 2026-12-15
+topics: ["merging", "config"]
+paths: ["src/merge/gate.ts", "src/merge/record.ts", "src/config/autonomy.ts", "src/config/lifecycle.ts"]
+amends: [24, 25]
+---
 # Remove the merge cap per run
 
 ## Status
-
-Accepted, 2026-12-15.
 
 Supersedes the `merge.perRun` row of the level table in [ADR 0024](0024-set-how-involved-you-are-with-one-autonomy-level.md). The rest of 0024 stands.
 

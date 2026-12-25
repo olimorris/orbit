@@ -1,8 +1,10 @@
+---
+date: 2026-12-05
+topics: ["merging", "permissions"]
+paths: ["src/guard/commands.ts", "src/merge/**", "src/tasks/git.ts", "src/acp/session.ts"]
+amended_by: [14]
+---
 # Only Orbit's code merges, and no agent session pushes, pulls or commits
-
-## Status
-
-Accepted, 2026-12-05
 
 ## Context
 

@@ -1,8 +1,13 @@
+---
+date: 2026-12-21
+topics: ["orchestrator", "config", "permissions"]
+paths: ["src/config/change.ts", "src/mcp/server.ts", "src/runtime.ts"]
+amends: [14, 22, 24]
+amended_by: [42]
+---
 # Let the orchestrator change config after you confirm
 
 ## Status
-
-Accepted, 2026-12-21.
 
 Makes one exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md. The rest stands.
 

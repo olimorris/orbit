@@ -1,8 +1,15 @@
+---
+date: 2026-12-21
+topics: ["skills", "config"]
+paths: ["src/config/workflow.ts", "src/acp/session.ts", "src/tasks/engine.ts", "src/runtime.ts", "src/commands/doctor.ts"]
+amends: [1, 17]
+amended_by: [43]
+---
 # Give each role only the skills it is chosen
 
 ## Status
 
-Accepted, 2026-12-21. Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md). [0043](0043-give-a-task-its-own-skills.md) adds skills for one task.
+Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md). [0043](0043-give-a-task-its-own-skills.md) adds skills for one task.
 
 ## Context
 

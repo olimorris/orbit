@@ -1,8 +1,12 @@
+---
+date: 2026-12-23
+topics: ["skills", "orchestrator"]
+paths: ["src/tasks/engine.ts", "src/tasks/store.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts"]
+amends: [33]
+---
 # Give a task its own skills
 
 ## Status
-
-Accepted, 2026-12-23.
 
 Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md). It isn't superseded.
 

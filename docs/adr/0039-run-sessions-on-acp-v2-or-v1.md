@@ -1,8 +1,12 @@
+---
+date: 2026-12-23
+topics: ["agents"]
+paths: ["src/acp/agents.ts", "src/acp/session.ts"]
+amends: [12, 15]
+---
 # Run sessions on ACP v2 or v1
 
 ## Status
-
-Accepted, 2026-12-23.
 
 Supersedes "Every session runs on ACP v2" in [ADR 0015](0015-run-every-session-on-acp-v2.md). The rest of it stands: config options set the model, mode and effort, and anything agent-specific stays in `src/acp/session.ts`.
 

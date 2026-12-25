@@ -1,8 +1,12 @@
+---
+date: 2026-12-18
+topics: ["permissions", "config"]
+paths: ["src/config/autonomy.ts", "src/guard/owned.ts", "src/tasks/engine.ts"]
+amends: [5, 24]
+---
 # Let workers edit the existing tests their change breaks
 
 ## Status
-
-Accepted, 2026-12-18.
 
 Supersedes the `owned.alsoEditable` row of [ADR 0024](0024-set-how-involved-you-are-with-one-autonomy-level.md)'s table. The rest of 0024 stands.
 

@@ -1,8 +1,13 @@
+---
+date: 2026-12-06
+topics: ["orchestrator"]
+paths: ["src/runtime.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
+supersedes: [4]
+amended_by: [16, 19, 39]
+---
 # Wake the orchestrator from Orbit
 
 ## Status
-
-Accepted, 2026-12-06. Supersedes [0004](0004-track-work-with-mcp-tasks.md).
 
 Where a wake-up is answered is superseded by [0016](0016-answer-wake-ups-in-the-chat.md): in the chat, not the task's thread.
 

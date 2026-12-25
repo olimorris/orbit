@@ -1,8 +1,11 @@
+---
+date: 2026-12-09
+topics: ["tui"]
+paths: ["src/tui/rail.ts", "src/tui/panel.tsx", "src/tui/app.tsx", "src/tui/model.ts"]
+amends: [8, 10]
+amended_by: [22]
+---
 # Replace the Factory and Dashboard with the rail
-
-## Status
-
-Accepted, 2026-12-09.
 
 ## Context
 

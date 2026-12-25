@@ -1,8 +1,9 @@
+---
+date: 2026-12-04
+topics: ["orchestrator", "agents"]
+superseded_by: [12]
+---
 # Track work with MCP tasks
-
-## Status
-
-Superseded by [0012](0012-wake-the-orchestrator-from-orbit.md), 2026-12-06
 
 ## Context
 

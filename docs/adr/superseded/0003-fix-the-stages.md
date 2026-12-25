@@ -1,8 +1,9 @@
+---
+date: 2026-12-04
+topics: ["lifecycle"]
+superseded_by: [22]
+---
 # Fix the stages and make only their contents configurable
-
-## Status
-
-Superseded by [0022](0022-let-users-define-the-lifecycle.md), 2026-12-10
 
 ## Context
 

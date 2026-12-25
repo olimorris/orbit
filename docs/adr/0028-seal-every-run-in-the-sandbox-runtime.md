@@ -1,8 +1,13 @@
+---
+date: 2026-12-13
+topics: ["permissions", "agents"]
+paths: ["src/acp/session.ts", "src/acp/agents.ts", "src/guard/**", "src/commands/doctor.ts"]
+status: proposed
+amends: [5, 14]
+---
 # Seal every run in the sandbox runtime
 
 ## Status
-
-Proposed, 2026-12-13. Not built.
 
 Supersedes the part of [ADR 0005](0005-block-edits-outside-owned-paths.md) that says how an edit is blocked: a PreToolUse hook for Claude, and a denied permission request for Codex and OpenCode. The rest of 0005 stands: each task owns a list of paths set in its spec, and the diff check at the end of `build` stays as a backstop.
 

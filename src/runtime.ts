@@ -457,7 +457,7 @@ export async function startRuntime(opts: {
   // The context the agent last reported, and whether it advertised a compact command. Compacting holds the chat's text and tools back.
   let lastUsed = 0, canCompact = false, compacting = false, toldNoCompact = false;
   const COMPACT = "/compact";
-  // The memory the live session was last given (ADR 0038, ADR 0039). Undefined after a compaction, a resume or a reload: it's given again.
+  // The memory the live session was last given (ADR 0038, ADR 0048). Undefined after a compaction, a resume or a reload: it's given again.
   let memoryGiven: string | undefined;
   /** After a turn: past orchestrator.compactAt, queues the agent's own compact command as a turn of its own. */
   const maybeCompact = () => {

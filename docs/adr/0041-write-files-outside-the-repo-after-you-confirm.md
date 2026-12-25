@@ -1,8 +1,13 @@
+---
+date: 2026-12-23
+topics: ["orchestrator", "permissions", "config"]
+paths: ["src/config/files.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts", "src/runtime.ts"]
+amends: [14, 22]
+amended_by: [42]
+---
 # Write files outside the repo after you confirm
 
 ## Status
-
-Accepted, 2026-12-23.
 
 Makes a third exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md, after [ADR 0034](0034-let-the-orchestrator-change-config-after-you-confirm.md) and [ADR 0038](0038-let-the-orchestrator-remember-preferences.md). The rest stands.
 

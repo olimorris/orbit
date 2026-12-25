@@ -1,8 +1,9 @@
+---
+date: 2026-12-04
+topics: ["orchestrator", "tui"]
+superseded_by: [10]
+---
 # Decide only in the Inbox, and never talk to a worker
-
-## Status
-
-Superseded by [0010](0010-give-each-task-a-thread.md), 2026-12-05
 
 ## Context
 
