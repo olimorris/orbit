@@ -1469,7 +1469,9 @@ export function ThreadScroll(props: { model: Model; taskId: string; live?: Task;
   let box: ScrollBoxRenderable | undefined;
   const [view, setView] = createSignal<ScrollView | undefined>();
   const read = () => timed("ThreadScroll read", () => {
-    if (!box || box.isDestroyed || !props.visible) return setView(undefined);
+    if (!box || box.isDestroyed) return setView(undefined);
+    // Hidden, it keeps its view. Its viewport keeps the height it had with the "more lines" row, so a cleared view would count one line too many when it shows again.
+    if (!props.visible) return;
     const next = scrollView(box, items(), !!view());
     if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
   });

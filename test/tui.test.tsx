@@ -4468,6 +4468,24 @@ for (const open of ["o", "space"]) {
   });
 }
 
+test("a thread hidden behind a review for a while comes back with the same count of lines below", async () => {
+  const { t, press, rows } = await reviewRoundsThread({ lines: 30, height: 20 });
+  try {
+    await press("space");
+    await press("halfUp");
+    const thread = rows();
+    expect(thread.some((l) => /↓ \d+ more lines/.test(l))).toBe(true);
+    // Longer than the thread's 100ms timer, which runs while it's hidden. Its next tick would hide a wrong count, so
+    // the waits differ and the view closes at different points between ticks.
+    for (const wait of [120, 140, 160, 180, 200]) {
+      await press("space");
+      await Bun.sleep(wait);
+      await press("esc");
+      expect(rows()).toEqual(thread);
+    }
+  } finally { t.renderer.destroy(); }
+});
+
 test("o does nothing without a review, and starting a reply closes the review view", async () => {
   const model = createModel({ planning: false, quiet: false });
   model.setTasks([{ id: "T1", title: "a", stage: "build", status: "working", owned: [] }]);
