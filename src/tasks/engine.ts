@@ -1219,11 +1219,17 @@ export class Engine {
    * dependency and path rules, and later tasks don't take its paths first. Saved on the task, so it survives a restart.
    */
   async prioritise(id: string): Promise<Task> {
-    const task = await this.store.load(id);
-    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (!allows(task, "prioritise")) throw new Error(`${id} is already ${task.status}.`);
-    await this.choice(task, "prioritise", "first in line");
-    await this.moves.update(task, { priority: Date.now(), status: task.status });
+    // In turn with the pump: it saves notes on copies it read earlier, which would lose a priority saved meanwhile.
+    const saved = this.pumping.then(async () => {
+      const task = await this.store.load(id);
+      if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+      if (!allows(task, "prioritise")) throw new Error(`${id} is already ${task.status}.`);
+      await this.choice(task, "prioritise", "first in line");
+      await this.moves.update(task, { priority: Date.now(), status: task.status });
+      return task;
+    });
+    this.pumping = saved.then(() => {}, () => {});
+    const task = await saved;
     await this.pump(id);
     return (await this.store.load(id)) ?? task;
   }

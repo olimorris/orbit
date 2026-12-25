@@ -220,6 +220,34 @@ test("a prioritised task starts before other ready tasks, and keeps its place af
   expect(order).toEqual(["T1", "T3", "T2"]);
 });
 
+test("a priority set while the queue is being read isn't lost", async () => {
+  const repo = await repoWith();
+  const t1 = gate();
+  const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
+  await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
+  await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
+  // The queue has read T2 and is about to save its "Waiting for" note on that copy.
+  const read = gate();
+  const list = h.store.list.bind(h.store);
+  let reading = false;
+  h.store.list = async () => {
+    const all = await list();
+    if (all.some((t) => t.id === "T2" && t.status === "queued" && !t.note)) { reading = true; await read.p; }
+    return all;
+  };
+  await h.engine.createTask({ title: "t2", brief: "b", owned: ["T2.txt"] });
+  await until(() => reading);
+  const done = h.engine.prioritise("T2");
+  await Bun.sleep(100);
+  read.open();
+  await done;
+  const saved = (await h.store.load("T2"))!;
+  expect(saved.priority).toBeGreaterThan(0);
+  expect(saved.note).toContain("Waiting for a free worker");
+  t1.open();
+  await until(() => h.status("T2") === "done");
+});
+
 test("a task behind a prioritised one doesn't take the paths it's waiting for", async () => {
   const repo = await repoWith();
   const t1 = gate();
