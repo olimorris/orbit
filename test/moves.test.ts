@@ -97,6 +97,16 @@ test("owned paths are read back from the store, unless the save sets them", asyn
   expect((await h.store.load("T1"))!.owned).toEqual(["src/b.ts"]);
 });
 
+test("priority is read back from the store, unless the save sets it", async () => {
+  const h = await setup();
+  const older = task({ stage: "spec" });
+  await h.store.save(task({ stage: "spec", priority: 5 }));
+  await h.moves.update(older, { note: "x" });
+  expect((await h.store.load("T1"))!.priority).toBe(5);
+  await h.moves.update(older, { priority: 9 });
+  expect((await h.store.load("T1"))!.priority).toBe(9);
+});
+
 test("a note goes when the stage or status moves, unless the move sets one", async () => {
   const h = await setup();
   const t = task({ note: "Waiting for T2 to finish." });

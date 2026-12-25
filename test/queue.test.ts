@@ -57,6 +57,8 @@ type Plan = {
   summary?: (prompt: string) => string;
   /** A worker's first turn waits on this, by task. */
   hold?: Record<string, Promise<void>>;
+  /** Called when a spec agent is prompted. It hands in once this resolves. */
+  drafting?: (task: string) => Promise<void> | undefined;
 };
 
 /** Fake agents that hand in over MCP and record every session and prompt. */
@@ -68,7 +70,7 @@ function agentsFor(plan: Plan, seen: Seen[]): StartAgent {
     let n = 0;
     return {
       async prompt(text: string) {
-        if (spec) { await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
+        if (spec) { await plan.drafting?.(o.task!); await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
         me.prompts.push(text);
         const task = o.task!;
         if (me.role === "reviewer") {
@@ -264,6 +266,34 @@ test("a task behind a prioritised one doesn't take the paths it's waiting for", 
   await until(() => ["T1", "T2", "T3"].every((id) => h.status(id) === "done"));
   const order = h.seen.filter((s) => s.role === "worker").map((s) => s.task);
   expect(order.indexOf("T2")).toBeLessThan(order.indexOf("T3"));
+});
+
+test("a task prioritised while its spec is drafted starts before other ready tasks", async () => {
+  const repo = await repoWith();
+  const t1 = gate();
+  const spec = gate();
+  let drafting = false;
+  const h = harness(repo, {
+    hold: { T1: t1.p },
+    drafting: (task) => { if (task === "T3") { drafting = true; return spec.p; } },
+  }, { workers: 1 });
+  await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
+  await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
+  await h.engine.createTask({ title: "t2", brief: "b", owned: ["T2.txt"] });
+  await until(() => h.status("T2") === "queued");
+  await h.engine.createTask({ title: "t3", brief: "b", owned: ["T3.txt"] });
+  await until(() => drafting);
+  await h.engine.prioritise("T3");
+  const { stage, priority } = (await h.store.load("T3"))!;
+  expect(stage).toBe("spec");
+  expect(priority).toBeGreaterThan(0);
+  spec.open();
+  await until(() => h.status("T3") === "queued");
+  expect((await h.store.load("T3"))!.priority).toBe(priority);
+  t1.open();
+  await until(() => h.status("T2") === "done" && h.status("T3") === "done");
+  const order = h.seen.filter((s) => s.role === "worker").map((s) => s.task);
+  expect(order).toEqual(["T1", "T3", "T2"]);
 });
 
 test("prioritise refuses a task that's finished or unknown", async () => {
