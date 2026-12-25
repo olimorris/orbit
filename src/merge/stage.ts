@@ -12,7 +12,7 @@ import type { Reload } from "../tasks/reload.ts";
 import { lifecycleOf, type GateEvidence, type PrChecks, type PrChecksFile, type Task, type TaskStore } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection } from "./shots.ts";
-import { filledTemplate, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/pr-template.ts";
+import { filledTemplate, linkOrbit, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/pr-template.ts";
 import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
@@ -335,7 +335,7 @@ export class MergeStage {
         /** The new PR's body: the repo's template as the worker filled it in, or else the spec, with Orbit's own evidence. */
         const newBody = async (shotsText: string) => {
           const filled = await filledTemplate(this.d.store, task);
-          const body = filled ? placeReview(filled, builds, review) : [builds, spec, "## Review", ...review].filter(Boolean).join("\n\n");
+          const body = filled ? placeReview(linkOrbit(filled), builds, review) : [builds, spec, "## Review", ...review].filter(Boolean).join("\n\n");
           if (!shotsText) return body;
           return filled ? placeShots(body, shotsText) : body + "\n\n" + shotsText;
         };
