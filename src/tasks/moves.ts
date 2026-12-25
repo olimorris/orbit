@@ -145,6 +145,8 @@ export class Moves {
     if (stepMoved) patch = { ...patch, stepAt: Date.now() };
     // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
     if (saved && !("owned" in patch)) task.owned = saved.owned;
+    // A task can be prioritised while its spec agent drafts, so an older copy never loses its place in line.
+    if (saved && !("priority" in patch)) task.priority = saved.priority;
     // A spec review can be asked for while the spec agent drafts, and nothing takes it back.
     if (saved?.reviewSpec) task.reviewSpec = true;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
