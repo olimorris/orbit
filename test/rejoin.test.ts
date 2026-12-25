@@ -307,6 +307,7 @@ async function gated() {
     fail: () => writeFileSync(fail, ""),
   };
 }
+/** Poll it: on Linux a killed group still shows until init reaps what the check's shell started. */
 const groupAlive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
 const checksOf = (command: string): Partial<Workflow> => ({ done: { checks: [command], criteria: [], docs: [] } });
 
@@ -324,7 +325,7 @@ test("a handover stops a hand-in's check, and the next engine runs it again with
   await until(() => check.runs().length === 1);
   await old.engine.handOver();
   await old.engine.park();
-  expect(groupAlive(check.runs()[0]!)).toBe(false);
+  await until(() => !groupAlive(check.runs()[0]!));
   const stopped = (await old.store.load("T1"))!;
   expect([stopped.status, stopped.rounds, stopped.failure]).toEqual(["working", undefined, undefined]);
 
@@ -449,7 +450,7 @@ test("a run_checks open at a handover is answered once the rest is done, and its
   work();
   await done;
   expect((await call).text).toBe("Orbit is reloading, so the checks were stopped and didn't finish. Call run_checks again.");
-  expect(groupAlive(check.runs()[0]!)).toBe(false);
+  await until(() => !groupAlive(check.runs()[0]!));
 });
 
 test("a small task's brief check stopped by a handover is run again, with no spec agent", async () => {

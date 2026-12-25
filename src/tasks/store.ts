@@ -282,7 +282,7 @@ export class TaskStore {
     return tasks.filter((t): t is Task => !!t).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   }
   /**
-   * The orchestrator's saved tokens, in .orbit/state/orchestrator.json. Missing or unreadable counts as zero.
+   * The orchestrator's saved tokens, its helpers' included, in .orbit/state/orchestrator.json. Missing or unreadable counts as zero.
    * Read and written synchronously, so a total is on disk the moment an event is handled: a quit loses nothing,
    * and a budget check never sees an old total.
    */
@@ -295,7 +295,7 @@ export class TaskStore {
       return { input: n(t?.input), output: n(t?.output), cacheRead: n(t?.cacheRead), cacheWrite: n(t?.cacheWrite) };
     } catch { return zero; }
   }
-  /** Adds an orchestrator turn's tokens to the saved totals. */
+  /** Adds a turn's tokens, the orchestrator's or a helper's, to the saved totals. */
   addOrchestratorTokens(x: Tokens): Tokens {
     const t = this.readOrchestratorTokens();
     const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };

@@ -57,7 +57,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
 }
 
 const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string | string[]; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
-  chat: {},
+  // Three rows taller than the rest, for the two running helpers at its end.
+  chat: { height: 43 },
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   // The heavy demo's plan question, whose first line and options are longer than the pane.
@@ -381,6 +382,9 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
         expect(f.match(/│ 14:0\d:\d+ queue: T13 held by.*…/g)).toHaveLength(6);
         expect(f).toContain("│ … 6 more lines");
+        // Each running helper is one line at the end: the spinner, its title and its time. A long title is cut, never the time.
+        expect(f).toMatch(/^ {3}[⠀-⣿] Test suite audit · 1h05m/m);
+        expect(f).toMatch(/^ {3}[⠀-⣿] Architecture review of Rework [^│\n]*… · 3m1\ds/m);
       }
       if (name === "chat expanded") {
         const f = t.captureCharFrame();

@@ -4,7 +4,7 @@ How Orbit's parts talk to each other: who starts each **Agent**, how work reache
 
 ## The short version
 
-Orbit's code starts every agent and gives it work as prompt text. An agent answers only by calling Orbit's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Orbit to create a **Task**, and Orbit runs the task. Nothing runs as a background job or an agent's own subagent.
+Orbit's code starts every agent and gives it work as prompt text. An agent answers only by calling Orbit's tools over MCP. The **Orchestrator** never talks to a **Worker**: it asks Orbit to create a **Task**, and Orbit runs the task. For reading that changes no code, it asks Orbit for a **Helper**, which runs in the background (see "Helpers"). An agent's own sub-agent tool stays off.
 
 [ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) adds two routes. At **Hands-on**, your reply reaches a **Worker** (see "Your message to a worker"). At **Hands-off**, or with `advance: delegate`, the orchestrator approves and revises specs (see "Delegated decisions").
 
@@ -61,6 +61,7 @@ A worker's pick beats `escalate` in its stage. A reviewer that hits its usage li
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
 | The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json` |
+| A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
 | Tasks and Threads | `.orbit/state/tasks/` |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
@@ -171,14 +172,15 @@ The orchestrator's prompts are your messages, your replies in a **Thread**, and 
 
 ## How an agent answers
 
-Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator and every stage session. One with `roles` reaches only those: `orchestrator`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
+Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator, every helper and every stage session. One with `roles` reaches only those: `orchestrator`, `helper`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
 
 Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `start_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
+| `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
 
 The knowledge tools also serve one skill that ships with Orbit, `prompts/skills/saving-knowledge/SKILL.md` (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths, read from Orbit's install and never from the user's repo. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
@@ -256,6 +258,25 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. News that a task ended (done, merged or dropped) is one of these: it has no move left, so it is queued, saved with the rest of the queue across a `/reload`, and read under "[Orbit updates]" at the top of the next prompt, whether a message, a reply or a Wake-up. The orchestrator can also call `list_tasks`.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
+
+### Helpers
+
+A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit. It isn't a task, so the engine and the task store know nothing of it. `src/helpers/helpers.ts` runs it, and the runtime owns that.
+
+1. **Start.** The orchestrator calls `start_helper`. Orbit refuses it while halted, while reloading or restarting, with `budget.run` spent, with a skill that can't load, or on an agent whose guard doesn't cover it (`guardRefusal`). Otherwise it writes the helper's record, and the call returns. The session starts after that.
+2. **Session.** It runs in the repo with the orchestrator's guard: `access: "read-only"`, no owned paths and `guardRole: "orchestrator"`. The default guard lets Bash write in the working folder, which is the user's checkout. `helper` in `config.json` picks its agent. Its instructions are `prompts/helper.md`, and its skills are only the ones the call names.
+3. **Hand-in.** It has its own `/stage/<token>` link. The token isn't in `Stages`, so a hand-in can't reach a task. `submit_findings` writes the findings to their file at once and refuses a summary over 1,500 characters. A turn that ends with no hand-in gets one reminder, as a stage agent's does.
+4. **News.** When its turn ends, the session closes and the orchestrator gets a Wake-up with the title, the summary and the file's path, or why it failed. Nothing else the helper said or did goes in the orchestrator's prompts. The text says the user hasn't seen it. That differs from a task's news, which Orbit has already shown.
+
+**Reload.** The session stays in the supervisor, and `SessionMeta.helper` names its record and its token. `Helpers.resume` takes it over before held MCP calls are delivered. The record holds what the new Orbit needs: a prompt not yet sent, a hand-in, and a turn that ended during the handover.
+
+**Told once.** The record is marked `told` when a turn takes the news. A start that finds an outcome not yet told tells it, unless it's in the saved queue. So a result that lands during a restart isn't lost.
+
+**Restart, quit or crash.** `/restart` waits for a helper's turn. The next start marks a helper that was still running as failed and wakes the orchestrator. It isn't resumed.
+
+**Halt.** `orbit halt` closes every helper. That news waits for the orchestrator's next turn.
+
+**Tokens.** They're added to the orchestrator's total in `.orbit/state/orchestrator.json`, so the run budget and `orbit summary` count them there.
 
 ### Delegated decisions
 
@@ -345,6 +366,7 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
+| Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The orchestrator's turns and Wake-ups | `src/runtime.ts` |
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |

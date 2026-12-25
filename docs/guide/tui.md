@@ -159,6 +159,21 @@ The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with it
 
 A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
 
+### Helpers
+
+Ask for something that takes a lot of reading and changes no code: an audit, some research or the cause of a bug. For example, "review the architecture" or "audit the tests with the worthwhile-tests skill". The orchestrator starts a helper for it, and you carry on chatting.
+
+While a helper works, the chat ends with a line for it: `⠋ Architecture review · 3m12s`. When it's done the line goes, and the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
+
+- A helper reads your checkout, uncommitted changes included. It can't edit files, commit or start other helpers.
+- It isn't a task, so it has no thread and no place in the Tasks tab. `.orbit/state/log.jsonl` has what it did.
+- Name a skill and the helper gets it. A plugin's skill can't be used.
+- It carries on through a `/reload`, and `/restart` waits for it. If you quit Orbit, the helper stops. The orchestrator tells you at the next start, and you can ask for it again.
+- `orbit halt` stops every helper. There's no way to stop just one.
+- Its tokens count towards `budget.run`. Once that's spent, no helper starts.
+
+Helpers run on your `defaultAgent`. Set [`helper`](configuration.md#settings) in `config.json` to pick another agent, model or effort.
+
 ### Code in a message
 
 Put code between two lines of three backticks, and the chat draws it as a code block, in your messages as in the orchestrator's. The backtick lines don't show. The rest of your message stays as you typed it, and the agent gets exactly what you typed. Your messages and the agents' in a task's thread work the same way.
@@ -232,6 +247,6 @@ Old running code can look like a new bug, so Orbit checks at start and every 5 m
 
 The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
-Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens and every [`orbit run`](named-workflows.md)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Orbit says so once per agent per run.
+Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens, its helpers' and every [`orbit run`](named-workflows.md)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Orbit says so once per agent per run.
 
 The run budget counts from the last `orbit budget reset`. The baseline is kept in `.orbit/state/budget.json`. Token history and task budgets stay as they were.

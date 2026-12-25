@@ -75,6 +75,7 @@ export function loadDemo(m: Model) {
   m.stream("Split into 7 tasks. T1 has merged. T3's review is ready for you.");
   m.replyTokens(12_300);
   m.setBusy(false);
+  m.setHelpers([{ id: "h1", title: "Architecture review", at: Date.now() - 192_000 }]);
 
   /** Answers quietly: the demo's chat keeps only the lines above. */
   const past = (taskId: string, p: Past) => {
@@ -242,6 +243,8 @@ export function loadHeavyDemo(m: Model) {
   m.setRun(1_234_567, 5_000_000);
   m.setLifecycles(heavyLifecycles);
   m.setTasks(heavyTasks.map(began));
+  // Two helpers, the second with a title no terminal fits.
+  m.setHelpers([{ id: "h1", title: "Test suite audit", at: Date.now() - 3_900_000 }, { id: "h2", title: `Architecture review of ${long}, `.repeat(3).trim(), at: Date.now() - 192_000 }]);
   // Your message and the reply to it each have a ts block with a line longer than the pane, for the syntax colours.
   m.say("The queue needs a rethink. Right now a task with overlapping owned paths just sits there and nobody says why. I want priorities the orchestrator can set, a reason on every waiting task, and shared docs that never block.\nLook at how T12 and T13 fought over GLOSSARY.md yesterday. I'd start from this:\n\n```ts\nexport function next(tasks: Task[], running: Task[], shared = [\"docs/GLOSSARY.md\", \"docs/ROADMAP.md\", \"docs/findings.md\", \"docs/architecture.md\"]) {\n  // The highest priority first, then the oldest\n  const waiting = tasks.filter((t) => t.status === \"queued\").sort((a, b) => b.priority - a.priority);\n  return waiting.find((t) => !overlaps(t, running, shared));\n}\n```\n\nKeep `next` pure, so it's **easy** to test.");
   m.setBusy(true);

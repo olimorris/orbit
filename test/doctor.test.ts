@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
+import { guardRefusal } from "../src/tasks/engine.ts";
 import { offline, quickGit } from "./repo.ts";
 
 quickGit();
@@ -149,6 +150,20 @@ lifecycles:
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor's Helper line passes or fails on the guard start_helper checks", async () => {
+  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["gemini", false]] as const) {
+    const dir = await tempRepo();
+    try {
+      await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent } }));
+      const line = (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Helper")!;
+      expect([agent, line.ok]).toEqual([agent, ok]);
+      expect(guardRefusal(agent, "helper") === undefined).toBe(ok);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 

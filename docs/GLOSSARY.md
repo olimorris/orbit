@@ -9,7 +9,7 @@ The person running Orbit. They set the vision and approve what the config reserv
 _Avoid_: owner (only in the factory metaphor), CEO, operator
 
 **Agent**:
-An existing coding agent, such as Claude Code, Codex or OpenCode, that Orbit drives over ACP. Every **Orchestrator**, **Worker** and **Reviewer** is an agent session.
+An existing coding agent, such as Claude Code, Codex or OpenCode, that Orbit drives over ACP. Every **Orchestrator**, **Helper**, **Worker** and **Reviewer** is an agent session.
 _Avoid_: model, bot, LLM
 
 **Orchestrator**:
@@ -19,6 +19,10 @@ _Avoid_: floor manager (only in the factory metaphor), chief of staff, coordinat
 **Worker**:
 An **Agent** session that builds one **Task**, editing only its **Owned paths**. The **User** never talks to a worker, except at **Hands-on**.
 _Avoid_: builder, implementer, sub-agent
+
+**Helper**:
+An **Agent** session the **Orchestrator** starts for longer reading that changes no code, such as an audit or research. It works in the background, reads the **User**'s checkout and hands in findings. It isn't a **Task** and can't start another helper (ADR 0045).
+_Avoid_: sub-agent, background task, researcher
 
 **Spec agent**:
 The **Agent** session that writes a **Task**'s **Spec** from its **Brief**, with the **User**, in the task's **Thread**.

@@ -44,6 +44,9 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.model` | A model the agent offers | The agent's own |
 | `orchestrator.effort` | An effort the agent offers, such as `"low"`, `"medium"` or `"high"` | The agent's own |
 | `orchestrator.instructions` | [Instructions](#instructions) | None |
+| `helper.agent` | `"claude"` or `"codex"`. Runs the orchestrator's [helpers](tui.md#helpers) | `defaultAgent` |
+| `helper.model` | A model the agent offers | The agent's own |
+| `helper.effort` | An effort the agent offers | The agent's own |
 | `mcpServers` | A list of MCP servers for every role, or the roles each names | None |
 | `orchestrator.mcpServers` | A list of MCP servers for the orchestrator only | None |
 | `orchestrator.agentMcpServers` | `true` or `false` | `false` |
@@ -85,7 +88,7 @@ For example:
 }
 ```
 
-A personal file that changes `orchestrator.agent` and names no model drops the team's model.
+A personal file that changes `orchestrator.agent` or `helper.agent` and names no model drops the team's model.
 
 `defaultAgent`, `"claude"` or `"codex"`, picks the agent for every role that names none, in both `workflow.yaml` and `config.json`. Your personal file wins. Unset, it's `claude`. A role with no `model` runs its agent's own default model. Two reviewers on the same agent and model are told apart by number, such as `claude` and `claude#2`.
 
@@ -243,7 +246,7 @@ An unknown action, a key that isn't allowed or a clash is skipped: the default i
 
 `pruneAfterDays` in your personal `config.json` sets how old a done or dropped task must be before Orbit removes it on start, with its worktree and local branch. `0` turns it off. A value that isn't a whole number of 0 or more counts as unset. `orbit prune` does the same by hand and uses this value as its default age (30 when it is 0). A task that an unfinished task lists in `after` is never pruned.
 
-`mcpServers` in either `config.json` lists MCP servers for every agent Orbit starts: `{ "name", "url", "headers"?, "roles"? }` over HTTP, or `{ "name", "command", "args"?, "env"?, "roles"? }` over stdio. `roles` is a list of `orchestrator`, `spec`, `report` (research and design stages), `worker` (build stages, and a worker fixing review findings) and `reviewer`. With no `roles`, every role gets the server, read-only ones too. The two files' lists merge by name, and your personal file wins. Orbit's own `orbit` server is always passed as well. `orbit run` sessions get only Orbit's own. An Antigravity reviewer can't use yours: its hook denies every server but Orbit's.
+`mcpServers` in either `config.json` lists MCP servers for every agent Orbit starts: `{ "name", "url", "headers"?, "roles"? }` over HTTP, or `{ "name", "command", "args"?, "env"?, "roles"? }` over stdio. `roles` is a list of `orchestrator`, `helper`, `spec`, `report` (research and design stages), `worker` (build stages, and a worker fixing review findings) and `reviewer`. With no `roles`, every role gets the server, read-only ones too. The two files' lists merge by name, and your personal file wins. Orbit's own `orbit` server is always passed as well. `orbit run` sessions get only Orbit's own. An Antigravity reviewer can't use yours: its hook denies every server but Orbit's.
 
 **An MCP tool isn't held to the owned paths or to read-only access.** Those guard the agent's built-in tools. A server you give a worker can write outside its owned paths, and one you give a spec agent, a report agent or a reviewer can write at all. Give a server only to the roles that need it. A Claude session with any such server also gets `ToolSearch`, which loads the server's tools.
 
@@ -262,7 +265,7 @@ An unknown action, a key that isn't allowed or a clash is skipped: the default i
 ]
 ```
 
-- `roles` are `orchestrator`, `spec`, `report` (research and design), `worker` (build stages and fixes after a review) and `reviewer`. No `roles` means every stage role.
+- `roles` are `orchestrator`, `spec`, `report` (research and design), `worker` (build stages and fixes after a review) and `reviewer`. No `roles` means every stage role. A [helper](tui.md#helpers) gets only the skills you or the orchestrator name for it in the chat, never one from this list.
 - The two lists merge by name, and your personal file wins.
 - The orchestrator keeps every skill unless an entry names `orchestrator`. Then it gets only the entries that name it.
 - A skill in a stage's `instructions.skills` in `workflow.yaml` is also on for that stage, so its "Use these skills" line names skills the agent has.

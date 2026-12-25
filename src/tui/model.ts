@@ -96,6 +96,8 @@ export type State = {
   delegated: string[];
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
+  /** The orchestrator's helpers still running, oldest first: one line each at the end of the chat. Not saved. */
+  helpers: { id: string; title: string; at: number }[];
   /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
@@ -223,7 +225,7 @@ export function noticeShape(text: string): string {
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, specOpen: false, walkOpen: false, comment: null, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, helpers: [], reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, reviewing: false, specOpen: false, walkOpen: false, comment: null, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Moves the picker's cursor to the 0-based row, kept to the view's list. */
@@ -439,6 +441,7 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** The run's tokens and budget, for the header. */
     setRun(tokens: number, budget?: number) { set("run", { tokens, ...(budget ? { budget } : {}) }); },
+    setHelpers(running: State["helpers"]) { set("helpers", running); },
     setReloading(b: boolean) { set("reloading", b); },
     setOutOfDate(b: boolean) { set("outOfDate", b); },
     /** From a narrow thread back to the list. The task stays selected. */

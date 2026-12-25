@@ -277,7 +277,7 @@ type PermissionParams = {
 /** A call to one of Orbit's own MCP tools (hand-in, report_blocked, report_progress, knowledge). Agents name them differently, such as mcp__orbit__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
 // The whole title must be the tool's name, so a shell command that merely mentions one ("echo orbit: submit_spec") never passes.
 // Every tool on /mcp must be listed here, or a Codex orchestrator can't call it. test/session.test.ts checks the list against the server's.
-const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(title);
+const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|start_helper|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(title);
 
 /** Whether a tool call's title is Orbit's run_checks, however the agent writes it. */
 export const isChecksCall = (title: string) => /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)run_checks\s*$/i.test(title);
@@ -498,7 +498,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     // This kind of agent's titles don't say which MCP server a tool is on, so its tool name and input do.
     const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
     const own = !!hook && callsOrbit(call?.name, call?.rawInput);
-    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.role === "orchestrator" ? "orchestrator" : "agent", cwd: opts.cwd });
+    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd });
     const tc = p.subject;
     log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
     const chosen = (decision.outcome as { optionId?: string }).optionId;

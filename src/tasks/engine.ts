@@ -203,9 +203,9 @@ const modelOption = (options?: OfferedOption[]) => options?.find((o) => o.id ===
 const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.find((o) => o.id === AGENTS[agent].effortId);
 
 /** Why this agent's guard rules out a role, or undefined when it covers it. */
-export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "orchestrator"): string | undefined {
+export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "orchestrator" | "helper"): string | undefined {
   const { label, guard } = AGENTS[kind] as { label: string; guard: string };
-  if (guard === "none") return `${label} can't be kept in bounds, so it can't run ${{ implement: "a worker", review: "a reviewer", orchestrator: "the orchestrator" }[role]}.`;
+  if (guard === "none") return `${label} can't be kept in bounds, so it can't run ${{ implement: "a worker", review: "a reviewer", orchestrator: "the orchestrator", helper: "a helper" }[role]}.`;
   return roleRefusal(kind, role);
 }
 
@@ -1219,11 +1219,17 @@ export class Engine {
    * dependency and path rules, and later tasks don't take its paths first. Saved on the task, so it survives a restart.
    */
   async prioritise(id: string): Promise<Task> {
-    const task = await this.store.load(id);
-    if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
-    if (!allows(task, "prioritise")) throw new Error(`${id} is already ${task.status}.`);
-    await this.choice(task, "prioritise", "first in line");
-    await this.moves.update(task, { priority: Date.now(), status: task.status });
+    // In turn with the pump: it saves notes on copies it read earlier, which would lose a priority saved meanwhile.
+    const saved = this.pumping.then(async () => {
+      const task = await this.store.load(id);
+      if (!task) throw new Error(`There's no task ${id}. Call list_tasks to see the IDs.`);
+      if (!allows(task, "prioritise")) throw new Error(`${id} is already ${task.status}.`);
+      await this.choice(task, "prioritise", "first in line");
+      await this.moves.update(task, { priority: Date.now(), status: task.status });
+      return task;
+    });
+    this.pumping = saved.then(() => {}, () => {});
+    const task = await saved;
     await this.pump(id);
     return (await this.store.load(id)) ?? task;
   }
@@ -2788,8 +2794,8 @@ export class Engine {
     }
     const taken = new Set<string>();
     for (const l of live) {
-      // The orchestrator's session is the runtime's.
-      if (l.meta.role === "orchestrator") continue;
+      // The orchestrator's session is the runtime's, and a helper's is src/helpers/'s.
+      if (l.meta.role === "orchestrator" || l.meta.role === "helper") continue;
       const role: StageRole = l.meta.role;
       const label = l.meta.label;
       const task = l.meta.task ? tasks.get(l.meta.task) : undefined;

@@ -101,6 +101,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
 
     // Roles. The agent comes from the role's own entry, else defaultAgent, else claude.
     const roles = rolesOf(w, settings).filter((r) => isAgent(r.ref.agent));
+    /** The key of a role written in config.json, not workflow.yaml. */
+    const configKey = (r: Role) => (r.at?.[0] === "orchestrator" || r.at?.[0] === "helper" ? r.at[0] : undefined);
     const node = (r: Role) => {
       let at = r.at ?? [];
       // A lifecycle: list holds the stages the flat settings came from.
@@ -111,15 +113,16 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
         const i = named ? find("report", at[2] as string) : find(at[1] as string);
         at = i < 0 ? [] : ["lifecycle", i, ...at.slice(named || at[1] === "build" ? 3 : 2)];
       }
-      return at.reduce<any>((n, k) => n?.[k], r.at?.[0] === "orchestrator" ? undefined : y);
+      return at.reduce<any>((n, k) => n?.[k], configKey(r) ? undefined : y);
     };
     const roleRows: Row[] = [];
     for (const r of roles) {
-      const written = (field: "agent" | "model" | "effort") => node(r)?.[field] !== undefined && r.at?.[0] !== "orchestrator";
+      const written = (field: "agent" | "model" | "effort") => node(r)?.[field] !== undefined && !configKey(r);
       const source = (field: "agent" | "model" | "effort") => {
         const value = r.ref[field];
         if (written(field)) return REPO_WORKFLOW;
-        const own = r.at?.[0] === "orchestrator" ? fromFiles((c) => obj(c.orchestrator)[field], value, "") : "";
+        const key = configKey(r);
+        const own = key ? fromFiles((c) => obj(c[key])[field], value, "") : "";
         if (own) return own;
         return field === "agent" ? fromFiles((c) => c.defaultAgent, value) : DEFAULT;
       };
