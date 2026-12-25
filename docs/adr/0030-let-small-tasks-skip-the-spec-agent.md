@@ -1,8 +1,12 @@
+---
+date: 2026-12-16
+topics: ["lifecycle"]
+paths: ["src/tasks/engine.ts", "src/tasks/spec.ts", "src/config/lifecycle.ts", "src/config/workflow.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
+amends: [10, 22]
+---
 # Let small tasks skip the spec agent
 
 ## Status
-
-Accepted, 2026-12-16.
 
 Supersedes the part of [ADR 0022](0022-let-users-define-the-lifecycle.md) that has the spec agent write every task's spec. The rest of 0022 stands.
 

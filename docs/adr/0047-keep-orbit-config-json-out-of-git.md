@@ -1,8 +1,9 @@
+---
+date: 2026-12-22
+topics: ["config"]
+paths: ["src/tasks/git.ts", "src/commands/init.ts"]
+---
 # Keep .orbit/config.json out of git
-
-## Status
-
-Accepted, 2026-12-22.
 
 ## Context
 

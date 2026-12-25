@@ -1,8 +1,11 @@
+---
+date: 2026-12-11
+topics: ["lifecycle", "config"]
+paths: ["src/config/lifecycle.ts", "src/config/workflow.ts", "src/tasks/engine.ts", "src/tasks/store.ts", "src/mcp/server.ts", "src/merge/stage.ts", "src/commands/init.ts", "src/tui/stages.ts"]
+amends: [22]
+amended_by: [46]
+---
 # Name several lifecycles, and give each task one
-
-## Status
-
-Accepted, 2026-12-11
 
 ## Context
 

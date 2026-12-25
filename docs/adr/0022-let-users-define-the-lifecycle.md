@@ -1,8 +1,14 @@
+---
+date: 2026-12-10
+topics: ["lifecycle", "config", "merging"]
+paths: ["src/config/lifecycle.ts", "src/config/workflow.ts", "src/tasks/engine.ts", "src/tasks/stages.ts", "src/tasks/review.ts", "src/merge/gate.ts", "src/merge/stage.ts", "src/commands/run.ts", "src/tui/stages.ts"]
+supersedes: [3]
+amends: [9, 13, 21]
+amended_by: [24, 25, 30, 32, 34, 38, 40, 41]
+---
 # Let users define the lifecycle
 
 ## Status
-
-Accepted, 2026-12-10
 
 Partly superseded by [ADR 0030](0030-let-small-tasks-skip-the-spec-agent.md): the spec agent no longer writes every spec. A small task's brief can be its spec.
 

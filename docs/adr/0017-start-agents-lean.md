@@ -1,8 +1,15 @@
+---
+date: 2026-12-06
+topics: ["agents", "skills"]
+paths: ["src/acp/session.ts", "src/acp/agents.ts"]
+amends: [1]
+amended_by: [33]
+---
 # Start agents lean
 
 ## Status
 
-Accepted, 2026-12-06. Narrows [0001](0001-drive-every-agent-over-acp.md): sessions keep the user's rules, not their whole setup. The "keeps the user's skills" part is superseded by [0033](0033-give-each-role-only-the-skills-it-is-chosen.md): stage agents start with no skills unless the config gives them some.
+Narrows [0001](0001-drive-every-agent-over-acp.md): sessions keep the user's rules, not their whole setup. The "keeps the user's skills" part is superseded by [0033](0033-give-each-role-only-the-skills-it-is-chosen.md): stage agents start with no skills unless the config gives them some.
 
 ## Context
 

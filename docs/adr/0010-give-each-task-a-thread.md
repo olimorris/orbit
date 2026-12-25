@@ -1,8 +1,14 @@
+---
+date: 2026-12-05
+topics: ["orchestrator", "tui", "lifecycle"]
+paths: ["src/tasks/thread.ts", "src/tasks/engine.ts", "src/tui/thread.tsx", "src/runtime.ts", "prompts/orchestrator.md"]
+supersedes: [6]
+amends: [8]
+amended_by: [21, 24, 30]
+---
 # Give each task a thread, and let stage agents do the talking
 
 ## Status
-
-Accepted, 2026-12-05. Supersedes [0006](0006-decide-only-in-the-inbox.md).
 
 [0024](0024-set-how-involved-you-are-with-one-autonomy-level.md) changes two points: you can message a worker at hands-on, and the orchestrator sees a spec before it's approved when it may approve it.
 

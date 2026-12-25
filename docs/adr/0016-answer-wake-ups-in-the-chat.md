@@ -1,8 +1,14 @@
+---
+date: 2026-12-06
+topics: ["orchestrator"]
+paths: ["src/runtime.ts", "prompts/orchestrator.md"]
+amends: [12]
+---
 # Answer wake-ups in the chat
 
 ## Status
 
-Accepted, 2026-12-06. Supersedes the routing bullet of [0012](0012-wake-the-orchestrator-from-orbit.md).
+Supersedes the routing bullet of [0012](0012-wake-the-orchestrator-from-orbit.md).
 
 ## Context
 

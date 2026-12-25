@@ -1,8 +1,14 @@
+---
+date: 2026-12-22
+topics: ["agents"]
+paths: ["src/acp/agents.ts", "src/commands/doctor.ts", "package.json"]
+amends: [15]
+---
 # Prefer the adapter on PATH over the pinned copy
 
 ## Status
 
-Accepted, 2026-12-22. Partly supersedes [0015](0015-run-every-session-on-acp-v2.md): its "adapter versions are pinned" bullet.
+Partly supersedes [0015](0015-run-every-session-on-acp-v2.md): its "adapter versions are pinned" bullet.
 
 ## Context
 

@@ -1,8 +1,10 @@
+---
+date: 2026-12-08
+topics: ["config", "merging"]
+paths: ["src/hooks.ts", "src/config/workflow.ts", "src/merge/stage.ts", "src/merge/sync.ts"]
+amended_by: [19]
+---
 # Run your commands on Orbit's events
-
-## Status
-
-Accepted, 2026-12-08.
 
 ## Context
 

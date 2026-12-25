@@ -1,8 +1,9 @@
+---
+date: 2026-12-08
+topics: ["agents"]
+paths: ["README.md", "AGENTS.md", "docs/GLOSSARY.md"]
+---
 # Drop SPEC.md
-
-## Status
-
-Accepted, 2026-12-08.
 
 ## Context
 

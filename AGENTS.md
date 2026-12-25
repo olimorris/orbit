@@ -14,7 +14,7 @@ Principles:
 - **The user defines the lifecycle. Code keeps the guarantees.** No lifecycle can turn these off (ADR 0022):
   - A stage passes only on code-run checks.
   - Stage agents hand in only through a tool.
-  - Workers edit only their owned paths. Every other stage is read-only. The orchestrator edits no file, with three exceptions. Orbit's code writes one of the three config files after the user picks yes to its `update_config` proposal (ADR 0034). It writes a memory file, `.orbit/memory.md` for this project or `~/.config/orbit/memory.md` for every repo, when the orchestrator calls `update_memory`, with no question (ADR 0038, ADR 0039). It writes files outside the repo, only in the folders the user lists in `writeFolders`, after the user picks yes to the orchestrator's `write_files` proposal (ADR 0041).
+  - Workers edit only their owned paths. Every other stage is read-only. The orchestrator edits no file, with three exceptions. Orbit's code writes one of the three config files after the user picks yes to its `update_config` proposal (ADR 0034). It writes a memory file, `.orbit/memory.md` for this project or `~/.config/orbit/memory.md` for every repo, when the orchestrator calls `update_memory`, with no question (ADR 0038, ADR 0048). It writes files outside the repo, only in the folders the user lists in `writeFolders`, after the user picks yes to the orchestrator's `write_files` proposal (ADR 0041).
   - Only Orbit's code commits, pushes and merges, through the merge gate.
   - Nothing merges by itself without a reviewer's verdict, unless the project sets `merge.withoutReview` for a lifecycle with no `review` stage (ADR 0032).
   - Rounds, budgets and halt stop any stage.
@@ -45,9 +45,14 @@ The core model:
 - **README.md** says what the user does and sees. Change it in the same piece of work as that behaviour.
 - **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Orbit waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
-- **docs/adr/** records why the big decisions went the way they did. Read the ADRs before reversing one of those decisions. To change one, write a new ADR and mark the old one superseded.
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
 - **docs/design-system.md** is the TUI's design system: principles, colours, glyphs, layout, width budgets and how to check a change. Follow it in every change to what the TUI shows.
+
+## Decisions
+
+Architecture decisions live in `docs/adr/`. Before planning or changing code, run `python3 docs/adr/adr.py find <paths you'll change>` and read the ADRs that bear on the change. Keep to them unless the user asks for something different.
+
+When you make a decision that's expensive to reverse, or replace an earlier one, record it in the same PR with `python3 docs/adr/adr.py new` (see `new --help`), then run `python3 docs/adr/adr.py check`.
 
 ## UI taste
 

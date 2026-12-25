@@ -1,8 +1,15 @@
+---
+date: 2026-12-23
+topics: ["memory", "orchestrator"]
+paths: ["src/memory.ts", "src/mcp/server.ts", "src/runtime.ts"]
+amends: [14, 22]
+amended_by: [44, 48]
+---
 # Let the orchestrator remember what you tell it
 
 ## Status
 
-Accepted, 2026-12-23. Amended by [ADR 0039](0039-remember-preferences-per-project-too.md): memory has a project level as well as the file shared by every repo. Amended by [ADR 0044](0044-ship-a-skill-that-says-where-to-save.md): the rule on what to save lives in the `saving-knowledge` skill, and the prompt and the tool's description point to it.
+Amended by [ADR 0048](0048-remember-preferences-per-project-too.md): memory has a project level as well as the file shared by every repo. Amended by [ADR 0044](0044-ship-a-skill-that-says-where-to-save.md): the rule on what to save lives in the `saving-knowledge` skill, and the prompt and the tool's description point to it.
 
 Makes a second exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md, after [ADR 0034](0034-let-the-orchestrator-change-config-after-you-confirm.md). The rest stands.
 

@@ -1,8 +1,15 @@
+---
+date: 2026-12-08
+topics: ["supervisor"]
+paths: ["src/supervisor/**", "src/reload.ts", "src/cli.ts", "src/acp/session.ts", "src/tasks/live.ts", "src/tasks/reload.ts", "src/runtime.ts"]
+amends: [2, 12, 13, 15, 18]
+amended_by: [36]
+---
 # Keep agents in a supervisor across a reload
 
 ## Status
 
-Accepted, 2026-12-08. Not built yet. Reconnecting mid-turn is checked live with Claude (`scripts/spike/`). The Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
+Reconnecting mid-turn is checked live with Claude (`scripts/spike/`). The Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
 
 ## Context
 

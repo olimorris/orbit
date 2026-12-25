@@ -1,8 +1,12 @@
+---
+date: 2026-12-21
+topics: ["merging", "config"]
+paths: ["src/merge/gate.ts", "src/config/lifecycle.ts", "src/commands/doctor.ts"]
+amends: [22, 24]
+---
 # Let a project merge without review
 
 ## Status
-
-Accepted, 2026-12-21.
 
 Supersedes the line "Orbit merges nothing by itself without a reviewer's verdict" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and the matching row of the guarantee table in [ADR 0024](0024-set-how-involved-you-are-with-one-autonomy-level.md). The rest of both stands.
 

@@ -1,8 +1,9 @@
+---
+date: 2026-12-04
+topics: ["lifecycle", "config"]
+paths: ["src/commands/budget.ts", "src/tasks/store.ts", "src/tasks/engine.ts", "src/runtime.ts"]
+---
 # Budget in tokens
-
-## Status
-
-Accepted, 2026-12-04
 
 ## Context
 

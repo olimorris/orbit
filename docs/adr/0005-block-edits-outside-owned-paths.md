@@ -1,8 +1,10 @@
+---
+date: 2026-12-04
+topics: ["permissions"]
+paths: ["src/guard/owned.ts", "src/acp/session.ts", "src/tasks/engine.ts"]
+amended_by: [14, 31, 40]
+---
 # Block edits outside owned paths before they happen
-
-## Status
-
-Accepted, 2026-12-04
 
 ## Context
 

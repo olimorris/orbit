@@ -1,10 +1,14 @@
+---
+date: 2026-12-24
+topics: ["memory", "skills"]
+paths: ["prompts/skills/**", "src/mcp/server.ts", "src/knowledge.ts", "src/memory.ts"]
+amends: [38]
+---
 # Ship a skill that says where to save something
 
 ## Status
 
-Accepted, 2026-12-24.
-
-Amends [ADR 0038](0038-let-the-orchestrator-remember-preferences.md), which put "save only what the user said themselves" in the orchestrator's prompt and the tool's description. The rule stands, and it now lives in the skill. The levels of [ADR 0039](0039-remember-preferences-per-project-too.md) stand too.
+Amends [ADR 0038](0038-let-the-orchestrator-remember-preferences.md), which put "save only what the user said themselves" in the orchestrator's prompt and the tool's description. The rule stands, and it now lives in the skill. The levels of [ADR 0048](0048-remember-preferences-per-project-too.md) stand too.
 
 ## Context
 

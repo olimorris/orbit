@@ -1,8 +1,14 @@
+---
+date: 2026-12-04
+topics: ["tui"]
+paths: ["src/tui/app.tsx", "src/tui/keys.ts", "src/tui/model.ts"]
+amended_by: [10, 21, 27, 49]
+---
 # Drop modes from the TUI
 
 ## Status
 
-Accepted, 2026-12-04. "On the chat, keys always type into the input" is superseded by [ADR 0042](0042-leave-the-chat-input-to-scroll.md).
+"On the chat, keys always type into the input" is superseded by [ADR 0049](0049-leave-the-chat-input-to-scroll.md).
 
 ## Context
 
