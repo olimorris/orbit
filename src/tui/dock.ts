@@ -186,10 +186,10 @@ function askedAt(events: ThreadEvent[], message: Pick<Message, "id" | "restored"
 }
 
 /**
- * Where an open ask has shrunk to: the index of the event it was asked at, once you've written in the thread since.
- * Undefined while it's still in full. A question never shrinks, as any message in its thread answers it.
+ * Where an open ask has moved to in the thread: the index of the event it was asked at, once you've written there since.
+ * Undefined while it's still pinned. A question never moves, as any message in its thread answers it.
  */
-export function shrunkAt(events: ThreadEvent[] = [], message: Message | undefined): number | undefined {
+export function movedAt(events: ThreadEvent[] = [], message: Message | undefined): number | undefined {
   if (!message || message.answer || isQuestion(message)) return undefined;
   const at = askedAt(events, message);
   return at >= 0 && events.slice(at + 1).some((e) => e.kind === "say" && e.from === "you") ? at : undefined;

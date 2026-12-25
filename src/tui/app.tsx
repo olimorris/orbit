@@ -20,7 +20,7 @@ import { Rail, askOf, fitIds, railSize, railWidth, RAIL_MIN_COLUMNS } from "./pa
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
-import { dockOf, foldLead, onStep, shortTokens, shrunkAt } from "./dock.ts";
+import { dockOf, foldLead, onStep, shortTokens, movedAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -1855,8 +1855,8 @@ export function App(props: AppProps) {
   /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
   const toggleLead = () => {
     const t = openedTask(), msg = m.current();
-    // A shrunk ask's lead is whole in the thread.
-    if (!t || !msg || viewing() || picking() || shrunkAt(s.threads[t.id], msg) !== undefined) return false;
+    // Once the ask has moved into the thread, its lead is whole there.
+    if (!t || !msg || viewing() || picking() || movedAt(s.threads[t.id], msg) !== undefined) return false;
     const d = dockOf(t, msg, s.threads[t.id], lifecycle());
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);

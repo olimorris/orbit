@@ -22,7 +22,7 @@ import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, prNumber, liveText, shrunkAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, prNumber, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -67,7 +67,7 @@ type ThreadEntry =
   | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string }
-  /** A shrunk ask's details, where it was asked. full: it also holds what the "Needs you" card says. */
+  /** The details of an ask that's moved into the thread, where it was asked. full: it also holds what the "Needs you" card says. */
   | { kind: "ask"; id: string; full: boolean };
 
 /**
@@ -263,7 +263,7 @@ type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status"
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
  * A finished task's outcome stays too, with the path it took.
  * A held PR's reasons go under the latest merge heading, which quiet always keeps.
- * Once the ask has shrunk, its details are where it was asked, in place of the message at the end.
+ * Once you've written in the thread, the ask's details are where it was asked, in place of the message at the end.
  */
 export function threadItems(events: ThreadEvent[], messages: Message[], feed: Feed[], since?: number, showTools = true, quiet = false, task?: ShownTask): ThreadItem[] {
   return markReviews(buildItems(events, messages, feed, since, showTools, quiet, task));
@@ -276,7 +276,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   const parsedSpecs = specs.map((e) => parseSpec(e.text, e.owned));
   let waiting: { id: string; at: number } | undefined;
   const open = events.flatMap((e) => (e.kind === "message" ? [messages.find((x) => x.id === e.message.id && !x.answer)] : [])).findLast((m) => !!m);
-  const shrunk = shrunkAt(events, open);
+  const askMoved = movedAt(events, open);
   // Everything from the first unread event on. The "new" marker goes in once replies have moved.
   const fresh = new Set<ThreadItem>();
   let unread = false;
@@ -329,7 +329,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   };
   const over = () => { if (question?.who) question.over = true; };
   for (const [n, e] of events.entries()) {
-    if (n === shrunk) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
+    if (n === askMoved) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
     if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text, ...(e.skills?.length ? { skills: skillsGiven(e.skills) } : {}) });
     else if (e.kind === "message") { if (!e.message.restored) over(); const m = messages.find((x) => x.id === e.message.id); if (m && !m.answer) waiting = { id: m.id, at: e.at }; }
     else if (e.kind === "answer") {
@@ -388,7 +388,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     for (const f of shown) if (f.kind === "tool") add(-Infinity, { kind: "tool", id: f.id, title: f.title, status: f.status, at: f.at });
   }
   else if (tools.length) add(-Infinity, { kind: "fold", tools: tools.flatMap((f) => (f.kind === "tool" ? [{ title: f.title, status: f.status }] : [])) });
-  if (waiting && shrunk === undefined) add(waiting.at, { kind: "message", id: waiting.id });
+  if (waiting && askMoved === undefined) add(waiting.at, { kind: "message", id: waiting.id });
   const first = out.findIndex((i) => fresh.has(i));
   if (first >= 0) {
     for (const i of out.slice(first)) if (!fresh.has(i)) i.seen = true;
@@ -407,7 +407,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   if (work < 0) return shown.filter(kept);
   // The round's heading stays, so its work sits in its section.
   const round = shown.slice(0, work).findLastIndex((i) => i.kind === "stage");
-  // A shrunk ask asked before that round still shows, with what followed it.
+  // A moved ask asked before that round still shows, with what followed it.
   const asked = shown.findIndex((i) => i.kind === "ask");
   const from = Math.max(0, round);
   const start = asked < 0 ? from : Math.min(from, asked);
@@ -954,7 +954,7 @@ function MessageCard(props: { message?: Message; task?: Task; width: number; bar
 }
 
 /**
- * A shrunk ask's details, where it was asked: all the full dock showed, with the lead whole. In full it also keeps the
+ * A moved ask's details, where it was asked: all the dock showed, with the lead whole. In full it also keeps the
  * "Needs you" card's label and text.
  */
 function AskDetails(props: { model: Model; taskId: string; id: string; full: boolean; spec: boolean; width: number }) {
@@ -1565,19 +1565,19 @@ const toneColour = (t: Tone) => (t === "dim" ? colour.dim : t === "pass" ? stage
 /**
  * The open ask, pinned above the key row: a heavy bar in the ask's colour, the ask and who sent it (never cut), then
  * the evidence, one line a row, label first. The thread scrolls above it, and it never scrolls. Once you've written in
- * the thread it shrinks to one line, and the details are in the thread.
+ * the thread it isn't pinned any more: the ask is in the thread, where it was asked.
  */
 export function Dock(props: { task: Task; message?: Message; events?: ThreadEvent[]; width: number; lifecycle?: LifecycleView; autonomy?: Autonomy; folded?: boolean; expanded?: boolean; pick?: PickView }) {
   const dock = createMemo(() => dockOf(props.task, props.message, props.events, props.lifecycle));
   /** An open question's options, drawn as the picker's rows under its text. */
   const asked = createMemo(() => (props.message && !props.message.answer && isQuestion(props.message) ? askedOf(props.message.summary) : undefined));
-  const shrunk = createMemo(() => shrunkAt(props.events, props.message) !== undefined);
+  const moved = createMemo(() => movedAt(props.events, props.message) !== undefined);
   return (
-    <Show when={dock()}>
+    <Show when={!moved() && dock()}>
       {(d) => {
         const bar = () => (d().tone === "blocked" ? colour.blocked : colour.needsYou);
         return (
-          <Show when={props.folded || shrunk()} fallback={
+          <Show when={props.folded} fallback={
           <box flexDirection="column" flexShrink={0} marginTop={1} border={["left"]} borderStyle="heavy" borderColor={bar()} paddingLeft={1}>
             <AskLine dock={d()} />
             <Show when={asked() ? asked()!.body : d().lead}>
@@ -1601,7 +1601,7 @@ export function Dock(props: { task: Task; message?: Message; events?: ThreadEven
             <EvidenceRows rows={d().rows} width={props.width - 2} />
           </box>
           }>
-            <FoldedDock dock={d()} task={props.task} message={props.message} autonomy={props.autonomy} lifecycle={props.lifecycle} width={props.width} bar={bar()} shrunk={!props.folded} />
+            <FoldedDock dock={d()} task={props.task} message={props.message} autonomy={props.autonomy} lifecycle={props.lifecycle} width={props.width} bar={bar()} />
           </Show>
         );
       }}
@@ -1646,15 +1646,15 @@ function EvidenceRows(props: { rows: DockRow[]; width: number }) {
 }
 
 /**
- * The dock in one line, cut with `…` and never wrapped. While you reply: the mark, the ask, the PR number, then the
- * ask's keys. Shrunk, after you've written in the thread: the same as `· PR #N`, with no keys.
+ * The dock in one line while you reply, cut with `…` and never wrapped: the mark, the ask, the PR number, then the
+ * ask's keys.
  */
-function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string; shrunk?: boolean }) {
+function FoldedDock(props: { dock: DockView; task: Task; message?: Message; autonomy?: Autonomy; lifecycle?: LifecycleView; width: number; bar: string }) {
   const line = () => {
     const room = props.width - 2;
     const mk = props.dock.tone === "blocked" ? icons.blocked : icons.needsYou;
-    const head = mk + " " + props.dock.ask + (prNumber(props.task) ? (props.shrunk ? " · PR #" : " · #") + prNumber(props.task) : "");
-    const forms = (r: number): [string, string][] => props.shrunk ? [] : shownKeys(answerRow({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([, , does]) => does !== "reply"));
+    const head = mk + " " + props.dock.ask + (prNumber(props.task) ? " · #" + prNumber(props.task) : "");
+    const forms = (r: number): [string, string][] => shownKeys(answerRow({ message: props.message, task: props.task, autonomy: props.autonomy, lifecycle: props.lifecycle }, r).filter(([, , does]) => does !== "reply"));
     let keys = forms(Infinity);
     const text = (ks: [string, string][]) => ks.map(([k, l]) => k + " " + l).join("   ");
     // The key row's shortening, using what the ask leaves.
