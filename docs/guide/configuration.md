@@ -393,6 +393,8 @@ The other merge keys are the same at every level. The test globs are `test/**`, 
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
+To turn off a size limit the level sets, write `maxLines: none` or `maxFiles: none`. A file whose lines can't be counted, such as an image, holds a PR only when there's a line limit. Here `none` means no limit, but `maxRisk: none` means nothing merges by itself. See [Merge policy](merging.md#merge-policy).
+
 `delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've asked to review the spec or written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. If its turn ends with neither `approve_spec` nor `revise_spec`, Orbit approves the spec for you and writes `Approved for you: the orchestrator didn't decide` in the thread (a protected path or a message from you still sends it to you).
 
 A **delegated decision** is one the orchestrator makes through a tool where Orbit would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `orbit summary`. Orbit writes it from the tool call, never from the orchestrator's words.

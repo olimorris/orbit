@@ -130,14 +130,27 @@ These sit under `stages.merge`.
 | --- | --- | --- |
 | `stages.merge.maxRisk` | Its risk is above this: `none`, `low`, `medium` or `high`. `none` holds every PR | `none` |
 | `stages.merge.protect` | It touches one of these paths or globs | None |
-| `stages.merge.maxLines` | It changes more lines than this | No limit |
-| `stages.merge.maxFiles` | It changes more files than this | No limit |
+| `stages.merge.maxLines` | It changes more lines than this, or has a file whose lines can't be counted, such as an image. `none` means no limit | No limit |
+| `stages.merge.maxFiles` | It changes more files than this. `none` means no limit | No limit |
 | `stages.merge.cooldown` | Orbit's last merge was fewer than this many minutes ago | `0` |
 | `stages.merge.required` | One of these checks hasn't passed | GitHub's required checks for the base branch |
 | `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |
 | `stages.merge.withoutReview` | `true` or `false`. `true` lets a PR from a lifecycle with no `review` stage merge by itself. A lifecycle with a review stage ignores it | `false` |
 | `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
 | `stages.merge.reviewBot` | Its check fails and can't go back to the worker, or never arrives. Takes `check`, `login` and `rounds`. See [Review bot](#review-bot) | Unset. `rounds` is `3` |
+
+At `hands-off`, `maxLines` is `400` and `maxFiles` is `15` unless you set them. To turn a limit off, set it to `none`:
+
+```yaml
+stages:
+  merge:
+    maxLines: none
+    maxFiles: none
+```
+
+Each works without the other. With no line limit, a file whose lines can't be counted doesn't hold the PR.
+
+`none` means something else on `maxRisk`. `maxLines: none` and `maxFiles: none` mean no limit. `maxRisk: none` means nothing merges by itself.
 
 With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on. It also warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`. This setting is the only way a PR merges by itself without a reviewer's verdict.
 

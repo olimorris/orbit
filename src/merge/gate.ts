@@ -12,7 +12,9 @@ export type MergeConfig = {
   /** The highest risk Orbit merges by itself. "none" means you merge every PR. */
   maxRisk: MaxRisk;
   protect: string[];
+  /** The most lines a PR may change. Unset, there's no limit, and a file whose lines can't be counted doesn't hold it. */
   maxLines?: number;
+  /** The most files a PR may change. Unset, there's no limit. */
   maxFiles?: number;
   /** Minutes Orbit waits after a merge before the next one. */
   cooldown: number;
@@ -49,7 +51,14 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     if (v === undefined) return undefined;
     return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
   };
-  const maxLines = count("maxLines", 1), maxFiles = count("maxFiles", 1), checkRetries = count("checkRetries", 0);
+  /** A size limit: the level's when unset, and undefined, which is no limit, when written as none. */
+  const limit = (key: "maxLines" | "maxFiles"): number | undefined | Error => {
+    if (m[key] === undefined) return base[key];
+    if (m[key] === "none") return undefined;
+    const n = count(key, 1);
+    return n instanceof Error ? new Error(`${n.message}, or none for no limit`) : n;
+  };
+  const maxLines = limit("maxLines"), maxFiles = limit("maxFiles"), checkRetries = count("checkRetries", 0);
   const cooldown = m.cooldown === undefined ? base.cooldown : m.cooldown;
   for (const v of [maxLines, maxFiles, checkRetries]) if (v instanceof Error) return bad(v.message);
   if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
@@ -67,8 +76,8 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     ...base,
     maxRisk: maxRisk as MaxRisk,
     protect: (protect as string[] | undefined) ?? base.protect,
-    ...(maxLines !== undefined ? { maxLines: maxLines as number } : {}),
-    ...(maxFiles !== undefined ? { maxFiles: maxFiles as number } : {}),
+    maxLines: maxLines as number | undefined,
+    maxFiles: maxFiles as number | undefined,
     cooldown,
     ...(required ? { required: required as string[] } : {}),
     withoutChecks: m.withoutChecks === undefined ? base.withoutChecks : m.withoutChecks === true,
